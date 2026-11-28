@@ -72,7 +72,8 @@ connection.onRequest('tools/call', (input) => {
         if (input.arguments.semantic_query || !['find exact evidence', 'duplicate lexical', 'unowned lexical',
           'unmatched lexical', 'full lexical', 'Find exactEvidence and third', 'paged lexical',
           'short page lexical', 'malformed page lexical', 'bounded lexical', 'terminal truncated lexical',
-          'budget no cursor lexical', 'contradictory page lexical', 'malformed lexical'].includes(query)) {
+          'budget no cursor lexical', 'contradictory page lexical', 'false terminal lexical',
+          'changing total lexical', 'malformed lexical'].includes(query)) {
           data = { error: 'expected unchanged native BM25 query' };
         } else if (query === 'malformed lexical') {
           data = { cols: ['qn', 'file'], rows: [] };
@@ -117,6 +118,15 @@ connection.onRequest('tools/call', (input) => {
           data = { cols: ['qn', 'file', 'rank'], rows: [], has_more: true, truncated: true,
             truncation_reason: 'output_budget', continuation_requires_higher_budget: true,
             total: 1, total_relation: 'eq' };
+        } else if (query === 'false terminal lexical') {
+          data = { cols: ['qn', 'file', 'rank'], rows: [['fixture.unowned.a', 'src/unindexed.ts', -1]],
+            has_more: false, truncated: false, total: 2, total_relation: 'eq' };
+        } else if (query === 'changing total lexical') {
+          const offset = input.arguments.offset ?? 0;
+          const rows = offset === 0 ? [['fixture.unowned.a', 'src/unindexed.ts', -1]]
+            : [['fixture.semantic', 'src/semantic.ts', -0.1]];
+          data = { cols: ['qn', 'file', 'rank'], rows, has_more: offset === 0, truncated: offset === 0,
+            ...(offset === 0 ? { next_offset: 1 } : {}), total: offset === 0 ? 3 : 2, total_relation: 'eq' };
         } else if (query === 'contradictory page lexical') {
           const offset = input.arguments.offset ?? 0;
           const rows = offset === 0 ? [['fixture.unowned.a', 'src/unindexed.ts', -1]] : [];
@@ -155,6 +165,10 @@ connection.onRequest('tools/call', (input) => {
       break;
     default:
       data = { error: 'unsupported' };
+  }
+  if (input.name === 'search_graph' && data.cols?.includes('rank')) {
+    // Match the native v0.12.1 BM25 metadata emitter.
+    data = { total_relation: 'eq', search_mode: 'bm25', returned: data.rows.length, count: data.rows.length, ...data };
   }
   if (input.name === 'query_graph' && process.argv.includes('--tool-error')) {
     return { isError: true, content: [{ type: 'text', text: 'query failed' }] };

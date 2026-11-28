@@ -157,6 +157,16 @@ test('free-text retrieval delegates unchanged query and ranking to native CBM BM
       assert.deepEqual(operations, ['search_graph']);
     });
 
+    await t.test('reject false terminal metadata and a changing total within one generation', async () => {
+      for (const [query, calls] of [['false terminal lexical', 1], ['changing total lexical', 2]] as const) {
+        operations.length = 0;
+        const result = await Effect.runPromise(graph.search({ query, limit: 1 }));
+        assert.equal(result._tag, 'Err');
+        if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
+        assert.equal(operations.filter((operation) => operation === 'search_graph').length, calls);
+      }
+    });
+
     operations.length = 0;
     reindexDuringPage = undefined;
     const invalidated = await Effect.runPromise(graph.search({

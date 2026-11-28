@@ -309,6 +309,8 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
     const combined: RankedCandidate[] = [];
     const seen = new Set<string>();
     let hasMore = false;
+    let previousTotal: number | undefined;
+    let previousTotalRelation: string | undefined;
     // A native row that cannot be mapped to an exact, verified ACE source
     // candidate is not a delivered result. Continue through CBM's own ordered
     // BM25 pages so such rows do not hide later mappable candidates.
@@ -336,10 +338,22 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
       const pageHasMore = page?.has_more;
       const truncated = page?.truncated;
       const nextOffset = page?.next_offset;
+      const total = page?.total;
+      const totalRelation = page?.total_relation;
+      // The pinned provider's BM25 emitter defines has_more as
+      // total > offset + returned, even for a saturated candidate window.
+      // Never accept a falsely terminal page that conceals native rows.
       if (typeof pageHasMore !== 'boolean' || typeof truncated !== 'boolean'
-        || (pageHasMore && !truncated)) {
+        || typeof total !== 'number' || !Number.isSafeInteger(total) || total < offset + rows.length
+        || (totalRelation !== 'eq' && totalRelation !== 'gte')
+        || page?.returned !== rows.length || page?.count !== rows.length || page?.search_mode !== 'bm25'
+        || pageHasMore !== (total > offset + rows.length)
+        || ((pageHasMore || totalRelation === 'gte') && !truncated)
+        || (previousTotal !== undefined && (total !== previousTotal || totalRelation !== previousTotalRelation))) {
         return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph', 'native BM25 pagination metadata is missing or contradictory'));
       }
+      previousTotal = total;
+      previousTotalRelation = totalRelation;
       if (pageHasMore && rows.length === 0) {
         return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph', 'native BM25 continuation requires a higher output budget and cannot advance'));
       }
