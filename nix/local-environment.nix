@@ -1,0 +1,201 @@
+{ pkgs, goPkgs }:
+
+let
+  inherit (pkgs) lib;
+
+  go123 = pkgs.stdenvNoCC.mkDerivation {
+    pname = "go";
+    version = "1.23.12";
+    src = pkgs.fetchurl {
+      url = "https://go.dev/dl/go1.23.12.linux-amd64.tar.gz";
+      hash = "sha256-04R/74NOnbEb9k4/s025wE2xTgaO6wZPSa90cBBFT5A=";
+    };
+    sourceRoot = "go";
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out"
+      cp -a . "$out/"
+      runHook postInstall
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      "$out/bin/go" version | grep -F 'go1.23.12'
+    '';
+  };
+
+  uv0123 = pkgs.stdenvNoCC.mkDerivation {
+    pname = "uv";
+    version = "0.12.3";
+    src = pkgs.fetchurl {
+      url = "https://releases.astral.sh/github/uv/releases/download/0.12.3/uv-x86_64-unknown-linux-gnu.tar.gz";
+      hash = "sha256-YAz5p0KsoA0pJnOxa1rP+qe4wmmjZK0MLnlJjcsf4QE=";
+    };
+    sourceRoot = "uv-x86_64-unknown-linux-gnu";
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 uv "$out/bin/uv"
+      install -Dm755 uvx "$out/bin/uvx"
+      runHook postInstall
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      "$out/bin/uv" --version | grep -F '0.12.3'
+    '';
+  };
+
+  dockerCli = pkgs.writeShellScriptBin "docker" ''
+    set -euo pipefail
+
+    managed_endpoint="unix:///run/ace-docker/docker.sock"
+    selected_endpoint="''${ACE_LOCAL_DOCKER_ENDPOINT:-}"
+
+    for argument in "$@"; do
+      case "$argument" in
+        --context|-c|-H|--host|--context=*|--host=*|-H?*)
+          printf '%s\n' 'The ACE Docker wrapper owns Docker endpoint selection; set ACE_LOCAL_DOCKER_ENDPOINT instead.' >&2
+          exit 2
+          ;;
+      esac
+    done
+
+    if [[ -n "''${DOCKER_CONTEXT:-}" ]]; then
+      printf '%s\n' 'DOCKER_CONTEXT is not accepted by the ACE Docker wrapper.' >&2
+      exit 2
+    fi
+
+    if [[ -n "''${DOCKER_HOST:-}" && "''${DOCKER_HOST}" != "$selected_endpoint" ]]; then
+      printf '%s\n' 'DOCKER_HOST is set to a different endpoint; explicitly select a local Unix socket with ACE_LOCAL_DOCKER_ENDPOINT.' >&2
+      exit 2
+    fi
+
+    if [[ -z "$selected_endpoint" ]]; then
+      selected_endpoint="$managed_endpoint"
+    fi
+
+    case "$selected_endpoint" in
+      unix:///*) socket_path="''${selected_endpoint#unix://}" ;;
+      *)
+        printf '%s\n' 'ACE_LOCAL_DOCKER_ENDPOINT must be a local unix:///path socket.' >&2
+        exit 2
+        ;;
+    esac
+
+    if [[ ! -S "$socket_path" ]]; then
+      printf 'Selected Docker socket is missing or not a Unix socket: %s\n' "$socket_path" >&2
+      exit 2
+    fi
+
+    unset DOCKER_HOST DOCKER_CONTEXT
+    if [[ "$selected_endpoint" == "$managed_endpoint" ]]; then
+      exec /usr/bin/sudo -- ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
+    fi
+
+    exec ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
+  '';
+
+  k3sUnit = pkgs.writeText "ace-local-k3s.service" ''
+    [Unit]
+    Description=ACE local single-node Kubernetes cluster
+    Wants=network-online.target
+    After=network-online.target
+
+    [Service]
+    Type=simple
+    Environment=PATH=${lib.makeBinPath [
+      pkgs.k3s_1_37
+      pkgs.iptables
+      pkgs.iproute2
+      pkgs.util-linux
+      pkgs.kmod
+      pkgs.coreutils
+      pkgs.ethtool
+      pkgs.socat
+    ]}
+    ExecStart=${pkgs.k3s_1_37}/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600
+    Restart=always
+    RestartSec=5s
+    KillMode=process
+    Delegate=yes
+    LimitNOFILE=1048576
+    TasksMax=infinity
+
+    [Install]
+    WantedBy=multi-user.target
+  '';
+
+  dockerUnit = pkgs.writeText "ace-local-docker.service" ''
+    [Unit]
+    Description=ACE local Docker Engine
+    Wants=network-online.target
+    After=network-online.target
+
+    [Service]
+    Type=notify
+    NotifyAccess=all
+    Environment=PATH=${lib.makeBinPath [
+      pkgs.docker
+      pkgs.iptables
+      pkgs.iproute2
+      pkgs.util-linux
+      pkgs.kmod
+      pkgs.coreutils
+      pkgs.procps
+    ]}
+    RuntimeDirectory=ace-docker
+    RuntimeDirectoryMode=0750
+    ExecStart=${pkgs.docker}/bin/dockerd --host=unix:///run/ace-docker/docker.sock --data-root=/var/lib/docker --exec-root=/run/ace-docker/exec
+    Restart=always
+    RestartSec=5s
+    KillMode=process
+    Delegate=yes
+    LimitNOFILE=1048576
+    TasksMax=infinity
+
+    [Install]
+    WantedBy=multi-user.target
+  '';
+
+  devShell = pkgs.mkShell {
+    packages = [
+      pkgs.gnumake
+      pkgs.git
+      pkgs.nodejs_22
+      go123
+      goPkgs.go_1_27
+      pkgs.python313
+      pkgs.python314
+      uv0123
+      pkgs.gcc
+      pkgs.rustc
+      pkgs.cargo
+      pkgs.rustfmt
+      pkgs.clippy
+      pkgs.k3s_1_37
+      pkgs.kubectl
+      pkgs.shellcheck
+      dockerCli
+      pkgs.jq
+      pkgs.curl
+      pkgs.gnused
+      pkgs.gnugrep
+      pkgs.findutils
+    ];
+
+    shellHook = ''
+      export PATH=${pkgs.python314}/bin:${pkgs.python313}/bin:${goPkgs.go_1_27}/bin:${go123}/bin:$PATH
+      printf '%s\n' 'ACE local toolchain (Nix flake):' \
+        "  Node: $(node --version)" \
+        "  Go: $(go version) / $(PATH=${go123}/bin:${goPkgs.go_1_27}/bin go version)" \
+        "  Python: $(python3.13 --version) / $(python3.14 --version)" \
+        "  uv: $(uv --version)" \
+        "  k3s: $(k3s --version | head -n 1)" \
+        "  kubectl: $(kubectl version --client --output=yaml | head -n 2 | tail -n 1)"
+    '';
+  };
+in
+{
+  inherit devShell dockerCli dockerUnit k3sUnit;
+}
+
