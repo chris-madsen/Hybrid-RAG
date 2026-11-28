@@ -48,12 +48,12 @@
 - The development shell includes GNU Make, Git, Node/npm, Go versions used by the repository workflows, Python 3.13/3.14, uv, Rust tools, k3s, kubectl, shellcheck and the Docker CLI wrapper.
 - Unit derivations point only to binaries from the locked Nix input; k3s data is rooted at `/var/lib/rancher/k3s`, Docker data at `/var/lib/docker`, and the ACE-managed root Docker daemon uses a dedicated Unix socket.
 
-- [ ] Add the pinned Nixpkgs input and outputs for the development shell and both service units.
-- [ ] Generate systemd unit files from Nix expressions; include restart policy, explicit binary paths and persistent-data locations.
-- [ ] Add the Docker CLI wrapper. It uses an existing endpoint only when the operator explicitly selects a local Unix socket; for the dedicated ACE-managed socket it invokes `sudo` without changing socket permissions or group membership.
-- [ ] Add contract assertions that flake outputs and unit definitions preserve the declared data roots, use Nix store paths and do not configure a public Docker TCP endpoint.
+- [x] Add the pinned Nixpkgs input and outputs for the development shell and both service units.
+- [x] Generate systemd unit files from Nix expressions; include restart policy, explicit binary paths and persistent-data locations.
+- [x] Add the Docker CLI wrapper. It uses an existing endpoint only when the operator explicitly selects a local Unix socket; for the dedicated ACE-managed socket it invokes `sudo` without changing socket permissions or group membership.
+- [x] Add contract assertions that flake outputs and unit definitions preserve the declared data roots, use Nix store paths and do not configure a public Docker TCP endpoint.
 - [ ] Run `nix flake check` and build both unit outputs; inspect their rendered contents and record actual tool versions against the CI pins.
-- [ ] Commit the flake, lock file, Nix expressions and focused contract test.
+- [x] Commit the flake, lock file, Nix expressions and focused contract test.
 
 ### Task 2: Add pinned Nix bootstrap and safe local lifecycle targets
 
@@ -70,15 +70,15 @@
 - `scripts/local-environment.sh` accepts `install` and `uninstall`; production defaults stay on real systemd, root-owned ownership metadata and user configuration paths.
 - Test-only path and command adapters run only as an unprivileged user against a temporary service root.
 
-- [ ] Test that bootstrap exits without invoking curl/download when a working Nix command is already on `PATH`.
-- [ ] Implement checksum verification and pinned multi-user installation; fail closed on missing systemd/privileges or a checksum mismatch.
-- [ ] Test unrelated unit/kubeconfig conflicts, unselected Docker endpoints, tampered ownership metadata, missing GC roots, failed readiness and rollback using temporary paths and fake command adapters.
-- [ ] Implement install reconciliation: validate the exact reviewed flake output and ownership record; register root-owned GC roots before activation; create/update only owned unit links; start services; verify the local k3s node and selected Docker socket; and atomically write a mode-0600 kubeconfig only at its ACE-owned path.
-- [ ] Preserve an existing healthy managed generation until the replacement passes readiness. On failure, restore its unit links and GC roots; if no managed generation existed, detach only resources created by this attempt. Preserve persistent data in either case.
-- [ ] Reject a changed k3s version against existing state unless a separately reviewed migration procedure is supplied; do not run the upstream uninstaller.
-- [ ] Implement uninstall reconciliation: stop/disable/remove only verified ACE links and then detach their owned GC roots and metadata; leave k3s/Docker data roots, shared Nix, source tree, unrelated credentials and project dependencies untouched.
-- [ ] Add `.PHONY` Make targets and clear help text; do not make these targets rerun `npm ci`.
-- [ ] Run `bash -n` on both scripts, the focused contract test, and `git diff --check`; commit the tested lifecycle slice.
+- [x] Test that bootstrap exits without invoking curl/download when a working Nix command is already on `PATH`.
+- [x] Implement checksum verification and pinned multi-user installation; fail closed on missing systemd/privileges or a checksum mismatch.
+- [x] Test unrelated unit/kubeconfig conflicts, unselected Docker endpoints, tampered ownership metadata, missing GC roots, failed readiness and rollback using temporary paths and fake command adapters.
+- [x] Implement install reconciliation: validate the exact reviewed flake output and ownership record; register root-owned GC roots before activation; create/update only owned unit links; start services; verify the local k3s node and selected Docker socket; and atomically write a mode-0600 kubeconfig only at its ACE-owned path.
+- [x] Preserve an existing healthy managed generation until the replacement passes readiness. On failure, restore its unit links and GC roots; if no managed generation existed, detach only resources created by this attempt. Preserve persistent data in either case.
+- [x] Reject a changed k3s version against existing state unless a separately reviewed migration procedure is supplied; do not run the upstream uninstaller.
+- [x] Implement uninstall reconciliation: stop/disable/remove only verified ACE links and then detach their owned GC roots and metadata; leave k3s/Docker data roots, shared Nix, source tree, unrelated credentials and project dependencies untouched.
+- [x] Add `.PHONY` Make targets and clear help text; do not make these targets rerun `npm ci`.
+- [x] Run `bash -n` on both scripts, the focused contract test, and `git diff --check`; commit the tested lifecycle slice.
 
 ### Task 3: Document clean Ubuntu/WSL setup and verify host idempotence
 
@@ -112,4 +112,3 @@
 - Type consistency: no new TypeScript runtime interfaces are introduced; tests use the existing Node test runner and shell scripts remain orchestration only.
 - Review Focus: all five failure classes are assigned to the temporary-root contract harness or real WSL integration checks.
 - Proportion: the plan adds only the toolchain, lifecycle reconciler, focused contract tests and operator runbook required by the design.
-

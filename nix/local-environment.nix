@@ -157,6 +157,27 @@ let
     WantedBy=multi-user.target
   '';
 
+  manager = pkgs.writeShellApplication {
+    name = "ace-local-environment-manager";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.gawk
+      pkgs.gnugrep
+      pkgs.gnused
+      pkgs.kubectl
+      pkgs.docker
+      pkgs.util-linux
+    ];
+    text = ''
+      readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
+      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT="${dockerUnit}"
+      readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
+      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile dockerUnit)}"
+      ${builtins.readFile ../scripts/local-environment-root.sh}
+    '';
+  };
+
   devShell = pkgs.mkShell {
     packages = [
       pkgs.gnumake
@@ -176,6 +197,7 @@ let
       pkgs.kubectl
       pkgs.shellcheck
       dockerCli
+      manager
       pkgs.jq
       pkgs.curl
       pkgs.gnused
@@ -196,6 +218,5 @@ let
   };
 in
 {
-  inherit devShell dockerCli dockerUnit k3sUnit;
+  inherit devShell dockerCli dockerUnit k3sUnit manager;
 }
-

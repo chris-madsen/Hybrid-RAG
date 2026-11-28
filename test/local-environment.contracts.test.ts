@@ -108,3 +108,57 @@ test('Nix bootstrap pins the Ubuntu installer and bounds the systemd preflight',
   assert.doesNotMatch(bootstrap, /nix-latest|apt(-get)? install/iu);
 });
 
+test('Nix packages the immutable lifecycle manager with a serialized system mutation entrypoint', {
+  skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
+}, () => {
+  const managerPath = buildOutput('ace-local-environment-manager');
+  const manager = readFileSync(join(managerPath, 'bin', 'ace-local-environment-manager'), 'utf8');
+
+  assert.match(manager, /flock -x/u);
+  assert.match(manager, /ACE_LOCAL_EXPECTED_K3S_UNIT=/u);
+  assert.match(manager, /ACE_LOCAL_EXPECTED_DOCKER_UNIT=/u);
+  assert.match(manager, /ace-local-k3s\.service/u);
+  assert.match(manager, /ace-local-docker\.service/u);
+  assert.match(manager, /persistent data was retained/u);
+  assert.match(manager, /data-ownership\.manifest/u);
+});
+test('production service admission binds both unit paths and contents to the flake outputs', () => {
+  const source = readFileSync(join(repositoryRoot, 'scripts', 'local-environment-root.sh'), 'utf8');
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+
+  assert.match(source, /ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256/u);
+  assert.match(source, /ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256/u);
+  assert.match(source, /unit is not the exact pinned Nix flake output/u);
+  assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile k3sUnit\)/u);
+  assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile dockerUnit\)/u);
+});
+
+test('local Make targets use the pinned flake shell and stay separate from project dependency installation', () => {
+  const makefile = readFileSync(join(repositoryRoot, 'Makefile'), 'utf8');
+  const localTargets = makefile.match(/^(?:install-local|uninstall-local):[^\n]*(?:\n[ \t].*)*/gmu)?.join('\n') ?? '';
+
+  assert.match(makefile, /^\.PHONY:.*\binstall-local\b.*\buninstall-local\b/mu);
+  assert.match(localTargets, /\$\((?:NIX|nix)\) .*develop.*--command bash scripts\/local-environment\.sh install/u);
+  assert.match(localTargets, /\$\((?:NIX|nix)\) .*develop.*--command bash scripts\/local-environment\.sh uninstall/u);
+  assert.doesNotMatch(localTargets, /npm (?:ci|install)/u);
+});
+
+test('local install verifies an explicitly selected external Docker socket as the operator', () => {
+  const script = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
+
+  assert.match(script, /ACE_LOCAL_DOCKER_ENDPOINT="\$selected_endpoint" docker info --format/u);
+  assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/ace-docker\/docker\.sock'/u);
+});
+
+test('local service lifecycle converges, fails closed on conflicts, and preserves data during uninstall', {
+  skip: !bashAvailable && 'Bash is required for the temporary-root lifecycle harness',
+}, () => {
+  const result = spawnSync('bash', [join(repositoryRoot, 'test', 'local-environment.lifecycle.sh')], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    maxBuffer: 2 * 1024 * 1024,
+    timeout: 60_000,
+  });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'local lifecycle contract harness failed');
+});

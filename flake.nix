@@ -26,9 +26,9 @@
 
       packages.${system} = {
         ace-docker-cli = localEnvironment.dockerCli;
+        ace-local-environment-manager = localEnvironment.manager;
         ace-local-docker-unit = localEnvironment.dockerUnit;
         ace-local-k3s-unit = localEnvironment.k3sUnit;
       };
     };
 }
-
