@@ -33,6 +33,8 @@ npm ci --ignore-scripts
 
 Do not run `npm ci` repeatedly inside an already-installed development workspace. It is a clean-install command, not a build command.
 
+For the pinned Ubuntu/WSL toolchain and ACE-owned local k3s/Docker lifecycle, follow the [local Ubuntu Nix runbook](local-ubuntu-nix.md). It separates temporary-root contract evidence from real host acceptance and documents the persistent data retained by uninstall.
+
 ## Affected-test selection
 
 `scripts/run-affected-tests.mjs`:

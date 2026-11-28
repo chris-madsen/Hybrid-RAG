@@ -60,3 +60,9 @@ On the stated Ubuntu/WSL environment:
 
 The owner selected removal of the ACE-managed services while preserving cluster data. This design also preserves the shared Nix installation and Docker data; if complete cluster erasure is needed later, it must be a separate explicit operation.
 
+## Implementation evidence
+
+- The pinned flake, bootstrap, generated service declarations, Make targets and local lifecycle manager are implemented in PR #407. The lifecycle manager validates exact unit output hashes, serializes changes, recovers valid interrupted transactions, preserves persistent data and requires explicit local Docker endpoint selection.
+- At local source commit `6fb87590fb4a37c96ba4c01584f55c12774d0976`, the WSL Bash syntax check, temporary-root lifecycle harness and fake-Nix bootstrap no-op harness passed. The published PR commit `f39576ffc21f79f81cfd90db9492d0024aaab126` contains the same Task 2 implementation file blobs; tests were not represented as running at that different commit.
+- The focused TypeScript contract command passed 5 tests and skipped 5 checks requiring Nix or Bash on Windows. `npm run verify:pr` passed typecheck, affected tests, lint and the gateway-only audit, then failed at `check:gateway-only` on two matches in the unchanged root and TypeSpec lockfiles; subsequent gates did not run.
+- Nix evaluation/builds, rendered unit review, actual Nix bootstrap, privileged service activation, real `make install-local`/`make uninstall-local` idempotence and reinstall against preserved host data remain unverified. Temporary-root evidence does not certify those host behaviors.

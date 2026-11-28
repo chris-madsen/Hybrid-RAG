@@ -76,7 +76,7 @@
 - [x] Implement install reconciliation: validate the exact reviewed flake output and ownership record; register root-owned GC roots before activation; create/update only owned unit links; start services; verify the local k3s node and selected Docker socket; and atomically write a mode-0600 kubeconfig only at its ACE-owned path.
 - [x] Preserve an existing healthy managed generation until the replacement passes readiness. On failure, restore its unit links and GC roots; if no managed generation existed, detach only resources created by this attempt. Preserve persistent data in either case.
 - [x] Reject a changed k3s version against existing state unless a separately reviewed migration procedure is supplied; do not run the upstream uninstaller.
-- [x] Implement uninstall reconciliation: stop/disable/remove only verified ACE links and then detach their owned GC roots and metadata; leave k3s/Docker data roots, shared Nix, source tree, unrelated credentials and project dependencies untouched.
+- [x] Implement uninstall reconciliation: stop/disable/remove only verified ACE links and then detach their owned GC roots and service ownership metadata; retain the data-version ownership record and leave k3s/Docker data roots, shared Nix, source tree, unrelated credentials and project dependencies untouched.
 - [x] Add `.PHONY` Make targets and clear help text; do not make these targets rerun `npm ci`.
 - [x] Run `bash -n` on both scripts, the focused contract test, and `git diff --check`; commit the tested lifecycle slice.
 
@@ -87,12 +87,12 @@
 - Modify: `docs/operations/testing-strategy.md`
 - Modify: `docs/plans/2026-11-28-ubuntu-nix-local-environment-design.md`
 
-- [ ] Document prerequisites, pinned bootstrap, the `nix develop` command (including required experimental-feature flags if needed), one-time `make install`, local service install/uninstall, data-retention behavior and troubleshooting.
-- [ ] Link the runbook from the testing strategy and update the design status only with observed implementation and test evidence.
+- [x] Document prerequisites, pinned bootstrap, the `nix develop` command (including required experimental-feature flags if needed), one-time `make install`, local service install/uninstall, data-retention behavior and troubleshooting.
+- [x] Link the runbook from the testing strategy and update the design status only with observed implementation and test evidence.
 - [ ] On Ubuntu/WSL, bootstrap twice and record the no-op second run and Nix version.
 - [ ] Review the exact flake lock and rendered privileged unit definitions before applying them to the host.
 - [ ] Run `make install-local` twice; verify owned unit targets converge, the ACE-owned k3s node reports Ready, the explicitly selected local Docker socket responds, closures remain GC-rooted, and the kubeconfig is mode 0600.
-- [ ] Run `make uninstall-local` twice; verify ACE-managed services and only their GC roots/metadata are absent while k3s/Docker data directories plus shared Nix remain present.
+- [ ] Run `make uninstall-local` twice; verify ACE-managed services, unit links, service ownership metadata, kubeconfigs and GC roots are absent while the data-version ownership record, k3s/Docker data directories and shared Nix remain present.
 - [ ] Reinstall and verify the k3s state is reused; record exact branch head, commands, results and limitations without claiming provider or agent acceptance.
 - [ ] Commit the runbook and retained evidence, then update the open PR with the tested head.
 
