@@ -1,6 +1,73 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+
+const auditedBifrostGoModSum = 'github.com/go-openapi/runtime/server-middleware v0.30.0/go.mod h1:OYNT/TxNvB/VK5oe4htM2jDTwlEXuejVJmu0DVZfAMs=';
+
+async function runPinnedBuildPreflightWithGoSum(goSumLine: string) {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ace-bifrost-build-preflight-'));
+  try {
+    const bifrostRoot = join(tempRoot, 'bifrost');
+    const fakeBin = join(tempRoot, 'bin');
+    const npmCalls = join(tempRoot, 'npm-calls.txt');
+
+    const buildScript = (await readFile('scripts/build-bifrost-subscriber-server.sh', 'utf8')).replace(/\r\n/gu, '\n');
+    await writeFile(join(tempRoot, 'build.sh'), buildScript);
+    const goSumPath = join(bifrostRoot, 'transports', 'go.sum');
+    const uiPath = join(bifrostRoot, 'ui');
+    await mkdir(join(bifrostRoot, 'transports'), { recursive: true });
+    await mkdir(uiPath, { recursive: true });
+    await writeFile(goSumPath, goSumLine);
+
+    execFileSync('git', ['init', '--quiet', bifrostRoot]);
+    execFileSync('git', ['-C', bifrostRoot, 'config', 'user.email', 'ace-build-fixture@example.invalid']);
+    execFileSync('git', ['-C', bifrostRoot, 'config', 'user.name', 'ACE Build Fixture']);
+    execFileSync('git', ['-C', bifrostRoot, 'add', 'transports/go.sum']);
+    execFileSync('git', ['-C', bifrostRoot, 'commit', '--quiet', '-m', 'pinned build fixture']);
+    const commit = execFileSync('git', ['-C', bifrostRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+
+    await mkdir(fakeBin, { recursive: true });
+    const fakeGo = join(fakeBin, 'go');
+    const fakeNpm = join(fakeBin, 'npm');
+    await writeFile(fakeGo, '#!/bin/sh\nprintf "go version go1.27.4 linux/amd64\\n"\n', { mode: 0o755 });
+    await writeFile(fakeNpm, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$NPM_CALL_MARKER"\nexit 77\n', { mode: 0o755 });
+
+    const buildEnv = {
+      ...process.env,
+      BIFROST_SOURCE_ROOT: bifrostRoot,
+      BIFROST_COMMIT: commit,
+      GO_BIN: fakeGo,
+      OUTPUT: join(tempRoot, 'output', 'bifrost-subscriber-server'),
+      NPM_CALL_MARKER: npmCalls,
+      PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+    };
+    const result = spawnSync('bash', [join(tempRoot, 'build.sh')], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env: buildEnv,
+    });
+    const calls = await readFile(npmCalls, 'utf8').catch(() => '');
+    return { result, calls };
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+}
+
+test('pinned Bifrost build accepts the exact audited checksum from a CRLF checkout', async () => {
+  const { result, calls } = await runPinnedBuildPreflightWithGoSum(`${auditedBifrostGoModSum}\r\n`);
+  assert.equal(result.status, 77, result.stderr);
+  assert.equal(calls, 'ci --no-audit --no-fund\n');
+});
+
+test('pinned Bifrost build still rejects a different checksum in a CRLF checkout', async () => {
+  const { result, calls } = await runPinnedBuildPreflightWithGoSum('github.com/go-openapi/runtime/server-middleware v0.30.0/go.mod h1:different-checksum=\r\n');
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /missing its audited go\.mod checksum/u);
+  assert.equal(calls, '');
+});
 
 test('pinned Bifröst ACE plugin requires per-attempt native Responses authorization', async () => {
   const script = await readFile('scripts/build-bifrost-ace-plugin.sh', 'utf8');
