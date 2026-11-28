@@ -20,7 +20,9 @@ if [[ -n "$(git -C "$root" status --porcelain --untracked-files=all)" ]]; then
   echo "Pinned Bifröst checkout is not clean; refusing non-reproducible build" >&2
   exit 2
 fi
-if ! grep -Fqx 'github.com/go-openapi/runtime/server-middleware v0.30.0/go.mod h1:OYNT/TxNvB/VK5oe4htM2jDTwlEXuejVJmu0DVZfAMs=' "$root/transports/go.sum"; then
+# Windows checkouts may materialize CRLF; normalize only the line terminator,
+# then keep the audited module checksum comparison exact.
+if ! awk -v expected='github.com/go-openapi/runtime/server-middleware v0.30.0/go.mod h1:OYNT/TxNvB/VK5oe4htM2jDTwlEXuejVJmu0DVZfAMs=' '{ sub(/\r$/, ""); if ($0 == expected) found = 1 } END { exit !found }' "$root/transports/go.sum"; then
   echo "Pinned Bifröst source is missing its audited go.mod checksum" >&2
   exit 2
 fi
