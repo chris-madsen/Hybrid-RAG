@@ -194,3 +194,7 @@ A run cannot silently substitute the development fixture: both exact SHA-256 and
 The remaining W03 evidence needs real strategy runners on a `frozen_multi_repository_holdout`, including behavior-not-name, hard distractors, same-name symbols, RU↔EN, aliases, dirty source and unsupported/syntax-error cases. Repository revisions and source-manifest digests must be frozen before the final runs. Codex should retain raw ranked candidates, ContextBundle payload sizes, expansion calls, repeated native reads and latency for each case.
 
 Hybrid/reranking should be implemented only if the measured ablation justifies it. A new service is not accepted merely because it improves a development fixture.
+
+### Native candidate-limit experiment identity
+
+The current runner identity is `native-projection-holdout/v2`. Every new capture must explicitly record the selected candidate limit; the runner sets it in the isolated child even for the default (6). Development-only overrides remain restricted to `development_source_bound`; the release reader refuses any other limit, missing limit, or old runner identity. Old v1 evidence is immutable historical evidence, replayable using its original source revision, not accepted as a current v2 run. The explicit setting and count checks are consistency checks under the existing trusted local capture boundary, not independent runtime attestation. Do not mix v1/v2 runs, modify retained evidence, or tune on the frozen holdout.

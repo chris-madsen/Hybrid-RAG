@@ -7,8 +7,9 @@ import { canonicalBenchmarkCandidateId, retrievalBenchmarkStages, sha256, valida
 import { nativeCodeRetrieval } from '../src/domain/retrieval.js';
 import type { RetrievalHoldout, RetrievalHoldoutCase, RetrievalObservation, RetrievalSourceIdentity, RetrievalStrategyRun } from '../src/domain/retrieval-quality-evaluation.js';
 import { ingestRepoPath } from '../src/domain/workspace.js';
+import { assertNativeCandidateLimitEvidence } from './native-holdout-runner-config.mjs';
 
-export const nativeProjectionRunnerVersion = 'native-projection-holdout/v1';
+export const nativeProjectionRunnerVersion = 'native-projection-holdout/v2';
 
 /** The release collector, merge, gate and preflight must admit the same
  * frozen corpus shape. Historical/dev evaluators remain independent. */
@@ -100,6 +101,8 @@ export interface NativeProjectionEvidence {
   readonly trace: string;
   readonly terminal: RetrievalBenchmarkTerminalReceipt;
   readonly captures: readonly NativeProjectionCapture[];
+  /** Explicit child configuration recorded by the trusted local runner. */
+  readonly candidateLimit: number;
 }
 
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -151,6 +154,7 @@ export const deriveNativeProjectionObservations = (
     && evidence.sourceCommit === sourceCommit && evidence.runnerVersion === nativeProjectionRunnerVersion
     && evidence.terminal.sourceCommit === sourceCommit && evidence.terminal.runnerVersion === evidence.runnerVersion,
   'native projection evidence identity mismatch');
+  assertNativeCandidateLimitEvidence(evidence.candidateLimit, holdout.status);
   const manifest = checkedFrozenManifest(holdout, evidence.repositoryId, bytes(evidence.manifestBase64));
   const sourceDigests = new Map(manifest.entries.map((item) => [item.path, item.sha256]));
   for (const item of holdout.cases.filter((entry) => entry.repositoryId === evidence.repositoryId)) {
@@ -217,6 +221,8 @@ export const deriveNativeProjectionObservations = (
     const delivered = trace.find((event) => event.stage === 'delivered');
     assert.ok(delivered?.status === 'executed' && Array.isArray(binding.selectedEvidenceIds)
       && new Set(binding.selectedEvidenceIds).size === binding.selectedEvidenceIds.length, 'prepared retrieval trace incomplete');
+    assert.ok(delivered.candidates.length <= evidence.candidateLimit,
+      'delivered native shortlist exceeds recorded candidate limit');
     const projected = record(JSON.parse(projectedBytes.toString('utf8')));
     const empty = decision.reasonCode === 'VERIFIED_NO_CONTEXT_NEEDED';
     let contextText = '';
