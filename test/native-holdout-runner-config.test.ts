@@ -12,11 +12,11 @@ test('development candidate-limit override is passed explicitly to the child run
 test('native holdout runs without an override keep the runtime default', () => {
   assert.deepEqual(resolveNativeCandidateLimitConfig(undefined, 'development_source_bound'), {
     candidateLimit: 6,
-    childEnvironment: {},
+    childEnvironment: { ACE_CONTEXT_CANDIDATE_LIMIT: '6' },
   });
   assert.deepEqual(resolveNativeCandidateLimitConfig(undefined, 'frozen_multi_repository_holdout'), {
     candidateLimit: 6,
-    childEnvironment: {},
+    childEnvironment: { ACE_CONTEXT_CANDIDATE_LIMIT: '6' },
   });
 });
 
@@ -42,6 +42,8 @@ test('candidate-limit overrides reject malformed and out-of-range values', () =>
 
 test('release projection evidence can only record the default candidate limit', () => {
   assert.doesNotThrow(() => assertNativeCandidateLimitEvidence(6, 'frozen_multi_repository_holdout'));
+  assert.throws(() => assertNativeCandidateLimitEvidence(undefined, 'frozen_multi_repository_holdout'), /integer from 1 to 20/u);
+  assert.throws(() => assertNativeCandidateLimitEvidence(undefined, 'development_source_bound'), /integer from 1 to 20/u);
   assert.throws(
     () => assertNativeCandidateLimitEvidence(10, 'frozen_multi_repository_holdout'),
     /default candidate limit/u,

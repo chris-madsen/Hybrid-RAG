@@ -2,7 +2,8 @@ const DEFAULT_NATIVE_CANDIDATE_LIMIT = 6;
 
 export const resolveNativeCandidateLimitConfig = (option, holdoutStatus) => {
   if (option === undefined) {
-    return { candidateLimit: DEFAULT_NATIVE_CANDIDATE_LIMIT, childEnvironment: {} };
+    return { candidateLimit: DEFAULT_NATIVE_CANDIDATE_LIMIT,
+      childEnvironment: { ACE_CONTEXT_CANDIDATE_LIMIT: String(DEFAULT_NATIVE_CANDIDATE_LIMIT) } };
   }
 
   if (holdoutStatus !== 'development_source_bound') {
@@ -22,7 +23,6 @@ export const resolveNativeCandidateLimitConfig = (option, holdoutStatus) => {
 };
 
 export const assertNativeCandidateLimitEvidence = (candidateLimit, holdoutStatus) => {
-  if (candidateLimit === undefined) return;
   if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
     throw new Error('candidate-limit evidence must be an integer from 1 to 20');
   }
