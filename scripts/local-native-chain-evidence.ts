@@ -29,7 +29,7 @@ export const readLocalNativeChainEvidence = async (
     const checkoutRoot = realpathSync(sourceRoot);
     if (isWithin(checkoutRoot, evidencePath)) return unavailable;
 
-    const descriptor = await openFile(evidencePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const descriptor = await openFile(evidencePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const before = await descriptor.stat();
       if (!before.isFile() || before.size > maximumEvidenceBytes) return unavailable;
@@ -52,7 +52,9 @@ export const readLocalNativeChainEvidence = async (
       if (byteLength > maximumEvidenceBytes || !sameFileVersion(before, after) || byteLength !== after.size) {
         return unavailable;
       }
-      return { status: 'loaded', evidence: JSON.parse(bytes.subarray(0, byteLength).toString('utf8')) as unknown };
+      const finalPath = realpathSync(path);
+      if (finalPath !== evidencePath || !sameFileVersion(after, await stat(finalPath))) return unavailable;
+      return { status: 'loaded', evidence: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, byteLength))) as unknown };
     } finally {
       await descriptor.close();
     }

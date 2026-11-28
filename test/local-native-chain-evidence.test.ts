@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -60,4 +61,13 @@ test('local chain evidence rejects symlinks into the checkout', async () => with
   const link = join(sourceRoot, 'linked-evidence.json');
   symlinkSync(inCheckout, link);
   assert.deepEqual(await readLocalNativeChainEvidence(link, sourceRoot), { status: 'unavailable' });
+}));
+test('local chain evidence rejects a FIFO without waiting for a writer', { skip: process.platform !== 'linux', timeout: 3000 }, async () => withFixture(async ({ sourceRoot, evidencePath }) => {
+  execFileSync('mkfifo', [evidencePath]);
+  assert.deepEqual(await readLocalNativeChainEvidence(evidencePath, sourceRoot), { status: 'unavailable' });
+}));
+
+test('local chain evidence rejects invalid UTF-8 rather than replacing bytes', async () => withFixture(async ({ sourceRoot, evidencePath }) => {
+  writeFileSync(evidencePath, Buffer.from([0x22, 0xff, 0x22]));
+  assert.deepEqual(await readLocalNativeChainEvidence(evidencePath, sourceRoot), { status: 'unavailable' });
 }));

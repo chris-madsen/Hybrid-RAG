@@ -245,7 +245,7 @@ test('C07 preflight accepts a bound 64-character source commit identity', () => 
   assert.equal(result.status, 'not_ready');
 });
 
-test('C07 preflight reports the verified local Bifrost denial chain separately from provider wire and task outcome', () => {
+test('C07 preflight reports a consistent but unverified local Bifrost summary separately from provider wire and task outcome', () => {
   const expected = { sourceCommit: 'a'.repeat(40), bundleSha256: 'b'.repeat(64), endpointSha256: 'c'.repeat(64),
     modelSha256: 'd'.repeat(64), reasoningEffort: 'high' };
   const runtimeSha256 = '4'.repeat(64);
@@ -278,14 +278,14 @@ test('C07 preflight reports the verified local Bifrost denial chain separately f
   const result = assessTaskRuntimeProbe(input);
 
   assert.equal(result.status, 'not_ready');
-  assert.equal(result.stages.bifrostSourceAndPlugin, 'ready');
-  assert.equal(result.stages.localNoEgressChain, 'ready');
+  assert.equal(result.stages.bifrostSourceAndPlugin, 'reported_unverified');
+  assert.equal(result.stages.localNoEgressChain, 'reported_unverified');
   assert.equal(result.stages.providerWire, 'not_run');
   assert.equal(result.stages.c07TaskOutcome, 'not_run');
 
   const alteredDelivery = assessTaskRuntimeProbe({ ...input,
     localChainEvidence: { ...evidence, finalBodySha256: 'f'.repeat(64) } });
-  assert.equal(alteredDelivery.stages.bifrostSourceAndPlugin, 'ready');
+  assert.equal(alteredDelivery.stages.bifrostSourceAndPlugin, 'reported_unverified');
   assert.equal(alteredDelivery.stages.localNoEgressChain, 'not_ready');
 });
 
@@ -329,11 +329,11 @@ test('C07 preflight rejects altered, stale, or provider-certified local chain ev
     { evidence: { ...base, sourceCommit: 'f'.repeat(40) }, bifrostStatus: 'not_ready' },
     { evidence: { ...base, bifrostCommit: 'f'.repeat(40) }, bifrostStatus: 'not_ready' },
     { evidence: { ...base, plugin: { ...base.plugin, invoked: false } }, bifrostStatus: 'not_ready' },
-    { evidence: { ...base, aceEntrypointSha256: 'f'.repeat(64) }, bifrostStatus: 'ready' },
-    { evidence: { ...base, finalBodySha256: 'f'.repeat(64) }, bifrostStatus: 'ready' },
-    { evidence: { ...base, reasonCode: 'OTHER_DENIAL' }, bifrostStatus: 'ready' },
-    { evidence: { ...base, providerWireCertified: true }, bifrostStatus: 'ready' },
-    { evidence: { ...base, networkIsolation: 'host_network' }, bifrostStatus: 'ready' },
+    { evidence: { ...base, aceEntrypointSha256: 'f'.repeat(64) }, bifrostStatus: 'reported_unverified' },
+    { evidence: { ...base, finalBodySha256: 'f'.repeat(64) }, bifrostStatus: 'reported_unverified' },
+    { evidence: { ...base, reasonCode: 'OTHER_DENIAL' }, bifrostStatus: 'reported_unverified' },
+    { evidence: { ...base, providerWireCertified: true }, bifrostStatus: 'reported_unverified' },
+    { evidence: { ...base, networkIsolation: 'host_network' }, bifrostStatus: 'reported_unverified' },
   ]) {
     const result = assessTaskRuntimeProbe({ ...expected, taskImages: [], taskImageStatus: 'not_ready',
       aceBundleStatus: 'not_ready', nativeProjectionStatus: 'not_ready', hermesRuntimeStatus: 'not_ready',

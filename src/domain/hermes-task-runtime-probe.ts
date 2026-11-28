@@ -65,7 +65,7 @@ export const readHermesTaskRuntimeReceipt = (stdout: string, expected: {
 
 
 
-export type TaskRuntimeProbeStageStatus = 'ready' | 'not_ready' | 'not_run';
+export type TaskRuntimeProbeStageStatus = 'ready' | 'not_ready' | 'not_run' | 'reported_unverified';
 
 export interface TaskRuntimeProbeStages {
   readonly taskImages: TaskRuntimeProbeStageStatus;
@@ -197,9 +197,11 @@ export const assessTaskRuntimeProbe = (input: TaskRuntimeProbeAssessmentInput): 
     && validBifrostSourceAndPluginEvidence(input.localChainEvidence, chainExpectation);
   const chainEvidenceValid = chainEvidenceStatus === 'loaded'
     && validLocalNoEgressEvidence(input.localChainEvidence, chainExpectation);
-  const bifrostSourceAndPlugin: TaskRuntimeProbeStageStatus = bifrostEvidenceValid ? 'ready'
+  // The externally supplied summary is not an attestation. Its digest fields
+  // are claims, not independently re-read artifacts or trusted build identities.
+  const bifrostSourceAndPlugin: TaskRuntimeProbeStageStatus = bifrostEvidenceValid ? 'reported_unverified'
     : chainEvidenceStatus === 'not_run' ? 'not_run' : 'not_ready';
-  const localNoEgressChain: TaskRuntimeProbeStageStatus = chainEvidenceValid ? 'ready'
+  const localNoEgressChain: TaskRuntimeProbeStageStatus = chainEvidenceValid ? 'reported_unverified'
     : chainEvidenceStatus === 'not_run' ? 'not_run' : 'not_ready';
   const stages: TaskRuntimeProbeStages = {
     taskImages, aceBundle, nativeProjection, hermesRuntime,
