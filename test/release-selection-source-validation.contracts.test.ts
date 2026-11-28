@@ -120,6 +120,7 @@ const fixtureEvidence = (id: string): NativeProjectionEvidence => {
       projections: cases.map((item) => item.binding),
     },
     captures: cases.map((item) => item.capture),
+    candidateLimit: 6,
   };
 };
 const captures = ids.map((id) => retained('projection-' + id + '.json', fixtureEvidence(id)));
@@ -287,6 +288,19 @@ test('AR08 native projection refuses a source-recall label outside the bound man
   assert.throws(() => deriveNativeProjectionObservations(invalidHoldout, {
     ...evidence, holdoutSha256: invalidSha,
   }, invalidSha, revision), /source-recall label is outside or stale for the pinned manifest/u);
+});
+
+test('native projection evidence rejects a tuned candidate limit on frozen release holdout', () => {
+  const evidence = fixtureEvidence('a');
+  assert.throws(() => deriveNativeProjectionObservations(holdout, {
+    ...evidence, candidateLimit: undefined as unknown as number,
+  }, holdoutFile.sha256, revision), /integer from 1 to 20/u);
+  assert.throws(() => deriveNativeProjectionObservations(holdout, {
+    ...evidence, runnerVersion: 'native-projection-holdout/v1',
+  }, holdoutFile.sha256, revision), /identity mismatch/u);
+  assert.throws(() => deriveNativeProjectionObservations(holdout, {
+    ...evidence, candidateLimit: 10,
+  }, holdoutFile.sha256, revision), /default candidate limit/u);
 });
 
 test('native gate rejects fabricated ranks and a missing capture even with a valid identity', async () => {
