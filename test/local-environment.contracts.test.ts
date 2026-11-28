@@ -8,6 +8,8 @@ import test from 'node:test';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
+const bashAvailable = process.platform !== 'win32'
+  && spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
 const nixFeatures = ['--extra-experimental-features', 'nix-command flakes'];
 
 const runNix = (args) => {
@@ -80,5 +82,29 @@ test('Docker CLI wrapper requires an explicit local socket and rejects contexts 
   assert.match(wrapper, /DOCKER_HOST/u);
   assert.match(wrapper, /sudo .*docker/u);
   assert.doesNotMatch(wrapper, /docker group|usermod|chmod.*docker\.sock/iu);
+});
+
+test('Nix bootstrap is a no-op without network or sudo when Nix already works', {
+  skip: !bashAvailable && 'Bash is required for the bootstrap contract test',
+}, () => {
+  const result = spawnSync('bash', [join(repositoryRoot, 'test', 'local-environment.bootstrap-noop.sh')], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    maxBuffer: 1024 * 1024,
+  });
+
+  assert.equal(result.status, 0, result.stderr || 'bootstrap should accept an existing Nix installation');
+  assert.match(result.stdout, /already available/iu);
+});
+
+test('Nix bootstrap pins the Ubuntu installer and bounds the systemd preflight', () => {
+  const bootstrap = readFileSync(join(repositoryRoot, 'scripts', 'bootstrap-local-nix.sh'), 'utf8');
+
+  assert.match(bootstrap, /nix-\$\{NIX_INSTALLER_VERSION\}\/nix-installer-x86_64-linux/u);
+  assert.match(bootstrap, /NIX_INSTALLER_VERSION='2\.36\.0'/u);
+  assert.match(bootstrap, /NIX_INSTALLER_SHA256='[a-f0-9]{64}'/u);
+  assert.match(bootstrap, /sha256sum --check --status/u);
+  assert.match(bootstrap, /timeout 5s systemctl/u);
+  assert.doesNotMatch(bootstrap, /nix-latest|apt(-get)? install/iu);
 });
 
