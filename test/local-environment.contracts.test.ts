@@ -331,6 +331,10 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.match(ace, /git -C "\$repository_root" archive "\$source_commit"/u);
   assert.match(ace, /npm run build/u);
   assert.match(builder, /build-ace-oci\.sh/u);
+  assert.match(builder, /build-harbor-runner-image\.sh/u);
+  const lifecycle = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
+  assert.match(lifecycle, /--no-install-package harbor/u);
+  assert.match(lifecycle, /--graphiti-only/u);
   assert.match(builder, /filename=Dockerfile\.bifrost/u);
   assert.match(ace, /type=oci,name=/u);
   assert.match(builder, /images import --digests/u);

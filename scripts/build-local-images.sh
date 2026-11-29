@@ -121,5 +121,19 @@ buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$build_directory/bifrost.metadata.json")"
 import_verified "$build_directory/bifrost.oci.tar" "$bifrost_image" "$digest"
 
+# Provision the same exact Harbor Runner image used by the independent Helm
+# acceptance; no Harbor installation is required on the local host.
+bash "$repository_root/scripts/install-harbor-kubernetes-candidate.sh" "$build_directory/harbor-source" --source-only
+bash "$repository_root/scripts/build-harbor-runner-image.sh" "$build_directory/harbor-source" "$build_directory/harbor-oci"
+harbor_image="$(cat "$build_directory/harbor-oci/image.txt")"
+[[ "$harbor_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$build_directory/harbor-oci/runner.oci.tar"
+if ! sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls -q | grep -Fxq "$harbor_image"; then
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images tag docker.io/library/ace-harbor-runner:33e3a17 "$harbor_image"
+fi
+sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
+  awk -v ref="$harbor_image" -v digest="${harbor_image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+printf 'Harbor Runner: %s\n' "$harbor_image"
+
 printf 'ACE image: %s\nBifrost image: %s\nACE source: %s\nBifrost source: %s\n' \
   "$ace_image" "$bifrost_image" "$source_commit" "$bifrost_commit"

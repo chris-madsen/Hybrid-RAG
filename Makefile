@@ -22,7 +22,7 @@ uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and 
 local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
 	$(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$(HOME)/.config/ace/local-kubeconfig" --namespace ace-local port-forward service/bifrost 8080:8080
 
-install-python-providers: ## Install pinned Graphiti Core and Harbor into the Nix-managed local Python environment
+install-python-providers: ## Install pinned Graphiti and reference Harbor tooling (not required by install-local)
 	UV_PROJECT_ENVIRONMENT="$(HOME)/.local/share/ace/local-python" $(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command uv sync --project . --locked --python python3.13 --no-dev --no-install-project
 	ACE_LOCAL_PYTHON="$(HOME)/.local/share/ace/local-python/bin/python" ACE_LOCAL_HARBOR_CLI="$(HOME)/.local/share/ace/local-python/bin/harbor" bash scripts/check-local-python-tools.sh
 

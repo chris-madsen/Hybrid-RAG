@@ -126,7 +126,7 @@ ACE is under active development. Native code retrieval, the internal context RPC
 
 ## Local development
 
-Node.js/TypeScript and Effect implement the core modular monolith using functional DDD; Go is the Bifröst integration boundary. Python remains available for independent memory, HTTP and evaluation tooling. Docker provides local deployment infrastructure; full-unified k3s deployment remains a separate acceptance scope.
+Node.js/TypeScript and Effect implement the core modular monolith using functional DDD; Go is the Bifröst integration boundary. Python remains available for independent memory, HTTP and evaluation tooling. The #408 candidate uses k3s/containerd and native BuildKit for local deployment and OCI packaging. Full local lifecycle and production Harbor acceptance remain separate gates.
 
 ```bash
 npm ci
@@ -162,13 +162,15 @@ Use the [subscription OAuth runbook](docs/operations/gateway-subscription-oauth.
 
 Vertex requires both `ACE_ENABLE_VERTEX=true` and `ACE_CLOUD_DOCS_OPT_IN=true`, with `ACE_VERTEX_PROJECT`, `ACE_VERTEX_CORPUS_ID` and the applicable location (default `europe-west4`). Permission covers authorized `project_document` only. `ACE_ENABLE_GRAPHITI=true` intentionally fails startup until an active context RPC memory provider exists.
 
-### Source-verified Docker image
+### Source-verified OCI image
 
 ```bash
-make ace-image ACE_NODE_IMAGE='node:22-bookworm-slim@sha256:<verified-64-hex>' ACE_IMAGE_TAG=ace:local
+BUILDKIT_HOST=unix:///path/to/trusted/buildkit.sock make ace-image ACE_NODE_IMAGE='node:22-bookworm-slim@sha256:<verified-64-hex>' ACE_IMAGE_TAG=docker.io/library/ace:local
 ```
 
-Build from a clean Git checkout. The Make target compiles ACE before building the image; `dist/runtime-provenance.json` binds the source manifest and runtime executable. The Docker context excludes `.git`; stale or missing provenance fails packaging. This establishes build identity, not live provider delivery.
+Build from a clean Git checkout. The Make target compiles ACE before building the image; `dist/runtime-provenance.json` binds the source manifest and runtime executable. The BuildKit context contains only committed inputs and freshly compiled output; stale or missing provenance fails packaging. The OCI archive, metadata and digest are exported under `artifacts/ace-image` (or a new absolute `ACE_IMAGE_OUTPUT` directory). No Docker API is used. This establishes build identity, not live provider delivery.
+
+For the ordinary local installer, the candidate creates a disposable trusted rootless BuildKit namespace on the owned k3s cluster using the pinned shared Helm chart, imports verified ACE/Bifröst/Harbor Runner images into containerd, then deletes that namespace using its UID. This is separate from task sandbox security. An existing two-unit ACE installation must be uninstalled with its original reviewed manager before upgrading; unrelated host container services and persistent data are not removed. The host Python lock retains Harbor 0.24.0 for explicit historical/reference tools, not as an install-local prerequisite. The native Harbor candidate uses 0.27.0; production task build-to-digest orchestration and full lifecycle acceptance remain open under #408.
 
 ## Verification and release
 

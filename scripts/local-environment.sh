@@ -63,10 +63,9 @@ run_helm_environment() {
 run_local_python_checks() {
   local python_environment="$operator_home/.local/share/ace/local-python"
   export UV_PROJECT_ENVIRONMENT="$python_environment"
-  uv sync --project "$repository_root" --locked --python python3.13 --no-dev --no-install-project
+  uv sync --project "$repository_root" --locked --python python3.13 --no-dev --no-install-project --no-install-package harbor
   ACE_LOCAL_PYTHON="$python_environment/bin/python" \
-    ACE_LOCAL_HARBOR_CLI="$python_environment/bin/harbor" \
-    bash "$repository_root/scripts/check-local-python-tools.sh"
+    bash "$repository_root/scripts/check-local-python-tools.sh" --graphiti-only
 }
 
 resolve_test_unit_paths() {
