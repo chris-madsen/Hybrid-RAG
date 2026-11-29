@@ -191,13 +191,13 @@ jobs:
           "$py" -m pip install --disable-pip-version-check -r requirements-provider.txt
           "$py" -m pip check
           "$py" scripts/dependency-provider-smoke.py provider
-      - name: Full deterministic TypeScript, architecture, build and property suite
-        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true'
+      - name: Full nightly deterministic TypeScript, architecture, build and property suite
+        if: github.event_name != 'pull_request'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
-      - name: Verify source-clean compiled runtime provenance after full suite
+      - name: Verify source-clean compiled runtime provenance
         if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true'
         run: |
           node --input-type=module <<'NODE'
