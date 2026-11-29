@@ -536,6 +536,16 @@ test_missing_native_generation_fails_before_service_changes() {
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-docker.service"
 }
+test_foreign_profile_entry_is_preserved() {
+  new_case
+  install_once
+  local directory="$test_root/nix/var/nix/profiles/ace-local"
+  printf '%s\n' 'administrator-owned data' >"$directory/unrelated"
+  assert_failure_contains 'unrelated resource in ACE native profile directory' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
+  [[ "$(cat -- "$directory/unrelated")" == 'administrator-owned data' ]] || fail 'foreign profile entry was removed'
+  assert_success test -f "$test_root/state/active/ace-local-k3s.service"
+}
+
 test_missing_manifest_fails_closed() {
   new_case
   install_once
@@ -925,6 +935,7 @@ test_missing_manifest_fails_closed
 test_unowned_active_ace_name_fails_closed
 test_k3s_version_change_requires_migration
 test_missing_native_generation_fails_before_service_changes
+test_foreign_profile_entry_is_preserved
 test_concurrent_installs_serialize_service_mutations
 test_native_unit_admission_rejects_modified_store_object
 test_native_unit_admission_reconciles_old_generation

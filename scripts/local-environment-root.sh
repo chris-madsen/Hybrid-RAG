@@ -306,6 +306,7 @@ validate_profile_generation() {
 
 validate_active_profile() {
   local bundle="$1" generation="$2"
+  validate_profile_namespace || fail 'invalid native profile namespace'
   validate_profile_generation "$generation" "$bundle"
   [[ "$(current_profile_generation)" == "$generation" && "$(realpath -e -- "$service_profile")" == "$bundle" ]] \
     || fail 'active native service profile differs from ownership manifest'
@@ -314,7 +315,7 @@ validate_active_profile() {
 activate_profile_bundle() {
   local bundle="$1"
   if [[ ! -d "$profile_dir" ]]; then install -d -m 700 -- "$profile_dir"; fi
-  require_private_owned_directory "$profile_dir" "$(id -u)"
+  validate_profile_namespace || fail 'invalid native profile namespace'
   # Avoid generating a new generation for an idempotent install, including
   # when the active generation is older than a failed retained generation.
   if [[ ! -L "$service_profile" || "$(realpath -e -- "$service_profile")" != "$bundle" ]]; then
@@ -326,22 +327,47 @@ activate_profile_bundle() {
   printf '%s\n' "$generation"
 }
 
-remove_owned_profile() {
-  # Only called under the ACE lifecycle lock after journal/manifest admission
-  # and after stopping services/removing their links. The entire directory is
-  # the ACE-owned profile namespace, never the system or another user's one.
-  if [[ ! -e "$profile_dir" && ! -L "$profile_dir" ]]; then return 0; fi
+validate_profile_namespace() (
   require_private_owned_directory "$profile_dir" "$(id -u)"
+  shopt -s dotglob nullglob
+  local entry name
+  for entry in "$profile_dir"/*; do
+    name="${entry##*/}"
+    case "$name" in
+      services)
+        [[ -L "$entry" && "$(readlink -- "$entry")" =~ ^services-[1-9][0-9]*-link$ ]] \
+          || fail 'unexpected native profile link'
+        ;;
+      services-*-link)
+        [[ "$name" =~ ^services-[1-9][0-9]*-link$ && -L "$entry" ]] \
+          || fail 'unexpected native generation entry'
+        ;;
+      services.lock)
+        # Native Nix PathLocks may leave this file after interruption.
+        [[ -f "$entry" && ! -L "$entry" && -O "$entry" ]] || fail 'unexpected native profile lock'
+        ;;
+      *) fail 'unrelated resource in ACE native profile directory' ;;
+    esac
+  done
+)
+
+remove_owned_profile() (
+  # Only called under the ACE lifecycle lock after journal/manifest admission
+  # and after stopping services/removing their links.
+  if [[ ! -e "$profile_dir" && ! -L "$profile_dir" ]]; then return 0; fi
+  validate_profile_namespace || exit 1
   # Nix cannot delete its active generation through --delete-generations.
-  # Remove old generations with the native command while the current one is
-  # still present, then detach the dedicated profile directory. If interrupted
-  # after detachment, the owning cleanup transaction can resume idempotently.
+  # Remove old generations natively, then unlink the remaining owned links.
   if [[ -L "$service_profile" && -e "$service_profile" ]]; then
     current_profile_generation >/dev/null
     nix_env_run --profile "$service_profile" --delete-generations old
   fi
-  rm -rf -- "$profile_dir"
-}
+  validate_profile_namespace || exit 1
+  shopt -s dotglob nullglob
+  local entry
+  for entry in "$profile_dir"/*; do rm -f -- "$entry"; done
+  rmdir -- "$profile_dir"
+)
 
 check_unit_link() {
   local link_path="$1" expected_unit="$2"
@@ -786,6 +812,9 @@ validate_manifest_resources() {
     check_unit_link "$docker_unit_link" "${manifest[dockerUnit]}"
   elif [[ "$allow_missing" != '1' ]]; then
     fail "managed systemd link is missing: $docker_unit_link"
+  fi
+  if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then
+    validate_profile_namespace || fail 'invalid native profile namespace'
   fi
   if [[ "$allow_missing" != '1' || -e "$service_profile" || -L "$service_profile" ]]; then
     verify_service_bundle "${manifest[serviceBundle]}" "${manifest[k3sUnit]}" "${manifest[dockerUnit]}"

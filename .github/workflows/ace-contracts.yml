@@ -19,6 +19,7 @@ jobs:
       go: ${{ steps.paths.outputs.go }}
       root_deps: ${{ steps.paths.outputs.root_deps }}
       provider_deps: ${{ steps.paths.outputs.provider_deps }}
+      local_environment: ${{ steps.paths.outputs.local_environment }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
-            printf 'node=true\ngo=true\n' >> "${GITHUB_OUTPUT}"
+            printf 'node=true\ngo=true\nlocal_environment=true\n' >> "${GITHUB_OUTPUT}"
             echo "[scope] nightly/manual: exhaustive verification"
             exit 0
           fi
@@ -49,6 +50,7 @@ jobs:
           go=false
           root_deps=false
           provider_deps=false
+          local_environment=false
           count=0
           while IFS= read -r -d '' path; do
             count=$((count + 1))
@@ -56,11 +58,13 @@ jobs:
             case "${path}" in
               package.json|package-lock.json|knip.jsonc|knip.json|knip.config.*) node=true; root_deps=true ;;
               requirements-provider.txt) node=true; provider_deps=true ;;
+              flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
+                node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
               scripts/build-bifrost-ace-plugin.sh|.github/workflows/ace-contracts.yml)
                 node=true; go=true
                 if [[ "${path}" == ".github/workflows/ace-contracts.yml" ]]; then
-                  root_deps=true; provider_deps=true
+                  root_deps=true; provider_deps=true; local_environment=true
                 fi
                 ;;
               scripts/dependency-provider-smoke.py)
@@ -80,8 +84,26 @@ jobs:
             echo "[scope] BLOCKED: no changed files between PR base and head" >&2
             exit 1
           fi
-          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\n' "${node}" "${go}" "${root_deps}" "${provider_deps}" >> "${GITHUB_OUTPUT}"
+          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\n' "${node}" "${go}" "${root_deps}" "${provider_deps}" "${local_environment}" >> "${GITHUB_OUTPUT}"
           echo "[scope] PR node=${node} go=${go} (full runs nightly)"
+
+  native-nix-profile:
+    name: Real isolated Nix profile generation
+    needs: scope
+    if: github.event_name != 'pull_request' || needs.scope.outputs.local_environment == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bootstrap pinned multi-user Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Exercise actual native profile generations without activating host services
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          bash test/local-environment.native-profile.sh
 
   contracts:
     name: Focused TypeScript and contracts
