@@ -7,6 +7,7 @@ fail() {
 }
 
 readonly test_mode="${ACE_LOCAL_TEST_MODE:-0}"
+[[ "$test_mode" == '0' || "$test_mode" == '1' ]] || fail 'ACE_LOCAL_TEST_MODE must be 0 or 1'
 if [[ "$test_mode" == '1' ]]; then
   [[ "$(id -u)" -ne 0 ]] || fail 'the temporary-root test adapter must never run as root'
   [[ -n "${ACE_LOCAL_TEST_ROOT:-}" && -d "$ACE_LOCAL_TEST_ROOT" && ! -L "$ACE_LOCAL_TEST_ROOT" ]] \
@@ -29,38 +30,25 @@ path_for() {
   fi
 }
 
-systemctl_run() {
-  if [[ "$test_mode" == '1' ]]; then
-    "$test_root/bin/systemctl" "$@"
-  else
-    /usr/bin/systemctl "$@"
-  fi
-}
 
-kubectl_run() {
-  if [[ "$test_mode" == '1' ]]; then
-    "$test_root/bin/kubectl" "$@"
-  else
-    command kubectl "$@"
-  fi
-}
+run_test_systemctl() { "$test_root/bin/systemctl" "$@"; }
+run_host_systemctl() { /usr/bin/systemctl "$@"; }
+run_test_kubectl() { "$test_root/bin/kubectl" "$@"; }
+run_host_kubectl() { command kubectl "$@"; }
+run_test_docker() { "$test_root/bin/docker" "$@"; }
+run_host_docker() { command docker "$@"; }
+run_test_socket_check() { "$test_root/bin/socket-check" "$1"; }
+run_host_socket_check() { [[ -S "$1" ]]; }
 
-docker_run() {
-  if [[ "$test_mode" == '1' ]]; then
-    "$test_root/bin/docker" "$@"
-  else
-    command docker "$@"
-  fi
-}
+declare -Ar SYSTEMCTL_RUNNERS=([0]=run_host_systemctl [1]=run_test_systemctl)
+declare -Ar KUBECTL_RUNNERS=([0]=run_host_kubectl [1]=run_test_kubectl)
+declare -Ar DOCKER_RUNNERS=([0]=run_host_docker [1]=run_test_docker)
+declare -Ar SOCKET_CHECKERS=([0]=run_host_socket_check [1]=run_test_socket_check)
 
-socket_exists() {
-  local socket_path="$1"
-  if [[ "$test_mode" == '1' ]]; then
-    "$test_root/bin/socket-check" "$socket_path"
-  else
-    [[ -S "$socket_path" ]]
-  fi
-}
+systemctl_run() { "${SYSTEMCTL_RUNNERS[$test_mode]}" "$@"; }
+kubectl_run() { "${KUBECTL_RUNNERS[$test_mode]}" "$@"; }
+docker_run() { "${DOCKER_RUNNERS[$test_mode]}" "$@"; }
+socket_exists() { "${SOCKET_CHECKERS[$test_mode]}" "$1"; }
 
 readonly k3s_service='ace-local-k3s.service'
 readonly docker_service='ace-local-docker.service'
@@ -220,61 +208,85 @@ store_path_for_unit() {
   printf '%s\n' "$canonical"
 }
 
+validate_k3s_unit_output() {
+  local unit_path="$1" exec_line binary expected
+  exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
+  [[ "$exec_line" != *$'\n'* ]] || fail 'k3s unit must have exactly one ExecStart'
+  binary="${exec_line#ExecStart=}"
+  binary="${binary%% *}"
+  expected="ExecStart=$binary server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600"
+  [[ "$exec_line" == "$expected" && "$binary" == */bin/k3s ]] || fail 'k3s unit does not match the reviewed data and kubeconfig paths'
+  [[ "$(grep -Fc 'Restart=always' "$unit_path")" == '1' ]] || fail 'k3s unit must declare Restart=always'
+  [[ "$unit_path" == *-ace-local-k3s.service ]] || fail 'unexpected k3s unit output name'
+  [[ -x "$binary" ]] || fail "service binary is not executable: $binary"
+  K3S_BINARY="$binary"
+  K3S_UNIT_PATH="$unit_path"
+}
+validate_docker_unit_output() {
+  local unit_path="$1" exec_line binary expected
+  exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
+  [[ "$exec_line" != *$'\n'* ]] || fail 'Docker unit must have exactly one ExecStart'
+  binary="${exec_line#ExecStart=}"
+  binary="${binary%% *}"
+  expected="ExecStart=$binary --host=unix:///run/docker.sock info --format={{.ServerVersion}}"
+  [[ "$exec_line" == "$expected" && "$binary" == */bin/docker ]] || fail 'Docker unit must check the existing system Docker API through /run/docker.sock'
+  [[ "$(grep -Fc 'Type=oneshot' "$unit_path")" == '1' && "$(grep -Fc 'RemainAfterExit=yes' "$unit_path")" == '1' ]] \
+    || fail 'Docker API readiness unit must be a successful oneshot check'
+  grep -Fqx 'Requires=docker.service' "$unit_path" || fail 'Docker API readiness unit must require the existing system Docker service'
+  ! grep -qE 'dockerd|data-root|exec-root|pidfile|tcp://' "$unit_path" || fail 'Docker API readiness unit must not manage a Docker daemon or storage'
+  [[ "$unit_path" == *-ace-local-docker.service ]] || fail 'unexpected Docker unit output name'
+  [[ -x "$binary" ]] || fail "service binary is not executable: $binary"
+  DOCKER_BINARY="$binary"
+  DOCKER_UNIT_PATH="$unit_path"
+}
+declare -Ar UNIT_OUTPUT_VALIDATORS=(
+  [k3s]=validate_k3s_unit_output
+  [docker]=validate_docker_unit_output
+)
+declare -Ar PINNED_UNIT_PATHS=(
+  [k3s]="${ACE_LOCAL_EXPECTED_K3S_UNIT:-}"
+  [docker]="${ACE_LOCAL_EXPECTED_DOCKER_UNIT:-}"
+)
+declare -Ar PINNED_UNIT_SHA256=(
+  [k3s]="${ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256:-}"
+  [docker]="${ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256:-}"
+)
 validate_unit_output() {
-  local kind="$1" unit_path="$2" exec_line binary expected
+  local kind="$1" unit_path="$2" validator
+  [[ "$kind" =~ ^(k3s|docker)$ ]] || fail "unknown unit kind: $kind"
   unit_path="$(store_path_for_unit "$unit_path")"
   if [[ "$test_mode" != '1' ]]; then
-    if [[ "$kind" == 'k3s' ]]; then
-      [[ "$unit_path" == "$ACE_LOCAL_EXPECTED_K3S_UNIT"         && "$(file_sha256 "$unit_path")" == "$ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256" ]]         || fail 'k3s unit is not the exact pinned Nix flake output'
-    elif [[ "$kind" == 'docker' ]]; then
-      [[ "$unit_path" == "$ACE_LOCAL_EXPECTED_DOCKER_UNIT"         && "$(file_sha256 "$unit_path")" == "$ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256" ]]         || fail 'Docker unit is not the exact pinned Nix flake output'
-    fi
+    [[ "$unit_path" == "${PINNED_UNIT_PATHS[$kind]}" \
+      && "$(file_sha256 "$unit_path")" == "${PINNED_UNIT_SHA256[$kind]}" ]] \
+      || fail "$kind unit is not the exact pinned Nix flake output"
   fi
-  if [[ "$kind" == 'k3s' ]]; then
-    exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
-    [[ "$exec_line" != *$'\n'* ]] || fail 'k3s unit must have exactly one ExecStart'
-    binary="${exec_line#ExecStart=}"
-    binary="${binary%% *}"
-    expected="ExecStart=$binary server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600"
-    [[ "$exec_line" == "$expected" && "$binary" == */bin/k3s ]] || fail 'k3s unit does not match the reviewed data and kubeconfig paths'
-    [[ "$(grep -Fc 'Restart=always' "$unit_path")" == '1' ]] || fail 'k3s unit must declare Restart=always'
-    [[ "$unit_path" == *-ace-local-k3s.service ]] || fail 'unexpected k3s unit output name'
-    K3S_BINARY="$binary"
-    K3S_UNIT_PATH="$unit_path"
-  elif [[ "$kind" == 'docker' ]]; then
-    exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
-    [[ "$exec_line" != *$'\n'* ]] || fail 'Docker unit must have exactly one ExecStart'
-    binary="${exec_line#ExecStart=}"
-    binary="${binary%% *}"
-    expected="ExecStart=$binary --host=unix:///run/docker.sock info --format={{.ServerVersion}}"
-    [[ "$exec_line" == "$expected" && "$binary" == */bin/docker ]] || fail 'Docker unit must check the existing system Docker API through /run/docker.sock'
-    [[ "$(grep -Fc 'Type=oneshot' "$unit_path")" == '1' && "$(grep -Fc 'RemainAfterExit=yes' "$unit_path")" == '1' ]] \
-      || fail 'Docker API readiness unit must be a successful oneshot check'
-    grep -Fqx 'Requires=docker.service' "$unit_path" || fail 'Docker API readiness unit must require the existing system Docker service'
-    ! grep -qE 'dockerd|data-root|exec-root|pidfile|tcp://' "$unit_path" || fail 'Docker API readiness unit must not manage a Docker daemon or storage'
-    [[ "$unit_path" == *-ace-local-docker.service ]] || fail 'unexpected Docker unit output name'
-    DOCKER_BINARY="$binary"
-    DOCKER_UNIT_PATH="$unit_path"
-  else
-    fail "unknown unit kind: $kind"
-  fi
-
-  [[ -x "$binary" ]] || fail "service binary is not executable: $binary"
+  validator="${UNIT_OUTPUT_VALIDATORS[$kind]}"
+  "$validator" "$unit_path"
 }
 
-unit_version() {
-  local kind="$1" binary="$2" output version
-  output="$("$binary" --version 2>/dev/null | head -n 1)" || fail "cannot read $kind binary version"
-  if [[ "$kind" == 'k3s' ]]; then
-    version="$(awk '{print $3}' <<<"$output")"
-    [[ "$version" == v*+k3s* ]] || fail "unrecognized k3s version output"
-  else
-    version="$(awk '{gsub(/,/, "", $3); print $3}' <<<"$output")"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'unrecognized Docker version output'
-  fi
+read_k3s_unit_version() {
+  local version_line="$1" version
+  version="$(awk '{print $3}' <<<"$version_line")"
+  [[ "$version" == v*+k3s* ]] || fail 'unrecognized k3s version output'
   printf '%s\n' "$version"
 }
-
+read_docker_unit_version() {
+  local version_line="$1" version
+  version="$(awk '{gsub(/,/, "", $3); print $3}' <<<"$version_line")"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'unrecognized Docker version output'
+  printf '%s\n' "$version"
+}
+declare -Ar UNIT_VERSION_READERS=(
+  [k3s]=read_k3s_unit_version
+  [docker]=read_docker_unit_version
+)
+unit_version() {
+  local kind="$1" binary="$2" version_line reader
+  [[ "$kind" =~ ^(k3s|docker)$ ]] || fail "unknown unit kind: $kind"
+  version_line="$("$binary" --version 2>/dev/null | head -n 1)" || fail "cannot read $kind binary version"
+  reader="${UNIT_VERSION_READERS[$kind]}"
+  "$reader" "$version_line"
+}
 root_path_for() {
   local kind="$1" unit_path="$2" digest
   digest="$(printf '%s' "$unit_path" | sha256sum | awk '{print $1}')"
@@ -360,31 +372,40 @@ validate_user_config_path() {
   fi
 }
 
+validate_legacy_data_ownership() {
+  local expected_k3s="$1" manifest_name="$2"
+  local -n data_manifest_ref="$manifest_name"
+  [[ "${data_manifest_ref[k3sVersion]:-}" == "$expected_k3s" \
+    && "${data_manifest_ref[dockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || fail 'legacy persistent data ownership record does not match the pinned k3s state'
+}
+validate_current_data_ownership() {
+  local expected_k3s="$1" manifest_name="$2"
+  local -n data_manifest_ref="$manifest_name"
+  [[ "${data_manifest_ref[k3sVersion]:-}" == "$expected_k3s" \
+    && "${data_manifest_ref[dockerEndpoint]:-}" == 'unix:///run/docker.sock' \
+    && ( "${data_manifest_ref[legacyDockerVersion]:-}" == 'none' \
+      || "${data_manifest_ref[legacyDockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]] \
+    || fail 'persistent data was recorded for different k3s state or Docker endpoint; a reviewed migration is required'
+}
+declare -Ar DATA_OWNERSHIP_VALIDATORS=(
+  [1]=validate_legacy_data_ownership
+  [2]=validate_current_data_ownership
+)
 validate_data_ownership() {
-  local expected_k3s="$1" owner_uid="$2"
+  local expected_k3s="$1" owner_uid="$2" schema validator
   require_real_directory_or_absent "$k3s_data"
   require_real_directory_or_absent "$docker_data"
   if [[ -e "$data_record" || -L "$data_record" ]]; then
     require_owned_file "$data_record" "$owner_uid" 600
     local -A data_manifest=()
     read_checksummed_file "$data_record" data_manifest
-    if [[ "${data_manifest[schemaVersion]:-}" == '1' ]]; then
-      [[ "${data_manifest[k3sVersion]:-}" == "$expected_k3s" \
-        && "${data_manifest[dockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-        || fail 'legacy persistent data ownership record does not match the pinned k3s state'
-    elif [[ "${data_manifest[schemaVersion]:-}" == '2' ]]; then
-      [[ "${data_manifest[k3sVersion]:-}" == "$expected_k3s" \
-        && "${data_manifest[dockerEndpoint]:-}" == 'unix:///run/docker.sock' \
-        && ( "${data_manifest[legacyDockerVersion]:-}" == 'none' \
-          || "${data_manifest[legacyDockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]] \
-        || fail 'persistent data was recorded for different k3s state or Docker endpoint; a reviewed migration is required'
-    else
-      fail 'unsupported persistent data ownership record schema'
-    fi
-  else
-    if directory_has_entries "$k3s_data" || directory_has_entries "$docker_data"; then
-      fail 'existing k3s or Docker data has no ACE ownership/version record; refusing to adopt it'
-    fi
+    schema="${data_manifest[schemaVersion]:-}"
+    [[ "$schema" =~ ^[12]$ ]] || fail 'unsupported persistent data ownership record schema'
+    validator="${DATA_OWNERSHIP_VALIDATORS[$schema]}"
+    "$validator" "$expected_k3s" data_manifest
+  elif directory_has_entries "$k3s_data" || directory_has_entries "$docker_data"; then
+    fail 'existing k3s or Docker data has no ACE ownership/version record; refusing to adopt it'
   fi
 }
 
@@ -1131,14 +1152,17 @@ uninstall_environment() {
   printf '%s\n' 'ACE services, unit links, GC roots and generated kubeconfig were removed; k3s/Docker data and shared Nix were preserved.'
 }
 
+
 action="${1:-}"
 shift || true
-if [[ "$action" == install || "$action" == uninstall ]]; then
+if [[ "$action" =~ ^(install|uninstall)$ ]]; then
   acquire_lifecycle_lock
   recover_interrupted_install
+else
+  fail 'usage: ace-local-environment-manager install <source> <k3s-unit> <docker-unit> <uid> <gid> <home> <docker-endpoint> | uninstall'
 fi
-case "$action" in
-  install) install_environment "$@" ;;
-  uninstall) uninstall_environment "$@" ;;
-  *) fail 'usage: ace-local-environment-manager install <source> <k3s-unit> <docker-unit> <uid> <gid> <home> <docker-endpoint> | uninstall' ;;
-esac
+declare -Ar MANAGER_ACTIONS=(
+  [install]=install_environment
+  [uninstall]=uninstall_environment
+)
+"${MANAGER_ACTIONS[$action]}" "$@"

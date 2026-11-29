@@ -6,19 +6,26 @@ readonly NIX_INSTALLER_URL="https://releases.nixos.org/nix/nix-${NIX_INSTALLER_V
 readonly NIX_INSTALLER_SHA256='650457665d09a3d06574656a10b870505ebd157faff00c62829927043414f88d'
 readonly NIX_DEFAULT_BIN='/nix/var/nix/profiles/default/bin/nix'
 
+locate_nix_on_path() { command -v nix 2>/dev/null || true; }
+locate_nix_default_profile() {
+  [[ -x "$NIX_DEFAULT_BIN" ]] || return 1
+  printf '%s\n' "$NIX_DEFAULT_BIN"
+}
+declare -Ar NIX_LOCATORS=(
+  [path]=locate_nix_on_path
+  [default]=locate_nix_default_profile
+)
+readonly -a NIX_LOCATOR_ORDER=(path default)
 find_working_nix() {
-  local candidate
-
-  if candidate="$(command -v nix 2>/dev/null)" && [[ -n "$candidate" ]] && "$candidate" --version >/dev/null 2>&1; then
-    printf '%s\n' "$candidate"
-    return 0
-  fi
-
-  if [[ -x "$NIX_DEFAULT_BIN" ]] && "$NIX_DEFAULT_BIN" --version >/dev/null 2>&1; then
-    printf '%s\n' "$NIX_DEFAULT_BIN"
-    return 0
-  fi
-
+  local locator candidate
+  for locator in "${NIX_LOCATOR_ORDER[@]}"; do
+    candidate="$("${NIX_LOCATORS[$locator]}")" || continue
+    [[ -n "$candidate" ]] || continue
+    if "$candidate" --version >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
   return 1
 }
 

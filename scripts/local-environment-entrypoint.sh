@@ -15,13 +15,7 @@ case "$action" in
     ;;
 esac
 
-nix_bin="${NIX_BIN:-}"
-if [[ -z "$nix_bin" ]]; then
-  nix_bin="$(command -v nix 2>/dev/null || true)"
-fi
-if [[ -z "$nix_bin" && -x /nix/var/nix/profiles/default/bin/nix ]]; then
-  nix_bin='/nix/var/nix/profiles/default/bin/nix'
-fi
+nix_bin="${NIX_BIN:-$(command -v nix 2>/dev/null || printf '%s' /nix/var/nix/profiles/default/bin/nix)}"
 [[ -n "$nix_bin" && -x "$nix_bin" ]] \
   || { printf '%s\n' 'Nix is unavailable; run scripts/bootstrap-local-nix.sh first.' >&2; exit 2; }
 
