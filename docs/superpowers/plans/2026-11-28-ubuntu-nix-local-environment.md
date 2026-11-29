@@ -52,7 +52,7 @@
 
 - [x] Add the pinned Nixpkgs input and outputs for the development shell and both service units.
 - [x] Generate systemd unit files from Nix expressions; include restart policy, explicit binary paths and persistent-data locations.
-- [x] Add the Docker CLI wrapper. The first implementation used a private ACE daemon; replace it with direct use of the existing system socket, with no sudo wrapper and no permission changes.
+- [x] Add the Docker CLI wrapper. The first implementation used a private ACE daemon; the accepted design uses the existing system socket through non-interactive sudo, without changing host permissions.
 - [x] Add contract assertions that flake outputs and unit definitions preserve the declared data roots, use Nix store paths and do not configure a public Docker TCP endpoint.
 - [x] Run `nix flake check` and build both unit outputs; inspect their rendered contents and record actual tool versions against the CI pins. Nix 2.36.0 passed `flake check`; k3s and Docker unit outputs built. Tool versions are recorded in the design evidence; Nix Node is 22.23.5 while some workflows pin 22.23.4.
 - [x] Commit the flake, lock file, Nix expressions and focused contract test.
@@ -81,7 +81,7 @@
 - [x] Implement uninstall reconciliation: stop/disable/remove only verified ACE links and then detach their owned GC roots and service ownership metadata; retain the data-version ownership record and leave k3s/Docker data roots, shared Nix, source tree, unrelated credentials and project dependencies untouched.
 - [x] Add `.PHONY` Make targets and clear help text; do not make these targets rerun `npm ci`.
 - [x] Run `bash -n` on lifecycle/bootstrap scripts and the WSL staging and temporary-root lifecycle harnesses; run the focused contract test and `git diff --check`.
-- [ ] Commit and publish the final tested lifecycle slice after the Docker runtime decision and a host run against the exact committed tree.
+- [x] Commit and publish the lifecycle slice after the Docker runtime decision and exact-head host acceptance; PR #407 host evidence is pinned to `0c69bc0b8b0b8470c665c3ffff6322c1819fadb1`.
 
 ### Task 3: Document clean Ubuntu/WSL setup and verify host idempotence
 
@@ -97,8 +97,8 @@
 - [x] Initial host run: both ACE services became active, the local k3s node reported Ready, the ACE Docker socket responded, GC roots existed, and the generated kubeconfig was mode 0600. The daemon also connected to the host's `/run/containerd/containerd.sock`; this evidence is for the superseded implementation.
 - [x] Run `make uninstall-local` twice; ACE units, links, service ownership metadata, kubeconfigs and GC-root symlinks were removed while the data-version record, k3s/Docker data directories and shared Nix remained. The ACE GC-root directory remained empty.
 - [x] Reinstall and verify that the k3s node returned Ready and prior state remained; then uninstall ACE services. The host's system Docker service and `math_service` remained active with the same container ID.
-- [ ] Repeat the host cycle after the Docker architecture change and final commit; record that exact committed SHA and verify the system daemon, its data and existing containers remain active and unchanged.
-- [ ] Commit the runbook and retained evidence, then update the open PR with the tested head.
+- [x] Repeat the host cycle after the Docker architecture change at exact PR head `0c69bc0b8b0b8470c665c3ffff6322c1819fadb1`: two installs, two uninstalls, reinstall, final uninstall; record node readiness, Docker container identity, daemon state and retained data in the design evidence.
+- [x] Commit the runbook and retained evidence to the open PR; the PR remains ready for review with the host-evidence SHA recorded separately from later documentation commits.
 
 ### Task 4: Run the bounded ACE checks enabled by the local environment
 
@@ -107,7 +107,7 @@
 
 - [x] Use the existing locked project dependencies; no `npm ci` was run during the local-environment iteration.
 - [x] Run the bounded `npm run verify:pr`; typecheck, affected selection/contracts, lint and gateway-only audit passed, then `check:gateway-only` failed on matches in the two unchanged lockfiles. Later gates did not run. No full suite or provider E2E was run.
-- [ ] Repeat the bounded gate on the final published commit and record its exact SHA and hosted checks. Local toolchain/service readiness is not evidence of real-provider, real-agent or benchmark acceptance.
+- [x] Repeat `npm run verify:pr` at exact implementation/head SHA `0c69bc0b8b0b8470c665c3ffff6322c1819fadb1`: typecheck, impact self-test, lint and gateway-only audit tests passed; affected-test selection reported no tests; the gate stopped at `check:gateway-only` on matches in unchanged `package-lock.json` and `typespec/package-lock.json`. Later gates did not run. Local readiness is not provider, agent or benchmark acceptance.
 
 ## Self-Review
 
