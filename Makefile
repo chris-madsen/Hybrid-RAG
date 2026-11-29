@@ -1,8 +1,10 @@
 SHELL := bash
 .DEFAULT_GOAL := help
 ACE_IMAGE_TAG ?= ace:local
+ACE_NODE_IMAGE ?= node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+NIX ?= $(shell command -v nix 2>/dev/null || printf '/nix/var/nix/profiles/default/bin/nix')
 
-.PHONY: help install install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
+.PHONY: help install install-local uninstall-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -11,9 +13,18 @@ help: ## Show available commands
 install: ## Install pinned dependencies
 	npm ci
 
-install-python-providers: ## Install pinned Graphiti and HTTP provider dependencies
-	uv venv .venv-system --python /usr/bin/python3
-	uv pip install --python .venv-system/bin/python -r requirements-provider.txt
+install-local: ## Install local Python tools, k3s, FalkorDB and the ACE/Bifrost Helm release using the locked flake
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install
+
+uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and local PVC data
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
+
+local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
+	$(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$(HOME)/.config/ace/local-kubeconfig" --namespace ace-local port-forward service/bifrost 8080:8080
+
+install-python-providers: ## Install pinned Graphiti Core and Harbor into the Nix-managed local Python environment
+	UV_PROJECT_ENVIRONMENT="$(HOME)/.local/share/ace/local-python" $(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command uv sync --project . --locked --python python3.13 --no-dev --no-install-project
+	ACE_LOCAL_PYTHON="$(HOME)/.local/share/ace/local-python/bin/python" ACE_LOCAL_HARBOR_CLI="$(HOME)/.local/share/ace/local-python/bin/harbor" bash scripts/check-local-python-tools.sh
 
 check: ## Type-check the foundation
 	npm run check

@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly repository_root
+readonly action="${1:-}"
+readonly namespace="${ACE_LOCAL_KUBERNETES_NAMESPACE:-ace-local}"
+readonly kubeconfig_source="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
+readonly config_directory="$HOME/.config/ace"
+readonly context_token="$config_directory/local-bifrost-context-token"
+readonly secret_name='ace-bifrost-context'
+readonly ownership_label_key='ace.local/managed-by'
+readonly ownership_label_value='ace-local-environment'
+readonly ownership_label="$ownership_label_key=$ownership_label_value"
+# Published app-template 4.5.0 (Apache-2.0), including common 4.5.0.
+# Use the immutable OCI manifest rather than maintaining local chart templates.
+readonly app_template_chart='oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822'
+readonly falkordb_values="$repository_root/infra/k8s/ace-local/falkordb-values.yaml"
+readonly ace_state_values="$repository_root/infra/k8s/ace-local/ace-state-values.yaml"
+readonly bifrost_chart="$repository_root/infra/upstream/bifrost/helm-charts/bifrost"
+readonly test_adapter="${ACE_LOCAL_TEST_HELM:-0}"
+
+if [[ "$test_adapter" == '1' ]]; then
+  [[ -n "${ACE_LOCAL_TEST_ROOT:-}" && -d "$ACE_LOCAL_TEST_ROOT" && ! -L "$ACE_LOCAL_TEST_ROOT" ]] \
+    || { printf '%s\n' 'The Helm test adapter requires its owned temporary root.' >&2; exit 2; }
+  test_root="$(realpath -e -- "$ACE_LOCAL_TEST_ROOT")"
+  [[ "$test_root" == /tmp/ace-local-environment-test.* && -O "$test_root" && "$HOME" == "$test_root/"* ]] \
+    || { printf '%s\n' 'The Helm test adapter is limited to the operator home under its temporary root.' >&2; exit 2; }
+elif [[ "$test_adapter" != '0' ]]; then
+  printf '%s\n' 'ACE_LOCAL_TEST_HELM must be 0 or 1.' >&2
+  exit 2
+fi
+
+case "$action" in
+  install|uninstall) ;;
+  *)
+    printf '%s\n' 'Usage: bash scripts/local-helm-environment.sh install|uninstall' >&2
+    exit 2
+    ;;
+esac
+
+for executable in helm kubectl jq; do
+  command -v "$executable" >/dev/null 2>&1 \
+    || { printf 'Required Nix-managed command is unavailable: %s\n' "$executable" >&2; exit 2; }
+done
+[[ -f "$kubeconfig_source" && ! -L "$kubeconfig_source" && -O "$kubeconfig_source" ]] \
+  || { printf 'ACE kubeconfig is missing or not an owned regular file: %s\n' "$kubeconfig_source" >&2; exit 2; }
+
+install -d -m 700 -- "$config_directory"
+[[ -d "$config_directory" && ! -L "$config_directory" && -O "$config_directory" ]] \
+  || { printf '%s\n' 'ACE local configuration directory must be owned by the operator and not a symlink.' >&2; exit 2; }
+chmod 700 "$config_directory"
+exec 9>"$config_directory/local-helm-environment.lock"
+chmod 600 "$config_directory/local-helm-environment.lock"
+flock -x 9
+
+if [[ "$test_adapter" == '1' ]]; then
+  # The unprivileged temporary-root harness has no real cluster identity.
+  expected_kubeconfig_sha="$(sha256sum -- "$kubeconfig_source" | awk '{print $1}')"
+else
+  [[ "$kubeconfig_source" == "$config_directory/local-kubeconfig" ]] \
+    || { printf '%s\n' 'Refusing to use a kubeconfig other than the ACE-managed local file.' >&2; exit 2; }
+  manager="$(command -v ace-local-environment-manager 2>/dev/null || true)"
+  [[ "$manager" == /nix/store/* && -x "$manager" ]] \
+    || { printf '%s\n' 'Enter the locked Nix devShell before managing Helm releases.' >&2; exit 2; }
+  expected_kubeconfig_sha="$(sudo -n -- "$manager" verify-helm-target "$(id -u)" "$(id -g)" "$HOME")"
+fi
+[[ "$expected_kubeconfig_sha" =~ ^[a-f0-9]{64}$ ]] \
+  || { printf '%s\n' 'The owned kubeconfig digest is unavailable.' >&2; exit 2; }
+
+# Use one private snapshot so a later replacement of the operator's original
+# file cannot redirect Helm or kubectl to a different target.
+umask 077
+kubeconfig="$(mktemp "$config_directory/.helm-kubeconfig.XXXXXX")"
+readonly kubeconfig
+token_temporary=''
+values_temporary=''
+cleanup_temporary_files() {
+  rm -f -- "$kubeconfig"
+  if [[ -n "$token_temporary" ]]; then rm -f -- "$token_temporary"; fi
+  if [[ -n "$values_temporary" ]]; then rm -f -- "$values_temporary"; fi
+}
+trap cleanup_temporary_files EXIT
+cat -- "$kubeconfig_source" >"$kubeconfig"
+[[ "$(sha256sum -- "$kubeconfig" | awk '{print $1}')" == "$expected_kubeconfig_sha" ]] \
+  || { printf '%s\n' 'ACE kubeconfig changed before Helm execution; preserving cluster resources.' >&2; exit 2; }
+# Helm's environment overrides must not supersede the verified kubeconfig.
+unset HELM_KUBEAPISERVER HELM_KUBECAFILE HELM_KUBECONTEXT HELM_KUBEINSECURE_SKIP_TLS_VERIFY
+unset HELM_KUBETLS_SERVER_NAME HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS
+helm_args=(--kubeconfig "$kubeconfig" --namespace "$namespace")
+
+assert_release_owner() {
+  local release="$1" operation="$2" metadata_output owner
+  if ! metadata_output="$(helm "${helm_args[@]}" get metadata "$release" --output json 2>&1)"; then
+    if [[ "$metadata_output" == *'release: not found'* ]]; then return 0; fi
+    printf 'Unable to inspect Helm release %s; preserving local services and PVCs: %s\n' "$release" "$metadata_output" >&2
+    return 1
+  fi
+  if ! owner="$(jq -er --arg key "$ownership_label_key" '.labels[$key] // ""' <<<"$metadata_output" 2>/dev/null)"; then
+    printf 'Unable to parse ownership metadata for Helm release %s; preserving local services and PVCs.\n' "$release" >&2
+    return 1
+  fi
+  if [[ "$owner" != "$ownership_label_value" ]]; then
+    printf 'Refusing to %s unowned Helm release %s; expected metadata label %s=%s.\n' "$operation" "$release" "$ownership_label_key" "$ownership_label_value" >&2
+    return 1
+  fi
+}
+
+assert_secret_owner() {
+  local operation="$1" resource_output owner_output
+  if ! resource_output="$(kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" get secret "$secret_name" --ignore-not-found -o name 2>&1)"; then
+    printf 'Unable to inspect Kubernetes secret %s; preserving local services and PVCs: %s\n' "$secret_name" "$resource_output" >&2
+    return 1
+  fi
+  [[ -n "$resource_output" ]] || return 0
+  if ! owner_output="$(kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" get secret "$secret_name" -o jsonpath='{.metadata.labels.ace\.local/managed-by}' 2>&1)"; then
+    printf 'Unable to inspect Kubernetes secret ownership for %s; preserving local services and PVCs: %s\n' "$secret_name" "$owner_output" >&2
+    return 1
+  fi
+  if [[ "$owner_output" != "$ownership_label_value" ]]; then
+    printf 'Refusing to %s unowned Kubernetes secret %s; expected metadata label %s=%s.\n' "$operation" "$secret_name" "$ownership_label_key" "$ownership_label_value" >&2
+    return 1
+  fi
+}
+
+remove_release() {
+  local release="$1" status_output
+  if status_output="$(helm "${helm_args[@]}" status "$release" 2>&1)"; then
+    assert_release_owner "$release" remove || return 1
+    helm "${helm_args[@]}" uninstall "$release"
+  elif [[ "$status_output" == *'release: not found'* ]]; then
+    :
+  else
+    printf 'Unable to inspect Helm release %s; preserving local services and PVCs: %s\n' "$release" "$status_output" >&2
+    return 1
+  fi
+}
+
+assert_local_context_token_path() {
+  if [[ -e "$context_token" || -L "$context_token" ]]; then
+    [[ -f "$context_token" && ! -L "$context_token" && -O "$context_token" ]] || { printf '%s\n' 'Refusing to remove an unexpected local context-token path.' >&2; return 1; }
+  fi
+}
+
+remove_internal_token() {
+  assert_local_context_token_path || return 1
+  assert_secret_owner remove || return 1
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" delete secret "$secret_name" --ignore-not-found
+  if [[ -e "$context_token" ]]; then rm -- "$context_token"; fi
+}
+
+install_local_helm_environment() {
+  # A clean checkout has no initialized upstream chart yet. Initialize the
+  # reviewed gitlink before checking chart existence or mutating the cluster.
+  if [[ "$test_adapter" != '1' ]]; then
+    bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
+  fi
+  chart_files=("$ace_state_values" "$falkordb_values")
+  if [[ "$test_adapter" != '1' ]]; then chart_files+=("$bifrost_chart/Chart.yaml"); fi
+  for chart_file in "${chart_files[@]}"; do
+    [[ -f "$chart_file" && ! -L "$chart_file" ]] \
+      || { printf 'Required local Helm chart is missing: %s\n' "$chart_file" >&2; exit 2; }
+  done
+  namespace_resource="$(kubectl --kubeconfig "$kubeconfig" get namespace "$namespace" --ignore-not-found -o name)"
+  if [[ -z "$namespace_resource" ]]; then
+    kubectl --kubeconfig "$kubeconfig" create namespace "$namespace"
+  fi
+  for release in ace-local-state falkordb bifrost; do
+    assert_release_owner "$release" modify
+  done
+  assert_secret_owner modify
+
+  if [[ "$test_adapter" != '1' ]]; then
+    command -v envsubst >/dev/null 2>&1 \
+      || { printf '%s\n' 'Nix-managed envsubst is required to render the local Bifrost values.' >&2; exit 2; }
+    bash "$repository_root/scripts/build-local-images.sh"
+  fi
+
+  if [[ -e "$context_token" || -L "$context_token" ]]; then
+    [[ -f "$context_token" && ! -L "$context_token" && -O "$context_token" ]] \
+      || { printf '%s\n' 'The internal context token must be an owned regular file.' >&2; exit 2; }
+    [[ "$(stat -c '%a' -- "$context_token")" == '600' ]] \
+      || { printf '%s\n' 'The internal context token must have mode 0600.' >&2; exit 2; }
+  else
+    token_temporary="$(mktemp "$config_directory/.local-bifrost-context-token.XXXXXX")"
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$token_temporary"
+    [[ "$(wc -c <"$token_temporary")" -eq 64 ]] \
+      || { printf '%s\n' 'Unable to generate the local internal context token.' >&2; exit 1; }
+    chmod 600 "$token_temporary"
+    mv -T -- "$token_temporary" "$context_token"
+    token_temporary=''
+  fi
+
+  assert_secret_owner modify
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" create secret generic "$secret_name" \
+    --from-file="token=$context_token" --dry-run=client -o yaml \
+    | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" label --local -f - "$ownership_label" -o yaml \
+    | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" apply -f -
+
+  # local-path may use WaitForFirstConsumer. Do not wait on this standalone
+  # claim before the Bifrost pod that consumes it has been created.
+  helm "${helm_args[@]}" upgrade --install ace-local-state "$app_template_chart" --values "$ace_state_values" --labels "$ownership_label" --timeout 5m
+  helm "${helm_args[@]}" upgrade --install falkordb "$app_template_chart" --values "$falkordb_values" --labels "$ownership_label" --wait --timeout 5m
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    wait --for=jsonpath='{.status.phase}'=Bound pvc/falkordb-data --timeout=5m
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    rollout status statefulset/falkordb --timeout=5m
+  response="$(kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    exec statefulset/falkordb -- redis-cli PING)"
+  [[ "$response" == 'PONG' ]] \
+    || { printf 'FalkorDB readiness probe returned an unexpected response: %s\n' "$response" >&2; exit 1; }
+
+  values_temporary="$(mktemp "$config_directory/.bifrost-values.XXXXXX")"
+  if [[ "$test_adapter" == '1' ]]; then
+    cp -- "$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" "$values_temporary"
+  else
+    env \
+      ACE_LOCAL_IMAGE_TAG="$(git -C "$repository_root" rev-parse --short=12 HEAD)" \
+      ACE_LOCAL_WORKSPACE_ROOT="$repository_root" \
+      envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT" \
+        <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
+  fi
+  helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
+    --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m
+  rm -- "$values_temporary"
+  values_temporary=''
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    wait --for=jsonpath='{.status.phase}'=Bound pvc/ace-local-state --timeout=5m
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    wait --for=jsonpath='{.status.phase}'=Bound pvc/data-bifrost-0 --timeout=5m
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    rollout status statefulset/bifrost --timeout=10m
+}
+
+uninstall_local_helm_environment() {
+  for release in bifrost falkordb ace-local-state; do
+    assert_release_owner "$release" remove
+  done
+  assert_secret_owner remove
+  assert_local_context_token_path
+  remove_release bifrost
+  remove_internal_token
+  remove_release falkordb
+  remove_release ace-local-state
+}
+
+declare -Ar LOCAL_HELM_ACTIONS=(
+  [install]=install_local_helm_environment
+  [uninstall]=uninstall_local_helm_environment
+)
+"${LOCAL_HELM_ACTIONS[$action]}"

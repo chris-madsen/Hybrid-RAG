@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 const script = resolve('scripts/gateway-only-audit.mjs');
 const retiredToken = String.fromCharCode(109, 99, 112);
+const retiredGatewayToken = ['ace.gateway', 'v2'].join('.');
 const exec = (command, args, cwd) => {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
   assert.equal(result.error, undefined);
@@ -101,5 +102,48 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('Gateway-only audit skips tracked submodule directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-gateway-submodule-'));
+  try {
+    assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
+    mkdirSync(join(root, 'infra', 'upstream', 'bifrost'), { recursive: true });
+    writeFileSync(join(root, 'infra', 'upstream', 'bifrost', 'README.md'), 'pinned upstream content\n');
+    assert.equal(exec('git', ['update-index', '--add', '--cacheinfo',
+      '160000,' + 'a'.repeat(40) + ',infra/upstream/bifrost'], root).status, 0);
+    const result = exec(process.execPath, [script], root);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).matchingFiles, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('policy audits inspect tracked symlink targets without reading external files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-gateway-audit-symlink-'));
+  const outsideRoot = mkdtempSync(join(tmpdir(), `ace-audit-target-${retiredToken}-${retiredGatewayToken}-`));
+  try {
+    assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
+    mkdirSync(join(root, 'src'));
+    const externalFile = join(outsideRoot, 'payload.txt');
+    writeFileSync(externalFile, 'safe external content\n');
+    const link = join(root, 'src', 'external.txt');
+    symlinkSync(externalFile, link);
+    assert.equal(exec('git', ['add', '.'], root).status, 0);
+
+    const bifrostAudit = resolve('scripts/bifrost-single-gateway-audit.mjs');
+    const gatewayAudit = exec(process.execPath, [script], root);
+    assert.equal(gatewayAudit.status, 1, gatewayAudit.stdout);
+    assert.equal(JSON.parse(gatewayAudit.stdout).matches.some((item) => item.path === 'src/external.txt'), true);
+
+    const bifrost = exec(process.execPath, [bifrostAudit], root);
+    assert.equal(bifrost.status, 1, bifrost.stdout);
+    assert.equal(JSON.parse(bifrost.stdout).violations.some((item) => item.path === 'src/external.txt'), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outsideRoot, { recursive: true, force: true });
   }
 });

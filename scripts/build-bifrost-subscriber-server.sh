@@ -31,6 +31,19 @@ case "$version" in
   *"go1.27.4 "*) ;;
   *) printf 'Expected Go 1.27.4, got %s\n' "$version" >&2; exit 2 ;;
 esac
+bifrost_cgo_cc="${BIFROST_CGO_CC:-}"
+go_environment=()
+local_server_build_flags=()
+if [[ -n "$bifrost_cgo_cc" ]]; then
+  [[ -x "$bifrost_cgo_cc" ]] \
+    || { printf 'BIFROST_CGO_CC is not executable: %s\n' "$bifrost_cgo_cc" >&2; exit 2; }
+  cgo_target="$("$bifrost_cgo_cc" -dumpmachine)"
+  [[ "$cgo_target" == *musl* ]] \
+    || { printf 'BIFROST_CGO_CC must target a musl C compiler; got: %s\n' "$cgo_target" >&2; exit 2; }
+  go_environment+=(CC="$bifrost_cgo_cc")
+  local_server_ldflags="-w -s -X main.Version=v${BIFROST_VERSION:-unknown} -extldflags '-static'"
+  local_server_build_flags=(-ldflags "$local_server_ldflags" -a -trimpath)
+fi
 if [[ "$OUTPUT" = /* ]]; then output_path="$OUTPUT"; else output_path="$(pwd)/$OUTPUT"; fi
 mkdir -p "$(dirname "$output_path")"
 # The pinned source ships UI sources, not prebuilt embedded assets.
@@ -69,22 +82,22 @@ fi
 (cd "$workspace_dir" && GOWORK=off "$GO_BIN" work init "${modules[@]}")
 # -mod=readonly enforces the pinned versions; workspace sums, if needed,
 # remain inside a disposable directory.
-(cd "$root/transports" && GOWORK="$workspace_dir/go.work" "$GO_BIN" build \
-  -mod=readonly -tags "$build_tags" -o "$output_path" ./bifrost-http)
+(cd "$root/transports" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" build \
+  -mod=readonly "${local_server_build_flags[@]}" -tags "$build_tags" -o "$output_path" ./bifrost-http)
 if [[ -n "${ACE_PLUGIN_OUTPUT:-}" ]]; then
-  (cd "$plugin_root" && GOWORK="$workspace_dir/go.work" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 .)
-  (cd "$plugin_root" && GOWORK="$workspace_dir/go.work" "$GO_BIN" build -mod=readonly -tags "$build_tags" \
+  (cd "$plugin_root" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 .)
+  (cd "$plugin_root" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" build -mod=readonly -tags "$build_tags" \
     -buildmode=plugin -ldflags "-X main.aceSourceCommit=$ace_commit -X main.aceBifrostCommit=$actual" -o "$ACE_PLUGIN_OUTPUT" .)
   test -s "$ACE_PLUGIN_OUTPUT"
   test -z "$(git -C "$ace_root" status --porcelain --untracked-files=all)"
   sha256sum "$ACE_PLUGIN_OUTPUT"
 fi
 if [[ "${BIFROST_VERIFY_REQUIRED_GUARD:-true}" == true ]]; then
-  (cd "$root/core" && GOWORK="$workspace_dir/go.work" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
+  (cd "$root/core" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
     ./providers/utils -run '^TestOperationErrorPreservesPhysicalSendDenial$' -v)
-  (cd "$root/transports" && GOWORK="$workspace_dir/go.work" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
+  (cd "$root/transports" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
     ./bifrost-http/handlers -run '^TestTransportInterceptor(RequiresPhysicalSendPlugin|FailsClosedAfterPluginRemoval|RequiredGuardReadOnlyRoutes|RequiredGuardRejectsUpgradedRead|RequiredGuardLLMRemoval)$' -v)
-  (cd "$root/transports" && GOWORK="$workspace_dir/go.work" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
+  (cd "$root/transports" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 \
     ./bifrost-http/integrations -run '^TestChatGPTPassthrough(SubscriptionOnlyRejectsNonCallerBearer|StreamsWithoutBodyFlag|ForwardsCodexModelList)$' -v)
 fi
 test -s "$output_path"

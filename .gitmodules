@@ -1,0 +1,4 @@
+[submodule "bifrost-upstream"]
+	path = infra/upstream/bifrost
+	url = https://github.com/chris-madsen/bifrost.git
+	shallow = true

@@ -1,0 +1,11 @@
+# Values for the pinned upstream app-template 4.5.0. No local chart.
+# This release owns only the retained claim; the Bifrost pod consumes it.
+controllers: {}
+persistence:
+  state:
+    type: persistentVolumeClaim
+    forceRename: ace-local-state
+    accessMode: ReadWriteOnce
+    storageClass: local-path
+    size: 8Gi
+    retain: true

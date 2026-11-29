@@ -25,11 +25,11 @@ The participating architecture description for each CO relation is ACE-AD-001 v1
 | CO-01 | VC-01A, VC-04A, VC-08A, ADR-021 | CR-01 | HOLDS for documented/source ownership: Bifröst owns model dispatch and v3 is internal; external wire is evaluated in CO-05 |
 | CO-02 | VC-02A, VC-04B, VC-07A, VC-08A, ADR-019 | CR-02 | NOT SATISFIED as complete implementation proof: view rules agree, but exact-final-head dependency and generated-contract checks must be observed |
 | CO-03 | VC-01A, VC-03A, VC-04B, VC-05A, C-02, C-04 | CR-03 | NOT SATISFIED for end-to-end proof: source authority and policy agree; complete source coverage and real outbound data evidence remain open |
-| CO-04 | VC-03A, VC-06A, VC-07A | CR-04 | NOT SATISFIED operationally: temporal recall and deployment status agree; provider restart, publication and archive recovery acceptance remains incomplete |
-| CO-05 | VC-01A, VC-04A, VC-05A, VC-06A, VC-07A | CR-05 | NOT SATISFIED: documented route and placement agree; real physical wire, native stream and tenant/attempt evidence remain open |
+| CO-04 | VC-03A, VC-06A, VC-07A | CR-04 | NOT SATISFIED operationally: Graphiti Core and FalkorDB are installed/declaratively provisioned, but the cluster, PVC, provider connection, restart, publication and archive recovery acceptance remain unverified |
+| CO-05 | VC-01A, VC-04A, VC-05A, VC-06A, VC-07A | CR-05 | NOT SATISFIED: the pinned Bifrost/ACE sidecar target is implemented, but deployment, physical provider wire, native stream and tenant/attempt evidence remain open |
 | CO-06 | VC-02A, VC-07A | CR-06 | NOT SATISFIED for full composition: native CBM code composition and independent LSP contracts exist; real provider/agent acceptance remains incomplete |
 | CO-07 | VC-03A, VC-07A, VC-08A | CR-07 | NOT SATISFIED: absolute native retrieval/scale and accepted-task economics remain unproven; no claimed fivefold saving |
-| CO-08 | VC-05A, VC-06B, VC-07A | CR-08 | NOT SATISFIED: exact release signature, deployment and recovery evidence remain incomplete |
+| CO-08 | VC-05A, VC-06B, VC-07A | CR-08 | NOT SATISFIED: local Nix and chart definitions are checked, but the inspected Ubuntu WSL lacks the existing Docker API needed for image build and real deployment; exact release signature and recovery evidence remain incomplete |
 | CO-09 | VC-05B, VC-07B, VC-08A, C-11 | CR-09 | HOLDS for the AD: current/target/acceptance states remain separate; migration does not approve a release or promote tracker status |
 
 Methods with unsatisfied outcomes are recorded rather than silently treated as passed. Such open architecture/evidence findings are distinct from a missing mandatory AD element. Before changing a result, review the method's stated evidence and exact configuration. These methods apply to the AD and the linked viewpoint/model-kind specifications.

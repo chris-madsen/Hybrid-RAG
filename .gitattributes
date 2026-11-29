@@ -1,2 +1,8 @@
 typespec/generated/** linguist-generated=true
 src/generated/ace-gateway/** linguist-generated=true
+
+# Preserve Unix line endings for scripts consumed by Bash and Nix, including WSL checkouts.
+*.sh text eol=lf
+*.nix text eol=lf
+Makefile text eol=lf
+docs/plans/2026-11-28-ubuntu-nix-local-environment-design.md whitespace=cr-at-eol

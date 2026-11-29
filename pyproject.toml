@@ -1,0 +1,17 @@
+[project]
+name = "ace-local-tooling"
+version = "0.1.0"
+description = "Pinned host-side Python tools for local ACE infrastructure"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "graphiti-core[falkordb]==0.31.2",
+  "harbor==0.24.0",
+  "httpx==0.28.1",
+  "certifi==2026.11.20",
+  "httpcore2==2.16.2",
+  "httpx2==2.16.2",
+  "requests==2.34.2",
+]
+
+[tool.uv]
+package = false
