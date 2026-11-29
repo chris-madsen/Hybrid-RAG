@@ -1,0 +1,1 @@
+Read the supplied fixture in the task working directory, write DONE to result.txt, and write the four specified bytes 00 ff 80 0a to the collected binary artifact.

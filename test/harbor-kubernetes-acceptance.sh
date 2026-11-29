@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Execute real Harbor, never substitute a homegrown task orchestrator.
+# Only use a fresh, disposable local cluster / separately approved sandbox.
+set -euo pipefail
+umask 077
+if [[ "$#" != 4 ]]; then
+  printf '%s\n' 'Usage: harbor-kubernetes-acceptance.sh CANDIDATE_DIR ADMIN_KUBECONFIG IMAGE_DIGEST NEW_OUTPUT_DIR' >&2
+  exit 2
+fi
+readonly candidate="$1" admin_config="$2" image="$3" output="$4"
+readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly harbor="$candidate/.venv/bin/harbor"
+[[ -x "$harbor" && -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
+[[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
+[[ "$(git -C "$candidate" rev-parse HEAD)" == '33e3a17b639bdb9b34a07f6418a9fe3d68fe7887' ]]
+mkdir -- "$output"
+readonly namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+admin() { kubectl --kubeconfig "$admin_config" --request-timeout=30s "$@"; }
+ns_uid=''
+credential_directory="$(mktemp -d)"
+cleanup() {
+  local status=$?
+  trap - EXIT
+  rm -rf -- "$credential_directory"
+  if [[ -n "$ns_uid" ]]; then
+    # UID precondition prevents removal of an unrelated replacement namespace.
+    if ! jq -n --arg uid "$ns_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' \
+        | admin delete --raw "/api/v1/namespaces/$namespace" -f - >/dev/null; then
+      printf 'Namespace cleanup failed; inspect %s (UID %s).\n' "$namespace" "$ns_uid" >&2
+      exit 1
+    fi
+    if ! admin wait --for=delete "namespace/$namespace" --timeout=120s; then exit 1; fi
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# The operator must install the reviewed cluster-scoped policy first. Do not
+# overwrite or delete any pre-existing policy from this acceptance script.
+admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
+admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
+ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
+printf '%s\n' "$namespace $ns_uid" > "$output/namespace-identity.txt"
+admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37
+admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml"
+# Use native Kubernetes token issuance and a kubeconfig containing only the
+# namespace-scoped service-account token, server and CA, not admin credentials.
+readonly restricted="$credential_directory/config.json"
+admin config view --raw --flatten --minify -o json | jq --arg ns "$namespace" '
+  {apiVersion:"v1",kind:"Config",clusters:[{name:"ace-harbor",cluster:(.clusters[0].cluster|{server, "certificate-authority-data"})}],contexts:[{name:"ace-harbor",context:{cluster:"ace-harbor",user:"controller",namespace:$ns}}],"current-context":"ace-harbor",users:[{name:"controller",user:{}}]}' > "$restricted"
+# Read token from stdin, never as a process argument or in output artifacts.
+admin -n "$namespace" create token ace-harbor-controller --duration=20m \
+  | jq -R --slurpfile config "$restricted" '. as $token | $config[0] | .users[0].user.token = $token' > "$credential_directory/scoped.json"
+mv -- "$credential_directory/scoped.json" "$restricted"
+scoped() { kubectl --kubeconfig "$restricted" --context ace-harbor --request-timeout=30s "$@"; }
+test "$(scoped auth can-i create pods -n "$namespace")" = yes
+test "$(scoped auth can-i get secrets -n "$namespace")" = no
+test "$(scoped auth can-i delete pods -n default)" = no
+# Exercise the exact collision boundary before starting a trial. A controller
+# deletion of a foreign pod in the namespace must be denied by native admission.
+admin -n "$namespace" run foreign-sentinel --image="$image" --image-pull-policy=Never --restart=Never --command -- sleep 60
+if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/collision-check.log" 2>&1; then
+  printf '%s\n' 'Unsafe controller deletion was admitted.' >&2
+  exit 1
+fi
+grep -Fq 'Harbor may delete only pods labeled for its own run namespace' "$output/collision-check.log"
+admin -n "$namespace" get pod foreign-sentinel >/dev/null
+admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
+# Materialize a new synthetic task; do not modify any frozen benchmark.
+cp -R -- "$root/test/fixtures/harbor-kubernetes" "$output/task"
+cat > "$output/task/task.toml" <<EOF
+schema_version = "1.4"
+artifacts = [{source = "/tmp/harbor-binary.dat", destination = "harbor-binary.dat"}]
+[task]
+name = "ace/harbor-kubernetes-acceptance"
+version = "1.0.0"
+description = "Synthetic infrastructure parity, no model"
+[agent]
+timeout_sec = 45.0
+[verifier]
+timeout_sec = 45.0
+[environment]
+docker_image = "$image"
+workdir = "/tmp"
+network_mode = "public"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+build_timeout_sec = 120.0
+EOF
+# The provider does not advertise deny-all for direct prebuilt pods. The
+# namespace NetworkPolicy is authoritative; no in-pod firewall/NET_ADMIN.
+jq -n --arg task "$output/task" --arg jobs "$output/jobs" --arg namespace "$namespace" '
+  {job_name:"kubernetes",jobs_dir:$jobs,tasks:[{path:$task}],agents:[{name:"oracle"}],n_attempts:1,n_concurrent_trials:1,
+   environment:{type:"kubernetes",force_build:false,delete:true,cpu_enforcement_policy:"guarantee",memory_enforcement_policy:"guarantee",
+    kwargs:{namespace:$namespace,context:"ace-harbor",image_mode:"prebuilt",image_builder:"none",image_pull_policy:"Never",compose_strategy:"pods",service_account:"ace-harbor-task",automount_service_account_token:false,pod_labels:{"ace-harbor-run":$namespace}}}}' > "$output/kubernetes-job.json"
+# The Docker reference arm is a separate, optional prerequisite on this host.
+# It is executed only when explicitly requested, before the Kubernetes arm.
+if [[ "${ACE_HARBOR_DOCKER_REFERENCE:-0}" == 1 ]]; then
+  jq '.job_name="docker" | .environment={type:"docker",force_build:false,delete:true,cpu_enforcement_policy:"guarantee",memory_enforcement_policy:"guarantee"}' \
+    "$output/kubernetes-job.json" > "$output/docker-job.json"
+  timeout --kill-after=10s 240s "$harbor" run --config "$output/docker-job.json"
+fi
+# Native Harbor must not require a Docker daemon to execute the candidate.
+# The CI caller stops the reference daemon before invoking the Kubernetes-only
+# mode; local callers may independently choose to leave their daemon running.
+KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json"
+"$candidate/.venv/bin/python" - "$output/jobs/kubernetes" <<'PY'
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+trials = [p for p in root.glob("*/result.json") if p.is_file()]
+assert len(trials) == 1, trials
+trial = trials[0]
+result = json.loads(trial.read_text())
+assert result["exception_info"] is None, result.get("exception_info")
+assert result["verifier_result"]["rewards"]["reward"] == 1.0, result.get("verifier_result")
+assert (trial.parent / "artifacts/harbor-binary.dat").read_bytes() == bytes([0, 255, 128, 10])
+assert (trial.parent / "agent/oracle.txt").is_file()
+print("PASS: real Harbor Kubernetes Oracle, verifier and exact binary artifact")
+PY
+test "$(admin -n "$namespace" get pods -o json | jq '.items | length')" = 0
