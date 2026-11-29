@@ -1,0 +1,65 @@
+name: Harbor native k3s candidate acceptance
+on:
+  pull_request:
+    paths:
+      - 'flake.nix'
+      - 'infra/k8s/harbor-sandbox/**'
+      - 'scripts/install-harbor-kubernetes-candidate.sh'
+      - 'test/harbor-kubernetes-acceptance.sh'
+      - 'test/fixtures/harbor-kubernetes/**'
+      - '.github/workflows/ace-harbor-kubernetes.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-harbor-k3s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Nix and exact contributor Harbor
+        run: |
+          set -eu
+          bash scripts/bootstrap-local-nix.sh
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash scripts/install-harbor-kubernetes-candidate.sh "$RUNNER_TEMP/ace-harbor-candidate"
+      - name: Start exact standalone k3s on this disposable runner
+        run: |
+          set -eu
+          test ! -e /usr/local/bin/k3s
+          curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error --output "$RUNNER_TEMP/k3s" 'https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s'
+          printf '%s  %s\n' '265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda' "$RUNNER_TEMP/k3s" | sha256sum --check --status
+          sudo install -m 755 "$RUNNER_TEMP/k3s" /usr/local/bin/k3s
+          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=notify --property=TimeoutStartSec=120s --property=Delegate=yes --no-block /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --disable local-storage --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600 --kubelet-arg=pod-pids-limit=256
+          for i in $(seq 1 60); do
+            if sudo test -s "$RUNNER_TEMP/k3s-admin.yaml"; then break; fi
+            sleep 2
+          done
+          sudo install -o "$(id -u)" -g "$(id -g)" -m 600 "$RUNNER_TEMP/k3s-admin.yaml" "$RUNNER_TEMP/harbor-admin.yaml"
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" wait --for=condition=Ready node --all --timeout=180s
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
+      - name: Freeze one public task image for both runtimes
+        run: |
+          set -eu
+          docker pull ubuntu:24.04
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' ubuntu:24.04)"
+          case "$image" in ubuntu@sha256:*) image="docker.io/library/$image";; esac
+          printf '%s\n' "$image" | grep -Eq '^docker.io/library/ubuntu@sha256:[a-f0-9]{64}$'
+          sudo k3s ctr images pull --platform linux/amd64 "$image"
+          printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
+      - name: Compare real Docker and Kubernetes Harbor Oracle trials
+        env:
+          ACE_HARBOR_DOCKER_REFERENCE: '1'
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-parity"
+      - name: Prove Kubernetes task runtime without Docker Engine
+        run: |
+          set -eu
+          sudo systemctl stop docker.service docker.socket
+          if docker info >/dev/null 2>&1; then exit 1; fi
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-k3s-only"
+      - name: Stop disposable k3s
+        if: always()
+        run: sudo systemctl stop ace-harbor-ci-k3s.service || true

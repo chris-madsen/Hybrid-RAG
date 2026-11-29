@@ -59,7 +59,8 @@ test "$(scoped auth can-i get secrets -n "$namespace")" = no
 test "$(scoped auth can-i delete pods -n default)" = no
 # Exercise the exact collision boundary before starting a trial. A controller
 # deletion of a foreign pod in the namespace must be denied by native admission.
-admin -n "$namespace" run foreign-sentinel --image="$image" --image-pull-policy=Never --restart=Never --command -- sleep 60
+jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"foreign-sentinel"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"sentinel",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
+  | admin create -n "$namespace" -f -
 if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/collision-check.log" 2>&1; then
   printf '%s\n' 'Unsafe controller deletion was admitted.' >&2
   exit 1
@@ -67,6 +68,14 @@ fi
 grep -Fq 'Harbor may delete only pods labeled for its own run namespace' "$output/collision-check.log"
 admin -n "$namespace" get pod foreign-sentinel >/dev/null
 admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
+# Prove the CREATE policy too; a digest-pinned but unlabelled task pod is not
+# permitted even when its resource requests satisfy the namespace quota.
+if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unowned-create"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"main",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
+  | scoped create -n "$namespace" -f - > "$output/create-policy-check.log" 2>&1; then
+  printf '%s\n' 'Unsafe controller pod creation was admitted.' >&2
+  exit 1
+fi
+grep -Fq 'Candidate tasks require one locally preloaded digest-pinned container' "$output/create-policy-check.log"
 # Materialize a new synthetic task; do not modify any frozen benchmark.
 cp -R -- "$root/test/fixtures/harbor-kubernetes" "$output/task"
 cat > "$output/task/task.toml" <<EOF
@@ -105,20 +114,44 @@ fi
 # Native Harbor must not require a Docker daemon to execute the candidate.
 # The CI caller stops the reference daemon before invoking the Kubernetes-only
 # mode; local callers may independently choose to leave their daemon running.
-KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json"
-"$candidate/.venv/bin/python" - "$output/jobs/kubernetes" <<'PY'
+# Observe the admitted real Pod independently of Harbor's own result. The
+# fixture remains alive briefly so the admin can capture the runtime identity.
+KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json" &
+harbor_pid=$!
+pod_observed=0
+for ((attempt=0; attempt<90; attempt++)); do
+  if ! kill -0 "$harbor_pid" 2>/dev/null; then break; fi
+  if admin -n "$namespace" get pods -l "ace-harbor-run=$namespace" -o json \
+      | jq -e --arg image "$image" '.items[] | select(.spec.containers[0].image == $image and (.status.containerStatuses[0].imageID // "") != "") | {uid:.metadata.uid, image:.spec.containers[0].image, imageID:.status.containerStatuses[0].imageID,node:.spec.nodeName,resources:.spec.containers[0].resources,serviceAccount:.spec.serviceAccountName,tokenMounted:.spec.automountServiceAccountToken}' > "$output/pod-identity.json"; then
+    pod_observed=1
+    break
+  fi
+  sleep 1
+done
+wait "$harbor_pid"
+test "$pod_observed" = 1
+"$candidate/.venv/bin/python" - "$output/jobs" "${ACE_HARBOR_DOCKER_REFERENCE:-0}" <<'PY'
 import json
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
-trials = [p for p in root.glob("*/result.json") if p.is_file()]
-assert len(trials) == 1, trials
-trial = trials[0]
-result = json.loads(trial.read_text())
-assert result["exception_info"] is None, result.get("exception_info")
-assert result["verifier_result"]["rewards"]["reward"] == 1.0, result.get("verifier_result")
-assert (trial.parent / "artifacts/harbor-binary.dat").read_bytes() == bytes([0, 255, 128, 10])
-assert (trial.parent / "agent/oracle.txt").is_file()
-print("PASS: real Harbor Kubernetes Oracle, verifier and exact binary artifact")
+providers = ["docker", "kubernetes"] if sys.argv[2] == "1" else ["kubernetes"]
+receipts = []
+for provider in providers:
+    trials = [p for p in (root / provider).glob("*/result.json") if p.is_file()]
+    assert len(trials) == 1, trials
+    trial = trials[0]
+    result = json.loads(trial.read_text())
+    assert result["exception_info"] is None, result.get("exception_info")
+    assert result["verifier_result"]["rewards"]["reward"] == 1.0, result.get("verifier_result")
+    binary = (trial.parent / "artifacts/harbor-binary.dat").read_bytes()
+    assert binary == bytes([0, 255, 128, 10])
+    log = (trial.parent / "agent/oracle.txt").read_text()
+    assert "oracle completed" in log
+    if provider == "kubernetes":
+        assert "cluster API TCP blocked" in log
+    receipts.append((result["task_checksum"], binary))
+    print(f"PASS: real Harbor {provider} Oracle, verifier and exact binary artifact")
+assert len(set(receipts)) == 1, "same source task and artifact must be used by both providers"
 PY
 test "$(admin -n "$namespace" get pods -o json | jq '.items | length')" = 0
