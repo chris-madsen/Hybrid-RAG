@@ -1,0 +1,6 @@
+apiVersion: v2
+name: falkordb
+description: Local-first FalkorDB storage for ACE Graphiti memory
+type: application
+version: 0.1.0
+appVersion: "4.20.4"

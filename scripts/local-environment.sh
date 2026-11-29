@@ -62,14 +62,8 @@ operator_uid="$(id -u)"
 operator_gid="$(id -g)"
 operator_home="$HOME"
 source_revision="$(git -C "$repository_root" rev-parse --verify HEAD 2>/dev/null || true)"
-if [[ ! "$source_revision" =~ ^[a-f0-9]{40}$ ]] && command -v git.exe >/dev/null 2>&1 \
-  && command -v wslpath >/dev/null 2>&1; then
-  windows_repository_root="$(wslpath -w "$repository_root" 2>/dev/null || true)"
-  if [[ -n "$windows_repository_root" ]]; then
-    source_revision="$(git.exe -C "$windows_repository_root" rev-parse --verify HEAD 2>/dev/null || true)"
-  fi
-fi
-[[ "$source_revision" =~ ^[a-f0-9]{40}$ ]] || source_revision='unknown'
+[[ "$source_revision" =~ ^[a-f0-9]{40}$ ]] \
+  || { printf '%s\n' 'An exact Linux Git source revision is required for the local environment.' >&2; exit 2; }
 
 run_manager() {
   if [[ "$test_mode" == '1' ]]; then
@@ -79,9 +73,24 @@ run_manager() {
     sudo -n -- "$manager" "$@"
   fi
 }
+run_helm_environment() {
+  KUBECONFIG="$operator_home/.config/ace/local-kubeconfig" \
+    bash "$repository_root/scripts/local-helm-environment.sh" "$@"
+}
+run_local_python_checks() {
+  local python_environment="$operator_home/.local/share/ace/local-python"
+  export UV_PROJECT_ENVIRONMENT="$python_environment"
+  uv sync --project "$repository_root" --locked --python python3.13 --no-dev --no-install-project
+  ACE_LOCAL_PYTHON="$python_environment/bin/python" \
+    ACE_LOCAL_HARBOR_CLI="$python_environment/bin/harbor" \
+    bash "$repository_root/scripts/check-local-python-tools.sh"
+}
 
 case "$action" in
   install)
+    if [[ "$test_mode" != '1' ]]; then
+      run_local_python_checks
+    fi
     if [[ "$test_mode" == '1' ]]; then
       k3s_paths=("${ACE_LOCAL_TEST_K3S_UNIT:-}")
       docker_paths=("${ACE_LOCAL_TEST_DOCKER_UNIT:-}")
@@ -107,8 +116,21 @@ case "$action" in
 
     run_manager install "$repository_root" "${k3s_paths[0]}" "${docker_paths[0]}" \
       "$operator_uid" "$operator_gid" "$operator_home" "$selected_endpoint" "$source_revision"
+    if [[ "$test_mode" != '1' || "${ACE_LOCAL_TEST_HELM:-0}" == '1' ]]; then
+      run_helm_environment install
+    fi
     ;;
   uninstall)
+    if [[ "$test_mode" != '1' || "${ACE_LOCAL_TEST_HELM:-0}" == '1' ]]; then
+      kubeconfig="$operator_home/.config/ace/local-kubeconfig"
+      ownership_manifest='/var/lib/ace-local-environment/ownership.manifest'
+      if [[ -f "$kubeconfig" ]]; then
+        run_helm_environment uninstall
+      elif [[ -e "$ownership_manifest" || -L "$ownership_manifest" ]]; then
+        printf '%s\n' 'ACE owns a local k3s service but its kubeconfig is missing; refusing to stop k3s before Helm release cleanup.' >&2
+        exit 2
+      fi
+    fi
     run_manager uninstall "$operator_uid" "$operator_gid" "$operator_home"
     ;;
 esac

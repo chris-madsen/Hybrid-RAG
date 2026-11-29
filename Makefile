@@ -12,15 +12,15 @@ help: ## Show available commands
 install: ## Install pinned dependencies
 	npm ci
 
-install-local: ## Install ACE k3s and verify the existing system Docker API from the locked flake
+install-local: ## Install local Python tools, k3s and Helm-managed FalkorDB using the locked flake
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install
 
-uninstall-local: ## Remove ACE local units while preserving k3s and system Docker data
+uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and FalkorDB data
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
 
-install-python-providers: ## Install pinned Graphiti and HTTP provider dependencies
-	uv venv .venv-system --python /usr/bin/python3
-	uv pip install --python .venv-system/bin/python -r requirements-provider.txt
+install-python-providers: ## Install pinned Graphiti Core and Harbor into the Nix-managed local Python environment
+	UV_PROJECT_ENVIRONMENT="$(HOME)/.local/share/ace/local-python" $(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command uv sync --project . --locked --python python3.13 --no-dev --no-install-project
+	ACE_LOCAL_PYTHON="$(HOME)/.local/share/ace/local-python/bin/python" ACE_LOCAL_HARBOR_CLI="$(HOME)/.local/share/ace/local-python/bin/harbor" bash scripts/check-local-python-tools.sh
 
 check: ## Type-check the foundation
 	npm run check

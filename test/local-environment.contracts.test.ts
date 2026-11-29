@@ -5,6 +5,34 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const makefile = readFileSync(join(repositoryRoot, 'Makefile'), 'utf8');
+  const pyproject = readFileSync(join(repositoryRoot, 'pyproject.toml'), 'utf8');
+  const lock = readFileSync(join(repositoryRoot, 'uv.lock'), 'utf8');
+
+  assert.match(nixSource, /pkgs\.kubernetes-helm/u);
+  assert.match(makefile, /uv sync [^\n]*--locked/u);
+  assert.match(pyproject, /graphiti-core\[falkordb\]==0\.31\.2/u);
+  assert.match(pyproject, /harbor==0\.24\.0/u);
+  assert.match(lock, /name = "graphiti-core"[\s\S]*?version = "0\.31\.2"/u);
+  assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
+});
+
+test('FalkorDB chart retains its data claim and exposes no external service', () => {
+  const chartRoot = join(repositoryRoot, 'infra', 'helm', 'falkordb');
+  const pvc = readFileSync(join(chartRoot, 'templates', 'pvc.yaml'), 'utf8');
+  const service = readFileSync(join(chartRoot, 'templates', 'service.yaml'), 'utf8');
+  const stateful = readFileSync(join(chartRoot, 'templates', 'statefulset.yaml'), 'utf8');
+  const values = readFileSync(join(chartRoot, 'values.yaml'), 'utf8');
+
+  assert.match(pvc, /helm\.sh\/resource-policy:\s*keep/u);
+  assert.match(stateful, /mountPath:\s*\/var\/lib\/falkordb\/data/u);
+  assert.match(service, /type:\s*\{\{\s*\.Values\.service\.type\s*\}\}/u);
+  assert.match(values, /type:\s*ClusterIP/u);
+  assert.match(values, /tag:\s*v4\.20\.4-alpine/u);
+});
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
@@ -209,8 +237,7 @@ test('local install verifies the existing system Docker socket through the wrapp
   assert.match(script, /selected_endpoint="\$\{ACE_LOCAL_DOCKER_ENDPOINT:-unix:\/\/\/run\/docker\.sock\}"/u);
   assert.match(script, /ACE_LOCAL_DOCKER_ENDPOINT="\$selected_endpoint" docker info --format/u);
   assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/docker\.sock'/u);
-  assert.match(script, /git\.exe -C "\$windows_repository_root" rev-parse/u);
-  assert.match(script, /wslpath -w "\$repository_root"/u);
+  assert.doesNotMatch(script, /git\.exe|wslpath/u);
 });
 
 test('local service lifecycle converges, fails closed on conflicts, and preserves data during uninstall', {

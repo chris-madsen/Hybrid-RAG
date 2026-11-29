@@ -47,6 +47,9 @@ let
     '';
   };
 
+  helm = pkgs.kubernetes-helm;
+  bifrostNode = pkgs.nodejs_26;
+
   dockerCli = pkgs.writeShellScriptBin "docker" ''
     set -euo pipefail
 
@@ -185,6 +188,7 @@ let
       pkgs.clippy
       pkgs.k3s_1_37
       pkgs.kubectl
+      helm
       pkgs.shellcheck
       dockerCli
       manager
@@ -209,5 +213,5 @@ let
   };
 in
 {
-  inherit devShell dockerCli dockerUnit k3sUnit manager;
+  inherit bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager;
 }

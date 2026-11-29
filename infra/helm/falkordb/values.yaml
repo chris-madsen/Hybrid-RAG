@@ -1,0 +1,23 @@
+replicaCount: 1
+
+image:
+  repository: falkordb/falkordb
+  tag: v4.20.4-alpine
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 6379
+
+persistence:
+  storageClassName: local-path
+  accessMode: ReadWriteOnce
+  size: 8Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi

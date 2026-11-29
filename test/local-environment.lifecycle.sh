@@ -541,6 +541,84 @@ test_concurrent_installs_serialize_service_mutations() {
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
   assert_success test -f "$test_root/state/active/ace-local-docker.service"
 }
+test_falkordb_helm_lifecycle_is_idempotent() {
+  new_case
+  local helm_log="$test_root/helm.log"
+  local release_state="$test_root/falkordb.release"
+  touch "$test_root/kubeconfig"
+  cat >"$test_root/bin/helm" <<'HELM'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'helm %s\n' "$*" >>"$ACE_LOCAL_HELM_TEST_LOG"
+while [[ "$1" == --kubeconfig || "$1" == --namespace ]]; do shift 2; done
+case "$1" in
+  status)
+    if [[ "${ACE_LOCAL_HELM_STATUS_ERROR:-0}" == 1 ]]; then
+      printf '%s\n' 'Error: Kubernetes cluster unreachable' >&2
+      exit 1
+    fi
+    if [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_STATE" ]]; then exit 0; fi
+    printf '%s\n' 'Error: release: not found' >&2
+    exit 1
+    ;;
+  upgrade)
+    [[ "$2" == --install && "$3" == falkordb ]]
+    : >"$ACE_LOCAL_HELM_TEST_RELEASE_STATE"
+    ;;
+  uninstall)
+    [[ "$2" == falkordb ]]
+    rm -f -- "$ACE_LOCAL_HELM_TEST_RELEASE_STATE"
+    ;;
+  *)
+    printf 'unexpected helm command: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac
+HELM
+  cat >"$test_root/bin/kubectl" <<'KUBECTL'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'kubectl %s\n' "$*" >>"$ACE_LOCAL_HELM_TEST_LOG"
+case "$*" in
+  *'wait --for=jsonpath={.status.phase}=Bound pvc/falkordb-data'*) ;;
+  *'rollout status statefulset/falkordb'*) ;;
+  *'exec statefulset/falkordb -- redis-cli PING'*) printf '%s\n' PONG ;;
+  *'delete pvc'*) printf '%s\n' 'PVC deletion is forbidden' >&2; exit 3 ;;
+  *) printf 'unexpected kubectl command: %s\n' "$*" >&2; exit 2 ;;
+esac
+KUBECTL
+  chmod 755 "$test_root/bin/helm" "$test_root/bin/kubectl"
+
+  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    bash "$repository_root/scripts/local-helm-environment.sh" install
+  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    bash "$repository_root/scripts/local-helm-environment.sh" install
+  local status_output
+  if status_output="$(PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    ACE_LOCAL_HELM_STATUS_ERROR=1 bash "$repository_root/scripts/local-helm-environment.sh" uninstall 2>&1)"; then
+    fail 'uninstall unexpectedly succeeded when the Kubernetes API was unreachable'
+  fi
+  [[ "$status_output" == *'Kubernetes cluster unreachable'* ]] \
+    || fail "uninstall did not preserve the Helm API error: $status_output"
+  assert_file "$release_state"  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    bash "$repository_root/scripts/local-helm-environment.sh" uninstall  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    bash "$repository_root/scripts/local-helm-environment.sh" uninstall
+  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+    bash "$repository_root/scripts/local-helm-environment.sh" uninstall
+
+  [[ "$(grep -c '^helm .*upgrade --install falkordb ' "$helm_log")" -eq 2 ]] \
+    || fail 'install did not reconcile the FalkorDB Helm release twice'
+  [[ "$(grep -c '^helm .*uninstall falkordb$' "$helm_log")" -eq 1 ]] \
+    || { cat "$helm_log" >&2; fail 'uninstall did not remove the existing FalkorDB release exactly once'; }
+  ! grep -q 'delete pvc' "$helm_log" || fail 'FalkorDB uninstall attempted to delete persistent storage'
+  [[ ! -e "$release_state" ]] || fail 'FalkorDB Helm release remains after uninstall'
+}
 cleanup() {
   local root
   for root in "${test_roots[@]}"; do
@@ -572,4 +650,5 @@ test_unowned_active_ace_name_fails_closed
 test_k3s_version_change_requires_migration
 test_missing_gcroot_fails_before_service_changes
 test_concurrent_installs_serialize_service_mutations
+test_falkordb_helm_lifecycle_is_idempotent
 printf '%s\n' 'PASS: local environment lifecycle contracts'
