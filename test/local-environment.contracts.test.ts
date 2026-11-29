@@ -369,3 +369,18 @@ test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
   assert.match(nixSource, /inherit bifrostMuslCompiler/u);
   assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
 });
+
+// Candidate acceptance stays separate from the legacy host lifecycle until #408.
+test('native application image packaging uses existing Dockerfiles and OCI digests, not the Docker API', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
+  const native = builder.slice(builder.indexOf('if [[ "$image_builder" == buildkit ]]; then'), builder.indexOf('\nelse\n  docker build'));
+  assert.ok(native.length > 0);
+  assert.match(native, /git -C "\$repository_root" archive "\$source_commit"/u);
+  assert.match(native, /npm run build/u);
+  assert.match(native, /build_and_import "\$ace_context" Dockerfile\.ace/u);
+  assert.match(native, /build_and_import "\$bifrost_context" Dockerfile\.bifrost/u);
+  assert.match(native, /type=oci,name=/u);
+  assert.match(native, /images import --digests/u);
+  assert.match(native, /\$1 == ref && \$3 == digest/u);
+  assert.doesNotMatch(native, /\bdocker (build|save|info|image)\b/u);
+});

@@ -203,6 +203,7 @@ let
       pkgs.kubectl
       helm
       pkgs.shellcheck
+      pkgs.buildkit
       dockerCli
       manager
       pkgs.jq

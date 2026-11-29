@@ -44,7 +44,7 @@ const manifest = {
     node: process.version,
     typescript: dependencies.typescript ?? 'unknown',
   },
-  supportedNodeVersions: ['v18.19.0', 'v22.9.0', 'v22.23.4', 'v24.15.0'],
+  supportedNodeVersions: ['v18.19.0', 'v22.9.0', 'v22.23.4', 'v22.23.5', 'v24.15.0'],
 };
 manifest.bundleManifestSha256 = bundleManifestDigest({
   runtimeId: manifest.runtimeId,

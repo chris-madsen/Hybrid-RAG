@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'flake.nix'
+      - 'nix/local-environment.nix'
+      - 'scripts/build-local-images.sh'
+      - 'scripts/generate-runtime-provenance.mjs'
+      - 'Dockerfile.ace'
+      - 'infra/k8s/ace-local/Dockerfile.bifrost'
       - 'infra/k8s/harbor-sandbox/**'
       - 'infra/k8s/app-template.oci-ref'
       - 'scripts/install-harbor-kubernetes-candidate.sh'
@@ -16,7 +21,7 @@ permissions:
 jobs:
   real-harbor-k3s:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +171,11 @@ jobs:
             sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17 "$image"
           fi
           sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+          # Exercise the actual ACE/Bifrost packaging entrypoint in the same
+          # rootless builder, not a substitute toy image. Docker remains stopped.
+          export ACE_LOCAL_IMAGE_BUILDER=buildkit
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --no-write-lock-file --command bash -ec 'npm ci --no-audit --no-fund; bash scripts/build-local-images.sh'
+          if docker info >/dev/null 2>&1; then exit 1; fi
           helm --namespace "$namespace" uninstall harbor-builder --wait --timeout 90s
           kubectl delete namespace "$namespace" --wait=true --timeout=90s
           BUILDER
