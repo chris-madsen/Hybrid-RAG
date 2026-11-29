@@ -52,7 +52,7 @@ test('flake lock pins immutable Nix inputs with revisions and content hashes', (
   }
 });
 
-test('generated k3s and Docker units use pinned binaries and private persistent endpoints', {
+test('generated k3s unit is pinned and Docker integration checks the existing system daemon', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
   const k3sUnit = buildUnit('ace-local-k3s-unit');
@@ -63,24 +63,27 @@ test('generated k3s and Docker units use pinned binaries and private persistent 
   assert.match(k3sUnit, /--write-kubeconfig=\/var\/lib\/rancher\/k3s\/ace-local\.yaml/u);
   assert.match(k3sUnit, /Restart=always/u);
 
-  assert.match(dockerUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/dockerd/u);
-  assert.match(dockerUnit, /--host=unix:\/\/\/run\/ace-docker\/docker\.sock/u);
-  assert.match(dockerUnit, /--data-root=\/var\/lib\/docker/u);
-  assert.match(dockerUnit, /Restart=always/u);
+  assert.match(dockerUnit, /Type=oneshot/u);
+  assert.match(dockerUnit, /Requires=docker\.service/u);
+  assert.match(dockerUnit, /After=docker\.service/u);
+  assert.match(dockerUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/docker --host=unix:\/\/\/run\/docker\.sock info/u);
+  assert.match(dockerUnit, /RemainAfterExit=yes/u);
+  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|Restart=/u);
   assert.doesNotMatch(dockerUnit, /tcp:\/\//u);
 });
 
-test('Docker CLI wrapper requires an explicit local socket and rejects contexts and remote endpoints', {
+test('Docker CLI wrapper uses the existing system socket through sudo and rejects remote contexts', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
   const wrapperPath = buildOutput('ace-docker-cli');
   const wrapper = readFileSync(join(wrapperPath, 'bin', 'docker'), 'utf8');
 
   assert.match(wrapper, /ACE_LOCAL_DOCKER_ENDPOINT/u);
-  assert.match(wrapper, /unix:\/\/\/run\/ace-docker\/docker\.sock/u);
+  assert.match(wrapper, /unix:\/\/\/run\/docker\.sock/u);
   assert.match(wrapper, /DOCKER_CONTEXT/u);
   assert.match(wrapper, /DOCKER_HOST/u);
-  assert.match(wrapper, /sudo .*docker/u);
+  assert.match(wrapper, /exec \/usr\/bin\/sudo -n -- .*\/bin\/docker --host/u);
+  assert.doesNotMatch(wrapper, /ace-docker|dockerd/u);
   assert.doesNotMatch(wrapper, /docker group|usermod|chmod.*docker\.sock/iu);
 });
 
@@ -108,6 +111,49 @@ test('Nix bootstrap pins the Ubuntu installer and bounds the systemd preflight',
   assert.doesNotMatch(bootstrap, /nix-latest|apt(-get)? install/iu);
 });
 
+test('pinned uv release is patched to use the Nix store ELF loader', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const uvPackageStart = nixSource.indexOf('  uv0123 =');
+  const uvPackageEnd = nixSource.indexOf('\n\n  dockerCli =', uvPackageStart);
+  assert.ok(uvPackageStart >= 0 && uvPackageEnd > uvPackageStart, 'expected a pinned uv derivation');
+  const uvPackage = nixSource.slice(uvPackageStart, uvPackageEnd);
+
+  assert.match(uvPackage, /nativeBuildInputs = \[\s*pkgs\.autoPatchelfHook\s*\]/u);
+  assert.match(uvPackage, /buildInputs = \[\s*pkgs\.glibc\s+pkgs\.stdenv\.cc\.cc\.lib\s*\]/u);
+});
+
+test('ACE Docker integration never starts or configures a second daemon', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const dockerUnitStart = nixSource.indexOf('  dockerUnit =');
+  const managerStart = nixSource.indexOf('\n\n  manager =', dockerUnitStart);
+  assert.ok(dockerUnitStart >= 0 && managerStart > dockerUnitStart, 'expected a Docker systemd unit declaration');
+  const dockerUnit = nixSource.slice(dockerUnitStart, managerStart);
+
+  assert.match(dockerUnit, /\/run\/docker\.sock/u);
+  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|\/run\/ace-docker/u);
+});
+
+test('Docker CLI wrapper uses only the existing Docker socket and keeps host permissions unchanged', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const dockerCliStart = nixSource.indexOf('  dockerCli =');
+  const k3sUnitStart = nixSource.indexOf('\n\n  k3sUnit =', dockerCliStart);
+  assert.ok(dockerCliStart >= 0 && k3sUnitStart > dockerCliStart, 'expected a Docker CLI wrapper declaration');
+  const dockerCli = nixSource.slice(dockerCliStart, k3sUnitStart);
+
+  assert.match(dockerCli, /managed_endpoint="unix:\/\/\/run\/docker\.sock"/u);
+  assert.match(dockerCli, /exec \/usr\/bin\/sudo -n -- \$\{pkgs\.docker\}\/bin\/docker --host/u);
+  assert.doesNotMatch(dockerCli, /ace-docker\.sock|dockerd|usermod|chmod.*docker\.sock/u);
+});
+
+test('Nix shell reports k3s package metadata without running the stateful binary', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const shellHook = nixSource.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
+  assert.ok(shellHook, 'expected a Nix devShell shellHook');
+
+  assert.match(shellHook, /pkgs\.k3s_1_37\.version/u);
+  assert.doesNotMatch(shellHook, /k3s --version/u);
+});
+
 test('Nix packages the immutable lifecycle manager with a serialized system mutation entrypoint', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
@@ -133,21 +179,38 @@ test('production service admission binds both unit paths and contents to the fla
   assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile dockerUnit\)/u);
 });
 
-test('local Make targets use the pinned flake shell and stay separate from project dependency installation', () => {
+test('local Make targets stage the pinned flake for WSL and stay separate from project dependency installation', () => {
   const makefile = readFileSync(join(repositoryRoot, 'Makefile'), 'utf8');
   const localTargets = makefile.match(/^(?:install-local|uninstall-local):[^\n]*(?:\n[ \t].*)*/gmu)?.join('\n') ?? '';
 
   assert.match(makefile, /^\.PHONY:.*\binstall-local\b.*\buninstall-local\b/mu);
-  assert.match(localTargets, /\$\((?:NIX|nix)\) .*develop.*--command bash scripts\/local-environment\.sh install/u);
-  assert.match(localTargets, /\$\((?:NIX|nix)\) .*develop.*--command bash scripts\/local-environment\.sh uninstall/u);
+  assert.match(localTargets, /bash scripts\/local-environment-entrypoint\.sh install/u);
+  assert.match(localTargets, /bash scripts\/local-environment-entrypoint\.sh uninstall/u);
   assert.doesNotMatch(localTargets, /npm (?:ci|install)/u);
 });
 
-test('local install verifies an explicitly selected external Docker socket as the operator', () => {
+test('local environment entrypoint stages a standalone pinned flake before entering its shell', {
+  skip: !bashAvailable && 'Bash is required for the WSL flake staging contract test',
+}, () => {
+  const result = spawnSync('bash', [join(repositoryRoot, 'test', 'local-environment.flake-staging.sh')], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    maxBuffer: 1024 * 1024,
+    timeout: 30_000,
+  });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'local flake staging contract failed');
+  assert.match(result.stdout, /local environment flake staging passed/u);
+});
+
+test('local install verifies the existing system Docker socket through the wrapper before mutations', () => {
   const script = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
 
+  assert.match(script, /selected_endpoint="\$\{ACE_LOCAL_DOCKER_ENDPOINT:-unix:\/\/\/run\/docker\.sock\}"/u);
   assert.match(script, /ACE_LOCAL_DOCKER_ENDPOINT="\$selected_endpoint" docker info --format/u);
-  assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/ace-docker\/docker\.sock'/u);
+  assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/docker\.sock'/u);
+  assert.match(script, /git\.exe -C "\$windows_repository_root" rev-parse/u);
+  assert.match(script, /wslpath -w "\$repository_root"/u);
 });
 
 test('local service lifecycle converges, fails closed on conflicts, and preserves data during uninstall', {

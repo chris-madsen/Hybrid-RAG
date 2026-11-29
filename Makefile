@@ -2,7 +2,6 @@ SHELL := bash
 .DEFAULT_GOAL := help
 ACE_IMAGE_TAG ?= ace:local
 NIX ?= $(shell command -v nix 2>/dev/null || printf '/nix/var/nix/profiles/default/bin/nix')
-NIX_FLAKE_FLAGS ?= --extra-experimental-features 'nix-command flakes'
 
 .PHONY: help install install-local uninstall-local install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
 
@@ -13,11 +12,11 @@ help: ## Show available commands
 install: ## Install pinned dependencies
 	npm ci
 
-install-local: ## Install ACE-owned local k3s and Docker services from the locked flake
-	$(NIX) $(NIX_FLAKE_FLAGS) develop .#default --command bash scripts/local-environment.sh install
+install-local: ## Install ACE k3s and verify the existing system Docker API from the locked flake
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install
 
-uninstall-local: ## Remove ACE-owned local services while preserving cluster and Docker data
-	$(NIX) $(NIX_FLAKE_FLAGS) develop .#default --command bash scripts/local-environment.sh uninstall
+uninstall-local: ## Remove ACE local units while preserving k3s and system Docker data
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
 
 install-python-providers: ## Install pinned Graphiti and HTTP provider dependencies
 	uv venv .venv-system --python /usr/bin/python3

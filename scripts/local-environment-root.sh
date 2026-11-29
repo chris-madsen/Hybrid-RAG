@@ -64,25 +64,24 @@ socket_exists() {
 
 readonly k3s_service='ace-local-k3s.service'
 readonly docker_service='ace-local-docker.service'
-readonly k3s_unit_link="$(path_for /etc/systemd/system/ace-local-k3s.service)"
-readonly docker_unit_link="$(path_for /etc/systemd/system/ace-local-docker.service)"
-readonly k3s_data="$(path_for /var/lib/rancher/k3s)"
-readonly docker_data="$(path_for /var/lib/docker)"
-readonly metadata_dir="$(path_for /var/lib/ace-local-environment)"
+k3s_unit_link="$(path_for /etc/systemd/system/ace-local-k3s.service)"
+docker_unit_link="$(path_for /etc/systemd/system/ace-local-docker.service)"
+k3s_data="$(path_for /var/lib/rancher/k3s)"
+docker_data="$(path_for /var/lib/ace-local/docker)"
+metadata_dir="$(path_for /var/lib/ace-local-environment)"
 readonly ownership_record="$metadata_dir/ownership.manifest"
 readonly uninstall_record="$metadata_dir/uninstall.transaction"
 readonly install_record="$metadata_dir/install.transaction"
 readonly install_transaction_dir="$metadata_dir/install.transaction.d"
 readonly data_record="$metadata_dir/data-ownership.manifest"
 readonly internal_kubeconfig="$k3s_data/ace-local.yaml"
-readonly default_docker_socket="$(path_for /run/docker.sock)"
-readonly managed_docker_socket="$(path_for /run/ace-docker/docker.sock)"
-readonly gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
-readonly lifecycle_lock_dir="$(path_for /run/lock)"
+gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
+lifecycle_lock_dir="$(path_for /run/lock)"
 readonly lifecycle_lock_file="$lifecycle_lock_dir/ace-local-environment.lock"
+readonly k3s_unit_link docker_unit_link k3s_data docker_data metadata_dir
+readonly gcroot_dir lifecycle_lock_dir
 umask 077
 
-manifest_file=''
 manifest_uid=''
 manifest_gid=''
 declare -A manifest=()
@@ -90,22 +89,6 @@ declare -A uninstall_journal=()
 declare -A install_journal=()
 
 declare -a CREATED_ROOTS=()
-txn_active=0
-txn_manifest_committed=0
-txn_k3s_touched=0
-txn_docker_touched=0
-txn_temp_dir=''
-txn_new_k3s_unit=''
-txn_new_docker_unit=''
-txn_old_k3s_unit=''
-txn_old_docker_unit=''
-txn_user_config=''
-txn_internal_config_preexisting=0
-txn_user_config_preexisting=0
-txn_internal_backup=''
-txn_user_backup=''
-txn_uid=''
-txn_gid=''
 
 rollback_install() {
   local status=$?
@@ -257,20 +240,20 @@ validate_unit_output() {
     [[ "$(grep -Fc 'Restart=always' "$unit_path")" == '1' ]] || fail 'k3s unit must declare Restart=always'
     [[ "$unit_path" == *-ace-local-k3s.service ]] || fail 'unexpected k3s unit output name'
     K3S_BINARY="$binary"
-    K3S_STORE_ROOT="${binary%/bin/k3s}"
     K3S_UNIT_PATH="$unit_path"
   elif [[ "$kind" == 'docker' ]]; then
     exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
     [[ "$exec_line" != *$'\n'* ]] || fail 'Docker unit must have exactly one ExecStart'
     binary="${exec_line#ExecStart=}"
     binary="${binary%% *}"
-    expected="ExecStart=$binary --host=unix:///run/ace-docker/docker.sock --data-root=/var/lib/docker --exec-root=/run/ace-docker/exec"
-    [[ "$exec_line" == "$expected" && "$binary" == */bin/dockerd ]] || fail 'Docker unit does not match the reviewed private socket and data root'
-    [[ "$(grep -Fc 'Restart=always' "$unit_path")" == '1' ]] || fail 'Docker unit must declare Restart=always'
-    ! grep -qE 'tcp://' "$unit_path" || fail 'Docker unit must not expose a TCP listener'
+    expected="ExecStart=$binary --host=unix:///run/docker.sock info --format={{.ServerVersion}}"
+    [[ "$exec_line" == "$expected" && "$binary" == */bin/docker ]] || fail 'Docker unit must check the existing system Docker API through /run/docker.sock'
+    [[ "$(grep -Fc 'Type=oneshot' "$unit_path")" == '1' && "$(grep -Fc 'RemainAfterExit=yes' "$unit_path")" == '1' ]] \
+      || fail 'Docker API readiness unit must be a successful oneshot check'
+    grep -Fqx 'Requires=docker.service' "$unit_path" || fail 'Docker API readiness unit must require the existing system Docker service'
+    ! grep -qE 'dockerd|data-root|exec-root|pidfile|tcp://' "$unit_path" || fail 'Docker API readiness unit must not manage a Docker daemon or storage'
     [[ "$unit_path" == *-ace-local-docker.service ]] || fail 'unexpected Docker unit output name'
     DOCKER_BINARY="$binary"
-    DOCKER_STORE_ROOT="${binary%/bin/dockerd}"
     DOCKER_UNIT_PATH="$unit_path"
   else
     fail "unknown unit kind: $kind"
@@ -360,7 +343,9 @@ validate_home() {
 }
 
 validate_user_config_path() {
-  local uid="$1" gid="$2" home="$3" config_dir="$home/.config" ace_dir="$home/.config/ace"
+  local uid="$1" gid="$2" home="$3" config_dir ace_dir
+  config_dir="$home/.config"
+  ace_dir="$config_dir/ace"
   validate_home "$uid" "$gid" "$home"
   if [[ -e "$config_dir" || -L "$config_dir" ]]; then
     [[ -d "$config_dir" && ! -L "$config_dir" ]] || fail 'operator .config path must be a real directory'
@@ -376,17 +361,26 @@ validate_user_config_path() {
 }
 
 validate_data_ownership() {
-  local expected_k3s="$1" expected_docker="$2" owner_uid="$3"
+  local expected_k3s="$1" owner_uid="$2"
   require_real_directory_or_absent "$k3s_data"
   require_real_directory_or_absent "$docker_data"
   if [[ -e "$data_record" || -L "$data_record" ]]; then
     require_owned_file "$data_record" "$owner_uid" 600
     local -A data_manifest=()
     read_checksummed_file "$data_record" data_manifest
-    [[ "${data_manifest[schemaVersion]:-}" == '1' \
-      && "${data_manifest[k3sVersion]:-}" == "$expected_k3s" \
-      && "${data_manifest[dockerVersion]:-}" == "$expected_docker" ]] \
-      || fail 'persistent data was recorded for different k3s/Docker versions; a reviewed migration is required'
+    if [[ "${data_manifest[schemaVersion]:-}" == '1' ]]; then
+      [[ "${data_manifest[k3sVersion]:-}" == "$expected_k3s" \
+        && "${data_manifest[dockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+        || fail 'legacy persistent data ownership record does not match the pinned k3s state'
+    elif [[ "${data_manifest[schemaVersion]:-}" == '2' ]]; then
+      [[ "${data_manifest[k3sVersion]:-}" == "$expected_k3s" \
+        && "${data_manifest[dockerEndpoint]:-}" == 'unix:///run/docker.sock' \
+        && ( "${data_manifest[legacyDockerVersion]:-}" == 'none' \
+          || "${data_manifest[legacyDockerVersion]:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]] \
+        || fail 'persistent data was recorded for different k3s state or Docker endpoint; a reviewed migration is required'
+    else
+      fail 'unsupported persistent data ownership record schema'
+    fi
   else
     if directory_has_entries "$k3s_data" || directory_has_entries "$docker_data"; then
       fail 'existing k3s or Docker data has no ACE ownership/version record; refusing to adopt it'
@@ -395,11 +389,18 @@ validate_data_ownership() {
 }
 
 write_data_ownership() {
-  local k3s_version="$1" docker_version="$2" uid="$3" gid="$4" body
+  local k3s_version="$1" uid="$2" gid="$3" body legacy_docker_version='none'
   if [[ -e "$data_record" || -L "$data_record" ]]; then
-    return 0
+    local -A data_manifest=()
+    require_owned_file "$data_record" "$uid" 600
+    read_checksummed_file "$data_record" data_manifest
+    if [[ "${data_manifest[schemaVersion]:-}" == '2' ]]; then
+      return 0
+    fi
+    legacy_docker_version="${data_manifest[dockerVersion]}"
   fi
-  body="$(printf 'schemaVersion=1\nk3sVersion=%s\ndockerVersion=%s\n' "$k3s_version" "$docker_version")"
+  body="$(printf 'schemaVersion=2\nk3sVersion=%s\ndockerEndpoint=unix:///run/docker.sock\nlegacyDockerVersion=%s\n' \
+    "$k3s_version" "$legacy_docker_version")"
   write_checksummed_file "$data_record" "$body" 600 "$uid" "$gid"
 }
 
@@ -783,7 +784,8 @@ remove_owned_gcroot() {
 }
 
 install_user_kubeconfig() {
-  local uid="$1" gid="$2" home="$3" output_path="$home/.config/ace/local-kubeconfig" temporary
+  local uid="$1" gid="$2" home="$3" output_path temporary
+  output_path="$home/.config/ace/local-kubeconfig"
   validate_user_config_path "$uid" "$gid" "$home"
   if [[ -e "$output_path" || -L "$output_path" ]]; then
     [[ -n "${manifest[userKubeconfig]:-}" && "${manifest[userKubeconfig]}" == "$output_path" \
@@ -805,8 +807,8 @@ install_environment() {
   [[ "$#" -eq 8 ]] || fail 'install requires source root, two unit outputs, operator uid/gid/home, selected Docker endpoint and source revision'
   local source_root="$1" requested_k3s_unit="$2" requested_docker_unit="$3" uid="$4" gid="$5" home="$6" selected_endpoint="$7" source_revision="$8"
   local k3s_version docker_version lock_sha source_revision user_config user_sha internal_sha k3s_root docker_root
-  local old_k3s_unit='' old_docker_unit='' old_k3s_root='' old_docker_root='' old_user_sha='' old_internal_sha=''
-  local old_k3s_version='' old_docker_version='' previous_retired='' retired_roots='' endpoint_path old_manifest_sha=''
+  local old_k3s_unit='' old_docker_unit='' old_k3s_root='' old_docker_root=''
+  local old_k3s_version='' previous_retired='' retired_roots='' endpoint_path old_manifest_sha=''
   local internal_config_preexisting=0
   local user_config_preexisting=0 old_k3s_active=0 old_docker_active=0 old_k3s_enabled=0 old_docker_enabled=0
   local -a old_retired=()
@@ -822,11 +824,9 @@ install_environment() {
   validate_unit_output k3s "$requested_k3s_unit"
   k3s_version="$(unit_version k3s "$K3S_BINARY")"
   local k3s_unit="$K3S_UNIT_PATH"
-  local k3s_store="$K3S_STORE_ROOT"
   validate_unit_output docker "$requested_docker_unit"
   docker_version="$(unit_version docker "$DOCKER_BINARY")"
   local docker_unit="$DOCKER_UNIT_PATH"
-  local docker_store="$DOCKER_STORE_ROOT"
 
   if [[ "$test_mode" != '1' ]]; then
     [[ -d /run/systemd/system ]] || fail 'systemd is not running'
@@ -834,24 +834,16 @@ install_environment() {
       || fail 'systemd system manager did not respond within five seconds'
   fi
 
-  if [[ -n "$selected_endpoint" ]]; then
-    case "$selected_endpoint" in
-      unix:///*) endpoint_path="${selected_endpoint#unix://}" ;;
-      *) fail 'ACE_LOCAL_DOCKER_ENDPOINT must explicitly select a local unix:///path socket' ;;
-    esac
-    socket_exists "$endpoint_path" || fail 'the explicitly selected Docker endpoint is not a local Unix socket'
-  elif [[ -e "$default_docker_socket" || -L "$default_docker_socket" ]]; then
-    fail 'an existing default Docker socket must be explicitly selected before local installation'
-  fi
+  [[ -n "$selected_endpoint" ]] || selected_endpoint='unix:///run/docker.sock'
+  [[ "$selected_endpoint" == 'unix:///run/docker.sock' ]] \
+    || fail 'this local environment uses the existing system Docker socket at unix:///run/docker.sock'
+  endpoint_path="${selected_endpoint#unix://}"
+  socket_exists "$endpoint_path" || fail 'the system Docker endpoint is not a local Unix socket'
   if [[ "$test_mode" != '1' ]]; then
-    if /usr/bin/systemctl is-active --quiet docker.service; then
-      fail 'an unrelated docker.service is active and owns the shared Docker data root'
-    fi
     if /usr/bin/systemctl is-active --quiet k3s.service; then
       fail 'an unrelated k3s.service is active and owns the shared k3s data root'
     fi
   else
-    if systemctl_run is-active --quiet docker.service; then fail 'unrelated docker.service is active'; fi
     if systemctl_run is-active --quiet k3s.service; then fail 'unrelated k3s.service is active'; fi
   fi
 
@@ -871,13 +863,10 @@ install_environment() {
     old_k3s_root="${manifest[k3sRoot]}"
     old_docker_root="${manifest[dockerRoot]}"
     old_k3s_version="${manifest[k3sVersion]}"
-    old_docker_version="${manifest[dockerVersion]}"
-    old_user_sha="${manifest[userKubeconfigSha256]}"
-    old_internal_sha="${manifest[internalKubeconfigSha256]}"
     previous_retired="${manifest[retiredRoots]}"
     validate_manifest_resources "$home/.config/ace/local-kubeconfig" "$(id -u)"
-    [[ "$old_k3s_version" == "$k3s_version" && "$old_docker_version" == "$docker_version" ]] \
-      || fail 'service version change against existing data requires a separately reviewed migration'
+    [[ "$old_k3s_version" == "$k3s_version" ]] \
+      || fail 'k3s version change against existing cluster data requires a separately reviewed migration'
   else
     ensure_unit_path_free_or_owned "$k3s_unit_link" ''
     ensure_unit_path_free_or_owned "$docker_unit_link" ''
@@ -893,7 +882,7 @@ install_environment() {
 
   ensure_unit_path_free_or_owned "$k3s_unit_link" "$old_k3s_unit"
   ensure_unit_path_free_or_owned "$docker_unit_link" "$old_docker_unit"
-  validate_data_ownership "$k3s_version" "$docker_version" "$(id -u)"
+  validate_data_ownership "$k3s_version" "$(id -u)"
   if [[ -e "$internal_kubeconfig" ]]; then internal_config_preexisting=1; fi
   user_config="$home/.config/ace/local-kubeconfig"
   if [[ -e "$user_config" ]]; then user_config_preexisting=1; fi
@@ -912,23 +901,6 @@ install_environment() {
   if systemctl_run is-enabled --quiet "$k3s_service"; then old_k3s_enabled=1; fi
   if systemctl_run is-enabled --quiet "$docker_service"; then old_docker_enabled=1; fi
 
-  txn_active=1
-  txn_manifest_committed=0
-  txn_k3s_touched=0
-  txn_docker_touched=0
-  txn_new_k3s_unit="$k3s_unit"
-  txn_new_docker_unit="$docker_unit"
-  txn_old_k3s_unit="$old_k3s_unit"
-  txn_old_docker_unit="$old_docker_unit"
-  txn_user_config="$user_config"
-  txn_user_config_written=0
-  txn_internal_config_preexisting="$internal_config_preexisting"
-  txn_user_config_preexisting=0
-  txn_internal_backup=''
-  txn_user_backup=''
-  txn_uid="$uid"
-  txn_gid="$gid"
-  txn_temp_dir="$install_transaction_dir"
   CREATED_ROOTS=()
   trap rollback_install EXIT
 
@@ -983,20 +955,17 @@ install_environment() {
   if [[ "$test_mode" != '1' ]]; then
     install -d -m 700 -o 0 -g 0 -- "$metadata_dir" "$gcroot_dir"
     install -d -m 700 -o 0 -g 0 -- "$k3s_data"
-    install -d -m 711 -o 0 -g 0 -- "$docker_data"
   else
-    mkdir -p -- "$metadata_dir" "$gcroot_dir" "$k3s_data" "$docker_data"
+    mkdir -p -- "$metadata_dir" "$gcroot_dir" "$k3s_data"
   fi
-  write_data_ownership "$k3s_version" "$docker_version" "$(id -u)" "$(id -g)"
+  write_data_ownership "$k3s_version" "$(id -u)" "$(id -g)"
 
   k3s_root="$(add_gcroot k3s "$k3s_unit")"
   docker_root="$(add_gcroot docker "$docker_unit")"
   replace_unit_link "$k3s_unit_link" "$k3s_unit" "$old_k3s_unit"
   replace_unit_link "$docker_unit_link" "$docker_unit" "$old_docker_unit"
   systemctl_run daemon-reload
-  txn_k3s_touched=1
   systemctl_run enable "$k3s_service"
-  txn_docker_touched=1
   systemctl_run enable "$docker_service"
   if [[ -n "$old_k3s_unit" && "$old_k3s_unit" != "$k3s_unit" ]]; then
     systemctl_run restart "$k3s_service"
@@ -1014,14 +983,11 @@ install_environment() {
     if systemctl_run is-active --quiet "$k3s_service" \
       && systemctl_run is-active --quiet "$docker_service"; then
       node_state="$(kubectl_run --kubeconfig "$internal_kubeconfig" get nodes --output='go-template={{len .items}}:{{range .items}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}READY{{end}}{{end}}{{end}}' 2>/dev/null || true)"
-      selected_docker_ready=1
-      if [[ -n "$selected_endpoint" && "$selected_endpoint" != 'unix:///run/ace-docker/docker.sock' ]] \
-        && ! docker_run --host "$selected_endpoint" info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
-        selected_docker_ready=0
+      selected_docker_ready=0
+      if docker_run --host "$selected_endpoint" info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+        selected_docker_ready=1
       fi
-      if [[ "$node_state" == '1:READY' ]] && socket_exists "$managed_docker_socket" \
-        && docker_run --host unix:///run/ace-docker/docker.sock info --format '{{.ServerVersion}}' >/dev/null 2>&1 \
-        && [[ "$selected_docker_ready" -eq 1 ]]; then
+      if [[ "$node_state" == '1:READY' ]] && [[ "$selected_docker_ready" -eq 1 ]]; then
         ready=1
         break
       fi
@@ -1029,13 +995,11 @@ install_environment() {
     if [[ "$test_mode" == '1' ]]; then break; fi
     sleep 2
   done
-  [[ "$ready" -eq 1 ]] || fail 'k3s node, ACE Docker daemon, or explicitly selected Docker endpoint did not become ready'
+  [[ "$ready" -eq 1 ]] || fail 'k3s node or existing system Docker API did not become ready'
 
   require_owned_file "$internal_kubeconfig" "$(id -u)" 600
   internal_sha="$(file_sha256 "$internal_kubeconfig")"
-  txn_user_config_written=1
   user_config="$(install_user_kubeconfig "$uid" "$gid" "$home")"
-  txn_user_config="$user_config"
   user_sha="$(file_sha256 "$user_config")"
 
   if [[ -n "$old_k3s_root" && "$old_k3s_root" != "$k3s_root" ]]; then retired_roots="$old_k3s_root"; fi
@@ -1058,7 +1022,6 @@ install_environment() {
   install_journal[expectedRetiredRoots]="$retired_roots"
   write_install_journal committing
   write_checksummed_file "$ownership_record" "$manifest_content" 600 "$(id -u)" "$(id -g)"
-  txn_manifest_committed=1
   clean_install_transaction
 
   if [[ -n "$retired_roots" ]]; then
@@ -1076,14 +1039,14 @@ install_environment() {
     write_checksummed_file "$ownership_record" "$manifest_content" 600 "$(id -u)" "$(id -g)"
     [[ -z "$retired_roots" ]] || printf '%s\n' 'warning: retained an old Nix GC root after a cleanup error' >&2
   fi
-  txn_active=0
   trap - EXIT
   printf 'ACE local services are ready; kubeconfig: %s\n' "$user_config"
 }
 
 uninstall_environment() {
   [[ "$#" -eq 3 ]] || fail 'uninstall requires the operator uid/gid and home path'
-  local operator_uid="$1" operator_gid="$2" operator_home="$3" owner_uid="$(id -u)"
+  local operator_uid="$1" operator_gid="$2" operator_home="$3" owner_uid
+  owner_uid="$(id -u)"
   local user_config root_path target kind k3s_link_present=0 docker_link_present=0 k3s_was_active=0 allow_missing=0
   validate_home "$operator_uid" "$operator_gid" "$operator_home"
   user_config="$operator_home/.config/ace/local-kubeconfig"
@@ -1123,7 +1086,7 @@ uninstall_environment() {
     allow_missing=0
   fi
   validate_manifest_resources "$user_config" "$owner_uid" "$allow_missing"
-  validate_data_ownership "${manifest[k3sVersion]}" "${manifest[dockerVersion]}" "$owner_uid"
+  validate_data_ownership "${manifest[k3sVersion]}" "$owner_uid"
   if [[ "$allow_missing" -eq 0 ]]; then write_uninstall_journal stopping; fi
 
   if [[ -L "$k3s_unit_link" ]]; then k3s_link_present=1; fi

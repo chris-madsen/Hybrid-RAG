@@ -33,6 +33,8 @@ let
     };
     sourceRoot = "uv-x86_64-unknown-linux-gnu";
     dontBuild = true;
+    nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+    buildInputs = [ pkgs.glibc pkgs.stdenv.cc.cc.lib ];
     installPhase = ''
       runHook preInstall
       install -Dm755 uv "$out/bin/uv"
@@ -48,8 +50,8 @@ let
   dockerCli = pkgs.writeShellScriptBin "docker" ''
     set -euo pipefail
 
-    managed_endpoint="unix:///run/ace-docker/docker.sock"
-    selected_endpoint="''${ACE_LOCAL_DOCKER_ENDPOINT:-}"
+    managed_endpoint="unix:///run/docker.sock"
+    selected_endpoint="''${ACE_LOCAL_DOCKER_ENDPOINT:-$managed_endpoint}"
 
     for argument in "$@"; do
       case "$argument" in
@@ -82,17 +84,21 @@ let
         ;;
     esac
 
+    if [[ "$selected_endpoint" != "$managed_endpoint" ]]; then
+      printf '%s\n' 'This local environment uses the existing system Docker socket at unix:///run/docker.sock.' >&2
+      exit 2
+    fi
+
     if [[ ! -S "$socket_path" ]]; then
-      printf 'Selected Docker socket is missing or not a Unix socket: %s\n' "$socket_path" >&2
+      printf 'Selected Docker socket is missing, inaccessible, or not a Unix socket: %s\n' "$socket_path" >&2
       exit 2
     fi
 
     unset DOCKER_HOST DOCKER_CONTEXT
-    if [[ "$selected_endpoint" == "$managed_endpoint" ]]; then
-      exec /usr/bin/sudo -- ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
+    if [[ "$(id -u)" -eq 0 ]]; then
+      exec ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
     fi
-
-    exec ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
+    exec /usr/bin/sudo -n -- ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
   '';
 
   k3sUnit = pkgs.writeText "ace-local-k3s.service" ''
@@ -127,31 +133,15 @@ let
 
   dockerUnit = pkgs.writeText "ace-local-docker.service" ''
     [Unit]
-    Description=ACE local Docker Engine
-    Wants=network-online.target
-    After=network-online.target
+    Description=ACE local Docker API readiness check
+    Requires=docker.service
+    After=docker.service
 
     [Service]
-    Type=notify
-    NotifyAccess=all
-    Environment=PATH=${lib.makeBinPath [
-      pkgs.docker
-      pkgs.iptables
-      pkgs.iproute2
-      pkgs.util-linux
-      pkgs.kmod
-      pkgs.coreutils
-      pkgs.procps
-    ]}
-    RuntimeDirectory=ace-docker
-    RuntimeDirectoryMode=0750
-    ExecStart=${pkgs.docker}/bin/dockerd --host=unix:///run/ace-docker/docker.sock --data-root=/var/lib/docker --exec-root=/run/ace-docker/exec
-    Restart=always
-    RestartSec=5s
-    KillMode=process
-    Delegate=yes
-    LimitNOFILE=1048576
-    TasksMax=infinity
+    Type=oneshot
+    TimeoutStartSec=30s
+    ExecStart=${pkgs.docker}/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
+    RemainAfterExit=yes
 
     [Install]
     WantedBy=multi-user.target
@@ -212,8 +202,9 @@ let
         "  Go: $(go version) / $(PATH=${go123}/bin:${goPkgs.go_1_27}/bin go version)" \
         "  Python: $(python3.13 --version) / $(python3.14 --version)" \
         "  uv: $(uv --version)" \
-        "  k3s: $(k3s --version | head -n 1)" \
-        "  kubectl: $(kubectl version --client --output=yaml | head -n 2 | tail -n 1)"
+        "  k3s: ${pkgs.k3s_1_37.version}" \
+        "  kubectl: $(kubectl version --client --output=yaml | head -n 2 | tail -n 1)" \
+        "  Docker endpoint: unix:///run/docker.sock (existing system Docker)"
     '';
   };
 in

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-readonly test_uid="$(id -u)"
-readonly test_gid="$(id -g)"
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly repository_root
+test_uid="$(id -u)"
+readonly test_uid
+test_gid="$(id -g)"
+readonly test_gid
 declare -a test_roots=()
 test_root=''
 home_path=''
@@ -49,17 +52,17 @@ new_case() {
     "$test_root/etc/systemd/system" "$test_root/var/lib" "$test_root/run"
 
   local k3s_store="$test_root/nix/store/01234567890123456789012345678901-k3s"
-  local docker_store="$test_root/nix/store/11234567890123456789012345678901-docker"
+  local docker_store="$test_root/nix/store/11234567890123456789012345678901-docker-cli"
   mkdir -p "$k3s_store/bin" "$docker_store/bin"
   cat >"$k3s_store/bin/k3s" <<'K3S'
 #!/usr/bin/env bash
 printf '%s\n' 'k3s version v1.37.0+k3s1 (test) go version go1.27.4'
 K3S
-  cat >"$docker_store/bin/dockerd" <<'DOCKERD'
+  cat >"$docker_store/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 printf '%s\n' 'Docker version 29.1.0, build test'
-DOCKERD
-  chmod 755 "$k3s_store/bin/k3s" "$docker_store/bin/dockerd"
+DOCKER
+  chmod 755 "$k3s_store/bin/k3s" "$docker_store/bin/docker"
 
   k3s_unit="$test_root/nix/store/21234567890123456789012345678901-ace-local-k3s.service"
   docker_unit="$test_root/nix/store/31234567890123456789012345678901-ace-local-docker.service"
@@ -69,9 +72,13 @@ ExecStart=$k3s_store/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kube
 Restart=always
 UNIT
   cat >"$docker_unit" <<UNIT
+[Unit]
+Requires=docker.service
+After=docker.service
 [Service]
-ExecStart=$docker_store/bin/dockerd --host=unix:///run/ace-docker/docker.sock --data-root=/var/lib/docker --exec-root=/run/ace-docker/exec
-Restart=always
+Type=oneshot
+ExecStart=$docker_store/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
+RemainAfterExit=yes
 UNIT
 
   cat >"$test_root/bin/systemctl" <<'SYSTEMCTL'
@@ -125,21 +132,15 @@ case "$command" in
       printf 'apiVersion: v1\nclusters: []\nmarker: %s\n' "${ACE_TEST_KUBECONFIG_MARKER:-initial}" >"$root/var/lib/rancher/k3s/ace-local.yaml"
       chmod 600 "$root/var/lib/rancher/k3s/ace-local.yaml"
     fi
-    if [[ "$service" == ace-local-docker.service ]]; then
-      mkdir -p "$root/run/ace-docker"
-      : >"$root/run/ace-docker/docker.sock"
-    fi
     ;;
   disable)
     if [[ "$1" == --now ]]; then shift; fi
     service="$1"
     rm -f "$state/active/$service" "$state/enabled/$service"
-    if [[ "$service" == ace-local-docker.service ]]; then rm -f "$root/run/ace-docker/docker.sock"; fi
     ;;
   stop)
     service="$1"
     rm -f "$state/active/$service"
-    if [[ "$service" == ace-local-docker.service ]]; then rm -f "$root/run/ace-docker/docker.sock"; fi
     ;;
   *) printf 'unsupported fake systemctl call: %s %s\n' "$command" "$*" >&2; exit 2 ;;
 esac
@@ -152,11 +153,11 @@ KUBECTL
   cat >"$test_root/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$*" == *'--host unix:///run/operator-docker.sock'* ]] && [[ "${ACE_TEST_SELECTED_DOCKER_FAIL:-0}" == 1 ]]; then
+if [[ "$*" == *'--host unix:///run/docker.sock'* ]] && [[ "${ACE_TEST_SELECTED_DOCKER_FAIL:-0}" == 1 ]]; then
   : >"$ACE_LOCAL_TEST_ROOT/state/selected-docker-checked"
   exit 1
 fi
-if [[ "$*" == *'--host unix:///run/operator-docker.sock'* ]]; then
+if [[ "$*" == *'--host unix:///run/docker.sock'* ]]; then
   : >"$ACE_LOCAL_TEST_ROOT/state/selected-docker-checked"
 fi
 if [[ "$*" == *' info '* || "$*" == info* ]]; then printf '%s\n' '29.1.0'; exit 0; fi
@@ -166,12 +167,10 @@ DOCKER
   cat >"$test_root/bin/socket-check" <<'SOCKET'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == "$ACE_LOCAL_TEST_ROOT/run/ace-docker/docker.sock" ]]; then
-  [[ -f "$1" ]]
-else
-  [[ "$1" == /* && -f "$ACE_LOCAL_TEST_ROOT$1" ]]
-fi
+[[ "$1" == /* && -f "$ACE_LOCAL_TEST_ROOT$1" ]]
 SOCKET
+  mkdir -p "$test_root/state/active"
+  touch "$test_root/state/active/docker.service" "$test_root/run/docker.sock"
   chmod 755 "$test_root/bin/"*
 }
 
@@ -225,10 +224,10 @@ test_repeated_install_and_uninstall() {
     || fail 'repeated install changed the ownership manifest'
 
   printf '%s\n' 'persistent k3s fixture' >"$test_root/var/lib/rancher/k3s/cluster-state"
-  printf '%s\n' 'persistent docker fixture' >"$test_root/var/lib/docker/image-state"
+  mkdir -p "$test_root/var/lib/ace-local/docker"
+  printf '%s\n' 'persistent docker fixture' >"$test_root/var/lib/ace-local/docker/image-state"
   local -a uninstall_args=("$test_uid" "$test_gid" "$home_path")
-  local uninstall_output
-  if uninstall_output="$(ACE_TEST_FAIL_DAEMON_RELOAD_ONCE=1 run_manager uninstall "${uninstall_args[@]}" 2>&1)"; then
+  if ACE_TEST_FAIL_DAEMON_RELOAD_ONCE=1 run_manager uninstall "${uninstall_args[@]}" >/dev/null 2>&1; then
     fail 'uninstall unexpectedly succeeded when systemd reload failed'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
@@ -239,7 +238,7 @@ test_repeated_install_and_uninstall() {
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$home_path/.config/ace/local-kubeconfig"
   assert_file "$test_root/var/lib/rancher/k3s/cluster-state"
-  assert_file "$test_root/var/lib/docker/image-state"
+  assert_file "$test_root/var/lib/ace-local/docker/image-state"
   assert_success run_manager uninstall "${uninstall_args[@]}"
 }
 
@@ -262,11 +261,41 @@ test_unrelated_kubeconfig_conflict_is_preserved() {
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 
-test_default_docker_socket_requires_explicit_selection() {
+test_existing_system_docker_is_used_without_starting_a_second_daemon() {
   new_case
+  mkdir -p "$test_root/var/lib/docker"
+  mkdir -p "$test_root/state/active"
+  printf '%s\n' 'existing system Docker data' >"$test_root/var/lib/docker/image-state"
+  touch "$test_root/state/active/docker.service"
   : >"$test_root/run/docker.sock"
-  assert_failure_contains 'must be explicitly selected' install_once
-  assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
+  assert_success install_once
+  assert_file "$test_root/var/lib/docker/image-state"
+  assert_success test -f "$test_root/state/active/docker.service"
+  assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
+  assert_file "$test_root/var/lib/docker/image-state"
+  assert_success test -f "$test_root/state/active/docker.service"
+}
+
+test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data() {
+  new_case
+  mkdir -p "$test_root/var/lib/ace-local/docker" "$test_root/var/lib/ace-local-environment"
+  chmod 700 "$test_root/var/lib/ace-local-environment"
+  printf '%s\n' 'legacy container data' >"$test_root/var/lib/ace-local/docker/image-state"
+  local body checksum data_record="$test_root/var/lib/ace-local-environment/data-ownership.manifest"
+  body="$(printf 'schemaVersion=1\nk3sVersion=v1.37.0+k3s1\ndockerVersion=29.1.0\n')"
+  checksum="$(printf '%s\n' "$body" | sha256sum | awk '{print $1}')"
+  printf '%s\nchecksum=%s\n' "$body" "$checksum" >"$data_record"
+  chmod 600 "$data_record"
+
+  assert_success install_once
+  assert_file "$test_root/var/lib/ace-local/docker/image-state"
+  assert_success grep -Fqx 'schemaVersion=2' "$data_record"
+  assert_success grep -Fqx 'k3sVersion=v1.37.0+k3s1' "$data_record"
+  assert_success grep -Fqx 'dockerEndpoint=unix:///run/docker.sock' "$data_record"
+  assert_success grep -Fqx 'legacyDockerVersion=29.1.0' "$data_record"
+  assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
+  assert_file "$test_root/var/lib/ace-local/docker/image-state"
+  assert_success test -f "$test_root/state/active/docker.service"
 }
 
 test_failed_readiness_rolls_back_links_and_preserves_data() {
@@ -282,7 +311,7 @@ test_failed_readiness_rolls_back_links_and_preserves_data() {
   assert_absent "$home_path/.config/ace/local-kubeconfig"
   assert_file "$test_root/var/lib/ace-local-environment/data-ownership.manifest"
   assert_success test -d "$test_root/var/lib/rancher/k3s"
-  assert_success test -d "$test_root/var/lib/docker"
+  assert_absent "$test_root/var/lib/ace-local/docker"
 }
 
 test_docker_start_failure_rolls_back_new_install() {
@@ -380,30 +409,30 @@ test_foreign_symlink_conflict_is_preserved() {
 
 test_explicit_local_docker_socket_is_accepted() {
   new_case
-  : >"$test_root/run/operator-docker.sock"
+  local docker_socket="$test_root/run/docker.sock"
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/operator-docker.sock \
+    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/docker.sock \
     HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" unix:///run/operator-docker.sock unknown
-  assert_file "$test_root/run/operator-docker.sock"
+      "$test_uid" "$test_gid" "$home_path" unix:///run/docker.sock unknown
+  assert_file "$docker_socket"
   assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
-  assert_file "$test_root/run/operator-docker.sock"
+  assert_file "$docker_socket"
 }
 
 test_selected_local_docker_endpoint_must_respond() {
   new_case
-  : >"$test_root/run/operator-docker.sock"
+  : >"$test_root/run/docker.sock"
   local output
-  if output="$(ACE_TEST_SELECTED_DOCKER_FAIL=1 ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/operator-docker.sock \
+  if output="$(ACE_TEST_SELECTED_DOCKER_FAIL=1 ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/docker.sock \
     run_manager install 2>&1)"; then
     fail 'installation unexpectedly succeeded when the explicitly selected Docker endpoint did not respond'
   fi
-  [[ "$output" == *'Docker endpoint'* ]] || fail "failure did not identify the selected Docker endpoint: $output"
+  [[ "$output" == *'existing system Docker API'* ]] || fail "failure did not identify the system Docker API: $output"
   assert_file "$test_root/state/selected-docker-checked"
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
-  assert_file "$test_root/run/operator-docker.sock"
+  assert_file "$test_root/run/docker.sock"
 }
 
 test_tampered_manifest_fails_before_service_changes() {
@@ -461,7 +490,7 @@ test_k3s_version_change_requires_migration() {
   local previous_unit="$k3s_unit" previous_manifest
   previous_manifest="$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")"
   make_incompatible_k3s_unit
-  assert_failure_contains 'service version change against existing data requires a separately reviewed migration' install_once
+  assert_failure_contains 'k3s version change against existing cluster data requires a separately reviewed migration' install_once
   [[ "$(realpath -m -- "$test_root/etc/systemd/system/ace-local-k3s.service")" == "$previous_unit" ]] \
     || fail 'a rejected k3s version change modified the active unit link'
   [[ "$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")" == "$previous_manifest" ]] \
@@ -526,7 +555,8 @@ trap cleanup EXIT
 test_repeated_install_and_uninstall
 test_unrelated_unit_conflict_is_preserved
 test_unrelated_kubeconfig_conflict_is_preserved
-test_default_docker_socket_requires_explicit_selection
+test_existing_system_docker_is_used_without_starting_a_second_daemon
+test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 test_failed_readiness_rolls_back_links_and_preserves_data
 test_docker_start_failure_rolls_back_new_install
 test_interrupted_install_recovers_before_reconcile
