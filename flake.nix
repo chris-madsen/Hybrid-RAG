@@ -22,11 +22,13 @@
       };
     in
     {
-      devShells.${system}.default = localEnvironment.devShell;
-      # Isolated acceptance candidate: does not replace the supported local Python environment.
-      devShells.${system}.harbor-kubernetes = pkgs.mkShell {
-        packages = [ pkgs.python313 pkgs.uv pkgs.git pkgs.kubectl pkgs.jq pkgs.coreutils pkgs.curl ];
-        LD_LIBRARY_PATH = "${pkgs.stdenv.cc.cc.lib}/lib";
+      devShells.${system} = {
+        default = localEnvironment.devShell;
+        # Isolated acceptance candidate: does not replace the supported local Python environment.
+        harbor-kubernetes = pkgs.mkShell {
+          packages = [ pkgs.python313 pkgs.uv pkgs.git pkgs.kubectl pkgs.jq pkgs.coreutils pkgs.curl ];
+          LD_LIBRARY_PATH = "${pkgs.stdenv.cc.cc.lib}/lib";
+        };
       };
 
       packages.${system} = {
