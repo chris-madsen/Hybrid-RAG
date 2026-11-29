@@ -176,7 +176,7 @@ install_local_helm_environment() {
   if [[ "$test_adapter" != '1' ]]; then
     command -v envsubst >/dev/null 2>&1 \
       || { printf '%s\n' 'Nix-managed envsubst is required to render the local Bifrost values.' >&2; exit 2; }
-    bash "$repository_root/scripts/build-local-images.sh"
+    env -u BUILDKIT_HOST KUBECONFIG="$kubeconfig" bash "$repository_root/scripts/build-local-images.sh"
   fi
 
   if [[ -e "$context_token" || -L "$context_token" ]]; then

@@ -13,37 +13,13 @@ readonly ace_image="ace-local/ace:$image_tag"
 readonly bifrost_image="ace-local/bifrost-subscriber:$image_tag"
 k3s_binary="$(command -v k3s 2>/dev/null || true)"
 readonly k3s_binary
-readonly image_builder="${ACE_LOCAL_IMAGE_BUILDER:-docker}"
+umask 077
 
 [[ "$source_commit" =~ ^[a-f0-9]{40}$ ]] || { printf '%s\n' 'An exact ACE source commit is required.' >&2; exit 2; }
 [[ -z "$(git -C "$repository_root" status --porcelain --untracked-files=all)" ]] \
   || { printf '%s\n' 'Commit or remove local changes before building the local images.' >&2; exit 2; }
 [[ -n "$k3s_binary" && "$k3s_binary" == /nix/store/* ]] \
   || { printf '%s\n' 'Enter the locked Nix devShell before building local images.' >&2; exit 2; }
-# Experimental selection until the host lifecycle and Harbor task builds pass
-# #408. A failed native build never falls back to Docker.
-case "$image_builder" in
-  docker)
-    [[ -S /run/docker.sock ]] \
-      || { printf '%s\n' 'The existing Docker API socket /run/docker.sock is unavailable.' >&2; exit 2; }
-    ;;
-  buildkit)
-    command -v buildctl >/dev/null
-    case "${BUILDKIT_HOST:-}" in
-      unix:///*)
-        [[ -S "${BUILDKIT_HOST#unix://}" ]]
-        ;;
-      kube-pod://*)
-        [[ -n "${KUBECONFIG:-}" && -f "$KUBECONFIG" ]]
-        kubectl --kubeconfig "$KUBECONFIG" config view --minify -o json |
-          jq -e '.clusters[0].cluster | (.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")) and (."insecure-skip-tls-verify" != true) and (."proxy-url" == null)' >/dev/null
-        ;;
-      *) printf '%s\n' 'Native builds require an explicit trusted local Unix or kube-pod BuildKit endpoint.' >&2; exit 2 ;;
-    esac
-    buildctl --addr "$BUILDKIT_HOST" debug workers >/dev/null
-    ;;
-  *) printf '%s\n' 'ACE_LOCAL_IMAGE_BUILDER must be docker or buildkit.' >&2; exit 2 ;;
-esac
 bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
 [[ "$(git -C "$bifrost_root" rev-parse HEAD)" == "$bifrost_commit" ]] \
   || { printf '%s\n' 'The Bifrost build source does not match the reviewed pin.' >&2; exit 2; }
@@ -54,7 +30,61 @@ mkdir -p -- "$build_root"
   || { printf '%s\n' 'The local image build cache must be an owned, non-symlink directory.' >&2; exit 2; }
 chmod 700 "$build_root"
 build_directory="$(mktemp -d "$build_root/build.XXXXXX")"
-trap 'rm -rf -- "$build_directory"' EXIT
+builder_namespace=''
+builder_uid=''
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [[ -n "$builder_uid" ]]; then
+    # Delete only the namespace created by this invocation, even after a failure.
+    if ! jq -cn --arg uid "$builder_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' |
+      kubectl --kubeconfig "$KUBECONFIG" delete --raw "/api/v1/namespaces/$builder_namespace" -f - >/dev/null ||
+      ! kubectl --kubeconfig "$KUBECONFIG" wait --for=delete "namespace/$builder_namespace" --timeout=120s; then
+      printf 'Builder cleanup failed; namespace identity retained at %s\n' "$build_directory/namespace.json" >&2
+      exit 1
+    fi
+  fi
+  rm -rf -- "$build_directory"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+command -v buildctl >/dev/null
+validate_local_cluster() {
+  [[ -n "${KUBECONFIG:-}" && -f "$KUBECONFIG" ]]
+  kubectl --kubeconfig "$KUBECONFIG" config view --minify -o json |
+    jq -e '.clusters[0].cluster | (.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")) and (."insecure-skip-tls-verify" != true) and (."proxy-url" == null)' >/dev/null
+}
+if [[ -z "${BUILDKIT_HOST:-}" ]]; then
+  validate_local_cluster
+  unset HELM_KUBEAPISERVER HELM_KUBECAFILE HELM_KUBECONTEXT HELM_KUBEINSECURE_SKIP_TLS_VERIFY
+  unset HELM_KUBETLS_SERVER_NAME HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS
+  builder_image="$(cat -- "$repository_root/infra/k8s/harbor-sandbox/buildkit-image.ref")"
+  [[ "$builder_image" =~ ^docker\.io/moby/buildkit@sha256:[a-f0-9]{64}$ ]]
+  chart="$(cat -- "$repository_root/infra/k8s/app-template.oci-ref")"
+  [[ "$chart" =~ ^oci://ghcr\.io/bjw-s-labs/helm/app-template@sha256:[a-f0-9]{64}$ ]]
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images pull --platform linux/amd64 "$builder_image"
+  # Rootless BuildKit needs upstream unconfined profiles only in this isolated,
+  # trusted build namespace. Never grant them to task namespaces.
+  jq -cn '{apiVersion:"v1",kind:"Namespace",metadata:{generateName:"ace-local-build-",labels:{"ace.local/managed-by":"ace-local-image-build","pod-security.kubernetes.io/enforce":"privileged"}}}' |
+    kubectl --kubeconfig "$KUBECONFIG" create -f - -o json > "$build_directory/namespace.json"
+  builder_namespace="$(jq -er '.metadata.name | select(test("^ace-local-build-[a-z0-9]+$"))' "$build_directory/namespace.json")"
+  builder_uid="$(jq -er '.metadata.uid | select(length>0)' "$build_directory/namespace.json")"
+  printf 'Trusted builder namespace: %s (%s)\n' "$builder_namespace" "$builder_uid"
+  helm --kubeconfig "$KUBECONFIG" --namespace "$builder_namespace" install ace-builder "$chart" \
+    --values "$repository_root/infra/k8s/harbor-sandbox/buildkit-values.yaml" \
+    --set-string "controllers.builder.containers.main.image.digest=${builder_image##*@}" --timeout 120s
+  kubectl --kubeconfig "$KUBECONFIG" -n "$builder_namespace" rollout status deployment/ace-buildkit --timeout=180s
+  pod="$(kubectl --kubeconfig "$KUBECONFIG" -n "$builder_namespace" get pods -l app.kubernetes.io/instance=ace-builder -o json | jq -er '.items | select(length==1) | .[0].metadata.name')"
+  export BUILDKIT_HOST="kube-pod://$pod?namespace=$builder_namespace&container=buildkitd"
+fi
+case "$BUILDKIT_HOST" in
+  unix:///*) [[ -S "${BUILDKIT_HOST#unix://}" ]];;
+  kube-pod://*) validate_local_cluster;;
+  *) printf '%s\n' 'Only a trusted local Unix or kube-pod BuildKit endpoint is accepted.' >&2; exit 2;;
+esac
+buildctl --addr "$BUILDKIT_HOST" debug workers >/dev/null
 
 BIFROST_SOURCE_ROOT="$bifrost_root" \
 BIFROST_COMMIT="$bifrost_commit" \
@@ -65,58 +95,31 @@ ACE_PLUGIN_OUTPUT="$build_directory/ace-bifrost-context.so" \
   bash "$repository_root/scripts/build-bifrost-subscriber-server.sh"
 
 install -m 755 "$bifrost_root/transports/docker-entrypoint.sh" "$build_directory/docker-entrypoint.sh"
-if [[ "$image_builder" == buildkit ]]; then
-  # The same checked-in Dockerfiles and source-verified compiled artifacts are
-  # used. Only tracked build inputs enter the explicitly trusted builder.
-  ace_context="$build_directory/ace-context"
-  mkdir -- "$ace_context"
-  (cd "$repository_root" && npm run build)
-  [[ -z "$(git -C "$repository_root" status --porcelain --untracked-files=all)" ]]
-  git -C "$repository_root" archive "$source_commit" Dockerfile.ace .dockerignore package.json package-lock.json tsconfig.json src scripts integrations |
-    tar -xf - -C "$ace_context"
-  cp -a -- "$repository_root/dist" "$ace_context/dist"
+# Native OCI export/import: no Docker-compatible API or registry.
+import_verified() {
+  local archive="$1" image="docker.io/$2" digest="$3"
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$archive"
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
+    awk -v ref="$image" -v digest="$digest" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+  printf '%s manifest: %s\n' "$image" "$digest"
+}
+bash "$repository_root/scripts/build-ace-oci.sh" "docker.io/$ace_image" "$node_image" "$build_directory/ace"
+import_verified "$build_directory/ace/image.oci.tar" "$ace_image" "$(cat "$build_directory/ace/digest.txt")"
 
-  # Native OCI export/import: no Docker-compatible API or registry.
-  # Verify the exact named manifest after each import; a stale tag fails.
-  build_and_import() {
-    local context="$1" dockerfile="$2" image="docker.io/$3" name="$4"
-    shift 4
-    local archive="$build_directory/$name.oci.tar" metadata="$build_directory/$name.metadata.json" digest
-    buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
-      --local context="$context" --local dockerfile="$context" \
-      --opt "filename=$dockerfile" --opt platform=linux/amd64 "$@" \
-      --output "type=oci,name=$image,dest=$archive" --metadata-file "$metadata"
-    digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$metadata")"
-    sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$archive"
-    sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
-      awk -v ref="$image" -v digest="$digest" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
-    printf '%s manifest: %s\n' "$image" "$digest"
-  }
-  build_and_import "$ace_context" Dockerfile.ace "$ace_image" ace --opt "build-arg:ACE_NODE_IMAGE=$node_image"
-  # Keep the Bifrost context separate from the ACE source and OCI archives.
-  bifrost_context="$build_directory/bifrost-context"
-  mkdir -- "$bifrost_context"
-  install -m 644 "$repository_root/infra/k8s/ace-local/Dockerfile.bifrost" "$bifrost_context/Dockerfile.bifrost"
-  for input in bifrost-subscriber-server docker-entrypoint.sh ace-bifrost-context.so; do
-    mv -- "$build_directory/$input" "$bifrost_context/$input"
-  done
-  build_and_import "$bifrost_context" Dockerfile.bifrost "$bifrost_image" bifrost
-else
-  docker build --pull=false \
-    -f "$repository_root/infra/k8s/ace-local/Dockerfile.bifrost" \
-    -t "$bifrost_image" "$build_directory"
-
-  ACE_NODE_IMAGE="$node_image" ACE_IMAGE_TAG="$ace_image" \
-    make -C "$repository_root" ace-image
-
-  docker image inspect "$ace_image" "$bifrost_image" >/dev/null
-  docker save "$ace_image" "$bifrost_image" \
-    | sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import -
-fi
-
-sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls \
-  | grep -F "$image_tag" >/dev/null \
-  || { printf '%s\n' 'The local images were not visible to the k3s containerd namespace.' >&2; exit 1; }
+# Keep the Bifrost context separate from the ACE source and OCI archives.
+bifrost_context="$build_directory/bifrost-context"
+mkdir -- "$bifrost_context"
+install -m 644 "$repository_root/infra/k8s/ace-local/Dockerfile.bifrost" "$bifrost_context/Dockerfile.bifrost"
+for input in bifrost-subscriber-server docker-entrypoint.sh ace-bifrost-context.so; do
+  mv -- "$build_directory/$input" "$bifrost_context/$input"
+done
+buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
+  --local context="$bifrost_context" --local dockerfile="$bifrost_context" \
+  --opt filename=Dockerfile.bifrost --opt platform=linux/amd64 \
+  --output "type=oci,name=docker.io/$bifrost_image,dest=$build_directory/bifrost.oci.tar" \
+  --metadata-file "$build_directory/bifrost.metadata.json"
+digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$build_directory/bifrost.metadata.json")"
+import_verified "$build_directory/bifrost.oci.tar" "$bifrost_image" "$digest"
 
 printf 'ACE image: %s\nBifrost image: %s\nACE source: %s\nBifrost source: %s\n' \
   "$ace_image" "$bifrost_image" "$source_commit" "$bifrost_commit"

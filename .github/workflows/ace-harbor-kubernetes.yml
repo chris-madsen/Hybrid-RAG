@@ -5,6 +5,8 @@ on:
       - 'flake.nix'
       - 'nix/local-environment.nix'
       - 'scripts/build-local-images.sh'
+      - 'scripts/build-ace-oci.sh'
+      - 'scripts/local-helm-environment.sh'
       - 'scripts/local-environment-root.sh'
       - 'test/harbor-native-task-build.py'
       - 'scripts/generate-runtime-provenance.mjs'
@@ -198,7 +200,8 @@ jobs:
           # the task namespace; this builder has no API token or host mounts.
           kubectl label namespace "$namespace" pod-security.kubernetes.io/enforce=privileged
           # Observed in the preceding exact-head rootless builder run.
-          digest='sha256:c8252268760e1baba80780d63d738ef9f260fb7c7c0973c78494cb9ddd99eda1'
+          builder_image="$(cat infra/k8s/harbor-sandbox/buildkit-image.ref)"
+          digest="${builder_image##*@}"
           printf '%s\n' "$digest" | grep -Eq '^sha256:[a-f0-9]{64}$'
           printf 'BuildKit upstream image: docker.io/moby/buildkit@%s\n' "$digest"
           sudo k3s ctr images pull --platform linux/amd64 "docker.io/moby/buildkit@$digest"
@@ -221,11 +224,13 @@ jobs:
           sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
           # Exercise the actual ACE/Bifrost packaging entrypoint in the same
           # rootless builder, not a substitute toy image. Docker remains stopped.
-          export ACE_LOCAL_IMAGE_BUILDER=buildkit
-          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --no-write-lock-file --command bash -ec 'npm ci --no-audit --no-fund; bash scripts/build-local-images.sh'
-          if docker info >/dev/null 2>&1; then exit 1; fi
           helm --namespace "$namespace" uninstall harbor-builder --wait --timeout 90s
           kubectl delete namespace "$namespace" --wait=true --timeout=90s
+          # Exercise ordinary automatic builder provisioning, not a preconfigured endpoint.
+          unset BUILDKIT_HOST
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --no-write-lock-file --command bash -ec 'npm ci --no-audit --no-fund; bash scripts/build-local-images.sh'
+          test -z "$(kubectl get namespaces -l ace.local/managed-by=ace-local-image-build -o name)"
+          if docker info >/dev/null 2>&1; then exit 1; fi
           BUILDER
       - name: Execute Helm-managed Harbor Runner Job without Docker or host Harbor
         if: matrix.mode != 'parity'
