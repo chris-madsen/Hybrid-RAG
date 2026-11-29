@@ -32,10 +32,21 @@ chmod 700 "$build_root"
 build_directory="$(mktemp -d "$build_root/build.XXXXXX")"
 builder_namespace=''
 builder_uid=''
+# Record only workload termination and scheduling evidence, never Pod env,
+# credentials, source contents or raw BuildKit logs.
+diagnose_builder() {
+  kubectl --kubeconfig "$KUBECONFIG" --request-timeout=10s -n "$builder_namespace" get pods -l app.kubernetes.io/instance=ace-builder -o json |
+    jq '{pods:[.items[] | {name:.metadata.name,phase:.status.phase,reason:.status.reason,message:.status.message,containerStatuses:[.status.containerStatuses[]? | {name,restartCount,state,lastState}]}]}' >&2 || true
+  kubectl --kubeconfig "$KUBECONFIG" --request-timeout=10s -n "$builder_namespace" get events -o json |
+    jq '{events:[.items[] | select(.type=="Warning" or .reason=="Killing") | {reason,message,count}]}' >&2 || true
+  kubectl --kubeconfig "$KUBECONFIG" --request-timeout=10s get nodes -o json |
+    jq '{nodes:[.items[] | {name:.metadata.name,conditions:[.status.conditions[] | select(.type=="DiskPressure" or .type=="MemoryPressure" or .type=="PIDPressure") | {type,status,reason}]}]}' >&2 || true
+}
 cleanup() {
   local status=$?
   trap - EXIT
   if [[ -n "$builder_uid" ]]; then
+    if [[ "$status" -ne 0 ]]; then diagnose_builder; fi
     # Delete only the namespace created by this invocation, even after a failure.
     if ! jq -cn --arg uid "$builder_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' |
       kubectl --kubeconfig "$KUBECONFIG" delete --raw "/api/v1/namespaces/$builder_namespace" -f - >/dev/null ||
@@ -85,6 +96,15 @@ case "$BUILDKIT_HOST" in
   *) printf '%s\n' 'Only a trusted local Unix or kube-pod BuildKit endpoint is accepted.' >&2; exit 2;;
 esac
 buildctl --addr "$BUILDKIT_HOST" debug workers >/dev/null
+# Images are imported before the next build. Reclaim only the cache of this
+# invocation's disposable builder, never a caller-provided/shared endpoint.
+reclaim_owned_builder_cache() {
+  if [[ -n "$builder_uid" ]]; then
+    [[ "$(kubectl --kubeconfig "$KUBECONFIG" --request-timeout=10s get namespace "$builder_namespace" -o jsonpath='{.metadata.uid}')" == "$builder_uid" ]]
+    printf '%s\n' 'Reclaiming disposable BuildKit cache after verified OCI import.'
+    timeout 120s buildctl --addr "$BUILDKIT_HOST" prune --all >/dev/null
+  fi
+}
 
 BIFROST_SOURCE_ROOT="$bifrost_root" \
 BIFROST_COMMIT="$bifrost_commit" \
@@ -105,6 +125,8 @@ import_verified() {
 }
 bash "$repository_root/scripts/build-ace-oci.sh" "docker.io/$ace_image" "$node_image" "$build_directory/ace"
 import_verified "$build_directory/ace/image.oci.tar" "$ace_image" "$(cat "$build_directory/ace/digest.txt")"
+rm -- "$build_directory/ace/image.oci.tar"
+reclaim_owned_builder_cache
 
 # Keep the Bifrost context separate from the ACE source and OCI archives.
 bifrost_context="$build_directory/bifrost-context"
@@ -120,6 +142,8 @@ buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --metadata-file "$build_directory/bifrost.metadata.json"
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$build_directory/bifrost.metadata.json")"
 import_verified "$build_directory/bifrost.oci.tar" "$bifrost_image" "$digest"
+rm -- "$build_directory/bifrost.oci.tar"
+reclaim_owned_builder_cache
 
 # Provision the same exact Harbor Runner image used by the independent Helm
 # acceptance; no Harbor installation is required on the local host.

@@ -45,7 +45,8 @@ controllers:
                 command: [buildctl, debug, workers]
               initialDelaySeconds: 15
               periodSeconds: 30
-              timeoutSeconds: 5
+              timeoutSeconds: 15
+              failureThreshold: 6
         resources:
           requests:
             cpu: "1"
@@ -53,8 +54,9 @@ controllers:
             ephemeral-storage: 2Gi
           limits:
             cpu: "2"
-            memory: 3Gi
-            ephemeral-storage: 6Gi
+            # Bound the trusted builder, allowing for native snapshot copies.
+            memory: 4Gi
+            ephemeral-storage: 8Gi
 persistence:
   build-state:
     type: emptyDir

@@ -343,3 +343,23 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.doesNotMatch(builder, /\bdocker (build|save|info|image)\b/u);
   assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
 });
+
+test('disposable BuildKit reclaims only its own cache after verified image imports and diagnoses failure before cleanup', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'buildkit-values.yaml'), 'utf8');
+  const reclaim = builder.slice(builder.indexOf('reclaim_owned_builder_cache() {'), builder.indexOf('BIFROST_SOURCE_ROOT='));
+  assert.match(reclaim, /if \[\[ -n "\$builder_uid" \]\]; then/u);
+  assert.match(reclaim, /jsonpath='\{\.metadata\.uid\}'\)" == "\$builder_uid"/u);
+  assert.match(reclaim, /buildctl --addr "\$BUILDKIT_HOST" prune --all/u);
+  assert.match(builder, /import_verified "\$build_directory\/ace\/image\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  assert.match(builder, /import_verified "\$build_directory\/bifrost\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  assert.ok(builder.indexOf('then diagnose_builder; fi') < builder.indexOf('delete --raw'));
+  assert.match(builder, /restartCount,state,lastState/u);
+  assert.match(values, /failureThreshold: 6/u);
+  const rootless = workflow.slice(workflow.indexOf('      - name: Build all local OCI images'), workflow.indexOf('      - name: Execute Helm-managed Harbor Runner Job'));
+  assert.match(rootless, /bash scripts\/build-local-images\.sh/u);
+  assert.doesNotMatch(rootless, /bash scripts\/build-harbor-runner-image\.sh/u);
+  assert.match(rootless, /harbor-runner-oci\/image\.txt/u);
+  assert.match(rootless, /if docker info[^\n]*then exit 1/u);
+});
