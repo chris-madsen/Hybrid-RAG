@@ -12,7 +12,7 @@ import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { cbmOutlineToAnalysis, makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
 import { makeLspSemanticAnalysisPort } from '../src/adapters/lsp-semantic.js';
-import { exactUtf8ByteRange } from '../src/domain/utf8-range.js';
+import { exactUtf8ByteRange, utf16ColumnAtUtf8Byte } from '../src/domain/utf8-range.js';
 import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
 import { makeRoutedLspSession } from '../src/application/lsp/routed-semantic.js';
 import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
@@ -427,8 +427,9 @@ test('native CBM declaration spans and independent LSP alias definitions have di
     assert.notEqual(names[0], names[1], 'CBM native qualified names retain cross-file identity');
     const callerLines = files['caller.ts'].split('\n');
     for (const [line, alias, expectedPath] of [[3, 'saveUser', 'user.ts'], [4, 'saveAudit', 'audit.ts']] as const) {
-      // Query coordinates follow the LSP protocol (UTF-16); returned evidence
-      // coordinates are UTF-8 bytes. The emoji precedes the first call.
+      // Both request and result columns of SemanticAnalysisPort are UTF-16.
+      // Independently derive byte coordinates from the known fixture, never
+      // use an LSP column directly as a UTF-8 byte column.
       const sourceLine = callerLines[line - 1]!;
       const column = sourceLine.indexOf(alias) + 1;
       assert.ok(column > 1);
@@ -449,8 +450,16 @@ test('native CBM declaration spans and independent LSP alias definitions have di
         && row.location.startLine === line && !row.isDefinition);
       assert.ok(call, 'the aliased call site must be returned');
       const callerBytes = Buffer.from(files['caller.ts']);
-      const exact = exactUtf8ByteRange(callerBytes, call.location);
-      assert.ok(exact, 'LSP byte range must map to the original UTF-8 source');
+      const byteStart = Buffer.byteLength(sourceLine.slice(0, column - 1)) + 1;
+      const byteEnd = byteStart + Buffer.byteLength(alias);
+      assert.equal(call.location.startColumn, utf16ColumnAtUtf8Byte(callerBytes, line, byteStart));
+      assert.equal(call.location.endColumn, utf16ColumnAtUtf8Byte(callerBytes, line, byteEnd));
+      assert.equal(call.location.endLine, line);
+      if (line === 3) assert.notEqual(byteStart, call.location.startColumn);
+      const exact = exactUtf8ByteRange(callerBytes, {
+        startLine: line, endLine: line, startColumn: byteStart, endColumn: byteEnd,
+      });
+      assert.ok(exact, 'fixture byte range must map to the original UTF-8 source');
       assert.equal(callerBytes.subarray(exact.offset, exact.offset + exact.length).toString('utf8'), alias);
       assert.ok(!references.value.some((row) => row.location.repoPath === 'caller.ts'
         && row.location.startLine === (line === 3 ? 4 : 3)), 'same-named declarations must not conflate alias callers');
