@@ -1,6 +1,8 @@
 # Ubuntu Nix local environment design
 
-**Status (2026-11-29):** PR #407 now extends the earlier Nix/k3s foundation with a Nix-managed Graphiti Core/FalkorDB environment and an ACE/Bifrost Helm deployment. The provider import, pinned Bifrost UI/typecheck/Go build, musl/static Alpine artifact check, chart lint/render, and bounded lifecycle/contract checks pass in the current Ubuntu WSL. A real local install is NOT-RUN: this distro has no existing Docker Engine package, service, daemon, or socket, and install fails closed before service mutation. The prior 0c69bc0b8b0b8470c665c3ffff6322c1819fadb1 host cycle is historical evidence for the earlier service-only lifecycle, not acceptance of the new Helm workloads.
+**Historical status at PR #407 (2026-11-29):** PR #407 extended the earlier Nix/k3s foundation with a Nix-managed Graphiti Core/FalkorDB environment and an ACE/Bifrost Helm deployment. At that point, a real install had not run because Ubuntu lacked the previously selected Docker Engine. This is historical evidence for the Docker-based design, not the current runtime selection.
+
+**Superseding owner decision (2026-11-29):** The owner selected Nix-managed rootless Podman instead of requiring an existing Docker Engine. ACE, Bifrost, and FalkorDB remain k3s workloads. Harbor 0.24 remains a host CLI and uses its Podman Compose provider for task containers; `podman-compose` is a Compose provider, not a daemon. A Harbor k3s environment provider is tracked separately in [issue #408](https://github.com/chris-madsen/Hybrid-RAG/issues/408). The Docker-specific details below are retained as historical context and are superseded for current implementation and acceptance.
 
 ## Intent
 

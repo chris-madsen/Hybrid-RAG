@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-04 · **Model kinds:** MK-05, MK-03 · **Concerns:** C-01, C-02, C-03, C-04, C-05, C-06.
 
-**Identity/version:** V-04 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-04, AS-05. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-04 v1.2; ACE-AD-001 v1.4; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-04, AS-05. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Native subscription request sequence
 

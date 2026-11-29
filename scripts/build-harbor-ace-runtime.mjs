@@ -64,9 +64,9 @@ if (containsPath(sourceCanonical, outputCanonical) || containsPath(outputCanonic
   throw new Error('BLOCKED: --output overlaps the source checkout; refusing recursive deletion');
 }
 
-const dockerDigest = /^(.+)@sha256:([a-f0-9]{64})$/u;
+const taskImageDigest = /^(.+)@sha256:([a-f0-9]{64})$/u;
 const imageRefs = values.taskImages.map((value) => {
-  const match = dockerDigest.exec(value);
+  const match = taskImageDigest.exec(value);
   if (match?.[1] === undefined || match[2] === undefined) throw new Error(`BLOCKED: task image must be pinned by digest: ${value}`);
   return { reference: match[1], digest: `sha256:${match[2]}` };
 });
@@ -79,7 +79,7 @@ const run = (command, commandArgs, options = {}) => execFileSync(command, comman
 });
 const executionImage = (image) => {
   try {
-    const localId = run('docker', ['image', 'inspect', '--format', '{{.Id}}', image.reference]).trim();
+    const localId = run('podman', ['image', 'inspect', '--format', '{{.Id}}', image.reference]).trim();
     // Execute the verified immutable IMAGE ID, never a mutable tag that could be retargeted.
     return localId === image.digest ? localId : `${image.reference}@${image.digest}`;
   } catch {
@@ -105,7 +105,7 @@ run('npm', ['run', 'build'], { cwd: sourceRoot, stdio: 'inherit' });
 try {
   await stat(output);
   const writableImage = executionImage(imageRefs[0]);
-  run('docker', ['run', '--rm', '--entrypoint', 'sh', '-v', `${output}:/ace`, writableImage, '-lc', 'chmod -R a+rwX /ace'], { stdio: 'inherit' });
+  run('podman', ['run', '--rm', '--entrypoint', 'sh', '-v', `${output}:/ace`, writableImage, '-lc', 'chmod -R a+rwX /ace'], { stdio: 'inherit' });
 } catch (error) {
   if (error?.code !== 'ENOENT') throw error;
 }
@@ -135,7 +135,7 @@ const assertNativeVersion = (value) => {
 assertNativeVersion(run(binary, ['--version']));
 for (const image of imageRefs) {
   const pinnedImage = executionImage(image);
-  assertNativeVersion(run('docker', ['run', '--rm', '--network', 'none', '--entrypoint', '/ace/runtime/native/codebase-memory-mcp', '-v', `${output}:/ace:ro`, pinnedImage, '--version']));
+  assertNativeVersion(run('podman', ['run', '--rm', '--network', 'none', '--entrypoint', '/ace/runtime/native/codebase-memory-mcp', '-v', `${output}:/ace:ro`, pinnedImage, '--version']));
 }
 const nativeBinarySha256 = await fileDigest(binary);
 const { computeAceRuntimeBundleDigest } = await import(pathToFileURL(join(sourceRoot, 'dist/application/ace-runtime-bundle.js')).href);

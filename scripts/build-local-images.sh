@@ -19,8 +19,12 @@ readonly k3s_binary
   || { printf '%s\n' 'Commit or remove local changes before building the local images.' >&2; exit 2; }
 [[ -n "$k3s_binary" && "$k3s_binary" == /nix/store/* ]] \
   || { printf '%s\n' 'Enter the locked Nix devShell before building local images.' >&2; exit 2; }
-[[ -S /run/docker.sock ]] \
-  || { printf '%s\n' 'The existing Docker API socket /run/docker.sock is unavailable.' >&2; exit 2; }
+podman_socket="/run/ace-local-podman/$(id -u)/podman.sock"
+readonly podman_socket
+[[ -S "$podman_socket" ]] \
+  || { printf 'The ACE rootless Podman API socket is unavailable: %s\n' "$podman_socket" >&2; exit 2; }
+podman info --format '{{.Host.Security.Rootless}}' | grep -Fqx true \
+  || { printf '%s\n' 'The ACE container runtime must be a responsive rootless Podman service.' >&2; exit 2; }
 bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
 [[ "$(git -C "$bifrost_root" rev-parse HEAD)" == "$bifrost_commit" ]] \
   || { printf '%s\n' 'The Bifrost build source does not match the reviewed pin.' >&2; exit 2; }
@@ -42,15 +46,15 @@ ACE_PLUGIN_OUTPUT="$build_directory/ace-bifrost-context.so" \
   bash "$repository_root/scripts/build-bifrost-subscriber-server.sh"
 
 install -m 755 "$bifrost_root/transports/docker-entrypoint.sh" "$build_directory/docker-entrypoint.sh"
-docker build --pull=false \
+podman build --pull=false \
   -f "$repository_root/infra/k8s/ace-local/Dockerfile.bifrost" \
   -t "$bifrost_image" "$build_directory"
 
 ACE_NODE_IMAGE="$node_image" ACE_IMAGE_TAG="$ace_image" \
   make -C "$repository_root" ace-image
 
-docker image inspect "$ace_image" "$bifrost_image" >/dev/null
-docker save "$ace_image" "$bifrost_image" \
+podman image inspect "$ace_image" "$bifrost_image" >/dev/null
+podman save --format docker-archive "$ace_image" "$bifrost_image" \
   | sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import -
 
 sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls \

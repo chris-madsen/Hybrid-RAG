@@ -1,6 +1,6 @@
 # Essential architecture decisions and rationale
 
-**AD:** ACE-AD-001 v1.2. This index selects decisions with material impact on system boundaries, persistent state, external trust, architectural dependencies or the ability to evaluate stakeholder outcomes. It interprets existing decisions; it introduces no new provider or architecture choice. The linked original records supply the authority, decision dates, alternatives and rationale. Later accepted decisions supersede conflicting older assumptions.
+**AD:** ACE-AD-001 v1.4. This index selects decisions with material impact on system boundaries, persistent state, external trust, architectural dependencies or the ability to evaluate stakeholder outcomes. It interprets existing decisions; it introduces no new provider or architecture choice. The linked original records supply the authority, decision dates, alternatives and rationale. Later accepted decisions supersede conflicting older assumptions.
 
 | Decision and source | Rationale and consequences | Affected concerns/views | Alternatives/status |
 | --- | --- | --- | --- |

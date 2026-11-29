@@ -1,6 +1,6 @@
 # ACE Architecture Description
 
-**AD identifier:** ACE-AD-001 · **Edition:** 1.2 · **Baseline:** 25 November 2026, native-only cutover (#378), pending final review and acceptance.
+**AD identifier:** ACE-AD-001 · **Edition:** 1.4 · **Baseline:** 29 November 2026, native-only cutover (#378) and Linux local deployment architecture (#407), pending final review and acceptance.
 
 This architecture description is organized using the concepts of [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html), Software, systems and enterprise — Architecture description. It describes the software system and its environment, rather than prescribing a different development methodology. The [clause-by-clause assessment](conformance.md) records the internal evaluation, including unresolved architecture evidence. It is not third-party certification.
 

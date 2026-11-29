@@ -48,11 +48,11 @@ try {
   // manifest digest. Resolve both to the local immutable image ID.
   let pinned;
   try {
-    const localId = run('docker', ['image', 'inspect', '--format', '{{.Id}}', match[1]]).trim();
+    const localId = run('podman', ['image', 'inspect', '--format', '{{.Id}}', match[1]]).trim();
     if (localId === match[2]) pinned = localId;
   } catch { /* inspect exact repository digest next */ }
   if (pinned === undefined) {
-    pinned = run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]).trim();
+    pinned = run('podman', ['image', 'inspect', '--format', '{{.Id}}', image]).trim();
   }
   if (!/^sha256:[a-f0-9]{64}$/u.test(pinned)) throw new Error('local pinned image identity unavailable');
   if (hermesEndpointSha256 !== undefined || hermesModel !== undefined || hermesReasoning !== undefined) {
@@ -61,7 +61,7 @@ try {
     }
     // Do not expose the source checkout, bundle or credentials to the agent
     // probe. Only its immutable source script is needed in this container.
-    const observed = run('docker', ['run', '--rm', '--name', containerName, '--init', '--network', 'none', '--pull=never',
+    const observed = run('podman', ['run', '--rm', '--name', containerName, '--init', '--network', 'none', '--pull=never',
       '-v', `${root}/scripts/hermes-task-runtime-probe.py:/ace-probe.py:ro`,
       '-e', 'HERMES_CODEX_BASE_URL', '--entrypoint', 'python3', pinned,
       '/ace-probe.py', hermesEndpointSha256, hermesModel, hermesReasoning], 120_000);
@@ -73,7 +73,7 @@ try {
   }
   // Reuse real compiled RPC acceptance, not a second health-only preflight.
   // No model/provider wire, credentials or network.
-  const observed = run('docker', ['run', '--rm', '--name', containerName, '--init', '--network', 'none', '--pull=never',
+  const observed = run('podman', ['run', '--rm', '--name', containerName, '--init', '--network', 'none', '--pull=never',
     '-v', `${bundleRoot}:/ace:ro`, '-v', `${root}:/evidence:ro`,
     '-e', 'GIT_OPTIONAL_LOCKS=0', '-e', 'GIT_CONFIG_COUNT=1',
     '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=/evidence',
@@ -93,8 +93,8 @@ try {
     providerWireCertified: false, runtimeId: manifest.runtimeId, bundleSha256: manifest.bundleSha256,
     sourceCommit, imageReference: match[1], imageDigest: match[2], localImageId: pinned }) + '\n');
 } catch (error) {
-  // Killing the Docker CLI on a timeout does not guarantee container exit.
-  try { run('docker', ['rm', '-f', containerName]); } catch { /* already removed or Docker unavailable */ }
+  // Killing the Podman CLI on a timeout does not guarantee container exit.
+  try { run('podman', ['rm', '-f', containerName]); } catch { /* already removed or Podman unavailable */ }
   process.stdout.write(JSON.stringify({ status: 'BLOCKED', reason: 'native bundle verification or isolated runtime projection failed' }) + '\n');
   process.stderr.write((error instanceof Error ? error.message.split('\n')[0] : 'native bundle smoke failed') + '\n');
   process.exitCode = 2;

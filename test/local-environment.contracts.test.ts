@@ -119,24 +119,25 @@ test('flake lock pins immutable Nix inputs with revisions and content hashes', (
   }
 });
 
-test('generated k3s unit is pinned and Docker integration checks the existing system daemon', {
+test('generated k3s and rootless Podman units are pinned', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
   const k3sUnit = buildUnit('ace-local-k3s-unit');
-  const dockerUnit = buildUnit('ace-local-docker-unit');
+  const podmanUnit = buildUnit('ace-local-podman-unit');
 
   assert.match(k3sUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/k3s server/u);
   assert.match(k3sUnit, /--data-dir=\/var\/lib\/rancher\/k3s/u);
   assert.match(k3sUnit, /--write-kubeconfig=\/var\/lib\/rancher\/k3s\/ace-local\.yaml/u);
   assert.match(k3sUnit, /Restart=always/u);
 
-  assert.match(dockerUnit, /Type=oneshot/u);
-  assert.match(dockerUnit, /Requires=docker\.service/u);
-  assert.match(dockerUnit, /After=docker\.service/u);
-  assert.match(dockerUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/docker --host=unix:\/\/\/run\/docker\.sock info/u);
-  assert.match(dockerUnit, /RemainAfterExit=yes/u);
-  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|Restart=/u);
-  assert.doesNotMatch(dockerUnit, /tcp:\/\//u);
+  assert.match(podmanUnit, /User=%i/u);
+  assert.match(podmanUnit, /WorkingDirectory=~/u);
+  assert.doesNotMatch(podmanUnit, /Environment=HOME=%h/u);
+  assert.match(podmanUnit, /\/run\/ace-local-podman\/%i\/podman\.sock/u);
+  assert.match(podmanUnit, /ace-local-podman-service system service --time=0/u);
+  assert.match(podmanUnit, /RuntimeDirectoryMode=0700/u);
+  assert.match(podmanUnit, /UMask=0077/u);
+  assert.doesNotMatch(podmanUnit, /docker\.service|dockerd|tcp:\/\//u);
 });
 
 test('Nix builds a single service bundle containing the exact generated units', {
@@ -144,22 +145,23 @@ test('Nix builds a single service bundle containing the exact generated units', 
 }, () => {
   const bundle = buildOutput('ace-local-service-bundle');
   assert.equal(readFileSync(join(bundle, 'ace-local-k3s.service'), 'utf8'), buildUnit('ace-local-k3s-unit'));
-  assert.equal(readFileSync(join(bundle, 'ace-local-docker.service'), 'utf8'), buildUnit('ace-local-docker-unit'));
+  assert.equal(readFileSync(join(bundle, 'ace-local-podman@.service'), 'utf8'), buildUnit('ace-local-podman-unit'));
 });
 
-test('Docker CLI wrapper uses the existing system socket through sudo and rejects remote contexts', {
+test('rootless Podman CLI wrapper selects the ACE API socket and rejects remote contexts', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
-  const wrapperPath = buildOutput('ace-docker-cli');
-  const wrapper = readFileSync(join(wrapperPath, 'bin', 'docker'), 'utf8');
+  const wrapperPath = buildOutput('ace-podman-cli');
+  const wrapper = readFileSync(join(wrapperPath, 'bin', 'podman'), 'utf8');
 
-  assert.match(wrapper, /ACE_LOCAL_DOCKER_ENDPOINT/u);
-  assert.match(wrapper, /unix:\/\/\/run\/docker\.sock/u);
+  assert.match(wrapper, /ACE_LOCAL_PODMAN_ENDPOINT/u);
+  assert.match(wrapper, /unix:\/\/\/run\/ace-local-podman\//u);
+  assert.match(wrapper, /CONTAINER_HOST/u);
   assert.match(wrapper, /DOCKER_CONTEXT/u);
   assert.match(wrapper, /DOCKER_HOST/u);
-  assert.match(wrapper, /exec \/usr\/bin\/sudo -n -- .*\/bin\/docker --host/u);
-  assert.doesNotMatch(wrapper, /ace-docker|dockerd/u);
-  assert.doesNotMatch(wrapper, /docker group|usermod|chmod.*docker\.sock/iu);
+  assert.match(wrapper, /CONTAINERS_STORAGE_CONF/u);
+  assert.match(wrapper, /exec .*\/bin\/podman /u);
+  assert.doesNotMatch(wrapper, /sudo|dockerd|\/run\/docker\.sock/u);
 });
 
 test('Nix bootstrap is a no-op without network or sudo when Nix already works', {
@@ -189,7 +191,7 @@ test('Nix bootstrap pins the Ubuntu installer and bounds the systemd preflight',
 test('pinned uv release is patched to use the Nix store ELF loader', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
   const uvPackageStart = nixSource.indexOf('  uv0123 =');
-  const uvPackageEnd = nixSource.indexOf('\n\n  dockerCli =', uvPackageStart);
+  const uvPackageEnd = nixSource.indexOf('\n\n  podmanCli =', uvPackageStart);
   assert.ok(uvPackageStart >= 0 && uvPackageEnd > uvPackageStart, 'expected a pinned uv derivation');
   const uvPackage = nixSource.slice(uvPackageStart, uvPackageEnd);
 
@@ -197,27 +199,20 @@ test('pinned uv release is patched to use the Nix store ELF loader', () => {
   assert.match(uvPackage, /buildInputs = \[\s*pkgs\.glibc\s+pkgs\.stdenv\.cc\.cc\.lib\s*\]/u);
 });
 
-test('ACE Docker integration never starts or configures a second daemon', () => {
+test('rootless Podman service derives HOME from the requested user directory', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
-  const dockerUnitStart = nixSource.indexOf('  dockerUnit =');
-  const managerStart = nixSource.indexOf('\n\n  manager =', dockerUnitStart);
-  assert.ok(dockerUnitStart >= 0 && managerStart > dockerUnitStart, 'expected a Docker systemd unit declaration');
-  const dockerUnit = nixSource.slice(dockerUnitStart, managerStart);
+  const podmanServiceStart = nixSource.indexOf('  podmanService =');
+  const podmanUnitStart = nixSource.indexOf('  podmanUnit =', podmanServiceStart);
+  const managerStart = nixSource.indexOf('\n\n  manager =', podmanUnitStart);
+  assert.ok(podmanServiceStart >= 0 && podmanUnitStart > podmanServiceStart && managerStart > podmanUnitStart);
+  const podmanService = nixSource.slice(podmanServiceStart, podmanUnitStart);
+  const podmanUnit = nixSource.slice(podmanUnitStart, managerStart);
 
-  assert.match(dockerUnit, /\/run\/docker\.sock/u);
-  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|\/run\/ace-docker/u);
-});
-
-test('Docker CLI wrapper uses only the existing Docker socket and keeps host permissions unchanged', () => {
-  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
-  const dockerCliStart = nixSource.indexOf('  dockerCli =');
-  const k3sUnitStart = nixSource.indexOf('\n\n  k3sUnit =', dockerCliStart);
-  assert.ok(dockerCliStart >= 0 && k3sUnitStart > dockerCliStart, 'expected a Docker CLI wrapper declaration');
-  const dockerCli = nixSource.slice(dockerCliStart, k3sUnitStart);
-
-  assert.match(dockerCli, /managed_endpoint="unix:\/\/\/run\/docker\.sock"/u);
-  assert.match(dockerCli, /exec \/usr\/bin\/sudo -n -- \$\{pkgs\.docker\}\/bin\/docker --host/u);
-  assert.doesNotMatch(dockerCli, /ace-docker\.sock|dockerd|usermod|chmod.*docker\.sock/u);
+  assert.match(podmanService, /service_home="\$\(pwd -P\)"/u);
+  assert.match(podmanService, /export HOME="\$service_home"/u);
+  assert.match(podmanUnit, /WorkingDirectory=~/u);
+  assert.doesNotMatch(podmanUnit, /Environment=HOME=%h/u);
+  assert.match(podmanUnit, /ace-local-podman-service system service/u);
 });
 
 test('Nix devShell exposes the pinned C++ runtime to Python provider extensions', () => {
@@ -247,9 +242,9 @@ test('Nix packages the immutable lifecycle manager with a serialized system muta
 
   assert.match(manager, /flock -x/u);
   assert.match(manager, /ACE_LOCAL_EXPECTED_K3S_UNIT=/u);
-  assert.match(manager, /ACE_LOCAL_EXPECTED_DOCKER_UNIT=/u);
+  assert.match(manager, /ACE_LOCAL_EXPECTED_PODMAN_UNIT=/u);
   assert.match(manager, /ace-local-k3s\.service/u);
-  assert.match(manager, /ace-local-docker\.service/u);
+  assert.match(manager, /ace-local-podman@/u);
   assert.match(manager, /persistent data was retained/u);
   assert.match(manager, /data-ownership\.manifest/u);
 });
@@ -258,12 +253,12 @@ test('production service admission binds both unit paths and contents to the fla
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
 
   assert.match(source, /ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256/u);
-  assert.match(source, /ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256/u);
+  assert.match(source, /ACE_LOCAL_EXPECTED_PODMAN_UNIT_SHA256/u);
   assert.match(source, /unit is not the exact pinned Nix flake output/u);
   assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile k3sUnit\)/u);
-  assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile dockerUnit\)/u);
+  assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile podmanUnit\)/u);
   assert.match(nixSource, /ACE_LOCAL_EXPECTED_K3S_VERSION=/u);
-  assert.match(nixSource, /ACE_LOCAL_EXPECTED_DOCKER_VERSION=/u);
+  assert.match(nixSource, /ACE_LOCAL_EXPECTED_PODMAN_VERSION=/u);
   assert.match(nixSource, /Type=notify/u);
   assert.match(source, /nix_store_run --verify-path/u);
   assert.match(nixSource, /serviceBundle = pkgs\.linkFarm "ace-local-services"/u);
@@ -299,12 +294,12 @@ test('local environment entrypoint stages a standalone pinned flake before enter
   assert.match(result.stdout, /local environment flake staging passed/u);
 });
 
-test('local install verifies the existing system Docker socket through the wrapper before mutations', () => {
+test('local install selects the ACE rootless Podman socket and delegates readiness to the managed service', () => {
   const script = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
 
-  assert.match(script, /selected_endpoint="\$\{ACE_LOCAL_DOCKER_ENDPOINT:-unix:\/\/\/run\/docker\.sock\}"/u);
-  assert.match(script, /ACE_LOCAL_DOCKER_ENDPOINT="\$selected_endpoint" docker info --format/u);
-  assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/docker\.sock'/u);
+  assert.match(script, /selected_endpoint="\$\{ACE_LOCAL_PODMAN_ENDPOINT:-unix:\/\/\/run\/ace-local-podman\//u);
+  assert.match(script, /selected_endpoint" != "unix:\/\/\/run\/ace-local-podman\//u);
+  assert.doesNotMatch(script, /podman info|docker info/u);
   assert.doesNotMatch(script, /git\.exe|wslpath/u);
 });
 
@@ -315,7 +310,7 @@ test('local service lifecycle converges, fails closed on conflicts, and preserve
     cwd: repositoryRoot,
     encoding: 'utf8',
     maxBuffer: 2 * 1024 * 1024,
-    timeout: 60_000,
+    timeout: 120_000,
   });
 
   assert.equal(result.status, 0, result.stderr || result.stdout || 'local lifecycle contract harness failed');

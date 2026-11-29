@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-03 · **Model kinds:** MK-04, MK-06 · **Concerns:** C-02, C-04, C-06, C-07, C-08.
 
-**Identity/version:** V-03 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03, SP-04. **Aspects:** AS-03, AS-05, AS-07. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-03 v1.2; ACE-AD-001 v1.4; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03, SP-04. **Aspects:** AS-03, AS-05, AS-07. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Information authority and lifecycle
 

@@ -13,10 +13,10 @@ help: ## Show available commands
 install: ## Install pinned dependencies
 	npm ci
 
-install-local: ## Install local Python tools, k3s, FalkorDB and the ACE/Bifrost Helm release using the locked flake
+install-local: ## Install local Python tools, rootless Podman, k3s, Graphiti storage, and the ACE/Bifrost Helm release using the locked flake
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install
 
-uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and local PVC data
+uninstall-local: ## Remove ACE Helm releases and units while preserving k3s, Podman data, and local PVCs
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
 
 local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
@@ -83,10 +83,10 @@ report-feedback-summary: ## Write a hash-linked summary for a real feedback run
 build: ## Compile the foundation
 	npm run build
 
-ace-image: ## Build a source-verified ACE Docker image from the current clean Git checkout
+ace-image: ## Build a source-verified ACE OCI image from the current clean Git checkout
 	@printf '%s\n' "$(ACE_NODE_IMAGE)" | grep -Eq '^.+@sha256:[a-f0-9]{64}$' || { echo 'ACE_NODE_IMAGE must be a pinned image@sha256:<64hex>'; exit 2; }
 	npm run build
-	docker build -f Dockerfile.ace --build-arg "ACE_NODE_IMAGE=$(ACE_NODE_IMAGE)" -t "$(ACE_IMAGE_TAG)" .
+	podman build -f Dockerfile.ace --build-arg "ACE_NODE_IMAGE=$(ACE_NODE_IMAGE)" -t "$(ACE_IMAGE_TAG)" .
 
 test: ## Run foundation tests
 	npm test

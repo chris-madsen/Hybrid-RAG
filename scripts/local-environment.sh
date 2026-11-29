@@ -36,32 +36,31 @@ else
   [[ -n "$manager" && "$manager" == /nix/store/* && -x "$manager" ]] \
     || { printf '%s\n' 'Enter the locked Nix devShell before managing local services.' >&2; exit 2; }
   if ! command -v sudo >/dev/null 2>&1 || ! sudo -n true >/dev/null 2>&1; then
-    printf '%s\n' 'Non-interactive sudo is required for ACE-owned systemd services and the host Docker API.' >&2
+    printf '%s\n' 'Non-interactive sudo is required for ACE-owned systemd services and rootless Podman prerequisites.' >&2
     exit 2
   fi
 fi
 
-selected_endpoint="${ACE_LOCAL_DOCKER_ENDPOINT:-unix:///run/docker.sock}"
+operator_uid="$(id -u)"
+operator_gid="$(id -g)"
+selected_endpoint="${ACE_LOCAL_PODMAN_ENDPOINT:-unix:///run/ace-local-podman/$operator_uid/podman.sock}"
 if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
-  printf '%s\n' 'DOCKER_CONTEXT is not accepted; explicitly select a local Unix socket with ACE_LOCAL_DOCKER_ENDPOINT.' >&2
+  printf '%s\n' 'DOCKER_CONTEXT is not accepted by the ACE Podman wrapper.' >&2
   exit 2
 fi
 if [[ -n "${DOCKER_HOST:-}" && "${DOCKER_HOST}" != "$selected_endpoint" ]]; then
-  printf '%s\n' 'DOCKER_HOST selects a different endpoint; explicitly select a local Unix socket with ACE_LOCAL_DOCKER_ENDPOINT.' >&2
+  printf '%s\n' 'DOCKER_HOST selects a different endpoint; select the ACE local Podman API socket.' >&2
   exit 2
 fi
-if [[ "$selected_endpoint" != 'unix:///run/docker.sock' ]]; then
-  printf '%s\n' 'This local environment uses the existing system Docker socket at unix:///run/docker.sock.' >&2
+if [[ -n "${CONTAINER_HOST:-}" && "${CONTAINER_HOST}" != "$selected_endpoint" ]]; then
+  printf '%s\n' 'CONTAINER_HOST selects a different endpoint; select the ACE local Podman API socket.' >&2
+  exit 2
+fi
+if [[ "$selected_endpoint" != "unix:///run/ace-local-podman/$operator_uid/podman.sock" ]]; then
+  printf '%s\n' 'This local environment uses the rootless ACE Podman socket for the current operator.' >&2
   exit 2
 fi
 
-if [[ "$action" == 'install' && "$test_mode" != '1' ]]; then
-  ACE_LOCAL_DOCKER_ENDPOINT="$selected_endpoint" docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 \
-    || { printf '%s\n' 'The existing system Docker endpoint at unix:///run/docker.sock is not usable with non-interactive sudo.' >&2; exit 2; }
-fi
-
-operator_uid="$(id -u)"
-operator_gid="$(id -g)"
 operator_home="$HOME"
 source_revision="$(git -C "$repository_root" rev-parse --verify HEAD 2>/dev/null || true)"
 [[ "$source_revision" =~ ^[a-f0-9]{40}$ ]] \
@@ -90,7 +89,7 @@ run_local_python_checks() {
 
 resolve_test_unit_paths() {
   k3s_paths=("${ACE_LOCAL_TEST_K3S_UNIT:-}")
-  docker_paths=("${ACE_LOCAL_TEST_DOCKER_UNIT:-}")
+  podman_paths=("${ACE_LOCAL_TEST_PODMAN_UNIT:-}")
 }
 
 resolve_locked_unit_paths() {
@@ -98,7 +97,7 @@ resolve_locked_unit_paths() {
   local -a nix_features
   local flake_source
   local k3s_output
-  local docker_output
+  local podman_output
 
   nix_bin="${NIX_BIN:-$(command -v nix 2>/dev/null || printf '%s' /nix/var/nix/profiles/default/bin/nix)}"
   [[ -n "$nix_bin" && -x "$nix_bin" ]] \
@@ -109,9 +108,9 @@ resolve_locked_unit_paths() {
   [[ -f "$flake_source/flake.lock" && -f "$flake_source/flake.nix" ]] \
     || { printf '%s\n' 'The staged Nix flake source is incomplete.' >&2; exit 2; }
   k3s_output="$("$nix_bin" "${nix_features[@]}" build --no-link --print-out-paths --no-write-lock-file "$flake_source#ace-local-k3s-unit")"
-  docker_output="$("$nix_bin" "${nix_features[@]}" build --no-link --print-out-paths --no-write-lock-file "$flake_source#ace-local-docker-unit")"
+  podman_output="$("$nix_bin" "${nix_features[@]}" build --no-link --print-out-paths --no-write-lock-file "$flake_source#ace-local-podman-unit")"
   mapfile -t k3s_paths <<<"$k3s_output"
-  mapfile -t docker_paths <<<"$docker_output"
+  mapfile -t podman_paths <<<"$podman_output"
 }
 
 declare -Ar UNIT_PATH_RESOLVERS=(
@@ -121,7 +120,7 @@ declare -Ar UNIT_PATH_RESOLVERS=(
 
 install_local_environment() {
   local -a k3s_paths=()
-  local -a docker_paths=()
+  local -a podman_paths=()
 
   if [[ "$test_mode" != '1' ]]; then
     run_local_python_checks
@@ -130,10 +129,10 @@ install_local_environment() {
 
   [[ "${#k3s_paths[@]}" -eq 1 && -n "${k3s_paths[0]}" ]] \
     || { printf '%s\n' 'Nix did not produce exactly one k3s unit output.' >&2; exit 1; }
-  [[ "${#docker_paths[@]}" -eq 1 && -n "${docker_paths[0]}" ]] \
-    || { printf '%s\n' 'Nix did not produce exactly one Docker unit output.' >&2; exit 1; }
+  [[ "${#podman_paths[@]}" -eq 1 && -n "${podman_paths[0]}" ]] \
+    || { printf '%s\n' 'Nix did not produce exactly one Podman unit output.' >&2; exit 1; }
 
-  run_manager install "$repository_root" "${k3s_paths[0]}" "${docker_paths[0]}" \
+  run_manager install "$repository_root" "${k3s_paths[0]}" "${podman_paths[0]}" \
     "$operator_uid" "$operator_gid" "$operator_home" "$selected_endpoint" "$source_revision"
   if [[ "$test_mode" != '1' || "${ACE_LOCAL_TEST_HELM:-0}" == '1' ]]; then
     run_helm_environment install

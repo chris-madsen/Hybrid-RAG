@@ -98,7 +98,7 @@ test('verifies bundle bytes rather than accepting an unverified manifest digest'
   assert.match(tampered.reason, /bytes do not match/u);
 });
 
-test('Docker runtime uses pinned native CBM without an embedding environment', async () => {
+test('Podman runtime uses pinned native CBM without an embedding environment', async () => {
   const dockerfile = await readFile('Dockerfile.ace', 'utf8');
   assert.match(dockerfile, /codebase-memory-mcp@0\.12\.1/u);
   assert.doesNotMatch(dockerfile, /fastembed|onnxruntime|historical-vector|python3 -m venv/u);
@@ -161,6 +161,10 @@ test('pinned Harbor builder and Gateway container probe remain explicit', async 
   assert.match(builder, /const executionImage = \(image\)/u);
   assert.match(builder, /localId === image\.digest \? localId :/u);
   assert.match(builder, /computeAceRuntimeBundleDigest/u);
+  assert.match(builder, /run\('podman'/u);
+  assert.doesNotMatch(builder, /run\('docker'/u);
+  assert.match(probe, /run\('podman'/u);
+  assert.doesNotMatch(probe, /run\('docker'/u);
   assert.match(probe, /real-projection-e2e\.mjs/u);
   assert.match(probe, /gatewayHttpLiveness: true/u);
   assert.match(probe, /providerWireCertified: false/u);

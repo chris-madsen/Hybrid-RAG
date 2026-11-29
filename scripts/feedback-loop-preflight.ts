@@ -348,36 +348,36 @@ const hermesBifrostEndpoint = (expectedSha256: string | undefined): PreflightChe
     : { status: 'not_ready', reason: readiness.reason };
 };
 
-const inspectDockerImage = (target: string, digest: string): PreflightCheck => {
-  if (!dockerImageDigestPattern.test(digest)) return { status: 'not_ready', reason: `invalid Docker image digest for ${target}` };
-  const result = spawnSync('docker', ['image', 'inspect', '--format', '{{json .}}', target], {
+const inspectPodmanImage = (target: string, digest: string): PreflightCheck => {
+  if (!dockerImageDigestPattern.test(digest)) return { status: 'not_ready', reason: `invalid Harbor task image digest for ${target}` };
+  const result = spawnSync('podman', ['image', 'inspect', '--format', '{{json .}}', target], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.error !== undefined || result.status !== 0) {
-    return { status: 'not_ready', reason: `Docker image ${target} is not available for inspection at ${digest}` };
+    return { status: 'not_ready', reason: `Podman image ${target} is not available for inspection at ${digest}` };
   }
   try {
     const inspection = JSON.parse(result.stdout.trim()) as unknown;
     return dockerImageMatchesDigest(digest, inspection)
-      ? { status: 'ready', reason: 'Docker resolved the pinned image digest', identity: `${target}@${digest}` }
-      : { status: 'not_ready', reason: `Docker inspection for ${target} did not match image digest ${digest}` };
+      ? { status: 'ready', reason: 'Podman resolved the pinned Harbor task image digest', identity: `${target}@${digest}` }
+      : { status: 'not_ready', reason: `Podman inspection for ${target} did not match image digest ${digest}` };
   } catch {
-    return { status: 'not_ready', reason: 'Docker image inspection returned malformed JSON' };
+    return { status: 'not_ready', reason: 'Podman image inspection returned malformed JSON' };
   }
 };
 
-const dockerImages = (
+const harborTaskImages = (
   imageDigest: string | undefined,
   taskImages: readonly { readonly reference: string; readonly digest: string }[] | undefined,
 ): PreflightCheck => {
   const images = taskImages !== undefined && taskImages.length > 0
     ? taskImages.map((image) => ({ target: image.reference, digest: image.digest }))
     : imageDigest === undefined ? [] : [{ target: imageDigest, digest: imageDigest }];
-  if (images.length === 0) return { status: 'not_ready', reason: 'an explicit Docker image digest or task image manifest is required' };
-  const checks = images.map((image) => inspectDockerImage(image.target, image.digest));
+  if (images.length === 0) return { status: 'not_ready', reason: 'an explicit Harbor task image digest or task image manifest is required' };
+  const checks = images.map((image) => inspectPodmanImage(image.target, image.digest));
   const failed = checks.find((check) => check.status !== 'ready');
-  return failed ?? { status: 'ready', reason: 'Docker resolved every pinned task image', identity: images.map((image) => `${image.target}@${image.digest}`).join(',') };
+  return failed ?? { status: 'ready', reason: 'Podman resolved every pinned Harbor task image', identity: images.map((image) => `${image.target}@${image.digest}`).join(',') };
 };
 
 const parseArgs = (): {
@@ -478,10 +478,10 @@ const main = async (): Promise<void> => {
       status: 'unknown',
       reason: 'provider-native counter and context window have no independently certified values; economics remain UNKNOWN',
     },
-    docker: command('docker', ['--version']),
+    podman: command('podman', ['--version']),
     harborJobs: harborJobs.check,
     taskVerifier: await taskVerifier(args.nativeJobPath),
-    harborImageDigest: dockerImages(effectiveImageDigest, manifestTaskImages),
+    harborImageDigest: harborTaskImages(effectiveImageDigest, manifestTaskImages),
     aceRuntimeBundle: await aceRuntimeBundle(args.aceRuntimeBundlePath, experimentManifest?.aceRuntimeBundleSha256),
   };
   const localChainEvidence = await readLocalNativeChainEvidence(args.localNativeChainEvidencePath, resolve('.'));
@@ -551,7 +551,7 @@ const main = async (): Promise<void> => {
   const required = [
     'sourceCheckout', 'runtimeProvenance', 'node', 'npm', 'astGrep', 'typescriptLanguageServer',
     'harbor', 'harborRun', 'harborDatasetPinned',
-    'hermesCodexAuth', 'bifrostEndpoint', 'docker', 'harborJobs', 'harborImageDigest', 'agentRuntimeDigest', 'aceRuntimeBundle', 'nativeTaskProjection', 'taskRuntimeProbe', 'experimentBinding',
+    'hermesCodexAuth', 'bifrostEndpoint', 'podman', 'harborJobs', 'harborImageDigest', 'agentRuntimeDigest', 'aceRuntimeBundle', 'nativeTaskProjection', 'taskRuntimeProbe', 'experimentBinding',
     'taskVerifier',
   ];
   const blocked = required.filter((name) => !['ready', 'not_required'].includes(checks[name]?.status ?? 'not_ready'));

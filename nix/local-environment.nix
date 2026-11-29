@@ -51,58 +51,104 @@ let
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
 
-  dockerCli = pkgs.writeShellScriptBin "docker" ''
+  podman = pkgs.podman;
+  podmanCompose = pkgs.podman-compose;
+  shadow = pkgs.shadow;
+  podmanRuntime = [
+    podman
+    podmanCompose
+    pkgs.conmon
+    pkgs.crun
+    pkgs.netavark
+    pkgs.aardvark-dns
+    pkgs.passt
+    pkgs.slirp4netns
+    pkgs.fuse-overlayfs
+    pkgs.coreutils
+    pkgs.iproute2
+    pkgs.iptables
+    pkgs.util-linux
+    shadow
+  ];
+  podmanRuntimePath = lib.makeBinPath podmanRuntime;
+  podmanStorageConfig = pkgs.writeText "ace-local-podman-storage.conf" ''
+    [storage]
+    driver = "overlay"
+    graphroot = "/var/lib/ace-local/podman"
+  '';
+
+  podmanService = pkgs.writeShellApplication {
+    name = "ace-local-podman-service";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      service_home="$(pwd -P)"
+      [[ -d "$service_home" && -O "$service_home" ]] || {
+        printf '%s\n' 'systemd did not resolve the Podman operator home directory.' >&2
+        exit 2
+      }
+      export HOME="$service_home"
+      exec ${podman}/bin/podman "$@"
+    '';
+  };
+
+  podmanCli = pkgs.writeShellScriptBin "podman" ''
     set -euo pipefail
 
-    managed_endpoint="unix:///run/docker.sock"
-    selected_endpoint="''${ACE_LOCAL_DOCKER_ENDPOINT:-$managed_endpoint}"
+    [[ "$(id -u)" -ne 0 ]] || {
+      printf '%s\n' 'ACE Podman commands must run as the unprivileged operator.' >&2
+      exit 2
+    }
+
+    managed_endpoint="unix:///run/ace-local-podman/$(id -u)/podman.sock"
+    selected_endpoint="''${ACE_LOCAL_PODMAN_ENDPOINT:-$managed_endpoint}"
 
     for argument in "$@"; do
       case "$argument" in
-        --context|-c|-H|--host|--context=*|--host=*|-H?*)
-          printf '%s\n' 'The ACE Docker wrapper owns Docker endpoint selection; set ACE_LOCAL_DOCKER_ENDPOINT instead.' >&2
+        --remote|--remote=*|--url|--url=*|--connection|--connection=*)
+          printf '%s\n' 'The ACE Podman wrapper owns local endpoint selection; remote connection flags are not accepted.' >&2
           exit 2
           ;;
       esac
     done
 
     if [[ -n "''${DOCKER_CONTEXT:-}" ]]; then
-      printf '%s\n' 'DOCKER_CONTEXT is not accepted by the ACE Docker wrapper.' >&2
+      printf '%s\n' 'DOCKER_CONTEXT is not accepted by the ACE Podman wrapper.' >&2
       exit 2
     fi
 
     if [[ -n "''${DOCKER_HOST:-}" && "''${DOCKER_HOST}" != "$selected_endpoint" ]]; then
-      printf '%s\n' 'DOCKER_HOST is set to a different endpoint; explicitly select a local Unix socket with ACE_LOCAL_DOCKER_ENDPOINT.' >&2
+      printf '%s\n' 'DOCKER_HOST is set to a different endpoint; select the ACE local Podman socket.' >&2
       exit 2
     fi
-
-    if [[ -z "$selected_endpoint" ]]; then
-      selected_endpoint="$managed_endpoint"
+    if [[ -n "''${CONTAINER_HOST:-}" && "''${CONTAINER_HOST}" != "$selected_endpoint" ]]; then
+      printf '%s\n' 'CONTAINER_HOST is set to a different endpoint; select the ACE local Podman socket.' >&2
+      exit 2
     fi
 
     case "$selected_endpoint" in
       unix:///*) socket_path="''${selected_endpoint#unix://}" ;;
       *)
-        printf '%s\n' 'ACE_LOCAL_DOCKER_ENDPOINT must be a local unix:///path socket.' >&2
+        printf '%s\n' 'ACE_LOCAL_PODMAN_ENDPOINT must be a local unix:///path socket.' >&2
         exit 2
         ;;
     esac
 
     if [[ "$selected_endpoint" != "$managed_endpoint" ]]; then
-      printf '%s\n' 'This local environment uses the existing system Docker socket at unix:///run/docker.sock.' >&2
+      printf '%s\n' 'This local environment uses the ACE rootless Podman socket selected for the current user.' >&2
       exit 2
     fi
 
     if [[ ! -S "$socket_path" ]]; then
-      printf 'Selected Docker socket is missing, inaccessible, or not a Unix socket: %s\n' "$socket_path" >&2
+      printf 'ACE Podman API socket is missing, inaccessible, or not a Unix socket: %s\n' "$socket_path" >&2
       exit 2
     fi
 
-    unset DOCKER_HOST DOCKER_CONTEXT
-    if [[ "$(id -u)" -eq 0 ]]; then
-      exec ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
-    fi
-    exec /usr/bin/sudo -n -- ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
+    export CONTAINER_HOST="$selected_endpoint"
+    export DOCKER_HOST="$selected_endpoint"
+    export CONTAINERS_STORAGE_CONF="${podmanStorageConfig}"
+    export PATH="/usr/local/libexec/ace-local:${podmanRuntimePath}:$PATH"
+    unset DOCKER_CONTEXT
+    exec ${podman}/bin/podman "$@"
   '';
 
   k3sUnit = pkgs.writeText "ace-local-k3s.service" ''
@@ -137,17 +183,24 @@ let
     WantedBy=multi-user.target
   '';
 
-  dockerUnit = pkgs.writeText "ace-local-docker.service" ''
+  podmanUnit = pkgs.writeText "ace-local-podman-template.service" ''
     [Unit]
-    Description=ACE local Docker API readiness check
-    Requires=docker.service
-    After=docker.service
+    Description=ACE rootless Podman API for UID %i
+    After=network.target
 
     [Service]
-    Type=oneshot
-    TimeoutStartSec=30s
-    ExecStart=${pkgs.docker}/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
-    RemainAfterExit=yes
+    Type=exec
+    User=%i
+    WorkingDirectory=~
+    Environment=XDG_RUNTIME_DIR=/run/ace-local-podman/%i
+    Environment=CONTAINERS_STORAGE_CONF=${podmanStorageConfig}
+    Environment=PATH=/usr/local/libexec/ace-local:${podmanRuntimePath}
+    UMask=0077
+    RuntimeDirectory=ace-local-podman/%i
+    RuntimeDirectoryMode=0700
+    ExecStart=${podmanService}/bin/ace-local-podman-service system service --time=0 unix:///run/ace-local-podman/%i/podman.sock
+    Restart=always
+    RestartSec=2s
 
     [Install]
     WantedBy=multi-user.target
@@ -155,7 +208,7 @@ let
 
   serviceBundle = pkgs.linkFarm "ace-local-services" [
     { name = "ace-local-k3s.service"; path = k3sUnit; }
-    { name = "ace-local-docker.service"; path = dockerUnit; }
+    { name = "ace-local-podman@.service"; path = podmanUnit; }
   ];
 
   manager = pkgs.writeShellApplication {
@@ -167,18 +220,23 @@ let
       pkgs.gnugrep
       pkgs.gnused
       pkgs.kubectl
-      pkgs.docker
+      podman
+      shadow
       pkgs.util-linux
       pkgs.nix
     ];
     text = ''
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT="${dockerUnit}"
+      readonly ACE_LOCAL_EXPECTED_PODMAN_UNIT="${podmanUnit}"
+      readonly ACE_LOCAL_EXPECTED_PODMAN_CLI="${podmanCli}"
+      readonly ACE_LOCAL_USERMOD="${shadow}/bin/usermod"
+      readonly ACE_LOCAL_NEWUIDMAP="${shadow}/bin/newuidmap"
+      readonly ACE_LOCAL_NEWGIDMAP="${shadow}/bin/newgidmap"
       readonly ACE_LOCAL_EXPECTED_SERVICE_BUNDLE="${serviceBundle}"
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile dockerUnit)}"
+      readonly ACE_LOCAL_EXPECTED_PODMAN_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile podmanUnit)}"
       readonly ACE_LOCAL_EXPECTED_K3S_VERSION="v${pkgs.k3s_1_37.version}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_VERSION="${pkgs.docker.version}"
+      readonly ACE_LOCAL_EXPECTED_PODMAN_VERSION="${podman.version}"
       ${builtins.readFile ../scripts/local-environment-root.sh}
     '';
   };
@@ -203,7 +261,9 @@ let
       pkgs.kubectl
       helm
       pkgs.shellcheck
-      dockerCli
+      podmanCli
+      podmanCompose
+      shadow
       manager
       pkgs.jq
       pkgs.curl
@@ -224,10 +284,10 @@ let
         "  uv: $(uv --version)" \
         "  k3s: ${pkgs.k3s_1_37.version}" \
         "  kubectl: $(kubectl version --client --output=json | jq -r .clientVersion.gitVersion)" \
-        "  Docker endpoint: unix:///run/docker.sock (existing system Docker)"
+        "  Podman endpoint: unix:///run/ace-local-podman/$(id -u)/podman.sock (ACE rootless service)"
     '';
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager serviceBundle;
+  inherit bifrostMuslCompiler bifrostNode devShell helm k3sUnit manager podmanCli podmanUnit serviceBundle;
 }
