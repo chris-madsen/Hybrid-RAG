@@ -27,13 +27,25 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             typespec/package-lock.json
-      - name: Run real npm, native compiler and TypeSpec candidate probes
-        run: bash scripts/probe-typescript7-compatibility.sh "$RUNNER_TEMP/typescript7-evidence"
-      - name: Retain compatibility assessment and compiler diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: typescript7-compatibility-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/typescript7-evidence/
-          if-no-files-found: error
-          retention-days: 14
+      - name: Generate exact candidate npm locks for review
+        shell: bash
+        run: |
+          set -euo pipefail
+          export npm_config_legacy_peer_deps=false npm_config_force=false
+          for scope in . typespec; do
+            (
+              cd "$scope"
+              cp package-lock.json "$RUNNER_TEMP/$(basename "$PWD")-old-lock.json"
+              npm install --package-lock-only --ignore-scripts --strict-peer-deps --save-exact typescript@6.0.3
+              npm install --package-lock-only --ignore-scripts --strict-peer-deps --save-dev --save-exact typescript-native@npm:typescript@7.0.2
+              node --input-type=module - "$RUNNER_TEMP/$(basename "$PWD")-old-lock.json" "$scope" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const old = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+          const changed = Object.fromEntries([...new Set([...Object.keys(old.packages), ...Object.keys(lock.packages)])].filter(k => JSON.stringify(old.packages[k]) !== JSON.stringify(lock.packages[k])).map(k => [k, lock.packages[k] ?? null]));
+          console.log('ACE_LOCK_DELTA:' + JSON.stringify({scope: process.argv[3], changed}));
+          console.log('ACE_MANIFEST:' + JSON.stringify({scope: process.argv[3], manifest: JSON.parse(readFileSync('package.json', 'utf8'))}));
+          NODE
+            )
+          done
+          git grep -n -E '(^|[^[:alnum:]_-])tsc([[:space:]]|["/]|$)|5[.]9[.]3|dependencies[.]typescript' -- src scripts test typespec/package.json package.json .github Dockerfile.ace flake.nix nix ':!typespec/package-lock.json' ':!scripts/probe-typescript7-compatibility.sh' || test "$?" = 1
