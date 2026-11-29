@@ -3,12 +3,19 @@
 # provisioned native BuildKit endpoint; never starts Docker or a daemon.
 set -euo pipefail
 umask 077
-if [[ "$#" != 4 ]]; then
-  printf '%s\n' 'Usage: build-harbor-runner-image.sh UPSTREAM_CHECKOUT PYTHON_IMAGE_DIGEST UV_IMAGE_DIGEST NEW_ABSOLUTE_OUTPUT_DIR' >&2
+if [[ "$#" != 2 ]]; then
+  printf '%s\n' 'Usage: build-harbor-runner-image.sh UPSTREAM_CHECKOUT NEW_ABSOLUTE_OUTPUT_DIR' >&2
   exit 2
 fi
-readonly source="$1" python_image="$2" uv_image="$3" output="$4"
-readonly revision=33e3a17b639bdb9b34a07f6418a9fe3d68fe7887
+readonly source="$1" output="$2"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly root
+python_image="$(jq -er .pythonImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+uv_image="$(jq -er .uvImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+readonly python_image uv_image
+revision="$(jq -er .harborRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+readonly revision
+[[ "$revision" =~ ^[a-f0-9]{40}$ ]]
 readonly tag=docker.io/library/ace-harbor-runner:33e3a17
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]
@@ -16,7 +23,6 @@ readonly tag=docker.io/library/ace-harbor-runner:33e3a17
 [[ "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$(git -C "$source" rev-parse HEAD)" == "$revision" ]]
 git -C "$source" diff --quiet HEAD --
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 mkdir -- "$output"
 context="$(mktemp -d)"
 trap 'rm -rf -- "$context"' EXIT

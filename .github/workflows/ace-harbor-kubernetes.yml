@@ -4,6 +4,7 @@ on:
     paths:
       - 'flake.nix'
       - 'infra/k8s/harbor-sandbox/**'
+      - 'infra/k8s/app-template.oci-ref'
       - 'scripts/install-harbor-kubernetes-candidate.sh'
       - 'scripts/build-harbor-runner-image.sh'
       - 'test/harbor-kubernetes-acceptance.sh'
@@ -122,11 +123,8 @@ jobs:
               sleep 1
             done
             buildctl debug workers
-            # Resolve public base tags once per CI candidate build; pass only
-            # immutable digests to BuildKit and record the selected inputs.
-            python_digest="$(skopeo inspect --format "{{.Digest}}" docker://docker.io/library/python:3.13-slim)"
-            uv_digest="$(skopeo inspect --format "{{.Digest}}" docker://ghcr.io/astral-sh/uv:0.13.9)"
-            bash scripts/build-harbor-runner-image.sh "$RUNNER_TEMP/ace-harbor-candidate" "docker.io/library/python@$python_digest" "ghcr.io/astral-sh/uv@$uv_digest" "$RUNNER_TEMP/harbor-runner-oci"
+            # Build from the reviewed, immutable base-image input manifest.
+            bash scripts/build-harbor-runner-image.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-runner-oci"
             cat "$RUNNER_TEMP/harbor-runner-oci/inputs.json"
             image="$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
             sudo k3s ctr images import --digests "$RUNNER_TEMP/harbor-runner-oci/runner.oci.tar"

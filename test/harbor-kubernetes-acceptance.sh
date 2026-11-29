@@ -8,9 +8,11 @@ if [[ "$#" != 4 && "$#" != 5 ]]; then
   exit 2
 fi
 readonly candidate="$1" admin_config="$2" image="$3" output="$4" runner_image="${5:-}"
-readonly app_template_chart='oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822'
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly root
+app_template_chart="$(cat -- "$root/infra/k8s/app-template.oci-ref")"
+readonly app_template_chart
+[[ "$app_template_chart" =~ ^oci://ghcr\.io/bjw-s-labs/helm/app-template@sha256:[a-f0-9]{64}$ ]]
 readonly harbor="$candidate/.venv/bin/harbor"
 [[ -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]

@@ -24,7 +24,11 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');
   const state = readFileSync(join(valuesRoot, 'ace-state-values.yaml'), 'utf8');
   const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
-  assert.match(installer, /app_template_chart='oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}'/u);
+  const chart = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'app-template.oci-ref'), 'utf8').trim();
+  const harborAcceptance = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  assert.match(chart, /^oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}$/u);
+  assert.match(installer, /app_template_chart="\$\(cat -- "\$repository_root\/infra\/k8s\/app-template\.oci-ref"\)"/u);
+  assert.match(harborAcceptance, /app_template_chart="\$\(cat -- "\$root\/infra\/k8s\/app-template\.oci-ref"\)"/u);
   assert.match(installer, /upgrade --install falkordb "\$app_template_chart" --values "\$falkordb_values"/u);
   assert.match(installer, /upgrade --install ace-local-state "\$app_template_chart" --values "\$ace_state_values"/u);
   assert.match(falkordb, /forceRename: falkordb-data/u);
@@ -39,9 +43,8 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
 test('render the real pinned OCI chart and verify the actual storage and workload resources', {
   skip: process.env.ACE_TEST_HELM_RENDER !== '1' && 'set ACE_TEST_HELM_RENDER=1 to fetch and render the pinned upstream chart',
 }, () => {
-  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
-  const chart = installer.match(/readonly app_template_chart='([^']+)'/u)?.[1];
-  assert.ok(chart);
+  const chart = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'app-template.oci-ref'), 'utf8').trim();
+  assert.match(chart, /^oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}$/u);
   const render = (release: string, values: string): string[] => {
     const result = spawnSync('helm', ['template', release, chart, '--namespace', 'ace-local',
       '--kube-version', '1.37.2', '--values', join(repositoryRoot, 'infra', 'k8s', 'ace-local', values)],
