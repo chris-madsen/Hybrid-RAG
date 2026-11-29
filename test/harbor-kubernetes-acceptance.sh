@@ -8,19 +8,28 @@ if [[ "$#" != 4 ]]; then
   exit 2
 fi
 readonly candidate="$1" admin_config="$2" image="$3" output="$4"
-readonly root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly root
 readonly harbor="$candidate/.venv/bin/harbor"
 [[ -x "$harbor" && -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
 [[ "$(git -C "$candidate" rev-parse HEAD)" == '33e3a17b639bdb9b34a07f6418a9fe3d68fe7887' ]]
+git -C "$candidate" diff --quiet HEAD --
 mkdir -- "$output"
-readonly namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+readonly namespace
 admin() { kubectl --kubeconfig "$admin_config" --request-timeout=30s "$@"; }
 ns_uid=''
+harbor_pid=''
 credential_directory="$(mktemp -d)"
+mkdir -- "$credential_directory/home"
 cleanup() {
   local status=$?
   trap - EXIT
+  if [[ -n "$harbor_pid" ]]; then
+    kill -TERM "$harbor_pid" 2>/dev/null || true
+    wait "$harbor_pid" 2>/dev/null || true
+  fi
   rm -rf -- "$credential_directory"
   if [[ -n "$ns_uid" ]]; then
     # UID precondition prevents removal of an unrelated replacement namespace.
@@ -38,6 +47,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The operator must install the reviewed cluster-scoped policy first. Do not
 # overwrite or delete any pre-existing policy from this acceptance script.
+# Do not target a remote cluster accidentally.
+admin config view --minify -o json | jq -e '.clusters[0].cluster.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")' >/dev/null
 admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
 ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
@@ -109,14 +120,15 @@ jq -n --arg task "$output/task" --arg jobs "$output/jobs" --arg namespace "$name
 if [[ "${ACE_HARBOR_DOCKER_REFERENCE:-0}" == 1 ]]; then
   jq '.job_name="docker" | .environment={type:"docker",force_build:false,delete:true,cpu_enforcement_policy:"guarantee",memory_enforcement_policy:"guarantee"}' \
     "$output/kubernetes-job.json" > "$output/docker-job.json"
-  timeout --kill-after=10s 240s "$harbor" run --config "$output/docker-job.json"
+  (cd "$output" && env -i HOME="$credential_directory/home" PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DOCKER_HOST=unix:///run/docker.sock timeout --kill-after=10s 240s "$harbor" run --config "$output/docker-job.json")
 fi
 # Native Harbor must not require a Docker daemon to execute the candidate.
 # The CI caller stops the reference daemon before invoking the Kubernetes-only
 # mode; local callers may independently choose to leave their daemon running.
 # Observe the admitted real Pod independently of Harbor's own result. The
 # fixture remains alive briefly so the admin can capture the runtime identity.
-KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json" &
+# Do not inherit host provider credentials or discover the ACE checkout's .env.
+(cd "$output" && exec env -i HOME="$credential_directory/home" PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json") &
 harbor_pid=$!
 pod_observed=0
 for ((attempt=0; attempt<90; attempt++)); do
@@ -128,7 +140,10 @@ for ((attempt=0; attempt<90; attempt++)); do
   fi
   sleep 1
 done
-wait "$harbor_pid"
+harbor_status=0
+wait "$harbor_pid" || harbor_status=$?
+harbor_pid=''
+test "$harbor_status" = 0
 test "$pod_observed" = 1
 "$candidate/.venv/bin/python" - "$output/jobs" "${ACE_HARBOR_DOCKER_REFERENCE:-0}" <<'PY'
 import json

@@ -32,12 +32,19 @@ jobs:
           printf '%s  %s\n' '265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda' "$RUNNER_TEMP/k3s" | sha256sum --check --status
           sudo install -m 755 "$RUNNER_TEMP/k3s" /usr/local/bin/k3s
           sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=notify --property=TimeoutStartSec=120s --property=Delegate=yes --no-block /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --disable local-storage --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600 --kubelet-arg=pod-pids-limit=256
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if sudo test -s "$RUNNER_TEMP/k3s-admin.yaml"; then break; fi
             sleep 2
           done
           sudo install -o "$(id -u)" -g "$(id -g)" -m 600 "$RUNNER_TEMP/k3s-admin.yaml" "$RUNNER_TEMP/harbor-admin.yaml"
+          # The kubeconfig can appear before the first node registers.
+          for _ in $(seq 1 90); do
+            if k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" --request-timeout=5s get nodes -o name | grep -q '^node/'; then break; fi
+            sleep 2
+          done
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" wait --for=condition=Ready node --all --timeout=180s
+          node="$(k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get nodes -o jsonpath='{.items[0].metadata.name}')"
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get --raw "/api/v1/nodes/$node/proxy/configz" | jq -e '.kubeletconfig.podPidsLimit == 256'
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
       - name: Freeze one public task image for both runtimes
@@ -62,4 +69,6 @@ jobs:
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-k3s-only"
       - name: Stop disposable k3s
         if: always()
-        run: sudo systemctl stop ace-harbor-ci-k3s.service || true
+        run: |
+          sudo systemctl stop ace-harbor-ci-k3s.service || true
+          sudo rm -f -- "$RUNNER_TEMP/k3s-admin.yaml" "$RUNNER_TEMP/harbor-admin.yaml"
