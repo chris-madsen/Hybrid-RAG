@@ -65,7 +65,8 @@ readonly data_record="$metadata_dir/data-ownership.manifest"
 readonly internal_kubeconfig="$k3s_data/ace-local.yaml"
 profile_dir="$(path_for /nix/var/nix/profiles/ace-local)"
 readonly service_profile="$profile_dir/services"
-readonly legacy_gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
+legacy_gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
+readonly legacy_gcroot_dir
 lifecycle_lock_dir="$(path_for /run/lock)"
 readonly lifecycle_lock_file="$lifecycle_lock_dir/ace-local-environment.lock"
 readonly k3s_unit_link docker_unit_link k3s_data docker_data metadata_dir
