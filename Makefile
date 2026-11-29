@@ -13,16 +13,16 @@ help: ## Show available commands
 install: ## Install pinned dependencies
 	npm ci
 
-install-local: ## Install local Python tools, rootless Podman, k3s, Graphiti storage, and the ACE/Bifrost Helm release using the locked flake
+install-local: ## Install local Python tools, k3s, FalkorDB and the ACE/Bifrost Helm release using the locked flake
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install
 
-uninstall-local: ## Remove ACE Helm releases and units while preserving k3s, Podman data, and local PVCs
+uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and local PVC data
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
 
 local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
 	$(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$(HOME)/.config/ace/local-kubeconfig" --namespace ace-local port-forward service/bifrost 8080:8080
 
-install-python-providers: ## Install pinned Graphiti Core and Harbor into the Nix-managed local Python environment
+install-python-providers: ## Install pinned Graphiti and reference Harbor tooling (not required by install-local)
 	UV_PROJECT_ENVIRONMENT="$(HOME)/.local/share/ace/local-python" $(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command uv sync --project . --locked --python python3.13 --no-dev --no-install-project
 	ACE_LOCAL_PYTHON="$(HOME)/.local/share/ace/local-python/bin/python" ACE_LOCAL_HARBOR_CLI="$(HOME)/.local/share/ace/local-python/bin/harbor" bash scripts/check-local-python-tools.sh
 
@@ -83,10 +83,12 @@ report-feedback-summary: ## Write a hash-linked summary for a real feedback run
 build: ## Compile the foundation
 	npm run build
 
-ace-image: ## Build a source-verified ACE OCI image from the current clean Git checkout
+ACE_IMAGE_OUTPUT ?= $(CURDIR)/artifacts/ace-image
+
+ace-image: ## Export a source-verified ACE OCI image using an explicit BuildKit endpoint
 	@printf '%s\n' "$(ACE_NODE_IMAGE)" | grep -Eq '^.+@sha256:[a-f0-9]{64}$' || { echo 'ACE_NODE_IMAGE must be a pinned image@sha256:<64hex>'; exit 2; }
-	npm run build
-	podman build -f Dockerfile.ace --build-arg "ACE_NODE_IMAGE=$(ACE_NODE_IMAGE)" -t "$(ACE_IMAGE_TAG)" .
+	@mkdir -p "$(dir $(ACE_IMAGE_OUTPUT))"
+	bash scripts/build-ace-oci.sh "$(ACE_IMAGE_TAG)" "$(ACE_NODE_IMAGE)" "$(ACE_IMAGE_OUTPUT)"
 
 test: ## Run foundation tests
 	npm test

@@ -1,0 +1,76 @@
+# Apply only to a newly created, dedicated acceptance namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ace-harbor-controller
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ace-harbor-task
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ace-harbor-controller
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ace-harbor-controller
+subjects:
+  - kind: ServiceAccount
+    name: ace-harbor-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ace-harbor-controller
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: ace-harbor-limits
+spec:
+  limits:
+    - type: Container
+      default:
+        ephemeral-storage: 1Gi
+      defaultRequest:
+        ephemeral-storage: 1Gi
+      max:
+        cpu: "1"
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: ace-harbor-budget
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: "2"
+    limits.cpu: "2"
+    requests.memory: 1Gi
+    limits.memory: 1Gi
+    requests.ephemeral-storage: 2Gi
+    limits.ephemeral-storage: 2Gi
+    persistentvolumeclaims: "0"
+    services: "0"

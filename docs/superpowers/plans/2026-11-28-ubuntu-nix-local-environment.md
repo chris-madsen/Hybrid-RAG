@@ -8,8 +8,6 @@
 
 **Owner update (2026-11-29):** The initial two-daemon implementation shared the host containerd socket. The owner selected the existing system Docker Engine, so the readiness unit and operator documentation are being revised and host acceptance must be repeated.
 
-**Superseding owner decision (2026-11-29):** The owner later selected Nix-managed rootless Podman instead of an existing Docker Engine. ACE, Bifrost, and FalkorDB remain k3s workloads; Harbor 0.24 uses its Podman Compose provider for task containers. `podman-compose` is a Compose provider, not a second daemon. A Harbor k3s environment provider remains tracked in [issue #408](https://github.com/chris-madsen/Hybrid-RAG/issues/408). Docker-specific plan details below are historical and superseded for current implementation and acceptance.
-
 **Tech Stack:** Nix flakes, Ubuntu/WSL systemd, Bash, GNU Make, Node.js test runner, k3s, kubectl, Docker Engine.
 
 **Spec:** `docs/plans/2026-11-28-ubuntu-nix-local-environment-design.md`

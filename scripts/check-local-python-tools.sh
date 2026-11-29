@@ -4,6 +4,12 @@ set -euo pipefail
 python_bin="${ACE_LOCAL_PYTHON:-python3.13}"
 harbor_cli="${ACE_LOCAL_HARBOR_CLI:-$(command -v harbor 2>/dev/null || true)}"
 [[ -x "$python_bin" ]] || { printf 'Nix-managed Python interpreter is unavailable: %s\n' "$python_bin" >&2; exit 2; }
+if [[ "${1:-}" == --graphiti-only ]]; then
+  "$python_bin" -c 'from importlib.metadata import version; from graphiti_core.driver.falkordb_driver import FalkorDriver; assert version("graphiti-core") == "0.31.2"'
+  printf '%s\n' 'Pinned Graphiti Core and FalkorDB driver verified; Harbor is provisioned as an OCI Runner.'
+  exit 0
+fi
+[[ "$#" == 0 ]] || exit 2
 [[ -x "$harbor_cli" ]] || { printf 'Pinned Harbor CLI is unavailable: %s\n' "$harbor_cli" >&2; exit 2; }
 
 "$python_bin" - "$harbor_cli" <<'PY'

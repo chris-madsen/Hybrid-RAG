@@ -1,0 +1,57 @@
+# Native Kubernetes admission; scoped to explicitly labeled candidate namespaces.
+# The pinned provider's 409 recovery and stop delete by name. Do not let it
+# delete unrelated pods, even inside its dedicated namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ace-harbor-candidate-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "DELETE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        ace-harbor-sandbox: candidate
+  matchConditions:
+    - name: harbor-controller
+      expression: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':ace-harbor-controller'"
+  validations:
+    - expression: >-
+        request.operation != 'DELETE' ||
+        (has(oldObject.metadata.labels) &&
+        'ace-harbor-run' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['ace-harbor-run'] == request.namespace)
+      message: Harbor may delete only pods labeled for its own run namespace.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (has(object.metadata.labels) &&
+        'ace-harbor-run' in object.metadata.labels &&
+        object.metadata.labels['ace-harbor-run'] == request.namespace &&
+        !('ace-harbor-runner' in object.metadata.labels) &&
+        object.spec.serviceAccountName == 'ace-harbor-task' &&
+        has(object.spec.automountServiceAccountToken) &&
+        !object.spec.automountServiceAccountToken &&
+        size(object.spec.containers) == 1 &&
+        (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        (!has(object.spec.volumes) || size(object.spec.volumes) == 0) &&
+        object.spec.containers.all(c,
+          c.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
+          c.imagePullPolicy == 'Never' &&
+          has(c.resources) &&
+          has(c.resources.limits) &&
+          'cpu' in c.resources.limits &&
+          'memory' in c.resources.limits &&
+          'ephemeral-storage' in c.resources.limits))
+      message: Candidate tasks require one locally preloaded digest-pinned container, bounded resources, no volumes and no API token.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ace-harbor-candidate-pods
+spec:
+  policyName: ace-harbor-candidate-pods
+  validationActions: [Deny]

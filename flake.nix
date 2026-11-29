@@ -22,14 +22,19 @@
       };
     in
     {
-      devShells.${system}.default = localEnvironment.devShell;
+      devShells.${system} = {
+        default = localEnvironment.devShell;
+        # Isolated acceptance candidate: does not replace the supported local Python environment.
+        harbor-kubernetes = pkgs.mkShell {
+          packages = [ pkgs.python313 pkgs.uv pkgs.git pkgs.kubectl pkgs.kubernetes-helm pkgs.jq pkgs.coreutils pkgs.curl pkgs.buildkit pkgs.runc pkgs.skopeo ];
+          LD_LIBRARY_PATH = "${pkgs.stdenv.cc.cc.lib}/lib";
+        };
+      };
 
       packages.${system} = {
         ace-bifrost-nodejs = localEnvironment.bifrostNode;
         ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
-        ace-podman-cli = localEnvironment.podmanCli;
         ace-local-environment-manager = localEnvironment.manager;
-        ace-local-podman-unit = localEnvironment.podmanUnit;
         ace-local-k3s-unit = localEnvironment.k3sUnit;
         ace-local-service-bundle = localEnvironment.serviceBundle;
         ace-local-helm-cli = localEnvironment.helm;

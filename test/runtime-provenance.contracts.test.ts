@@ -36,7 +36,7 @@ const base: RuntimeProvenanceManifest = {
   sourceManifestSha256: sourceManifestSha256(sourceFiles),
   sourceFiles,
   buildRuntime: runtime,
-  supportedNodeVersions: ['v18.19.0', 'v22.9.0', 'v22.23.4', 'v24.15.0'],
+  supportedNodeVersions: ['v18.19.0', 'v22.9.0', 'v22.23.4', 'v22.23.5', 'v24.15.0'],
   bundleManifestSha256: 'f'.repeat(64),
 };
 const observed: RuntimeProvenanceObservation = {
@@ -122,4 +122,11 @@ test('executing a binary from another checkout cannot reuse a clean manifest', a
     assert.equal(result.error.code, 'NOT_READY');
     assert.match(result.error.message, /executable path does not match/u);
   }
+});
+
+// The pinned local ACE image is distinct from the existing Harbor task image.
+test('pinned local ACE image Node 22.23.5 is admitted', () => {
+  assert.deepEqual(validateRuntimeProvenance(base, {
+    ...observed, runtime: { ...runtime, node: 'v22.23.5' },
+  }, sourceManifestSha256), []);
 });

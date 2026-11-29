@@ -1,6 +1,6 @@
 # ISO/IEC/IEEE 42010:2022 — internal conformance assessment
 
-**Subject:** ACE-AD-001 v1.4, the architecture description. This is not a claim about the runtime, a separate architecture description framework (ADF), architecture description language (ADL) or management system.
+**Subject:** ACE-AD-001 v1.2, the architecture description. This is not a claim about the runtime, a separate architecture description framework (ADF), architecture description language (ADL) or management system.
 
 **Reference and review basis:** [official publication](https://www.iso.org/standard/74393.html), [publisher preview](https://cdn.standards.iteh.ai/samples/74393/fc7b7f103d8446a4b87a3261e31370d3/ISO-IEC-IEEE-42010-2022.pdf), and [accessible text of the 2022 edition](https://www.scribd.com/document/924046638/Bs-Iso-Iec-Ieee-42010-2022), clauses 6.1–6.10.2 (printed pages 19–25) and 8.1–8.3 (pages 27–28), inspected 2026-11-24. The latter is an accessible reproduction, not an independently authenticated licensed master. The assessment below is original project documentation. Under clause 4(1), clause 6 governs AD conformance and clause 6.6 calls for the relevant clause 8 viewpoint specifications. No independent ADF/ADL claim is made.
 

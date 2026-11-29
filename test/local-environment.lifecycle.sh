@@ -11,7 +11,6 @@ declare -a test_roots=()
 test_root=''
 home_path=''
 k3s_unit=''
-podman_unit=''
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -46,12 +45,11 @@ assert_failure_contains() {
 
 make_service_bundle() {
   local digest
-  digest="$(printf '%s\n%s\n' "$k3s_unit" "$podman_unit" | sha256sum | cut -c1-32)"
+  digest="$(printf '%s\n' "$k3s_unit" | sha256sum | cut -c1-32)"
   ACE_LOCAL_TEST_SERVICE_BUNDLE="$test_root/nix/store/$digest-ace-local-services"
   export ACE_LOCAL_TEST_SERVICE_BUNDLE
   mkdir -p -- "$ACE_LOCAL_TEST_SERVICE_BUNDLE"
   ln -sfn -- "$k3s_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-k3s.service"
-  ln -sfn -- "$podman_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-podman@.service"
 }
 
 new_case() {
@@ -59,64 +57,32 @@ new_case() {
   test_roots+=("$test_root")
   home_path="$test_root/operator-home"
   mkdir -p "$home_path" "$test_root/bin" "$test_root/nix/store" \
-    "$test_root/etc/systemd/system" "$test_root/etc" "$test_root/var/lib" "$test_root/run"
-  : >"$test_root/etc/subuid"
-  : >"$test_root/etc/subgid"
+    "$test_root/etc/systemd/system" "$test_root/var/lib" "$test_root/run"
 
   local k3s_store="$test_root/nix/store/01234567890123456789012345678901-k3s"
-  local podman_store="$test_root/nix/store/11234567890123456789012345678901-podman-cli"
-  local uidmap_store="$test_root/nix/store/61234567890123456789012345678901-shadow"
-  local storage_config="$test_root/nix/store/71234567890123456789012345678901-ace-local-podman-storage.conf"
-  mkdir -p "$k3s_store/bin" "$podman_store/bin" "$uidmap_store/bin"
-  printf '%s\n' '[storage]' 'graphroot = "/var/lib/ace-local/podman"' >"$storage_config"
-  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$uidmap_store/bin/newuidmap"
-  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$uidmap_store/bin/newgidmap"
+  mkdir -p "$k3s_store/bin"
   cat >"$k3s_store/bin/k3s" <<'K3S'
 #!/usr/bin/env bash
 printf '%s\n' 'k3s version v1.37.0+k3s1 (test) go version go1.27.4'
 K3S
-  cat >"$podman_store/bin/podman" <<'DOCKER'
-#!/usr/bin/env bash
-printf '%s\n' 'podman version 6.1.4'
-DOCKER
-  chmod 755 "$k3s_store/bin/k3s" "$podman_store/bin/podman" "$uidmap_store/bin/newuidmap" "$uidmap_store/bin/newgidmap"
-  export ACE_LOCAL_NEWUIDMAP="$uidmap_store/bin/newuidmap"
-  export ACE_LOCAL_NEWGIDMAP="$uidmap_store/bin/newgidmap"
+  chmod 755 "$k3s_store/bin/k3s"
 
   k3s_unit="$test_root/nix/store/21234567890123456789012345678901-ace-local-k3s.service"
-  podman_unit="$test_root/nix/store/31234567890123456789012345678901-ace-local-podman-template.service"
   cat >"$k3s_unit" <<UNIT
 [Service]
 ExecStart=$k3s_store/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600
 Restart=always
 UNIT
-  cat >"$podman_unit" <<UNIT
-[Unit]
-Description=ACE rootless Podman API for UID %i
-[Service]
-Type=exec
-User=%i
-WorkingDirectory=~
-Environment=XDG_RUNTIME_DIR=/run/ace-local-podman/%i
-Environment=CONTAINERS_STORAGE_CONF=$storage_config
-RuntimeDirectory=ace-local-podman/%i
-RuntimeDirectoryMode=0700
-ExecStart=$podman_store/bin/podman system service --time=0 unix:///run/ace-local-podman/%i/podman.sock
-Restart=always
-UNIT
   # The fixture simulates immutable Nix object metadata, not systemd parsing.
   printf '%s\n' 'v1.37.0+k3s1' >"$k3s_unit.version"
-  printf '%s\n' '6.1.4' >"$podman_unit.version"
   sha256sum -- "$k3s_unit" | awk '{print $1}' >"$k3s_unit.sha256"
-  sha256sum -- "$podman_unit" | awk '{print $1}' >"$podman_unit.sha256"
   cat >"$test_root/bin/nix-store" <<'NIXSTORE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$#" == 2 && "$1" == --verify-path ]]
 if [[ -d "$2" ]]; then
-  [[ -L "$2/ace-local-k3s.service" && -L "$2/ace-local-podman@.service" ]]
+  [[ -L "$2/ace-local-k3s.service" ]]
   "$0" --verify-path "$(realpath -e "$2/ace-local-k3s.service")"
-  "$0" --verify-path "$(realpath -e "$2/ace-local-podman@.service")"
 else
   [[ "$(sha256sum -- "$2" | awk '{print $1}')" == "$(cat -- "$2.sha256")" ]]
 fi
@@ -188,7 +154,7 @@ case "$command" in
     if [[ "$service" == ace-local-k3s.service ]]; then
       realpath -m -- "$root/etc/systemd/system/ace-local-k3s.service" >>"$state/k3s-restart-targets"
     fi
-    if [[ "$service" == ace-local-podman@*.service && "${ACE_TEST_FAIL_PODMAN_START:-0}" == 1 ]]; then exit 1; fi
+    if [[ "$service" == ace-local-k3s.service && "${ACE_TEST_FAIL_K3S_START:-0}" == 1 ]]; then exit 1; fi
     if [[ "$service" == ace-local-k3s.service && "${ACE_TEST_KILL_MANAGER_AT_K3S_START:-0}" == 1 ]]; then
       touch "$state/manager-killed"
       kill -KILL "$PPID"
@@ -231,55 +197,30 @@ else
   printf '%s\n' '1:READY'
 fi
 KUBECTL
-  cat >"$test_root/bin/podman" <<'DOCKER'
-#!/usr/bin/env bash
-set -euo pipefail
-endpoint="$1"
-shift
-if [[ "$endpoint" == "unix:///run/ace-local-podman/$(id -u)/podman.sock" ]] && [[ "${ACE_TEST_SELECTED_PODMAN_FAIL:-0}" == 1 ]]; then
-  : >"$ACE_LOCAL_TEST_ROOT/state/selected-podman-checked"
-  exit 1
-fi
-if [[ "$endpoint" == "unix:///run/ace-local-podman/$(id -u)/podman.sock" ]]; then
-  : >"$ACE_LOCAL_TEST_ROOT/state/selected-podman-checked"
-fi
-if [[ "$*" == *' info '* || "$*" == info* ]]; then printf '%s\n' true; exit 0; fi
-printf 'unexpected fake podman invocation: %s\n' "$*" >&2
-exit 2
-DOCKER
-  cat >"$test_root/bin/usermod" <<'USERMOD'
-#!/usr/bin/env bash
-set -euo pipefail
-username="${@: -1}"
-printf '%s:100000:65536\n' "$username" >>"$ACE_LOCAL_TEST_ROOT/etc/subuid"
-printf '%s:100000:65536\n' "$username" >>"$ACE_LOCAL_TEST_ROOT/etc/subgid"
-USERMOD
+  # Any accidental container-runtime CLI invocation fails the harness.
+  for runtime in docker podman; do
+    printf '#!/usr/bin/env bash\nexit 99\n' >"$test_root/bin/$runtime"
+  done
   mkdir -p "$test_root/state/active"
   chmod 755 "$test_root/bin/"*
 }
 
 run_manager() {
-  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" "$@"
+  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" "$@"
 }
 
 install_once() {
-  run_manager install "$repository_root" "$k3s_unit" "$podman_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+  run_manager install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
 }
 
 make_replacement_units() {
   local replacement_k3s="$test_root/nix/store/41234567890123456789012345678901-ace-local-k3s.service"
-  local replacement_podman="$test_root/nix/store/51234567890123456789012345678901-ace-local-podman-template.service"
   cp -- "$k3s_unit" "$replacement_k3s"
-  cp -- "$podman_unit" "$replacement_podman"
   for extension in version sha256; do
     cp -- "$k3s_unit.$extension" "$replacement_k3s.$extension"
-    cp -- "$podman_unit.$extension" "$replacement_podman.$extension"
   done
   k3s_unit="$replacement_k3s"
-  podman_unit="$replacement_podman"
   make_service_bundle
 }
 
@@ -306,16 +247,10 @@ UNIT
 test_repeated_install_and_uninstall() {
   new_case
   install_once
-  local username
-  username="$(id -un "$test_uid")"
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_file "$home_path/.config/ace/local-kubeconfig"
-  assert_file "$test_root/usr/local/libexec/ace-local/newuidmap"
-  assert_file "$test_root/usr/local/libexec/ace-local/newgidmap"
-  assert_success grep -Fqx "$username:100000:65536" "$test_root/etc/subuid"
-  assert_success grep -Fqx "$username:100000:65536" "$test_root/etc/subgid"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_success test -L "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 
   local first_manifest
   first_manifest="$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")"
@@ -324,24 +259,22 @@ test_repeated_install_and_uninstall() {
     || fail 'repeated install changed the ownership manifest'
 
   printf '%s\n' 'persistent k3s fixture' >"$test_root/var/lib/rancher/k3s/cluster-state"
-  mkdir -p "$test_root/var/lib/ace-local/podman"
-  printf '%s\n' 'persistent podman fixture' >"$test_root/var/lib/ace-local/podman/image-state"
+  mkdir -p "$test_root/var/lib/ace-local/docker"
+  printf '%s\n' 'persistent docker fixture' >"$test_root/var/lib/ace-local/docker/image-state"
   local -a uninstall_args=("$test_uid" "$test_gid" "$home_path")
   if ACE_TEST_FAIL_DAEMON_RELOAD_ONCE=1 run_manager uninstall "${uninstall_args[@]}" >/dev/null 2>&1; then
     fail 'uninstall unexpectedly succeeded when systemd reload failed'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_success run_manager uninstall "${uninstall_args[@]}"
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$home_path/.config/ace/local-kubeconfig"
   assert_absent "$test_root/nix/var/nix/profiles/ace-local"
   assert_file "$test_root/var/lib/rancher/k3s/cluster-state"
-  assert_file "$test_root/var/lib/ace-local/podman/image-state"
-  assert_file "$test_root/usr/local/libexec/ace-local/newuidmap"
-  assert_success grep -Fqx "$username:100000:65536" "$test_root/etc/subuid"
+  assert_file "$test_root/var/lib/ace-local/docker/image-state"
   assert_success run_manager uninstall "${uninstall_args[@]}"
 }
 
@@ -353,19 +286,6 @@ test_unrelated_unit_conflict_is_preserved() {
     || fail 'unrelated systemd unit was modified'
 }
 
-test_incomplete_subordinate_id_ranges_fail_closed() {
-  new_case
-  local username
-  username="$(id -un "$test_uid")"
-  printf '%s:100000:32768\n' "$username" >"$test_root/etc/subuid"
-  printf '%s:100000:32768\n' "$username" >"$test_root/etc/subgid"
-  assert_failure_contains 'existing subordinate-ID ranges are too small' install_once
-  assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
-  assert_success grep -Fqx "$username:100000:32768" "$test_root/etc/subuid"
-  assert_success grep -Fqx "$username:100000:32768" "$test_root/etc/subgid"
-}
-
 test_unrelated_kubeconfig_conflict_is_preserved() {
   new_case
   mkdir -p "$home_path/.config/ace"
@@ -374,15 +294,16 @@ test_unrelated_kubeconfig_conflict_is_preserved() {
   [[ "$(cat "$home_path/.config/ace/local-kubeconfig")" == 'operator-owned kubeconfig' ]] \
     || fail 'unrelated user kubeconfig was modified'
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 
-test_unrelated_docker_data_and_service_are_not_modified() {
+test_unrelated_system_docker_is_untouched() {
   new_case
   mkdir -p "$test_root/var/lib/docker"
   mkdir -p "$test_root/state/active"
-  printf '%s\n' 'existing Docker data' >"$test_root/var/lib/docker/image-state"
+  printf '%s\n' 'existing system Docker data' >"$test_root/var/lib/docker/image-state"
   touch "$test_root/state/active/docker.service"
+  : >"$test_root/run/docker.sock"
   assert_success install_once
   assert_file "$test_root/var/lib/docker/image-state"
   assert_success test -f "$test_root/state/active/docker.service"
@@ -395,7 +316,7 @@ test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
   new_case
   mkdir -p "$test_root/var/lib/ace-local/docker" "$test_root/var/lib/ace-local-environment"
   chmod 700 "$test_root/var/lib/ace-local-environment"
-  printf '%s\n' 'legacy Docker data' >"$test_root/var/lib/ace-local/docker/image-state"
+  printf '%s\n' 'legacy container data' >"$test_root/var/lib/ace-local/docker/image-state"
   local body checksum data_record="$test_root/var/lib/ace-local-environment/data-ownership.manifest"
   body="$(printf 'schemaVersion=1\nk3sVersion=v1.37.0+k3s1\ndockerVersion=29.1.0\n')"
   checksum="$(printf '%s\n' "$body" | sha256sum | awk '{print $1}')"
@@ -404,10 +325,9 @@ test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 
   assert_success install_once
   assert_file "$test_root/var/lib/ace-local/docker/image-state"
-  assert_success grep -Fqx 'schemaVersion=3' "$data_record"
+  assert_success grep -Fqx 'schemaVersion=1' "$data_record"
   assert_success grep -Fqx 'k3sVersion=v1.37.0+k3s1' "$data_record"
-  assert_success grep -Fqx "podmanEndpoint=unix:///run/ace-local-podman/$test_uid/podman.sock" "$data_record"
-  assert_success grep -Fqx 'legacyDockerVersion=29.1.0' "$data_record"
+  assert_success grep -Fqx 'dockerVersion=29.1.0' "$data_record"
   assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_file "$test_root/var/lib/ace-local/docker/image-state"
   assert_absent "$test_root/state/active/docker.service"
@@ -415,40 +335,40 @@ test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 
 test_failed_readiness_rolls_back_links_and_preserves_data() {
   new_case
-  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown; then
+  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown; then
     fail 'installation unexpectedly succeeded with an unready k3s node'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_absent "$home_path/.config/ace/local-kubeconfig"
   assert_file "$test_root/var/lib/ace-local-environment/data-ownership.manifest"
   assert_success test -d "$test_root/var/lib/rancher/k3s"
-  assert_success test -d "$test_root/var/lib/ace-local/podman"
+  assert_absent "$test_root/var/lib/ace-local/docker"
 }
 
-test_podman_start_failure_rolls_back_new_install() {
+test_k3s_start_failure_rolls_back_new_install() {
   new_case
-  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_FAIL_PODMAN_START=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown; then
-    fail 'installation unexpectedly succeeded after Podman failed to start'
+  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_FAIL_K3S_START=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown; then
+    fail 'installation unexpectedly succeeded after k3s failed to start'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_absent "$test_root/state/active/ace-local-k3s.service"
-  assert_absent "$test_root/state/active/ace-local-podman@${test_uid}.service"
+  assert_absent "$test_root/state/active/ace-local-docker.service"
 }
 
 test_interrupted_install_recovers_before_reconcile() {
   new_case
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/interrupted-install.log" 2>&1 &
+    ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/interrupted-install.log" 2>&1 &
   local installer_pid=$! installer_status=0
   wait "$installer_pid" || installer_status=$?
   [[ "$installer_status" -ne 0 && -e "$test_root/state/manager-killed" ]] \
@@ -458,7 +378,7 @@ test_interrupted_install_recovers_before_reconcile() {
   assert_success install_once
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-podman@${test_uid}.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
 }
 
@@ -468,9 +388,9 @@ test_interrupted_update_restores_previous_generation_before_retry() {
   local old_k3s_unit="$k3s_unit" installer_pid installer_status=0
   make_replacement_units
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/interrupted-update.log" 2>&1 &
+    ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/interrupted-update.log" 2>&1 &
   installer_pid=$!
   wait "$installer_pid" || installer_status=$?
   [[ "$installer_status" -ne 0 ]] || fail 'the interrupted update unexpectedly succeeded'
@@ -479,13 +399,11 @@ test_interrupted_update_restores_previous_generation_before_retry() {
   assert_success install_once
   [[ "$(realpath -m -- "$test_root/etc/systemd/system/ace-local-k3s.service")" == "$k3s_unit" ]] \
     || fail 'retry did not install the requested k3s generation after restoring the old one'
-  [[ "$(realpath -m -- "$test_root/etc/systemd/system/ace-local-podman@.service")" == "$podman_unit" ]] \
-    || fail 'retry did not install the requested Podman generation after restoring the old one'
   [[ "$(sed -n 's/^k3sUnit=//p' "$test_root/var/lib/ace-local-environment/ownership.manifest")" == "$k3s_unit" ]] \
     || fail 'ownership manifest does not describe the retried generation'
   [[ "$(tail -n 2 "$test_root/state/k3s-restart-targets")" == "$(printf '%s\n%s' "$old_k3s_unit" "$k3s_unit")" ]] \
     || fail 'recovery did not restart the previous k3s generation before retrying the replacement'
-  [[ -f "$test_root/state/active/ace-local-k3s.service" && -f "$test_root/state/active/ace-local-podman@${test_uid}.service" ]] \
+  [[ -f "$test_root/state/active/ace-local-k3s.service" ]] \
     || fail 'managed services are not active after the retried update'
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
 }
@@ -500,7 +418,7 @@ test_failed_reconcile_restores_kubeconfigs() {
   old_internal="$(sha256sum "$internal" | awk '{print $1}')"
   old_user="$(sha256sum "$user" | awk '{print $1}')"
   chmod 500 "$test_root/var/lib/ace-local-environment"
-  if output="$(ACE_TEST_KUBECONFIG_MARKER=failed run_manager install "$repository_root" "$k3s_unit" "$podman_unit" "$test_uid" "$test_gid" "$home_path" '' unknown 2>&1)"; then
+  if output="$(ACE_TEST_KUBECONFIG_MARKER=failed run_manager install "$repository_root" "$k3s_unit" "$test_uid" "$test_gid" "$home_path" unknown 2>&1)"; then
     chmod 700 "$test_root/var/lib/ace-local-environment"
     fail 'installation unexpectedly succeeded when ownership publication was unwritable'
   fi
@@ -522,31 +440,23 @@ test_foreign_symlink_conflict_is_preserved() {
   [[ "$(cat "$test_root/etc/systemd/system/ace-local-k3s.service")" == 'foreign unit' ]] || fail 'foreign unit target changed'
 }
 
-test_explicit_local_podman_socket_is_accepted() {
+test_install_without_container_daemon() {
   new_case
-  local podman_endpoint="unix:///run/ace-local-podman/$test_uid/podman.sock"
-  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" ACE_LOCAL_PODMAN_ENDPOINT="$podman_endpoint" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" "$podman_endpoint" unknown
-  assert_file "$test_root/state/selected-podman-checked"
+  assert_absent "$test_root/run/docker.sock"
+  assert_absent "$test_root/state/active/docker.service"
+  assert_success install_once
+  assert_success test -f "$test_root/state/active/ace-local-k3s.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
-  assert_success test -d "$test_root/var/lib/ace-local/podman"
+  assert_absent "$test_root/run/docker.sock"
 }
 
-test_selected_local_podman_endpoint_must_respond() {
+test_legacy_readiness_unit_refuses_adoption() {
   new_case
-  local podman_endpoint="unix:///run/ace-local-podman/$test_uid/podman.sock"
-  local output
-  if output="$(ACE_TEST_SELECTED_PODMAN_FAIL=1 ACE_LOCAL_PODMAN_ENDPOINT="$podman_endpoint" \
-    run_manager install 2>&1)"; then
-    fail 'installation unexpectedly succeeded when the explicitly selected Podman endpoint did not respond'
-  fi
-  [[ "$output" == *'rootless Podman API did not become ready'* ]] || fail "failure did not identify the rootless Podman API readiness problem: $output"
-  assert_file "$test_root/state/selected-podman-checked"
+  printf '%s\n' legacy >"$test_root/etc/systemd/system/ace-local-docker.service"
+  assert_failure_contains 'legacy ACE Docker readiness unit remains' install_once
+  assert_file "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
-  assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
 }
 
 test_tampered_manifest_fails_before_service_changes() {
@@ -555,7 +465,7 @@ test_tampered_manifest_fails_before_service_changes() {
   printf '%s\n' 'tampered' >>"$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_failure_contains 'checksum' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-podman@${test_uid}.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-k3s.service"
 }
 
@@ -565,7 +475,7 @@ test_unsafe_metadata_directory_mode_fails_before_service_changes() {
   chmod 777 "$test_root/var/lib/ace-local-environment"
   assert_failure_contains 'unsafe directory mode' install_once
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
 }
 
@@ -577,7 +487,7 @@ test_missing_native_generation_fails_before_service_changes() {
   rm -f -- "$(dirname -- "$profile")/$(readlink -- "$profile")"
   assert_failure_contains 'native service profile generation is missing or changed' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -L "$test_root/etc/systemd/system/ace-local-podman@.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 test_foreign_profile_entry_is_preserved() {
   new_case
@@ -619,16 +529,16 @@ test_k3s_version_change_requires_migration() {
   [[ "$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")" == "$previous_manifest" ]] \
     || fail 'a rejected k3s version change modified the ownership manifest'
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-podman@${test_uid}.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 
 test_concurrent_installs_serialize_service_mutations() {
   new_case
   local first_pid second_pid attempts calls_before calls_after
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" ACE_TEST_HOLD_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/first.log" 2>&1 &
+    ACE_TEST_HOLD_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/first.log" 2>&1 &
   first_pid=$!
   for ((attempts=0; attempts<200; attempts+=1)); do
     [[ -e "$test_root/state/k3s-start-entered" ]] && break
@@ -641,9 +551,9 @@ test_concurrent_installs_serialize_service_mutations() {
   fi
   calls_before="$(wc -l <"$test_root/state/calls")"
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" ACE_LOCAL_TEST_LOCK_WAIT_FILE="$test_root/state/second-waiting" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/second.log" 2>&1 &
+    ACE_LOCAL_TEST_LOCK_WAIT_FILE="$test_root/state/second-waiting" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/second.log" 2>&1 &
   second_pid=$!
   for ((attempts=0; attempts<200; attempts+=1)); do
     [[ -e "$test_root/state/second-waiting" ]] && break
@@ -662,7 +572,7 @@ test_concurrent_installs_serialize_service_mutations() {
   wait "$second_pid" || { cat "$test_root/second.log" >&2; fail 'second concurrent install failed'; }
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-podman@${test_uid}.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 test_native_unit_admission_rejects_modified_store_object() {
   new_case
@@ -698,9 +608,9 @@ test_failed_native_switch_restores_exact_generation() {
   make_replacement_units
   assert_failure_contains 'did not become ready' env ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
     ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+    HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
   [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'failed activation did not switch to exact old generation'
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
   install_once
@@ -717,9 +627,9 @@ test_rollback_readiness_failure_keeps_recovery_journal() {
   assert_failure_contains 'prior Nix generation restored but local readiness failed; recovery journal retained' \
     env ACE_TEST_ALL_GENERATIONS_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
     ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_PODMAN_UNIT="$podman_unit" HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$podman_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+    HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
   [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'rollback did not restore old profile'
   assert_file "$test_root/var/lib/ace-local-environment/install.transaction"
   install_once
@@ -983,17 +893,16 @@ trap cleanup EXIT
 test_repeated_install_and_uninstall
 test_unrelated_unit_conflict_is_preserved
 test_unrelated_kubeconfig_conflict_is_preserved
-test_incomplete_subordinate_id_ranges_fail_closed
-test_unrelated_docker_data_and_service_are_not_modified
+test_unrelated_system_docker_is_untouched
 test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 test_failed_readiness_rolls_back_links_and_preserves_data
-test_podman_start_failure_rolls_back_new_install
+test_k3s_start_failure_rolls_back_new_install
 test_interrupted_install_recovers_before_reconcile
 test_interrupted_update_restores_previous_generation_before_retry
 test_failed_reconcile_restores_kubeconfigs
 test_foreign_symlink_conflict_is_preserved
-test_explicit_local_podman_socket_is_accepted
-test_selected_local_podman_endpoint_must_respond
+test_install_without_container_daemon
+test_legacy_readiness_unit_refuses_adoption
 test_tampered_manifest_fails_before_service_changes
 test_unsafe_metadata_directory_mode_fails_before_service_changes
 test_missing_manifest_fails_closed

@@ -6,15 +6,13 @@ the context RPC listens only on loopback and has no Kubernetes Service. The ACE
 workspace is mounted read-only. Local state uses retained persistent volume
 claims.
 
-The local image builder uses the pinned Nix-managed rootless Podman API to build
-ACE and the Bifrost subscriber from committed source, then imports those images
-into the k3s containerd namespace. The Bifrost subscriber and ACE plugin are built with
+The local image builder uses the existing system Docker API to build ACE and the
+Bifrost subscriber from committed source, then imports those images into the
+k3s containerd namespace. The Bifrost subscriber and ACE plugin are built with
 the Nix-pinned musl compiler to match the upstream Alpine runtime; the subscriber
 uses the upstream static-link flags. k3s runs Kubernetes workloads through its
-bundled containerd. Harbor is a host CLI; its task containers use the rootless
-Podman service through Harbor's Podman Compose integration. `podman-compose` is
-a Compose provider, not another daemon. Harbor's future k3s task provider is
-tracked in [issue #408](https://github.com/chris-madsen/Hybrid-RAG/issues/408).
+bundled containerd. Harbor task containers continue to use the existing system
+Docker Engine.
 
 The Bifrost chart is pinned at
 039f8964b3b8312170fbeb01d6fcbf7a556cdccd. The two storage releases consume the
@@ -31,13 +29,13 @@ environment. FalkorDB provides storage only: ACE Graphiti extraction and recall
 remain NOT_READY, and no model-invoked context tool is installed.
 
 make install-local installs the pinned Python providers, ACE-managed k3s and
-rootless Podman API units, and the local state, FalkorDB, and upstream Bifrost
-Helm releases. The manager provisions subordinate UID/GID ranges and the
-pinned rootless helpers. It does not install or start Docker.
+Docker readiness units, and the local state, FalkorDB, and upstream Bifrost
+Helm releases. It requires the existing system Docker API for image builds.
+It does not install or start a second Docker daemon.
 
 make uninstall-local removes the Helm releases and generated RPC token, then
 stops and removes the ACE-owned systemd units and kubeconfig. It preserves the
-k3s data directory, Podman graphroot, shared Nix installation, and persistent volume claims.
+k3s data directory, shared Nix installation, and persistent volume claims.
 PVC retention annotations protect ACE and FalkorDB data; Kubernetes retains the
 Bifrost StatefulSet claim when the StatefulSet is removed.
 

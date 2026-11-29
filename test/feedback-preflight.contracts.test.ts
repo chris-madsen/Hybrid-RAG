@@ -423,11 +423,3 @@ test('feedback preflight checks the ACE runtime entrypoint bound by runtime prov
   assert.match(runtimeResolver, /dist\/bin\/ace-runtime\.js/u);
   assert.doesNotMatch(runtimeResolver, /dist\/bin\/ace-context-rpc\.js/u);
 });
-
-test('local feedback preflight inspects Harbor images through the ACE Podman runtime', async () => {
-  const preflight = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(preflight, /spawnSync\('podman', \['image', 'inspect'/u);
-  assert.match(preflight, /podman: command\('podman', \['--version'\]\)/u);
-  assert.match(preflight, /'podman', 'harborJobs', 'harborImageDigest'/u);
-  assert.doesNotMatch(preflight, /spawnSync\('docker'|docker: command\('docker'/u);
-});

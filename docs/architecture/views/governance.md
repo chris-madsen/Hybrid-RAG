@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-08 · **Model kinds:** MK-09, MK-08 · **Concerns:** C-03, C-08, C-09, C-11.
 
-**Identity/version:** V-08 v1.2; ACE-AD-001 v1.4; 2026-11-25. **Perspectives:** SP-02, SP-04. **Aspects:** AS-08, AS-02. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-08 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-02, SP-04. **Aspects:** AS-08, AS-02. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Decision and evolution model
 

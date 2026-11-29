@@ -2,9 +2,8 @@
 
 This runbook describes the Linux-only local ACE environment on Ubuntu x86_64,
 including Ubuntu under WSL with systemd. The Nix flake and lock file are the
-infrastructure-as-code source of truth for the development toolchain, k3s and
-rootless Podman services, Harbor's Podman Compose provider, Helm CLI, and local
-lifecycle manager.
+infrastructure-as-code source of truth for the development toolchain, k3s
+service, Docker API readiness unit, Helm CLI, and local lifecycle manager.
 
 The local stack installs Graphiti Core 0.31.2 and Harbor 0.24.0 into a
 Nix-managed Python environment. It deploys FalkorDB with persistent storage and
@@ -12,33 +11,29 @@ the pinned upstream Bifrost chart with ACE context RPC as a loopback sidecar.
 Graphiti remains NOT_READY in ACE; installation does not enable extraction,
 embeddings, reranking, ingestion, or recall.
 
-Harbor remains a host CLI. Its task containers use the ACE-managed rootless
-Podman service and Harbor's Compose integration. `podman-compose` is a Compose
-provider invoked by `podman compose`; it is not another container daemon. k3s
-uses its bundled containerd for the ACE, Bifrost, and FalkorDB Kubernetes
-workloads. Harbor task containers do not run in k3s because the pinned Harbor
-release has no k3s environment provider; that migration is tracked in
-[issue #408](https://github.com/chris-madsen/Hybrid-RAG/issues/408).
+Harbor remains a host CLI. Its task containers use the existing system Docker
+Engine. k3s uses its bundled containerd for Kubernetes workloads. This
+repository does not install or start a second Docker daemon.
 
 ## Prerequisites
 
 - Ubuntu x86_64 with systemd running as the system manager.
 - curl, sha256sum, mktemp, timeout and sudo for the first Nix bootstrap.
-- Non-interactive sudo for the ACE-managed systemd units, subordinate UID/GID
-  ranges, rootless Podman helpers, and Nix GC roots. The manager never adds the
-  operator to the root-equivalent `docker` group or changes a Docker socket.
+- A working existing Docker Engine at /run/docker.sock, usable through the
+  pinned Docker CLI and non-interactive sudo. The Docker wrapper never changes
+  socket permissions or adds the operator to the docker group.
+- Non-interactive sudo for ACE-owned systemd units and Nix GC roots. Run Make
+  targets as the unprivileged operator; only the immutable Nix manager is
+  elevated.
 - A clean committed Linux checkout with the committed flake.lock. The Bifrost
   submodule must match its gitlink. The image builder rejects a dirty source
   tree so image tags identify committed source.
 - Locked npm dependencies installed once with make install before building the
   ACE image.
 
-The flake pins Podman, its rootless runtime dependencies, and shadow's
-`newuidmap`/`newgidmap`; the manager installs the helpers under an ACE-owned
-path and provisions a non-overlapping subordinate UID/GID range when needed.
-It does not install Docker or floating host packages through apt. Docker
-Desktop data and its Windows disk-image location are outside this Linux IaC;
-the ACE lifecycle does not stop Docker Desktop or move its VHDX.
+This IaC does not install a Docker daemon or floating host packages through
+apt. If Ubuntu does not already provide the selected Docker Engine, local
+installation stops before changing services.
 
 ## Bootstrap and inspect the pinned environment
 
@@ -49,8 +44,7 @@ bash scripts/bootstrap-local-nix.sh
 /nix/var/nix/profiles/default/bin/nix --version
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' flake check
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#ace-local-k3s-unit
-/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#ace-local-podman-unit
-/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#ace-podman-cli
+/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#ace-local-docker-unit
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths .#ace-local-environment-manager
 ~~~
 
@@ -59,8 +53,7 @@ before execution. If Nix is already working on PATH or at the standard
 multi-user path, the bootstrap exits without downloading or invoking sudo.
 
 The devShell pins Node.js, Go, Python, uv, Rust, k3s, kubectl, Helm, shellcheck,
-Podman, its Compose provider, and an endpoint-restricting Podman CLI wrapper. It
-also exposes the Nix C++ runtime to Python wheels
+and the Docker CLI wrapper. It also exposes the Nix C++ runtime to Python wheels
 with native extensions, including NumPy used by Graphiti Core. For local Bifrost
 images it supplies a pinned musl C compiler; the subscriber binary uses the
 static linker flags from the upstream Alpine build, and the ACE Go plugin uses
@@ -85,23 +78,30 @@ FalkorDB driver import, and Harbor CLI version.
 
 ## Install the local stack
 
+Check that the selected existing Docker Engine responds before attempting the
+install:
+
+~~~bash
+/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command docker info
+~~~
+
 Then run:
 
 ~~~bash
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command make install-local
 ~~~
 
-The install fails closed if systemd, non-interactive sudo, the committed
-Bifrost submodule, or the required source revision is unavailable. On a valid
-host it:
+The install fails closed if sudo cannot access the system Docker API, the
+committed Bifrost submodule is unavailable, or the checkout is dirty. On a
+valid host it:
 
 1. Reconciles the locked Python provider environment.
-2. Builds the exact Nix-generated k3s and rootless Podman units and validates
+2. Builds the exact Nix-generated k3s and Docker readiness units and validates
    their ownership and data paths.
-3. Provisions rootless UID mappings and helpers, starts the ACE-owned Podman
-   API service and k3s, then verifies both the Podman API and a Ready node.
-4. Builds the committed ACE and Bifrost subscriber images with the pinned
-   Podman CLI and imports them into k3s containerd.
+3. Starts the ACE-owned k3s service and verifies a Ready node plus the existing
+   Docker API.
+4. Builds the committed ACE and Bifrost subscriber images with the existing
+   Docker Engine and imports them into k3s containerd.
 5. Creates the retained ACE state claim without waiting for binding, installs
    FalkorDB and waits for its readiness, then installs the pinned Bifrost release.
    The ACE state claim is checked after its Bifrost pod consumer exists, so
@@ -129,9 +129,8 @@ Inspect the local services and workloads:
 ~~~bash
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$HOME/.config/ace/local-kubeconfig" get nodes
 /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$HOME/.config/ace/local-kubeconfig" -n ace-local get pods,pvc,services
-/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command podman info
-/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command podman --version
-systemctl --system status ace-local-k3s.service "ace-local-podman@$(id -u).service"
+/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --command docker info
+systemctl --system status ace-local-k3s.service ace-local-docker.service
 stat -c '%a %n' "$HOME/.config/ace/local-kubeconfig"
 ~~~
 
@@ -153,14 +152,13 @@ Uninstall removes the Bifrost, FalkorDB, and ACE state Helm releases, deletes
 the generated local RPC Secret and token, removes the ACE-owned kubeconfig,
 stops and disables the ACE-owned systemd units, and detaches only verified Nix
 GC roots. It preserves the Nix store, k3s data under /var/lib/rancher/k3s,
-Podman data under /var/lib/ace-local/podman, unrelated Docker service/data, the
-host Python environment, and the retained PVCs. It
+Docker service/data, the host Python environment, and the retained PVCs. It
 does not run the upstream k3s uninstall script or delete cluster data.
 
-Repeat install twice, uninstall twice, then install again to check convergence.
-Record the exact source SHA, flake.lock digest, Nix output paths, service state,
-node readiness, provider package versions, PVC phases, Podman endpoint, and
-retained data.
+Repeat install twice, uninstall twice, then install again to check convergence
+on a host where the existing Docker API is available. Record the exact source
+SHA, flake.lock digest, Nix output paths, service state, node readiness,
+provider package versions, PVC phases, Docker endpoint, and retained data.
 Temporary-root lifecycle tests do not replace this host cycle.
 
 ## Troubleshooting
@@ -170,11 +168,10 @@ Temporary-root lifecycle tests do not replace this host cycle.
 - Non-interactive sudo is unavailable: authenticate/configure the approved
   operator account for the scoped sudo -n calls. The scripts do not prompt in
   the middle of a transaction.
-- The ACE Podman API is not ready: inspect
-  `systemctl status ace-local-podman@$(id -u).service` and its journal. The
-  manager starts this unit before checking the API. Check the user home,
-  subordinate UID/GID ranges, and pinned `newuidmap`/`newgidmap` helpers; do not
-  point Harbor at Docker Desktop or another Podman endpoint.
+- The Docker service or socket is missing: this repository does not provision
+  a Docker daemon. Provision or enable the already-selected Ubuntu system
+  Engine at /run/docker.sock, then verify docker info through the Nix wrapper.
+  A socket path alone does not prove that the API responds.
 - The checkout is dirty: commit the intended source and ensure the Bifrost
   gitlink matches the pinned upstream revision before building images.
 - An unrelated service link, kubeconfig, ownership manifest, journal, or GC
@@ -190,10 +187,10 @@ Temporary-root lifecycle tests do not replace this host cycle.
 ## Evidence boundaries
 
 The temporary-root lifecycle harness verifies the state machine represented
-by fake systemd, kubectl, and Podman adapters. Real Nix evaluation and package
+by fake systemd, kubectl, and Docker adapters. Real Nix evaluation and package
 installation verify declared inputs, not real cluster readiness. A real host
 install and uninstall cycle must verify services, workload pods, PVC binding,
-FalkorDB availability, Podman API continuity, and data retention. None of
+FalkorDB availability, Docker API continuity, and data retention. None of
 these checks certify Graphiti extraction/recall, model egress, provider wire
 delivery, agent E2E, or benchmarks.
 
@@ -209,4 +206,4 @@ The host manager now uses one Nix-native profile for both generated units at `/n
 
 The affected local-environment CI job bootstraps the same pinned Nix installer and runs `test/local-environment.native-profile.sh` against two small disposable native store objects. It checks actual generation creation, retained GC-root registration, exact switch, native removal of non-current generations and an unrelated profile remaining unchanged. It neither activates systemd nor executes system-wide garbage collection. Run the same script locally inside the reviewed Nix environment; a PASS does not certify activation of the actual k3s/Helm stack.
 
-Selecting an earlier Nix generation is not sufficient recovery evidence. The manager reuses bounded local Kubernetes node and rootless Podman API readiness checks after restoring the old service/configuration state. If a previously active service remains unavailable, the recovery journal is retained and the command fails instead of reporting successful rollback. Retry the reviewed installation only after diagnosing the local dependency failure. The check is for host service recovery, not for successful workload or database rollback.
+Selecting an earlier Nix generation is not sufficient recovery evidence. The manager reuses bounded local Kubernetes node and Docker API readiness checks after restoring the old service/configuration state. If a previously active service remains unavailable, the recovery journal is retained and the command fails instead of reporting successful rollback. Retry the reviewed installation only after diagnosing the local dependency failure. The check is for host service recovery, not for successful workload or database rollback.

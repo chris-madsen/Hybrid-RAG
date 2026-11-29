@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-07 · **Model kinds:** MK-08, MK-09 · **Concerns:** C-02, C-05, C-07, C-09, C-10, C-11.
 
-**Identity/version:** V-07 v1.2; ACE-AD-001 v1.4; 2026-11-25. **Perspectives:** SP-01, SP-03, SP-04. **Aspects:** AS-07, AS-08. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-07 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-03, SP-04. **Aspects:** AS-07, AS-08. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Quality goals and verification scope
 

@@ -1,0 +1,74 @@
+# Values only, for the existing immutable bjw-s-labs app-template 4.5.0.
+# The operator supplies an admitted OCI image digest and a fresh namespace.
+controllers:
+  runner:
+    type: job
+    forceRename: ace-harbor-runner
+    job:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      completions: 1
+      parallelism: 1
+    serviceAccount:
+      name: ace-harbor-controller
+    pod:
+      labels:
+        ace-harbor-runner: "true"
+      restartPolicy: Never
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+    containers:
+      main:
+        nameOverride: harbor
+        image:
+          repository: docker.io/library/ace-harbor-runner
+          # Deliberately invalid until an immutable build output is supplied.
+          digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+          pullPolicy: Never
+        command: ["/bin/bash", "-ec"]
+        args:
+          - |
+            tar -xf /input/task.tar -C /work
+            exec /opt/harbor/bin/harbor run --config /input/job.json
+        workingDir: /work
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            cpu: "1"
+            memory: 512Mi
+            ephemeral-storage: 1Gi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+            ephemeral-storage: 1Gi
+persistence:
+  input:
+    type: configMap
+    name: ace-harbor-input
+    globalMounts:
+      - path: /input
+        readOnly: true
+  work:
+    type: emptyDir
+    globalMounts:
+      - path: /work
+      - path: /tmp
+  output:
+    type: persistentVolumeClaim
+    forceRename: ace-harbor-output
+    storageClass: local-path
+    size: 1Gi
+    accessMode: ReadWriteOnce
+    retain: true
+    globalMounts:
+      - path: /output
