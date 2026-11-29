@@ -210,7 +210,12 @@ SYSTEMCTL
   cat >"$test_root/bin/kubectl" <<'KUBECTL'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${ACE_TEST_NOT_READY:-0}" == 1 ]]; then printf '%s\n' '0:'; else printf '%s\n' '1:READY'; fi
+if [[ "${ACE_TEST_ALL_GENERATIONS_NOT_READY:-0}" == 1 ]] || { [[ "${ACE_TEST_NOT_READY:-0}" == 1 ]] \
+    && [[ "$(realpath -m -- "$ACE_LOCAL_TEST_ROOT/etc/systemd/system/ace-local-k3s.service")" == "${ACE_LOCAL_TEST_K3S_UNIT:-}" ]]; }; then
+  printf '%s\n' '0:'
+else
+  printf '%s\n' '1:READY'
+fi
 KUBECTL
   cat >"$test_root/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
@@ -659,8 +664,29 @@ test_failed_native_switch_restores_exact_generation() {
     bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
     "$test_uid" "$test_gid" "$home_path" '' unknown
   [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'failed activation did not switch to exact old generation'
+  assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
   install_once
   [[ "$(realpath -e -- "$profile")" == "$ACE_LOCAL_TEST_SERVICE_BUNDLE" ]] || fail 'retry did not converge'
+}
+
+test_rollback_readiness_failure_keeps_recovery_journal() {
+  new_case
+  install_once
+  local profile="$test_root/nix/var/nix/profiles/ace-local/services"
+  local previous
+  previous="$(readlink -- "$profile")"
+  make_replacement_units
+  assert_failure_contains 'prior Nix generation restored but local readiness failed; recovery journal retained' \
+    env ACE_TEST_ALL_GENERATIONS_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
+    ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
+    "$test_uid" "$test_gid" "$home_path" '' unknown
+  [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'rollback did not restore old profile'
+  assert_file "$test_root/var/lib/ace-local-environment/install.transaction"
+  install_once
+  assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
+  [[ "$(realpath -e -- "$profile")" == "$ACE_LOCAL_TEST_SERVICE_BUNDLE" ]] || fail 'recovery retry did not converge'
 }
 
 test_helm_target_requires_owned_kubeconfig() {
@@ -940,6 +966,7 @@ test_concurrent_installs_serialize_service_mutations
 test_native_unit_admission_rejects_modified_store_object
 test_native_unit_admission_reconciles_old_generation
 test_failed_native_switch_restores_exact_generation
+test_rollback_readiness_failure_keeps_recovery_journal
 test_helm_target_requires_owned_kubeconfig
 test_falkordb_helm_lifecycle_is_idempotent
 printf '%s\n' 'PASS: local environment lifecycle contracts'

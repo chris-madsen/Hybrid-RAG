@@ -34,9 +34,9 @@ path_for() {
 run_test_systemctl() { "$test_root/bin/systemctl" "$@"; }
 run_host_systemctl() { /usr/bin/systemctl "$@"; }
 run_test_kubectl() { "$test_root/bin/kubectl" "$@"; }
-run_host_kubectl() { command kubectl "$@"; }
+run_host_kubectl() { timeout --kill-after=2s 7s kubectl --request-timeout=5s "$@"; }
 run_test_docker() { "$test_root/bin/docker" "$@"; }
-run_host_docker() { command docker "$@"; }
+run_host_docker() { timeout --kill-after=2s 7s docker "$@"; }
 run_test_socket_check() { "$test_root/bin/socket-check" "$1"; }
 run_host_socket_check() { [[ -S "$1" ]]; }
 
@@ -675,6 +675,34 @@ reconcile_previous_service_state() {
   fi
 }
 
+# A profile switch and a successful systemctl call are not readiness evidence.
+# Reuse the same bounded native checks for activation and restoration.
+wait_for_local_readiness() {
+  local need_k3s="$1" need_docker="$2" endpoint="$3"
+  local deadline=$((SECONDS + 120)) node_state k3s_ready docker_ready
+  while :; do
+    k3s_ready=1
+    docker_ready=1
+    if [[ "$need_k3s" == '1' ]]; then
+      k3s_ready=0
+      if systemctl_run is-active --quiet "$k3s_service"; then
+        node_state="$(kubectl_run --kubeconfig "$internal_kubeconfig" get nodes --output='go-template={{len .items}}:{{range .items}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}READY{{end}}{{end}}{{end}}' 2>/dev/null || true)"
+        if [[ "$node_state" == '1:READY' ]]; then k3s_ready=1; fi
+      fi
+    fi
+    if [[ "$need_docker" == '1' ]]; then
+      docker_ready=0
+      if systemctl_run is-active --quiet "$docker_service" \
+        && docker_run --host "$endpoint" info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+        docker_ready=1
+      fi
+    fi
+    if [[ "$k3s_ready" == '1' && "$docker_ready" == '1' ]]; then return 0; fi
+    if [[ "$test_mode" == '1' ]] || (( SECONDS >= deadline )); then return 1; fi
+    sleep 2
+  done
+}
+
 restore_install_config() {
   local path="$1" backup="$2" existed="$3" uid="$4" gid="$5" expected_sha="$6" temporary
   if [[ "$existed" == '1' ]]; then
@@ -784,6 +812,11 @@ recover_interrupted_install() {
         || fail 'unexpected native profile during first-install rollback'
     fi
     remove_owned_profile
+  else
+    # Do not publish a successful rollback or discard the recovery journal
+    # if the restored services cannot actually serve their local requests.
+    wait_for_local_readiness "${install_journal[oldK3sActive]}" "${install_journal[oldDockerActive]}" 'unix:///run/docker.sock' \
+      || fail 'prior Nix generation restored but local readiness failed; recovery journal retained'
   fi
   clean_install_transaction
 }
@@ -1035,24 +1068,8 @@ install_environment() {
     systemctl_run start "$docker_service"
   fi
 
-  local ready=0 attempt node_state selected_docker_ready
-  for ((attempt = 0; attempt < 60; attempt += 1)); do
-    if systemctl_run is-active --quiet "$k3s_service" \
-      && systemctl_run is-active --quiet "$docker_service"; then
-      node_state="$(kubectl_run --kubeconfig "$internal_kubeconfig" get nodes --output='go-template={{len .items}}:{{range .items}}{{range .status.conditions}}{{if and (eq .type "Ready") (eq .status "True")}}READY{{end}}{{end}}{{end}}' 2>/dev/null || true)"
-      selected_docker_ready=0
-      if docker_run --host "$selected_endpoint" info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
-        selected_docker_ready=1
-      fi
-      if [[ "$node_state" == '1:READY' ]] && [[ "$selected_docker_ready" -eq 1 ]]; then
-        ready=1
-        break
-      fi
-    fi
-    if [[ "$test_mode" == '1' ]]; then break; fi
-    sleep 2
-  done
-  [[ "$ready" -eq 1 ]] || fail 'k3s node or existing system Docker API did not become ready'
+  wait_for_local_readiness 1 1 "$selected_endpoint" \
+    || fail 'k3s node or existing system Docker API did not become ready'
 
   require_owned_file "$internal_kubeconfig" "$(id -u)" 600
   internal_sha="$(file_sha256 "$internal_kubeconfig")"
