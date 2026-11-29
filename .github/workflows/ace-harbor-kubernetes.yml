@@ -16,15 +16,29 @@ jobs:
   real-harbor-k3s:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [parity, helm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install pinned Nix and exact contributor Harbor
+      - name: Stop Docker before any setup in the independent Helm arm
+        if: matrix.mode == 'helm'
         run: |
-          set -eu
-          bash scripts/bootstrap-local-nix.sh
+          sudo systemctl stop docker.service docker.socket
+          if docker info >/dev/null 2>&1; then exit 1; fi
+      - name: Bootstrap pinned Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Install exact contributor Harbor for reference trials only
+        if: matrix.mode == 'parity'
+        run: |
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash scripts/install-harbor-kubernetes-candidate.sh "$RUNNER_TEMP/ace-harbor-candidate"
+      - name: Fetch exact Harbor source for the OCI build, no host installation
+        if: matrix.mode == 'helm'
+        run: |
+          bash scripts/install-harbor-kubernetes-candidate.sh "$RUNNER_TEMP/ace-harbor-candidate" --source-only
       - name: Start exact standalone k3s on this disposable runner
         run: |
           set -eu
@@ -60,6 +74,7 @@ jobs:
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
       - name: Freeze one public task image for both runtimes
+        if: matrix.mode == 'parity'
         run: |
           set -eu
           docker pull ubuntu:24.04
@@ -68,20 +83,35 @@ jobs:
           printf '%s\n' "$image" | grep -Eq '^docker.io/library/ubuntu@sha256:[a-f0-9]{64}$'
           sudo k3s ctr images pull --platform linux/amd64 "$image"
           printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
+      - name: Preload the synthetic task image through containerd alone
+        if: matrix.mode == 'helm'
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'PRELOAD'
+          set -euo pipefail
+          digest="$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/ubuntu:24.04)"
+          image="docker.io/library/ubuntu@$digest"
+          printf '%s\n' "$image" | grep -Eq '^docker.io/library/ubuntu@sha256:[a-f0-9]{64}$'
+          sudo k3s ctr images pull --platform linux/amd64 "$image"
+          printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
+          PRELOAD
       - name: Compare real Docker and Kubernetes Harbor Oracle trials
+        if: matrix.mode == 'parity'
         env:
           ACE_HARBOR_DOCKER_REFERENCE: '1'
         run: |
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-parity"
       - name: Prove Kubernetes task runtime without Docker Engine
+        if: matrix.mode == 'parity'
         run: |
           set -eu
           sudo systemctl stop docker.service docker.socket
           if docker info >/dev/null 2>&1; then exit 1; fi
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/ace-harbor-candidate" "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-k3s-only"
       - name: Build and import Harbor Runner OCI image without Docker
+        if: matrix.mode == 'helm'
         run: |
-          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -euc '
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'BUILD'
+            set -euo pipefail
             if docker info >/dev/null 2>&1; then exit 1; fi
             # Trusted CI-only builder; no Docker socket or builder credential is
             # mounted into the runner or the task. Reuse native BuildKit.
@@ -103,9 +133,10 @@ jobs:
             if ! sudo k3s ctr images ls -q | grep -Fxq "$image"; then
               sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17 "$image"
             fi
-            sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '\''$1 == ref && $3 == digest { found=1 } END { exit !found }'\''
-          '
+            sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+          BUILD
       - name: Execute Helm-managed Harbor Runner Job without Docker or host Harbor
+        if: matrix.mode == 'helm'
         run: |
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh - "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-helm-job" "$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
       - name: Stop disposable k3s
