@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -24,7 +24,11 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');
   const state = readFileSync(join(valuesRoot, 'ace-state-values.yaml'), 'utf8');
   const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
-  assert.match(installer, /app_template_chart='oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}'/u);
+  const chart = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'app-template.oci-ref'), 'utf8').trim();
+  const harborAcceptance = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  assert.match(chart, /^oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}$/u);
+  assert.match(installer, /app_template_chart="\$\(cat -- "\$repository_root\/infra\/k8s\/app-template\.oci-ref"\)"/u);
+  assert.match(harborAcceptance, /app_template_chart="\$\(cat -- "\$root\/infra\/k8s\/app-template\.oci-ref"\)"/u);
   assert.match(installer, /upgrade --install falkordb "\$app_template_chart" --values "\$falkordb_values"/u);
   assert.match(installer, /upgrade --install ace-local-state "\$app_template_chart" --values "\$ace_state_values"/u);
   assert.match(falkordb, /forceRename: falkordb-data/u);
@@ -39,9 +43,8 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
 test('render the real pinned OCI chart and verify the actual storage and workload resources', {
   skip: process.env.ACE_TEST_HELM_RENDER !== '1' && 'set ACE_TEST_HELM_RENDER=1 to fetch and render the pinned upstream chart',
 }, () => {
-  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
-  const chart = installer.match(/readonly app_template_chart='([^']+)'/u)?.[1];
-  assert.ok(chart);
+  const chart = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'app-template.oci-ref'), 'utf8').trim();
+  assert.match(chart, /^oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}$/u);
   const render = (release: string, values: string): string[] => {
     const result = spawnSync('helm', ['template', release, chart, '--namespace', 'ace-local',
       '--kube-version', '1.37.2', '--values', join(repositoryRoot, 'infra', 'k8s', 'ace-local', values)],
@@ -119,24 +122,17 @@ test('flake lock pins immutable Nix inputs with revisions and content hashes', (
   }
 });
 
-test('generated k3s unit is pinned and Docker integration checks the existing system daemon', {
+test('generated k3s unit is pinned and has no Docker dependency', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
   const k3sUnit = buildUnit('ace-local-k3s-unit');
-  const dockerUnit = buildUnit('ace-local-docker-unit');
 
   assert.match(k3sUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/k3s server/u);
   assert.match(k3sUnit, /--data-dir=\/var\/lib\/rancher\/k3s/u);
   assert.match(k3sUnit, /--write-kubeconfig=\/var\/lib\/rancher\/k3s\/ace-local\.yaml/u);
   assert.match(k3sUnit, /Restart=always/u);
+  assert.doesNotMatch(k3sUnit, /docker|podman/iu);
 
-  assert.match(dockerUnit, /Type=oneshot/u);
-  assert.match(dockerUnit, /Requires=docker\.service/u);
-  assert.match(dockerUnit, /After=docker\.service/u);
-  assert.match(dockerUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/docker --host=unix:\/\/\/run\/docker\.sock info/u);
-  assert.match(dockerUnit, /RemainAfterExit=yes/u);
-  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|Restart=/u);
-  assert.doesNotMatch(dockerUnit, /tcp:\/\//u);
 });
 
 test('Nix builds a single service bundle containing the exact generated units', {
@@ -144,22 +140,7 @@ test('Nix builds a single service bundle containing the exact generated units', 
 }, () => {
   const bundle = buildOutput('ace-local-service-bundle');
   assert.equal(readFileSync(join(bundle, 'ace-local-k3s.service'), 'utf8'), buildUnit('ace-local-k3s-unit'));
-  assert.equal(readFileSync(join(bundle, 'ace-local-docker.service'), 'utf8'), buildUnit('ace-local-docker-unit'));
-});
-
-test('Docker CLI wrapper uses the existing system socket through sudo and rejects remote contexts', {
-  skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
-}, () => {
-  const wrapperPath = buildOutput('ace-docker-cli');
-  const wrapper = readFileSync(join(wrapperPath, 'bin', 'docker'), 'utf8');
-
-  assert.match(wrapper, /ACE_LOCAL_DOCKER_ENDPOINT/u);
-  assert.match(wrapper, /unix:\/\/\/run\/docker\.sock/u);
-  assert.match(wrapper, /DOCKER_CONTEXT/u);
-  assert.match(wrapper, /DOCKER_HOST/u);
-  assert.match(wrapper, /exec \/usr\/bin\/sudo -n -- .*\/bin\/docker --host/u);
-  assert.doesNotMatch(wrapper, /ace-docker|dockerd/u);
-  assert.doesNotMatch(wrapper, /docker group|usermod|chmod.*docker\.sock/iu);
+  assert.deepEqual(readdirSync(bundle), ['ace-local-k3s.service']);
 });
 
 test('Nix bootstrap is a no-op without network or sudo when Nix already works', {
@@ -189,7 +170,7 @@ test('Nix bootstrap pins the Ubuntu installer and bounds the systemd preflight',
 test('pinned uv release is patched to use the Nix store ELF loader', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
   const uvPackageStart = nixSource.indexOf('  uv0123 =');
-  const uvPackageEnd = nixSource.indexOf('\n\n  dockerCli =', uvPackageStart);
+  const uvPackageEnd = nixSource.indexOf('\n\n  k3sUnit =', uvPackageStart);
   assert.ok(uvPackageStart >= 0 && uvPackageEnd > uvPackageStart, 'expected a pinned uv derivation');
   const uvPackage = nixSource.slice(uvPackageStart, uvPackageEnd);
 
@@ -197,27 +178,10 @@ test('pinned uv release is patched to use the Nix store ELF loader', () => {
   assert.match(uvPackage, /buildInputs = \[\s*pkgs\.glibc\s+pkgs\.stdenv\.cc\.cc\.lib\s*\]/u);
 });
 
-test('ACE Docker integration never starts or configures a second daemon', () => {
+test('default Nix shell and immutable manager do not require a container daemon', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
-  const dockerUnitStart = nixSource.indexOf('  dockerUnit =');
-  const managerStart = nixSource.indexOf('\n\n  manager =', dockerUnitStart);
-  assert.ok(dockerUnitStart >= 0 && managerStart > dockerUnitStart, 'expected a Docker systemd unit declaration');
-  const dockerUnit = nixSource.slice(dockerUnitStart, managerStart);
-
-  assert.match(dockerUnit, /\/run\/docker\.sock/u);
-  assert.doesNotMatch(dockerUnit, /dockerd|data-root|exec-root|pidfile|\/run\/ace-docker/u);
-});
-
-test('Docker CLI wrapper uses only the existing Docker socket and keeps host permissions unchanged', () => {
-  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
-  const dockerCliStart = nixSource.indexOf('  dockerCli =');
-  const k3sUnitStart = nixSource.indexOf('\n\n  k3sUnit =', dockerCliStart);
-  assert.ok(dockerCliStart >= 0 && k3sUnitStart > dockerCliStart, 'expected a Docker CLI wrapper declaration');
-  const dockerCli = nixSource.slice(dockerCliStart, k3sUnitStart);
-
-  assert.match(dockerCli, /managed_endpoint="unix:\/\/\/run\/docker\.sock"/u);
-  assert.match(dockerCli, /exec \/usr\/bin\/sudo -n -- \$\{pkgs\.docker\}\/bin\/docker --host/u);
-  assert.doesNotMatch(dockerCli, /ace-docker\.sock|dockerd|usermod|chmod.*docker\.sock/u);
+  assert.match(nixSource, /pkgs\.buildkit/u);
+  assert.doesNotMatch(nixSource, /pkgs\.(docker|podman)\b|dockerCli|dockerUnit/u);
 });
 
 test('Nix devShell exposes the pinned C++ runtime to Python provider extensions', () => {
@@ -247,23 +211,18 @@ test('Nix packages the immutable lifecycle manager with a serialized system muta
 
   assert.match(manager, /flock -x/u);
   assert.match(manager, /ACE_LOCAL_EXPECTED_K3S_UNIT=/u);
-  assert.match(manager, /ACE_LOCAL_EXPECTED_DOCKER_UNIT=/u);
   assert.match(manager, /ace-local-k3s\.service/u);
-  assert.match(manager, /ace-local-docker\.service/u);
   assert.match(manager, /persistent data was retained/u);
   assert.match(manager, /data-ownership\.manifest/u);
 });
-test('production service admission binds both unit paths and contents to the flake outputs', () => {
+test('production service admission binds the unit path and contents to the flake outputs', () => {
   const source = readFileSync(join(repositoryRoot, 'scripts', 'local-environment-root.sh'), 'utf8');
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
 
   assert.match(source, /ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256/u);
-  assert.match(source, /ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256/u);
   assert.match(source, /unit is not the exact pinned Nix flake output/u);
   assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile k3sUnit\)/u);
-  assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile dockerUnit\)/u);
   assert.match(nixSource, /ACE_LOCAL_EXPECTED_K3S_VERSION=/u);
-  assert.match(nixSource, /ACE_LOCAL_EXPECTED_DOCKER_VERSION=/u);
   assert.match(nixSource, /Type=notify/u);
   assert.match(source, /nix_store_run --verify-path/u);
   assert.match(nixSource, /serviceBundle = pkgs\.linkFarm "ace-local-services"/u);
@@ -299,13 +258,10 @@ test('local environment entrypoint stages a standalone pinned flake before enter
   assert.match(result.stdout, /local environment flake staging passed/u);
 });
 
-test('local install verifies the existing system Docker socket through the wrapper before mutations', () => {
+test('local install admits only the pinned k3s unit without a container daemon', () => {
   const script = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
-
-  assert.match(script, /selected_endpoint="\$\{ACE_LOCAL_DOCKER_ENDPOINT:-unix:\/\/\/run\/docker\.sock\}"/u);
-  assert.match(script, /ACE_LOCAL_DOCKER_ENDPOINT="\$selected_endpoint" docker info --format/u);
-  assert.match(script, /selected_endpoint" != 'unix:\/\/\/run\/docker\.sock'/u);
-  assert.doesNotMatch(script, /git\.exe|wslpath/u);
+  assert.match(script, /ace-local-k3s-unit/u);
+  assert.doesNotMatch(script, /docker info|ACE_LOCAL_DOCKER_ENDPOINT|ace-local-docker-unit|git\.exe|wslpath/u);
 });
 
 test('local service lifecycle converges, fails closed on conflicts, and preserves data during uninstall', {
@@ -365,4 +321,45 @@ test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
   assert.match(nixSource, /pkgs\.pkgsMusl\.stdenv\.cc/u);
   assert.match(nixSource, /inherit bifrostMuslCompiler/u);
   assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
+});
+
+test('application packaging has no Docker fallback and uses the pinned trusted builder', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
+  const ace = readFileSync(join(repositoryRoot, 'scripts', 'build-ace-oci.sh'), 'utf8');
+  const pin = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'buildkit-image.ref'), 'utf8').trim();
+  assert.match(pin, /^docker\.io\/moby\/buildkit@sha256:[a-f0-9]{64}$/u);
+  assert.match(ace, /git -C "\$repository_root" archive "\$source_commit"/u);
+  assert.match(ace, /npm run build/u);
+  assert.match(builder, /build-ace-oci\.sh/u);
+  assert.match(builder, /build-harbor-runner-image\.sh/u);
+  const lifecycle = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
+  assert.match(lifecycle, /--no-install-package harbor/u);
+  assert.match(lifecycle, /--graphiti-only/u);
+  assert.match(builder, /filename=Dockerfile\.bifrost/u);
+  assert.match(ace, /type=oci,name=/u);
+  assert.match(builder, /images import --digests/u);
+  assert.match(builder, /\$1 == ref && \$3 == digest/u);
+  assert.match(builder, /preconditions:\{uid:\$uid\}/u);
+  assert.doesNotMatch(builder, /\bdocker (build|save|info|image)\b/u);
+  assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
+});
+
+test('disposable BuildKit reclaims only its own cache after verified image imports and diagnoses failure before cleanup', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'buildkit-values.yaml'), 'utf8');
+  const reclaim = builder.slice(builder.indexOf('reclaim_owned_builder_cache() {'), builder.indexOf('BIFROST_SOURCE_ROOT='));
+  assert.match(reclaim, /if \[\[ -n "\$builder_uid" \]\]; then/u);
+  assert.match(reclaim, /jsonpath='\{\.metadata\.uid\}'\)" == "\$builder_uid"/u);
+  assert.match(reclaim, /buildctl --addr "\$BUILDKIT_HOST" prune --all/u);
+  assert.match(builder, /import_verified "\$build_directory\/ace\/image\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  assert.match(builder, /import_verified "\$build_directory\/bifrost\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  assert.ok(builder.indexOf('then diagnose_builder; fi') < builder.indexOf('delete --raw'));
+  assert.match(builder, /restartCount,state,lastState/u);
+  assert.match(values, /failureThreshold: 6/u);
+  const rootless = workflow.slice(workflow.indexOf('      - name: Build all local OCI images'), workflow.indexOf('      - name: Execute Helm-managed Harbor Runner Job'));
+  assert.match(rootless, /bash scripts\/build-local-images\.sh/u);
+  assert.doesNotMatch(rootless, /bash scripts\/build-harbor-runner-image\.sh/u);
+  assert.match(rootless, /harbor-runner-oci\/image\.txt/u);
+  assert.match(rootless, /if docker info[^\n]*then exit 1/u);
 });

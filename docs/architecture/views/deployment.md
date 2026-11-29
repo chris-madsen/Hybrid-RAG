@@ -45,6 +45,10 @@ imports them into the k3s containerd namespace. The Docker daemon is not a
 Kubernetes workload runtime. ACE does not install or configure another Docker
 daemon.
 
+## Owner-directed migration candidate (#408)
+
+The supported topology above is retained until acceptance. The target removes the host Docker/Podman runtime requirement: k3s/containerd executes all ACE-managed workloads, Harbor runs as a finite Helm Job and native BuildKit builds OCI images. The shared upstream Helm app-template is reused with separate values and the trusted build namespace is distinct from task workloads. Native application packaging is an explicit candidate, not an accepted replacement. See the [candidate runbook](../../operations/harbor-kubernetes-candidate.md) for executable checks and remaining gates. CR-08 remains unsatisfied pending real deployment and recovery evidence.
+
 ## Current implementation and evidence
 
 | Component / concern | Current support | Operational verification still required |

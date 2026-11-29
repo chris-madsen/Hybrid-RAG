@@ -51,60 +51,6 @@ let
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
 
-  dockerCli = pkgs.writeShellScriptBin "docker" ''
-    set -euo pipefail
-
-    managed_endpoint="unix:///run/docker.sock"
-    selected_endpoint="''${ACE_LOCAL_DOCKER_ENDPOINT:-$managed_endpoint}"
-
-    for argument in "$@"; do
-      case "$argument" in
-        --context|-c|-H|--host|--context=*|--host=*|-H?*)
-          printf '%s\n' 'The ACE Docker wrapper owns Docker endpoint selection; set ACE_LOCAL_DOCKER_ENDPOINT instead.' >&2
-          exit 2
-          ;;
-      esac
-    done
-
-    if [[ -n "''${DOCKER_CONTEXT:-}" ]]; then
-      printf '%s\n' 'DOCKER_CONTEXT is not accepted by the ACE Docker wrapper.' >&2
-      exit 2
-    fi
-
-    if [[ -n "''${DOCKER_HOST:-}" && "''${DOCKER_HOST}" != "$selected_endpoint" ]]; then
-      printf '%s\n' 'DOCKER_HOST is set to a different endpoint; explicitly select a local Unix socket with ACE_LOCAL_DOCKER_ENDPOINT.' >&2
-      exit 2
-    fi
-
-    if [[ -z "$selected_endpoint" ]]; then
-      selected_endpoint="$managed_endpoint"
-    fi
-
-    case "$selected_endpoint" in
-      unix:///*) socket_path="''${selected_endpoint#unix://}" ;;
-      *)
-        printf '%s\n' 'ACE_LOCAL_DOCKER_ENDPOINT must be a local unix:///path socket.' >&2
-        exit 2
-        ;;
-    esac
-
-    if [[ "$selected_endpoint" != "$managed_endpoint" ]]; then
-      printf '%s\n' 'This local environment uses the existing system Docker socket at unix:///run/docker.sock.' >&2
-      exit 2
-    fi
-
-    if [[ ! -S "$socket_path" ]]; then
-      printf 'Selected Docker socket is missing, inaccessible, or not a Unix socket: %s\n' "$socket_path" >&2
-      exit 2
-    fi
-
-    unset DOCKER_HOST DOCKER_CONTEXT
-    if [[ "$(id -u)" -eq 0 ]]; then
-      exec ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
-    fi
-    exec /usr/bin/sudo -n -- ${pkgs.docker}/bin/docker --host "$selected_endpoint" "$@"
-  '';
-
   k3sUnit = pkgs.writeText "ace-local-k3s.service" ''
     [Unit]
     Description=ACE local single-node Kubernetes cluster
@@ -137,25 +83,8 @@ let
     WantedBy=multi-user.target
   '';
 
-  dockerUnit = pkgs.writeText "ace-local-docker.service" ''
-    [Unit]
-    Description=ACE local Docker API readiness check
-    Requires=docker.service
-    After=docker.service
-
-    [Service]
-    Type=oneshot
-    TimeoutStartSec=30s
-    ExecStart=${pkgs.docker}/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
-    RemainAfterExit=yes
-
-    [Install]
-    WantedBy=multi-user.target
-  '';
-
   serviceBundle = pkgs.linkFarm "ace-local-services" [
     { name = "ace-local-k3s.service"; path = k3sUnit; }
-    { name = "ace-local-docker.service"; path = dockerUnit; }
   ];
 
   manager = pkgs.writeShellApplication {
@@ -167,18 +96,14 @@ let
       pkgs.gnugrep
       pkgs.gnused
       pkgs.kubectl
-      pkgs.docker
       pkgs.util-linux
       pkgs.nix
     ];
     text = ''
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT="${dockerUnit}"
       readonly ACE_LOCAL_EXPECTED_SERVICE_BUNDLE="${serviceBundle}"
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile dockerUnit)}"
       readonly ACE_LOCAL_EXPECTED_K3S_VERSION="v${pkgs.k3s_1_37.version}"
-      readonly ACE_LOCAL_EXPECTED_DOCKER_VERSION="${pkgs.docker.version}"
       ${builtins.readFile ../scripts/local-environment-root.sh}
     '';
   };
@@ -203,7 +128,7 @@ let
       pkgs.kubectl
       helm
       pkgs.shellcheck
-      dockerCli
+      pkgs.buildkit
       manager
       pkgs.jq
       pkgs.curl
@@ -223,11 +148,10 @@ let
         "  Python: $(python3.13 --version) / $(python3.14 --version)" \
         "  uv: $(uv --version)" \
         "  k3s: ${pkgs.k3s_1_37.version}" \
-        "  kubectl: $(kubectl version --client --output=json | jq -r .clientVersion.gitVersion)" \
-        "  Docker endpoint: unix:///run/docker.sock (existing system Docker)"
+        "  kubectl: $(kubectl version --client --output=json | jq -r .clientVersion.gitVersion)"
     '';
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager serviceBundle;
+  inherit bifrostMuslCompiler bifrostNode devShell helm k3sUnit manager serviceBundle;
 }

@@ -11,7 +11,6 @@ declare -a test_roots=()
 test_root=''
 home_path=''
 k3s_unit=''
-docker_unit=''
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -46,12 +45,11 @@ assert_failure_contains() {
 
 make_service_bundle() {
   local digest
-  digest="$(printf '%s\n%s\n' "$k3s_unit" "$docker_unit" | sha256sum | cut -c1-32)"
+  digest="$(printf '%s\n' "$k3s_unit" | sha256sum | cut -c1-32)"
   ACE_LOCAL_TEST_SERVICE_BUNDLE="$test_root/nix/store/$digest-ace-local-services"
   export ACE_LOCAL_TEST_SERVICE_BUNDLE
   mkdir -p -- "$ACE_LOCAL_TEST_SERVICE_BUNDLE"
   ln -sfn -- "$k3s_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-k3s.service"
-  ln -sfn -- "$docker_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-docker.service"
 }
 
 new_case() {
@@ -62,47 +60,29 @@ new_case() {
     "$test_root/etc/systemd/system" "$test_root/var/lib" "$test_root/run"
 
   local k3s_store="$test_root/nix/store/01234567890123456789012345678901-k3s"
-  local docker_store="$test_root/nix/store/11234567890123456789012345678901-docker-cli"
-  mkdir -p "$k3s_store/bin" "$docker_store/bin"
+  mkdir -p "$k3s_store/bin"
   cat >"$k3s_store/bin/k3s" <<'K3S'
 #!/usr/bin/env bash
 printf '%s\n' 'k3s version v1.37.0+k3s1 (test) go version go1.27.4'
 K3S
-  cat >"$docker_store/bin/docker" <<'DOCKER'
-#!/usr/bin/env bash
-printf '%s\n' 'Docker version 29.1.0, build test'
-DOCKER
-  chmod 755 "$k3s_store/bin/k3s" "$docker_store/bin/docker"
+  chmod 755 "$k3s_store/bin/k3s"
 
   k3s_unit="$test_root/nix/store/21234567890123456789012345678901-ace-local-k3s.service"
-  docker_unit="$test_root/nix/store/31234567890123456789012345678901-ace-local-docker.service"
   cat >"$k3s_unit" <<UNIT
 [Service]
 ExecStart=$k3s_store/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600
 Restart=always
 UNIT
-  cat >"$docker_unit" <<UNIT
-[Unit]
-Requires=docker.service
-After=docker.service
-[Service]
-Type=oneshot
-ExecStart=$docker_store/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
-RemainAfterExit=yes
-UNIT
   # The fixture simulates immutable Nix object metadata, not systemd parsing.
   printf '%s\n' 'v1.37.0+k3s1' >"$k3s_unit.version"
-  printf '%s\n' '29.1.0' >"$docker_unit.version"
   sha256sum -- "$k3s_unit" | awk '{print $1}' >"$k3s_unit.sha256"
-  sha256sum -- "$docker_unit" | awk '{print $1}' >"$docker_unit.sha256"
   cat >"$test_root/bin/nix-store" <<'NIXSTORE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$#" == 2 && "$1" == --verify-path ]]
 if [[ -d "$2" ]]; then
-  [[ -L "$2/ace-local-k3s.service" && -L "$2/ace-local-docker.service" ]]
+  [[ -L "$2/ace-local-k3s.service" ]]
   "$0" --verify-path "$(realpath -e "$2/ace-local-k3s.service")"
-  "$0" --verify-path "$(realpath -e "$2/ace-local-docker.service")"
 else
   [[ "$(sha256sum -- "$2" | awk '{print $1}')" == "$(cat -- "$2.sha256")" ]]
 fi
@@ -174,7 +154,7 @@ case "$command" in
     if [[ "$service" == ace-local-k3s.service ]]; then
       realpath -m -- "$root/etc/systemd/system/ace-local-k3s.service" >>"$state/k3s-restart-targets"
     fi
-    if [[ "$service" == ace-local-docker.service && "${ACE_TEST_FAIL_DOCKER_START:-0}" == 1 ]]; then exit 1; fi
+    if [[ "$service" == ace-local-k3s.service && "${ACE_TEST_FAIL_K3S_START:-0}" == 1 ]]; then exit 1; fi
     if [[ "$service" == ace-local-k3s.service && "${ACE_TEST_KILL_MANAGER_AT_K3S_START:-0}" == 1 ]]; then
       touch "$state/manager-killed"
       kill -KILL "$PPID"
@@ -217,50 +197,30 @@ else
   printf '%s\n' '1:READY'
 fi
 KUBECTL
-  cat >"$test_root/bin/docker" <<'DOCKER'
-#!/usr/bin/env bash
-set -euo pipefail
-if [[ "$*" == *'--host unix:///run/docker.sock'* ]] && [[ "${ACE_TEST_SELECTED_DOCKER_FAIL:-0}" == 1 ]]; then
-  : >"$ACE_LOCAL_TEST_ROOT/state/selected-docker-checked"
-  exit 1
-fi
-if [[ "$*" == *'--host unix:///run/docker.sock'* ]]; then
-  : >"$ACE_LOCAL_TEST_ROOT/state/selected-docker-checked"
-fi
-if [[ "$*" == *' info '* || "$*" == info* ]]; then printf '%s\n' '29.1.0'; exit 0; fi
-printf 'unexpected fake docker invocation: %s\n' "$*" >&2
-exit 2
-DOCKER
-  cat >"$test_root/bin/socket-check" <<'SOCKET'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "$1" == /* && -f "$ACE_LOCAL_TEST_ROOT$1" ]]
-SOCKET
+  # Any accidental container-runtime CLI invocation fails the harness.
+  for runtime in docker podman; do
+    printf '#!/usr/bin/env bash\nexit 99\n' >"$test_root/bin/$runtime"
+  done
   mkdir -p "$test_root/state/active"
-  touch "$test_root/state/active/docker.service" "$test_root/run/docker.sock"
   chmod 755 "$test_root/bin/"*
 }
 
 run_manager() {
-  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" "$@"
+  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" "$@"
 }
 
 install_once() {
-  run_manager install "$repository_root" "$k3s_unit" "$docker_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+  run_manager install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
 }
 
 make_replacement_units() {
   local replacement_k3s="$test_root/nix/store/41234567890123456789012345678901-ace-local-k3s.service"
-  local replacement_docker="$test_root/nix/store/51234567890123456789012345678901-ace-local-docker.service"
   cp -- "$k3s_unit" "$replacement_k3s"
-  cp -- "$docker_unit" "$replacement_docker"
   for extension in version sha256; do
     cp -- "$k3s_unit.$extension" "$replacement_k3s.$extension"
-    cp -- "$docker_unit.$extension" "$replacement_docker.$extension"
   done
   k3s_unit="$replacement_k3s"
-  docker_unit="$replacement_docker"
   make_service_bundle
 }
 
@@ -290,7 +250,7 @@ test_repeated_install_and_uninstall() {
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_file "$home_path/.config/ace/local-kubeconfig"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_success test -L "$test_root/etc/systemd/system/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 
   local first_manifest
   first_manifest="$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")"
@@ -337,7 +297,7 @@ test_unrelated_kubeconfig_conflict_is_preserved() {
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 
-test_existing_system_docker_is_used_without_starting_a_second_daemon() {
+test_unrelated_system_docker_is_untouched() {
   new_case
   mkdir -p "$test_root/var/lib/docker"
   mkdir -p "$test_root/state/active"
@@ -365,20 +325,19 @@ test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 
   assert_success install_once
   assert_file "$test_root/var/lib/ace-local/docker/image-state"
-  assert_success grep -Fqx 'schemaVersion=2' "$data_record"
+  assert_success grep -Fqx 'schemaVersion=1' "$data_record"
   assert_success grep -Fqx 'k3sVersion=v1.37.0+k3s1' "$data_record"
-  assert_success grep -Fqx 'dockerEndpoint=unix:///run/docker.sock' "$data_record"
-  assert_success grep -Fqx 'legacyDockerVersion=29.1.0' "$data_record"
+  assert_success grep -Fqx 'dockerVersion=29.1.0' "$data_record"
   assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_file "$test_root/var/lib/ace-local/docker/image-state"
-  assert_success test -f "$test_root/state/active/docker.service"
+  assert_absent "$test_root/state/active/docker.service"
 }
 
 test_failed_readiness_rolls_back_links_and_preserves_data() {
   new_case
-  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown; then
+  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown; then
     fail 'installation unexpectedly succeeded with an unready k3s node'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
@@ -390,12 +349,12 @@ test_failed_readiness_rolls_back_links_and_preserves_data() {
   assert_absent "$test_root/var/lib/ace-local/docker"
 }
 
-test_docker_start_failure_rolls_back_new_install() {
+test_k3s_start_failure_rolls_back_new_install() {
   new_case
-  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_FAIL_DOCKER_START=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown; then
-    fail 'installation unexpectedly succeeded after Docker failed to start'
+  if ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_TEST_FAIL_K3S_START=1 ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown; then
+    fail 'installation unexpectedly succeeded after k3s failed to start'
   fi
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
@@ -407,9 +366,9 @@ test_docker_start_failure_rolls_back_new_install() {
 test_interrupted_install_recovers_before_reconcile() {
   new_case
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/interrupted-install.log" 2>&1 &
+    ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/interrupted-install.log" 2>&1 &
   local installer_pid=$! installer_status=0
   wait "$installer_pid" || installer_status=$?
   [[ "$installer_status" -ne 0 && -e "$test_root/state/manager-killed" ]] \
@@ -419,7 +378,7 @@ test_interrupted_install_recovers_before_reconcile() {
   assert_success install_once
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
 }
 
@@ -429,9 +388,9 @@ test_interrupted_update_restores_previous_generation_before_retry() {
   local old_k3s_unit="$k3s_unit" installer_pid installer_status=0
   make_replacement_units
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/interrupted-update.log" 2>&1 &
+    ACE_TEST_KILL_MANAGER_AT_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/interrupted-update.log" 2>&1 &
   installer_pid=$!
   wait "$installer_pid" || installer_status=$?
   [[ "$installer_status" -ne 0 ]] || fail 'the interrupted update unexpectedly succeeded'
@@ -440,13 +399,11 @@ test_interrupted_update_restores_previous_generation_before_retry() {
   assert_success install_once
   [[ "$(realpath -m -- "$test_root/etc/systemd/system/ace-local-k3s.service")" == "$k3s_unit" ]] \
     || fail 'retry did not install the requested k3s generation after restoring the old one'
-  [[ "$(realpath -m -- "$test_root/etc/systemd/system/ace-local-docker.service")" == "$docker_unit" ]] \
-    || fail 'retry did not install the requested Docker generation after restoring the old one'
   [[ "$(sed -n 's/^k3sUnit=//p' "$test_root/var/lib/ace-local-environment/ownership.manifest")" == "$k3s_unit" ]] \
     || fail 'ownership manifest does not describe the retried generation'
   [[ "$(tail -n 2 "$test_root/state/k3s-restart-targets")" == "$(printf '%s\n%s' "$old_k3s_unit" "$k3s_unit")" ]] \
     || fail 'recovery did not restart the previous k3s generation before retrying the replacement'
-  [[ -f "$test_root/state/active/ace-local-k3s.service" && -f "$test_root/state/active/ace-local-docker.service" ]] \
+  [[ -f "$test_root/state/active/ace-local-k3s.service" ]] \
     || fail 'managed services are not active after the retried update'
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
 }
@@ -461,7 +418,7 @@ test_failed_reconcile_restores_kubeconfigs() {
   old_internal="$(sha256sum "$internal" | awk '{print $1}')"
   old_user="$(sha256sum "$user" | awk '{print $1}')"
   chmod 500 "$test_root/var/lib/ace-local-environment"
-  if output="$(ACE_TEST_KUBECONFIG_MARKER=failed run_manager install "$repository_root" "$k3s_unit" "$docker_unit" "$test_uid" "$test_gid" "$home_path" '' unknown 2>&1)"; then
+  if output="$(ACE_TEST_KUBECONFIG_MARKER=failed run_manager install "$repository_root" "$k3s_unit" "$test_uid" "$test_gid" "$home_path" unknown 2>&1)"; then
     chmod 700 "$test_root/var/lib/ace-local-environment"
     fail 'installation unexpectedly succeeded when ownership publication was unwritable'
   fi
@@ -483,32 +440,23 @@ test_foreign_symlink_conflict_is_preserved() {
   [[ "$(cat "$test_root/etc/systemd/system/ace-local-k3s.service")" == 'foreign unit' ]] || fail 'foreign unit target changed'
 }
 
-test_explicit_local_docker_socket_is_accepted() {
+test_install_without_container_daemon() {
   new_case
-  local docker_socket="$test_root/run/docker.sock"
-  ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/docker.sock \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" unix:///run/docker.sock unknown
-  assert_file "$docker_socket"
+  assert_absent "$test_root/run/docker.sock"
+  assert_absent "$test_root/state/active/docker.service"
+  assert_success install_once
+  assert_success test -f "$test_root/state/active/ace-local-k3s.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_success run_manager uninstall "$test_uid" "$test_gid" "$home_path"
-  assert_file "$docker_socket"
+  assert_absent "$test_root/run/docker.sock"
 }
 
-test_selected_local_docker_endpoint_must_respond() {
+test_legacy_readiness_unit_refuses_adoption() {
   new_case
-  : >"$test_root/run/docker.sock"
-  local output
-  if output="$(ACE_TEST_SELECTED_DOCKER_FAIL=1 ACE_LOCAL_DOCKER_ENDPOINT=unix:///run/docker.sock \
-    run_manager install 2>&1)"; then
-    fail 'installation unexpectedly succeeded when the explicitly selected Docker endpoint did not respond'
-  fi
-  [[ "$output" == *'existing system Docker API'* ]] || fail "failure did not identify the system Docker API: $output"
-  assert_file "$test_root/state/selected-docker-checked"
+  printf '%s\n' legacy >"$test_root/etc/systemd/system/ace-local-docker.service"
+  assert_failure_contains 'legacy ACE Docker readiness unit remains' install_once
+  assert_file "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
-  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
-  assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
-  assert_file "$test_root/run/docker.sock"
 }
 
 test_tampered_manifest_fails_before_service_changes() {
@@ -517,7 +465,7 @@ test_tampered_manifest_fails_before_service_changes() {
   printf '%s\n' 'tampered' >>"$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_failure_contains 'checksum' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-k3s.service"
 }
 
@@ -539,7 +487,7 @@ test_missing_native_generation_fails_before_service_changes() {
   rm -f -- "$(dirname -- "$profile")/$(readlink -- "$profile")"
   assert_failure_contains 'native service profile generation is missing or changed' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -L "$test_root/etc/systemd/system/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 test_foreign_profile_entry_is_preserved() {
   new_case
@@ -581,16 +529,16 @@ test_k3s_version_change_requires_migration() {
   [[ "$(cat "$test_root/var/lib/ace-local-environment/ownership.manifest")" == "$previous_manifest" ]] \
     || fail 'a rejected k3s version change modified the ownership manifest'
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 
 test_concurrent_installs_serialize_service_mutations() {
   new_case
   local first_pid second_pid attempts calls_before calls_after
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_TEST_HOLD_K3S_START=1 HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/first.log" 2>&1 &
+    ACE_TEST_HOLD_K3S_START=1 HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/first.log" 2>&1 &
   first_pid=$!
   for ((attempts=0; attempts<200; attempts+=1)); do
     [[ -e "$test_root/state/k3s-start-entered" ]] && break
@@ -603,9 +551,9 @@ test_concurrent_installs_serialize_service_mutations() {
   fi
   calls_before="$(wc -l <"$test_root/state/calls")"
   ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" ACE_LOCAL_TEST_LOCK_WAIT_FILE="$test_root/state/second-waiting" \
-    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-      "$test_uid" "$test_gid" "$home_path" '' unknown >"$test_root/second.log" 2>&1 &
+    ACE_LOCAL_TEST_LOCK_WAIT_FILE="$test_root/state/second-waiting" \
+    HOME="$home_path" bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+      "$test_uid" "$test_gid" "$home_path" unknown >"$test_root/second.log" 2>&1 &
   second_pid=$!
   for ((attempts=0; attempts<200; attempts+=1)); do
     [[ -e "$test_root/state/second-waiting" ]] && break
@@ -624,7 +572,7 @@ test_concurrent_installs_serialize_service_mutations() {
   wait "$second_pid" || { cat "$test_root/second.log" >&2; fail 'second concurrent install failed'; }
   assert_file "$test_root/var/lib/ace-local-environment/ownership.manifest"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
-  assert_success test -f "$test_root/state/active/ace-local-docker.service"
+  assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
 }
 test_native_unit_admission_rejects_modified_store_object() {
   new_case
@@ -660,9 +608,9 @@ test_failed_native_switch_restores_exact_generation() {
   make_replacement_units
   assert_failure_contains 'did not become ready' env ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
     ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+    HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
   [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'failed activation did not switch to exact old generation'
   assert_absent "$test_root/var/lib/ace-local-environment/install.transaction"
   install_once
@@ -679,9 +627,9 @@ test_rollback_readiness_failure_keeps_recovery_journal() {
   assert_failure_contains 'prior Nix generation restored but local readiness failed; recovery journal retained' \
     env ACE_TEST_ALL_GENERATIONS_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
     ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
-    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" HOME="$home_path" \
-    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
-    "$test_uid" "$test_gid" "$home_path" '' unknown
+    HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" \
+    "$test_uid" "$test_gid" "$home_path" unknown
   [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'rollback did not restore old profile'
   assert_file "$test_root/var/lib/ace-local-environment/install.transaction"
   install_once
@@ -945,16 +893,16 @@ trap cleanup EXIT
 test_repeated_install_and_uninstall
 test_unrelated_unit_conflict_is_preserved
 test_unrelated_kubeconfig_conflict_is_preserved
-test_existing_system_docker_is_used_without_starting_a_second_daemon
+test_unrelated_system_docker_is_untouched
 test_legacy_docker_data_record_migrates_without_adopting_or_deleting_docker_data
 test_failed_readiness_rolls_back_links_and_preserves_data
-test_docker_start_failure_rolls_back_new_install
+test_k3s_start_failure_rolls_back_new_install
 test_interrupted_install_recovers_before_reconcile
 test_interrupted_update_restores_previous_generation_before_retry
 test_failed_reconcile_restores_kubeconfigs
 test_foreign_symlink_conflict_is_preserved
-test_explicit_local_docker_socket_is_accepted
-test_selected_local_docker_endpoint_must_respond
+test_install_without_container_daemon
+test_legacy_readiness_unit_refuses_adoption
 test_tampered_manifest_fails_before_service_changes
 test_unsafe_metadata_directory_mode_fails_before_service_changes
 test_missing_manifest_fails_closed
