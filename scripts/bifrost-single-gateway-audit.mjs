@@ -4,7 +4,7 @@
 // This checks maintained implementation and operational guidance. Historical
 // ADRs, dated research and archival OpenSpec plans retain their original record.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, existsSync, lstatSync } from 'node:fs';
+import { readAuditPathBytes } from './read-audit-path.mjs';
 const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
 const active = (path) => [
   'src/', 'test/', 'scripts/', 'typespec/', 'integrations/', 'infra/',
@@ -22,9 +22,9 @@ const banned = [
 ];
 const mismatches = [];
 for (const path of tracked) {
-  if (!active(path) || path === 'scripts/bifrost-single-gateway-audit.mjs' || !existsSync(path)) continue;
-  if (lstatSync(path).isDirectory()) continue;
-  const buffer = readFileSync(path);
+  if (!active(path) || path === 'scripts/bifrost-single-gateway-audit.mjs') continue;
+  const buffer = readAuditPathBytes(path);
+  if (buffer === null) continue;
   if (buffer.includes(0)) continue;
   const lines = buffer.toString('utf8').split('\n');
   for (let i=0; i<lines.length; i++) {

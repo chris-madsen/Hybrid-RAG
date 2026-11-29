@@ -2,7 +2,7 @@
 // Repo-wide inventory and regression gate for rejected agent-invoked tool protocol.
 // Construct the obsolete token rather than embedding it in the guard source itself.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { readAuditPathBytes } from './read-audit-path.mjs';
 const removed = String.fromCharCode(109, 99, 112);
 const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
 const results = [];
@@ -23,16 +23,10 @@ const opaqueIntegrity = (line) => {
     && bytes.toString('base64') === match[2];
 };
 for (const path of paths) {
-  if (!existsSync(path)) continue;
+  const bytes = readAuditPathBytes(path);
+  if (bytes === null) continue;
   const pathMatch = matcher.test(path);
   matcher.lastIndex = 0;
-  if (lstatSync(path).isDirectory()) {
-    if (pathMatch) results.push({
-      path, fileNameMatch: pathMatch, count: 0, lines: [],
-    });
-    continue;
-  }
-  const bytes = readFileSync(path);
   const binary = bytes.includes(0);
   const lines = binary ? [] : bytes.toString('utf8').split('\n');
   const hits = [];
