@@ -153,6 +153,11 @@ let
     WantedBy=multi-user.target
   '';
 
+  serviceBundle = pkgs.linkFarm "ace-local-services" [
+    { name = "ace-local-k3s.service"; path = k3sUnit; }
+    { name = "ace-local-docker.service"; path = dockerUnit; }
+  ];
+
   manager = pkgs.writeShellApplication {
     name = "ace-local-environment-manager";
     runtimeInputs = [
@@ -169,6 +174,7 @@ let
     text = ''
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
       readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT="${dockerUnit}"
+      readonly ACE_LOCAL_EXPECTED_SERVICE_BUNDLE="${serviceBundle}"
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
       readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile dockerUnit)}"
       readonly ACE_LOCAL_EXPECTED_K3S_VERSION="v${pkgs.k3s_1_37.version}"
@@ -223,5 +229,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager;
+  inherit bifrostMuslCompiler bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager serviceBundle;
 }

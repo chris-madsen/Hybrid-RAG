@@ -139,6 +139,14 @@ test('generated k3s unit is pinned and Docker integration checks the existing sy
   assert.doesNotMatch(dockerUnit, /tcp:\/\//u);
 });
 
+test('Nix builds a single service bundle containing the exact generated units', {
+  skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
+}, () => {
+  const bundle = buildOutput('ace-local-service-bundle');
+  assert.equal(readFileSync(join(bundle, 'ace-local-k3s.service'), 'utf8'), buildUnit('ace-local-k3s-unit'));
+  assert.equal(readFileSync(join(bundle, 'ace-local-docker.service'), 'utf8'), buildUnit('ace-local-docker-unit'));
+});
+
 test('Docker CLI wrapper uses the existing system socket through sudo and rejects remote contexts', {
   skip: !nixAvailable && 'Nix is not installed; evaluate after the reviewed bootstrap',
 }, () => {
@@ -258,7 +266,11 @@ test('production service admission binds both unit paths and contents to the fla
   assert.match(nixSource, /ACE_LOCAL_EXPECTED_DOCKER_VERSION=/u);
   assert.match(nixSource, /Type=notify/u);
   assert.match(source, /nix_store_run --verify-path/u);
-  assert.match(source, /nix_store_run --add-root "\$root_path" --realise/u);
+  assert.match(nixSource, /serviceBundle = pkgs\.linkFarm "ace-local-services"/u);
+  assert.match(source, /nix_env_run --profile "\$service_profile" --set "\$bundle"/u);
+  assert.match(source, /nix_env_run --profile "\$service_profile" --switch-generation/u);
+  assert.match(source, /nix_env_run --profile "\$service_profile" --delete-generations old/u);
+  assert.doesNotMatch(source, /root_path_for\(|retiredRoots|add_gcroot\(/u);
   assert.doesNotMatch(source, /sed -n '\/\^ExecStart=/u);
   assert.doesNotMatch(source, /unit_version\(\)/u);
 });

@@ -63,11 +63,13 @@ readonly install_record="$metadata_dir/install.transaction"
 readonly install_transaction_dir="$metadata_dir/install.transaction.d"
 readonly data_record="$metadata_dir/data-ownership.manifest"
 readonly internal_kubeconfig="$k3s_data/ace-local.yaml"
-gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
+profile_dir="$(path_for /nix/var/nix/profiles/ace-local)"
+readonly service_profile="$profile_dir/services"
+readonly legacy_gcroot_dir="$(path_for /nix/var/nix/gcroots/ace-local)"
 lifecycle_lock_dir="$(path_for /run/lock)"
 readonly lifecycle_lock_file="$lifecycle_lock_dir/ace-local-environment.lock"
 readonly k3s_unit_link docker_unit_link k3s_data docker_data metadata_dir
-readonly gcroot_dir lifecycle_lock_dir
+readonly profile_dir lifecycle_lock_dir
 umask 077
 
 manifest_uid=''
@@ -94,8 +96,11 @@ acquire_lifecycle_lock() {
   if [[ -e "$metadata_dir" || -L "$metadata_dir" ]]; then
     require_private_owned_directory "$metadata_dir" "$(id -u)"
   fi
-  if [[ -e "$gcroot_dir" || -L "$gcroot_dir" ]]; then
-    require_private_owned_directory "$gcroot_dir" "$(id -u)"
+  if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then
+    require_private_owned_directory "$profile_dir" "$(id -u)"
+  fi
+  if [[ -L "$legacy_gcroot_dir" ]] || directory_has_entries "$legacy_gcroot_dir"; then
+    fail 'legacy direct Nix roots remain; uninstall the previous preview with its reviewed manager before adopting a native profile'
   fi
   mkdir -p -- "$lifecycle_lock_dir"
   require_owned_directory "$lifecycle_lock_dir" "$(id -u)"
@@ -260,33 +265,82 @@ admit_new_unit() {
   fi
   printf '%s\n' "$version"
 }
-root_path_for() {
-  local kind="$1" unit_path="$2" digest
-  digest="$(printf '%s' "$unit_path" | sha256sum | awk '{print $1}')"
-  printf '%s/%s-%s\n' "$gcroot_dir" "$kind" "$digest"
-}
-
-validate_gcroot() {
-  local root_path="$1" unit_path="$2" kind="$3" expected
-  expected="$(root_path_for "$kind" "$unit_path")"
-  [[ "$root_path" == "$expected" && -L "$root_path" ]] || fail "missing or unexpected Nix GC root: $root_path"
-  [[ "$(realpath -e -- "$root_path")" == "$unit_path" ]] || fail "Nix GC root points at a different closure: $root_path"
-}
-
-add_gcroot() {
-  local kind="$1" unit_path="$2" root_path
-  root_path="$(root_path_for "$kind" "$unit_path")"
-  mkdir -p -- "$gcroot_dir"
-  require_private_owned_directory "$gcroot_dir" "$(id -u)"
-  if [[ -e "$root_path" || -L "$root_path" ]]; then
-    validate_gcroot "$root_path" "$unit_path" "$kind"
+# Nix owns generation creation, rooting and switching. The dedicated profile
+# directory is root-owned; no default/user/System Manager profiles are touched.
+nix_env_run() {
+  if [[ "$test_mode" == '1' ]]; then
+    "$test_root/bin/nix-env" "$@"
   else
-    # Register through Nix rather than racing the garbage collector with an
-    # unmanaged symlink. Existing recorded direct roots remain compatible.
-    nix_store_run --add-root "$root_path" --realise "$unit_path" >/dev/null
-    validate_gcroot "$root_path" "$unit_path" "$kind"
+    command nix-env "$@"
   fi
-  printf '%s\n' "$root_path"
+}
+
+verify_service_bundle() {
+  local bundle="$1" k3s_unit="$2" docker_unit="$3" prefix='/nix/store/'
+  if [[ "$test_mode" == '1' ]]; then prefix="$test_root/nix/store/"; fi
+  [[ "$bundle" == "$prefix"*-ace-local-services && -d "$bundle" && ! -L "$bundle" \
+    && "$(realpath -e -- "$bundle")" == "$bundle" ]] || fail 'invalid Nix service bundle'
+  nix_store_run --verify-path "$bundle" >/dev/null || fail 'Nix service bundle failed integrity verification'
+  [[ -L "$bundle/ace-local-k3s.service" && -L "$bundle/ace-local-docker.service" \
+    && "$(realpath -e -- "$bundle/ace-local-k3s.service")" == "$k3s_unit" \
+    && "$(realpath -e -- "$bundle/ace-local-docker.service")" == "$docker_unit" ]] \
+    || fail 'Nix service bundle differs from its admitted units'
+}
+
+current_profile_generation() {
+  local link
+  [[ -L "$service_profile" ]] || fail 'native service profile is missing'
+  link="$(readlink -- "$service_profile")"
+  [[ "$link" =~ ^services-([1-9][0-9]*)-link$ && -L "$profile_dir/$link" ]] \
+    || fail 'invalid native service profile generation'
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+validate_profile_generation() {
+  local generation="$1" bundle="$2"
+  require_private_owned_directory "$profile_dir" "$(id -u)"
+  [[ "$generation" =~ ^[1-9][0-9]*$ && -L "$profile_dir/services-$generation-link" \
+    && "$(realpath -e -- "$profile_dir/services-$generation-link")" == "$bundle" ]] \
+    || fail 'native service profile generation is missing or changed'
+}
+
+validate_active_profile() {
+  local bundle="$1" generation="$2"
+  validate_profile_generation "$generation" "$bundle"
+  [[ "$(current_profile_generation)" == "$generation" && "$(realpath -e -- "$service_profile")" == "$bundle" ]] \
+    || fail 'active native service profile differs from ownership manifest'
+}
+
+activate_profile_bundle() {
+  local bundle="$1"
+  if [[ ! -d "$profile_dir" ]]; then install -d -m 700 -- "$profile_dir"; fi
+  require_private_owned_directory "$profile_dir" "$(id -u)"
+  # Avoid generating a new generation for an idempotent install, including
+  # when the active generation is older than a failed retained generation.
+  if [[ ! -L "$service_profile" || "$(realpath -e -- "$service_profile")" != "$bundle" ]]; then
+    nix_env_run --profile "$service_profile" --set "$bundle" >&2
+  fi
+  local generation
+  generation="$(current_profile_generation)"
+  validate_active_profile "$bundle" "$generation"
+  printf '%s\n' "$generation"
+}
+
+remove_owned_profile() {
+  # Only called under the ACE lifecycle lock after journal/manifest admission
+  # and after stopping services/removing their links. The entire directory is
+  # the ACE-owned profile namespace, never the system or another user's one.
+  if [[ ! -e "$profile_dir" && ! -L "$profile_dir" ]]; then return 0; fi
+  require_private_owned_directory "$profile_dir" "$(id -u)"
+  # Nix cannot delete its active generation through --delete-generations.
+  # Remove old generations with the native command while the current one is
+  # still present, then detach the dedicated profile directory. If interrupted
+  # after detachment, the owning cleanup transaction can resume idempotently.
+  if [[ -L "$service_profile" && -e "$service_profile" ]]; then
+    current_profile_generation >/dev/null
+    nix_env_run --profile "$service_profile" --delete-generations old
+  fi
+  rm -rf -- "$profile_dir"
 }
 
 check_unit_link() {
@@ -407,13 +461,13 @@ read_ownership_record() {
   fi
   require_owned_file "$ownership_record" "$owner_uid" 600
   read_checksummed_file "$ownership_record" manifest
-  [[ "${manifest[schemaVersion]:-}" == '1' ]] || fail 'unsupported ownership manifest schema'
-  for key in sourceRevision lockSha256 k3sUnit dockerUnit k3sRoot dockerRoot k3sVersion dockerVersion uid gid home userKubeconfig userKubeconfigSha256 internalKubeconfigSha256 retiredRoots; do
+  [[ "${manifest[schemaVersion]:-}" == '2' ]] || fail 'unsupported ownership manifest schema; uninstall the prior preview with its reviewed manager'
+  for key in sourceRevision lockSha256 k3sUnit dockerUnit serviceBundle generation k3sVersion dockerVersion uid gid home userKubeconfig userKubeconfigSha256 internalKubeconfigSha256; do
     [[ -n "${manifest[$key]+present}" ]] || fail "ownership manifest is missing $key"
   done
   [[ "${manifest[lockSha256]}" =~ ^[a-f0-9]{64}$ ]] || fail 'malformed flake.lock checksum in ownership manifest'
   [[ "${manifest[sourceRevision]}" == 'unknown' || "${manifest[sourceRevision]}" =~ ^[a-f0-9]{40}$ ]] || fail 'malformed source revision in ownership manifest'
-  [[ "${manifest[retiredRoots]}" != *$'\n'* ]] || fail 'malformed retained GC root list'
+  [[ "${manifest[generation]}" =~ ^[1-9][0-9]*$ ]] || fail 'malformed native profile generation in ownership manifest'
   manifest_uid="${manifest[uid]}"
   manifest_gid="${manifest[gid]}"
   return 0
@@ -438,16 +492,16 @@ read_install_journal() {
   if [[ ! -e "$install_record" && ! -L "$install_record" ]]; then return 1; fi
   require_owned_file "$install_record" "$(id -u)" 600
   read_checksummed_file "$install_record" install_journal
-  [[ "${install_journal[schemaVersion]:-}" == '1' \
+  [[ "${install_journal[schemaVersion]:-}" == '2' \
     && "${install_journal[operation]:-}" == 'install' \
     && ( "${install_journal[phase]:-}" == 'preparing' \
       || "${install_journal[phase]:-}" == 'applying' \
       || "${install_journal[phase]:-}" == 'committing' ) ]] \
     || fail 'invalid ACE install transaction record'
-  for key in transactionDir hadManifest oldManifestSha256 newK3sUnit newDockerUnit newK3sRoot newDockerRoot \
+  for key in transactionDir hadManifest oldManifestSha256 newK3sUnit newDockerUnit newBundle \
     k3sVersion dockerVersion uid gid home userConfig internalPreexisting userPreexisting oldK3sUnit oldDockerUnit \
-    oldK3sRoot oldDockerRoot oldRetiredRoots oldK3sActive oldDockerActive oldK3sEnabled oldDockerEnabled \
-    expectedSourceRevision expectedLockSha256 expectedUserSha256 expectedInternalSha256 expectedRetiredRoots; do
+    oldBundle oldGeneration oldK3sActive oldDockerActive oldK3sEnabled oldDockerEnabled \
+    expectedSourceRevision expectedLockSha256 expectedUserSha256 expectedInternalSha256 expectedGeneration; do
     [[ -n "${install_journal[$key]+present}" ]] || fail "install transaction record is missing $key"
   done
   [[ "${install_journal[transactionDir]}" == "$install_transaction_dir" \
@@ -466,19 +520,18 @@ read_install_journal() {
   if [[ "$test_mode" == '1' ]]; then store_prefix="$test_root/nix/store/"; else store_prefix='/nix/store/'; fi
   [[ "${install_journal[newK3sUnit]}" == "$store_prefix"*-ace-local-k3s.service \
     && "${install_journal[newDockerUnit]}" == "$store_prefix"*-ace-local-docker.service \
-    && "${install_journal[newK3sRoot]}" == "$(root_path_for k3s "${install_journal[newK3sUnit]}")" \
-    && "${install_journal[newDockerRoot]}" == "$(root_path_for docker "${install_journal[newDockerUnit]}")" ]] \
-    || fail 'malformed ACE install transaction unit or GC root path'
+    && "${install_journal[newBundle]}" == "$store_prefix"*-ace-local-services ]] \
+    || fail 'malformed ACE install transaction unit or native profile bundle path'
   if [[ "${install_journal[hadManifest]}" == '1' ]]; then
     [[ "${install_journal[oldManifestSha256]}" =~ ^[a-f0-9]{64}$ \
       && "${install_journal[oldK3sUnit]}" == "$store_prefix"*-ace-local-k3s.service \
       && "${install_journal[oldDockerUnit]}" == "$store_prefix"*-ace-local-docker.service \
-      && "${install_journal[oldK3sRoot]}" == "$(root_path_for k3s "${install_journal[oldK3sUnit]}")" \
-      && "${install_journal[oldDockerRoot]}" == "$(root_path_for docker "${install_journal[oldDockerUnit]}")" ]] \
+      && "${install_journal[oldBundle]}" == "$store_prefix"*-ace-local-services \
+      && "${install_journal[oldGeneration]}" =~ ^[1-9][0-9]*$ ]] \
       || fail 'malformed prior generation in ACE install transaction record'
   else
     [[ -z "${install_journal[oldManifestSha256]}${install_journal[oldK3sUnit]}${install_journal[oldDockerUnit]}" \
-      && -z "${install_journal[oldK3sRoot]}${install_journal[oldDockerRoot]}${install_journal[oldRetiredRoots]}" ]] \
+      && -z "${install_journal[oldBundle]}${install_journal[oldGeneration]}" ]] \
       || fail 'unexpected prior generation in new ACE install transaction'
     [[ "${install_journal[oldK3sActive]}${install_journal[oldDockerActive]}${install_journal[oldK3sEnabled]}${install_journal[oldDockerEnabled]}" == '0000' ]] \
       || fail 'unowned ACE service state was recorded in a first-install transaction'
@@ -491,6 +544,11 @@ read_install_journal() {
       && "${install_journal[expectedUserSha256]}" =~ ^[a-f0-9]{64}$ \
       && "${install_journal[expectedInternalSha256]}" =~ ^[a-f0-9]{64}$ ) ]] \
     || fail 'malformed expected manifest hashes in ACE install transaction'
+  if [[ "${install_journal[phase]}" == committing ]]; then
+    [[ "${install_journal[expectedGeneration]}" =~ ^[1-9][0-9]*$ ]] || fail 'missing committed native generation'
+  else
+    [[ -z "${install_journal[expectedGeneration]}" ]] || fail 'unexpected committed native generation'
+  fi
 }
 
 write_install_journal() {
@@ -498,18 +556,18 @@ write_install_journal() {
   [[ "$phase" == 'preparing' || "$phase" == 'applying' || "$phase" == 'committing' ]] \
     || fail 'invalid install transaction phase'
   install_journal[phase]="$phase"
-  body="$(printf 'schemaVersion=1\noperation=install\nphase=%s\ntransactionDir=%s\nhadManifest=%s\noldManifestSha256=%s\nnewK3sUnit=%s\nnewDockerUnit=%s\nnewK3sRoot=%s\nnewDockerRoot=%s\nk3sVersion=%s\ndockerVersion=%s\nuid=%s\ngid=%s\nhome=%s\nuserConfig=%s\ninternalPreexisting=%s\nuserPreexisting=%s\noldK3sUnit=%s\noldDockerUnit=%s\noldK3sRoot=%s\noldDockerRoot=%s\noldRetiredRoots=%s\noldK3sActive=%s\noldDockerActive=%s\noldK3sEnabled=%s\noldDockerEnabled=%s\nexpectedSourceRevision=%s\nexpectedLockSha256=%s\nexpectedUserSha256=%s\nexpectedInternalSha256=%s\nexpectedRetiredRoots=%s\n' \
+  body="$(printf 'schemaVersion=2\noperation=install\nphase=%s\ntransactionDir=%s\nhadManifest=%s\noldManifestSha256=%s\nnewK3sUnit=%s\nnewDockerUnit=%s\nnewBundle=%s\nk3sVersion=%s\ndockerVersion=%s\nuid=%s\ngid=%s\nhome=%s\nuserConfig=%s\ninternalPreexisting=%s\nuserPreexisting=%s\noldK3sUnit=%s\noldDockerUnit=%s\noldBundle=%s\noldGeneration=%s\noldK3sActive=%s\noldDockerActive=%s\noldK3sEnabled=%s\noldDockerEnabled=%s\nexpectedSourceRevision=%s\nexpectedLockSha256=%s\nexpectedUserSha256=%s\nexpectedInternalSha256=%s\nexpectedGeneration=%s\n' \
     "${install_journal[phase]}" "${install_journal[transactionDir]}" "${install_journal[hadManifest]}" \
     "${install_journal[oldManifestSha256]}" "${install_journal[newK3sUnit]}" "${install_journal[newDockerUnit]}" \
-    "${install_journal[newK3sRoot]}" "${install_journal[newDockerRoot]}" "${install_journal[k3sVersion]}" \
+    "${install_journal[newBundle]}" "${install_journal[k3sVersion]}" \
     "${install_journal[dockerVersion]}" "${install_journal[uid]}" "${install_journal[gid]}" "${install_journal[home]}" \
     "${install_journal[userConfig]}" "${install_journal[internalPreexisting]}" "${install_journal[userPreexisting]}" \
-    "${install_journal[oldK3sUnit]}" "${install_journal[oldDockerUnit]}" "${install_journal[oldK3sRoot]}" \
-    "${install_journal[oldDockerRoot]}" "${install_journal[oldRetiredRoots]}" "${install_journal[oldK3sActive]}" \
+    "${install_journal[oldK3sUnit]}" "${install_journal[oldDockerUnit]}" "${install_journal[oldBundle]}" \
+    "${install_journal[oldGeneration]}" "${install_journal[oldK3sActive]}" \
     "${install_journal[oldDockerActive]}" "${install_journal[oldK3sEnabled]}" "${install_journal[oldDockerEnabled]}" \
     "${install_journal[expectedSourceRevision]}" "${install_journal[expectedLockSha256]}" \
     "${install_journal[expectedUserSha256]}" "${install_journal[expectedInternalSha256]}" \
-    "${install_journal[expectedRetiredRoots]}")"
+    "${install_journal[expectedGeneration]}")"
   write_checksummed_file "$install_record" "$body" 600 "$(id -u)" "$(id -g)"
 }
 
@@ -532,8 +590,8 @@ install_manifest_matches_journal() {
   read_ownership_record "$(id -u)" || return 1
   [[ "${manifest[k3sUnit]}" == "${install_journal[newK3sUnit]}" \
     && "${manifest[dockerUnit]}" == "${install_journal[newDockerUnit]}" \
-    && "${manifest[k3sRoot]}" == "${install_journal[newK3sRoot]}" \
-    && "${manifest[dockerRoot]}" == "${install_journal[newDockerRoot]}" \
+    && "${manifest[serviceBundle]}" == "${install_journal[newBundle]}" \
+    && "${manifest[generation]}" == "${install_journal[expectedGeneration]}" \
     && "${manifest[k3sVersion]}" == "${install_journal[k3sVersion]}" \
     && "${manifest[dockerVersion]}" == "${install_journal[dockerVersion]}" \
     && "${manifest[uid]}" == "${install_journal[uid]}" \
@@ -543,8 +601,7 @@ install_manifest_matches_journal() {
     && "${manifest[sourceRevision]}" == "${install_journal[expectedSourceRevision]}" \
     && "${manifest[lockSha256]}" == "${install_journal[expectedLockSha256]}" \
     && "${manifest[userKubeconfigSha256]}" == "${install_journal[expectedUserSha256]}" \
-    && "${manifest[internalKubeconfigSha256]}" == "${install_journal[expectedInternalSha256]}" \
-    && "${manifest[retiredRoots]}" == "${install_journal[expectedRetiredRoots]}" ]]
+    && "${manifest[internalKubeconfigSha256]}" == "${install_journal[expectedInternalSha256]}" ]]
 }
 
 assert_previous_install_manifest() {
@@ -617,7 +674,6 @@ restore_install_config() {
 }
 
 recover_interrupted_install() {
-  local root_path old_roots current_target kind
   if ! read_install_journal; then
     if [[ -e "$install_transaction_dir" || -L "$install_transaction_dir" ]]; then
       [[ -d "$install_transaction_dir" && ! -L "$install_transaction_dir" ]] \
@@ -636,6 +692,7 @@ recover_interrupted_install() {
   fi
 
   if [[ "${install_journal[phase]}" == 'committing' ]] && install_manifest_matches_journal; then
+    validate_active_profile "${manifest[serviceBundle]}" "${manifest[generation]}"
     clean_install_transaction
     return 0
   fi
@@ -652,8 +709,19 @@ recover_interrupted_install() {
   if [[ "${install_journal[hadManifest]}" == '1' ]]; then
     verify_store_unit k3s "${install_journal[oldK3sUnit]}"
     verify_store_unit docker "${install_journal[oldDockerUnit]}"
-    validate_gcroot "${install_journal[oldK3sRoot]}" "${install_journal[oldK3sUnit]}" k3s
-    validate_gcroot "${install_journal[oldDockerRoot]}" "${install_journal[oldDockerUnit]}" docker
+    verify_service_bundle "${install_journal[oldBundle]}" "${install_journal[oldK3sUnit]}" "${install_journal[oldDockerUnit]}"
+    validate_profile_generation "${install_journal[oldGeneration]}" "${install_journal[oldBundle]}"
+    # A failed switch may leave the previous or attempted generation active.
+    # Never choose "previous" by relative ordering: a failed generation may
+    # itself be older than the current one.
+    local current_bundle
+    current_bundle="$(realpath -e -- "$service_profile")"
+    [[ "$current_bundle" == "${install_journal[oldBundle]}" || "$current_bundle" == "${install_journal[newBundle]}" ]] \
+      || fail 'unexpected native profile during rollback'
+    if [[ "$(current_profile_generation)" != "${install_journal[oldGeneration]}" ]]; then
+      nix_env_run --profile "$service_profile" --switch-generation "${install_journal[oldGeneration]}"
+    fi
+    validate_active_profile "${install_journal[oldBundle]}" "${install_journal[oldGeneration]}"
     restore_install_link "$k3s_unit_link" "${install_journal[newK3sUnit]}" "${install_journal[oldK3sUnit]}"
     restore_install_link "$docker_unit_link" "${install_journal[newDockerUnit]}" "${install_journal[oldDockerUnit]}"
     systemctl_run daemon-reload
@@ -682,34 +750,30 @@ recover_interrupted_install() {
     restore_install_config "$internal_kubeconfig" '' 0 "$(id -u)" "$(id -g)" ''
   fi
 
-  old_roots=",${install_journal[oldK3sRoot]},${install_journal[oldDockerRoot]},${install_journal[oldRetiredRoots]},"
-  for root_path in "${install_journal[newK3sRoot]}" "${install_journal[newDockerRoot]}"; do
-    [[ "$old_roots" == *",$root_path,"* ]] && continue
-    if [[ -e "$root_path" || -L "$root_path" ]]; then
-      [[ -L "$root_path" ]] || fail "new ACE GC root became an unrelated file during interrupted install: $root_path"
-      current_target="$(readlink -- "$root_path")"
-      [[ "$current_target" == "${install_journal[newK3sUnit]}" || "$current_target" == "${install_journal[newDockerUnit]}" ]] \
-        || fail "new ACE GC root changed target during interrupted install: $root_path"
-      rm -f -- "$root_path"
+  if [[ "${install_journal[hadManifest]}" == '0' ]]; then
+    # With no admitted prior installation, only this interrupted installation
+    # could have created the private profile directory.
+    if [[ -L "$service_profile" ]]; then
+      [[ "$(realpath -e -- "$service_profile")" == "${install_journal[newBundle]}" ]] \
+        || fail 'unexpected native profile during first-install rollback'
     fi
-  done
-  if [[ -d "$gcroot_dir" ]] && ! directory_has_entries "$gcroot_dir"; then rmdir -- "$gcroot_dir"; fi
+    remove_owned_profile
+  fi
   clean_install_transaction
 }
 
 validate_manifest_resources() {
   local user_config="$1" owner_uid="$2" allow_missing='0'
-  local root_path target kind
   if [[ "$#" -ge 3 ]]; then allow_missing="$3"; fi
   [[ "${manifest[userKubeconfig]}" == "$user_config" ]] || fail 'ownership manifest kubeconfig identity differs from this operator'
   [[ "${manifest[k3sVersion]}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ \
     && "${manifest[dockerVersion]}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'invalid recorded package version'
   # During interrupted cleanup, a detached old closure may already be GC'd.
   # All remaining links/roots are independently checked below.
-  if [[ "$allow_missing" != '1' || -e "${manifest[k3sUnit]}" || -L "$k3s_unit_link" || -L "${manifest[k3sRoot]}" ]]; then
+  if [[ "$allow_missing" != '1' || -e "${manifest[k3sUnit]}" || -L "$k3s_unit_link" ]]; then
     verify_store_unit k3s "${manifest[k3sUnit]}"
   fi
-  if [[ "$allow_missing" != '1' || -e "${manifest[dockerUnit]}" || -L "$docker_unit_link" || -L "${manifest[dockerRoot]}" ]]; then
+  if [[ "$allow_missing" != '1' || -e "${manifest[dockerUnit]}" || -L "$docker_unit_link" ]]; then
     verify_store_unit docker "${manifest[dockerUnit]}"
   fi
 
@@ -723,15 +787,9 @@ validate_manifest_resources() {
   elif [[ "$allow_missing" != '1' ]]; then
     fail "managed systemd link is missing: $docker_unit_link"
   fi
-  if [[ -e "${manifest[k3sRoot]}" || -L "${manifest[k3sRoot]}" ]]; then
-    validate_gcroot "${manifest[k3sRoot]}" "${manifest[k3sUnit]}" k3s
-  elif [[ "$allow_missing" != '1' ]]; then
-    fail "managed k3s Nix GC root is missing: ${manifest[k3sRoot]}"
-  fi
-  if [[ -e "${manifest[dockerRoot]}" || -L "${manifest[dockerRoot]}" ]]; then
-    validate_gcroot "${manifest[dockerRoot]}" "${manifest[dockerUnit]}" docker
-  elif [[ "$allow_missing" != '1' ]]; then
-    fail "managed Docker Nix GC root is missing: ${manifest[dockerRoot]}"
+  if [[ "$allow_missing" != '1' || -e "$service_profile" || -L "$service_profile" ]]; then
+    verify_service_bundle "${manifest[serviceBundle]}" "${manifest[k3sUnit]}" "${manifest[dockerUnit]}"
+    validate_active_profile "${manifest[serviceBundle]}" "${manifest[generation]}"
   fi
 
   if [[ -e "$internal_kubeconfig" || -L "$internal_kubeconfig" ]]; then
@@ -749,40 +807,15 @@ validate_manifest_resources() {
     fail 'ACE user kubeconfig recorded in the ownership manifest is missing'
   fi
 
-  if [[ -n "${manifest[retiredRoots]}" ]]; then
-    local -a retired_array=()
-    IFS=',' read -r -a retired_array <<<"${manifest[retiredRoots]}"
-    for root_path in "${retired_array[@]}"; do
-      if [[ ! -e "$root_path" && ! -L "$root_path" ]]; then
-        continue
-      fi
-      [[ -L "$root_path" ]] || fail "retained Nix GC root is not a symlink: $root_path"
-      target="$(realpath -e -- "$root_path")"
-      case "$(basename -- "$root_path")" in
-        k3s-*) kind=k3s ;;
-        docker-*) kind=docker ;;
-        *) fail "unexpected retained GC root name: $root_path" ;;
-      esac
-      validate_gcroot "$root_path" "$target" "$kind"
-    done
-  fi
 }
 
 manifest_body() {
-  local source_revision="$1" lock_sha="$2" k3s_unit="$3" docker_unit="$4" k3s_root="$5" docker_root="$6"
+  local source_revision="$1" lock_sha="$2" k3s_unit="$3" docker_unit="$4" bundle="$5" generation="$6"
   local k3s_version="$7" docker_version="$8" uid="$9" gid="${10}" home="${11}" user_config="${12}"
-  local user_sha="${13}" internal_sha="${14}" retired_roots="${15}"
-  printf 'schemaVersion=1\nsourceRevision=%s\nlockSha256=%s\nk3sUnit=%s\ndockerUnit=%s\nk3sRoot=%s\ndockerRoot=%s\nk3sVersion=%s\ndockerVersion=%s\nuid=%s\ngid=%s\nhome=%s\nuserKubeconfig=%s\nuserKubeconfigSha256=%s\ninternalKubeconfigSha256=%s\nretiredRoots=%s\n' \
-    "$source_revision" "$lock_sha" "$k3s_unit" "$docker_unit" "$k3s_root" "$docker_root" "$k3s_version" "$docker_version" \
-    "$uid" "$gid" "$home" "$user_config" "$user_sha" "$internal_sha" "$retired_roots"
-}
-
-remove_owned_gcroot() {
-  local root_path="$1" unit_path="$2" kind="$3"
-  if [[ -e "$root_path" || -L "$root_path" ]]; then
-    validate_gcroot "$root_path" "$unit_path" "$kind"
-    rm -f -- "$root_path"
-  fi
+  local user_sha="${13}" internal_sha="${14}"
+  printf 'schemaVersion=2\nsourceRevision=%s\nlockSha256=%s\nk3sUnit=%s\ndockerUnit=%s\nserviceBundle=%s\ngeneration=%s\nk3sVersion=%s\ndockerVersion=%s\nuid=%s\ngid=%s\nhome=%s\nuserKubeconfig=%s\nuserKubeconfigSha256=%s\ninternalKubeconfigSha256=%s\n' \
+    "$source_revision" "$lock_sha" "$k3s_unit" "$docker_unit" "$bundle" "$generation" "$k3s_version" "$docker_version" \
+    "$uid" "$gid" "$home" "$user_config" "$user_sha" "$internal_sha"
 }
 
 install_user_kubeconfig() {
@@ -808,12 +841,11 @@ install_user_kubeconfig() {
 install_environment() {
   [[ "$#" -eq 8 ]] || fail 'install requires source root, two unit outputs, operator uid/gid/home, selected Docker endpoint and source revision'
   local source_root="$1" requested_k3s_unit="$2" requested_docker_unit="$3" uid="$4" gid="$5" home="$6" selected_endpoint="$7" source_revision="$8"
-  local k3s_version docker_version lock_sha source_revision user_config user_sha internal_sha k3s_root docker_root
-  local old_k3s_unit='' old_docker_unit='' old_k3s_root='' old_docker_root=''
-  local old_k3s_version='' previous_retired='' retired_roots='' endpoint_path old_manifest_sha=''
+  local k3s_version docker_version lock_sha user_config user_sha internal_sha bundle generation
+  local old_k3s_unit='' old_docker_unit='' old_bundle='' old_generation=''
+  local old_k3s_version='' endpoint_path old_manifest_sha=''
   local internal_config_preexisting=0
   local user_config_preexisting=0 old_k3s_active=0 old_docker_active=0 old_k3s_enabled=0 old_docker_enabled=0
-  local -a old_retired=()
 
   [[ -d "$source_root" && ! -L "$source_root" ]] || fail 'source root must be an existing non-symlink directory'
   source_root="$(realpath -e -- "$source_root")"
@@ -826,6 +858,9 @@ install_environment() {
   k3s_version="$(admit_new_unit k3s "$requested_k3s_unit")"
   docker_version="$(admit_new_unit docker "$requested_docker_unit")"
   local k3s_unit="$requested_k3s_unit" docker_unit="$requested_docker_unit"
+  bundle="${ACE_LOCAL_EXPECTED_SERVICE_BUNDLE:-}"
+  if [[ "$test_mode" == '1' ]]; then bundle="${ACE_LOCAL_TEST_SERVICE_BUNDLE:-}"; fi
+  verify_service_bundle "$bundle" "$k3s_unit" "$docker_unit"
 
   if [[ "$test_mode" != '1' ]]; then
     [[ -d /run/systemd/system ]] || fail 'systemd is not running'
@@ -851,7 +886,7 @@ install_environment() {
   require_owned_directory "$(dirname -- "$docker_unit_link")" "$(id -u)"
   require_real_directory_or_absent "$metadata_dir"
   if [[ -d "$metadata_dir" ]]; then require_private_owned_directory "$metadata_dir" "$(id -u)"; fi
-  if [[ -d "$gcroot_dir" ]]; then require_private_owned_directory "$gcroot_dir" "$(id -u)"; fi
+  if [[ -d "$profile_dir" ]]; then require_private_owned_directory "$profile_dir" "$(id -u)"; fi
 
   if read_ownership_record "$(id -u)"; then
     old_manifest_sha="$(file_sha256 "$ownership_record")"
@@ -859,10 +894,9 @@ install_environment() {
       || fail 'active installation belongs to a different operator identity'
     old_k3s_unit="${manifest[k3sUnit]}"
     old_docker_unit="${manifest[dockerUnit]}"
-    old_k3s_root="${manifest[k3sRoot]}"
-    old_docker_root="${manifest[dockerRoot]}"
+    old_bundle="${manifest[serviceBundle]}"
+    old_generation="${manifest[generation]}"
     old_k3s_version="${manifest[k3sVersion]}"
-    previous_retired="${manifest[retiredRoots]}"
     validate_manifest_resources "$home/.config/ace/local-kubeconfig" "$(id -u)"
     [[ "$old_k3s_version" == "$k3s_version" ]] \
       || fail 'k3s version change against existing cluster data requires a separately reviewed migration'
@@ -873,7 +907,7 @@ install_environment() {
     if systemctl_run is-active --quiet "$docker_service"; then fail 'ACE Docker service is active without an ownership manifest'; fi
     if systemctl_run is-enabled --quiet "$k3s_service"; then fail 'ACE k3s service is enabled without an ownership manifest'; fi
     if systemctl_run is-enabled --quiet "$docker_service"; then fail 'ACE Docker service is enabled without an ownership manifest'; fi
-    if directory_has_entries "$gcroot_dir"; then fail 'ACE GC root directory contains entries without a valid ownership manifest'; fi
+    if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then fail 'ACE native profile exists without a valid ownership manifest'; fi
     if [[ -e "$internal_kubeconfig" || -L "$internal_kubeconfig" ]]; then fail 'ACE k3s kubeconfig path already exists without an ownership manifest'; fi
     user_config="$home/.config/ace/local-kubeconfig"
     if [[ -e "$user_config" || -L "$user_config" ]]; then fail 'ACE user kubeconfig path already exists without an ownership manifest'; fi
@@ -885,7 +919,6 @@ install_environment() {
   if [[ -e "$internal_kubeconfig" ]]; then internal_config_preexisting=1; fi
   user_config="$home/.config/ace/local-kubeconfig"
   if [[ -e "$user_config" ]]; then user_config_preexisting=1; fi
-  if [[ "$previous_retired" != '' ]]; then IFS=',' read -r -a old_retired <<<"$previous_retired"; fi
 
   if [[ -d "$metadata_dir" ]]; then
     require_owned_directory "$metadata_dir" "$(id -u)"
@@ -903,15 +936,14 @@ install_environment() {
   trap rollback_install EXIT
 
   install_journal=()
-  install_journal[schemaVersion]='1'
+  install_journal[schemaVersion]='2'
   install_journal[operation]='install'
   install_journal[transactionDir]="$install_transaction_dir"
   install_journal[hadManifest]="$([[ -n "$old_manifest_sha" ]] && printf 1 || printf 0)"
   install_journal[oldManifestSha256]="$old_manifest_sha"
   install_journal[newK3sUnit]="$k3s_unit"
   install_journal[newDockerUnit]="$docker_unit"
-  install_journal[newK3sRoot]="$(root_path_for k3s "$k3s_unit")"
-  install_journal[newDockerRoot]="$(root_path_for docker "$docker_unit")"
+  install_journal[newBundle]="$bundle"
   install_journal[k3sVersion]="$k3s_version"
   install_journal[dockerVersion]="$docker_version"
   install_journal[uid]="$uid"
@@ -922,9 +954,8 @@ install_environment() {
   install_journal[userPreexisting]="$user_config_preexisting"
   install_journal[oldK3sUnit]="$old_k3s_unit"
   install_journal[oldDockerUnit]="$old_docker_unit"
-  install_journal[oldK3sRoot]="$old_k3s_root"
-  install_journal[oldDockerRoot]="$old_docker_root"
-  install_journal[oldRetiredRoots]="$previous_retired"
+  install_journal[oldBundle]="$old_bundle"
+  install_journal[oldGeneration]="$old_generation"
   install_journal[oldK3sActive]="$old_k3s_active"
   install_journal[oldDockerActive]="$old_docker_active"
   install_journal[oldK3sEnabled]="$old_k3s_enabled"
@@ -933,7 +964,7 @@ install_environment() {
   install_journal[expectedLockSha256]=''
   install_journal[expectedUserSha256]=''
   install_journal[expectedInternalSha256]=''
-  install_journal[expectedRetiredRoots]=''
+  install_journal[expectedGeneration]=''
   write_install_journal preparing
   if [[ "$test_mode" == '1' ]]; then
     install -d -m 700 -- "$install_transaction_dir"
@@ -951,15 +982,14 @@ install_environment() {
   write_install_journal applying
 
   if [[ "$test_mode" != '1' ]]; then
-    install -d -m 700 -o 0 -g 0 -- "$metadata_dir" "$gcroot_dir"
+    install -d -m 700 -o 0 -g 0 -- "$metadata_dir"
     install -d -m 700 -o 0 -g 0 -- "$k3s_data"
   else
-    mkdir -p -- "$metadata_dir" "$gcroot_dir" "$k3s_data"
+    mkdir -p -- "$metadata_dir" "$k3s_data"
   fi
   write_data_ownership "$k3s_version" "$(id -u)" "$(id -g)"
 
-  k3s_root="$(add_gcroot k3s "$k3s_unit")"
-  docker_root="$(add_gcroot docker "$docker_unit")"
+  generation="$(activate_profile_bundle "$bundle")"
   replace_unit_link "$k3s_unit_link" "$k3s_unit" "$old_k3s_unit"
   replace_unit_link "$docker_unit_link" "$docker_unit" "$old_docker_unit"
   systemctl_run daemon-reload
@@ -1000,43 +1030,19 @@ install_environment() {
   user_config="$(install_user_kubeconfig "$uid" "$gid" "$home")"
   user_sha="$(file_sha256 "$user_config")"
 
-  if [[ -n "$old_k3s_root" && "$old_k3s_root" != "$k3s_root" ]]; then retired_roots="$old_k3s_root"; fi
-  if [[ -n "$old_docker_root" && "$old_docker_root" != "$docker_root" ]]; then
-    retired_roots="${retired_roots:+$retired_roots,}$old_docker_root"
-  fi
-  for root_path in "${old_retired[@]}"; do
-    [[ -n "$root_path" && "$root_path" != "$k3s_root" && "$root_path" != "$docker_root" ]] \
-      || continue
-    retired_roots="${retired_roots:+$retired_roots,}$root_path"
-  done
-
   local manifest_content
-  manifest_content="$(manifest_body "$source_revision" "$lock_sha" "$k3s_unit" "$docker_unit" "$k3s_root" "$docker_root" \
-    "$k3s_version" "$docker_version" "$uid" "$gid" "$home" "$user_config" "$user_sha" "$internal_sha" "$retired_roots")"
+  manifest_content="$(manifest_body "$source_revision" "$lock_sha" "$k3s_unit" "$docker_unit" "$bundle" "$generation" \
+    "$k3s_version" "$docker_version" "$uid" "$gid" "$home" "$user_config" "$user_sha" "$internal_sha")"
   install_journal[expectedSourceRevision]="$source_revision"
   install_journal[expectedLockSha256]="$lock_sha"
   install_journal[expectedUserSha256]="$user_sha"
   install_journal[expectedInternalSha256]="$internal_sha"
-  install_journal[expectedRetiredRoots]="$retired_roots"
+  install_journal[expectedGeneration]="$generation"
   write_install_journal committing
   write_checksummed_file "$ownership_record" "$manifest_content" 600 "$(id -u)" "$(id -g)"
   clean_install_transaction
-
-  if [[ -n "$retired_roots" ]]; then
-    local -a retained_after_cleanup=()
-    IFS=',' read -r -a old_retired <<<"$retired_roots"
-    for root_path in "${old_retired[@]}"; do
-      if [[ -L "$root_path" ]]; then
-        target="$(realpath -e -- "$root_path")"
-        if rm -f -- "$root_path"; then :; else retained_after_cleanup+=("$root_path"); fi
-      fi
-    done
-    retired_roots="$(IFS=,; printf '%s' "${retained_after_cleanup[*]}")"
-    manifest_content="$(manifest_body "$source_revision" "$lock_sha" "$k3s_unit" "$docker_unit" "$k3s_root" "$docker_root" \
-      "$k3s_version" "$docker_version" "$uid" "$gid" "$home" "$user_config" "$user_sha" "$internal_sha" "$retired_roots")"
-    write_checksummed_file "$ownership_record" "$manifest_content" 600 "$(id -u)" "$(id -g)"
-    [[ -z "$retired_roots" ]] || printf '%s\n' 'warning: retained an old Nix GC root after a cleanup error' >&2
-  fi
+  # Retain Nix generations. Do not remove the prior closure after only
+  # host-service readiness; Helm and workload acceptance happen separately.
   trap - EXIT
   printf 'ACE local services are ready; kubeconfig: %s\n' "$user_config"
 }
@@ -1061,7 +1067,7 @@ uninstall_environment() {
   [[ "$#" -eq 3 ]] || fail 'uninstall requires the operator uid/gid and home path'
   local operator_uid="$1" operator_gid="$2" operator_home="$3" owner_uid
   owner_uid="$(id -u)"
-  local user_config root_path target kind k3s_link_present=0 docker_link_present=0 k3s_was_active=0 allow_missing=0
+  local user_config k3s_link_present=0 docker_link_present=0 k3s_was_active=0 allow_missing=0
   validate_home "$operator_uid" "$operator_gid" "$operator_home"
   user_config="$operator_home/.config/ace/local-kubeconfig"
   if ! read_ownership_record "$owner_uid"; then
@@ -1070,7 +1076,7 @@ uninstall_environment() {
       if [[ -e "$k3s_unit_link" || -L "$k3s_unit_link" || -e "$docker_unit_link" || -L "$docker_unit_link" ]]; then
         fail 'service links remain after ownership metadata removal; refusing uncertain cleanup'
       fi
-      if directory_has_entries "$gcroot_dir"; then fail 'Nix GC roots remain after ownership metadata removal; refusing uncertain cleanup'; fi
+      if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then fail 'native profile remains after ownership metadata removal; refusing uncertain cleanup'; fi
       if [[ -e "$internal_kubeconfig" || -L "$internal_kubeconfig" || -e "$user_config" || -L "$user_config" ]]; then
         fail 'generated kubeconfig remains after ownership metadata removal; refusing uncertain cleanup'
       fi
@@ -1084,7 +1090,7 @@ uninstall_environment() {
     if [[ -e "$k3s_unit_link" || -L "$k3s_unit_link" || -e "$docker_unit_link" || -L "$docker_unit_link" ]]; then
       fail 'ACE service link exists without a valid ownership manifest'
     fi
-    if directory_has_entries "$gcroot_dir"; then fail 'ACE GC roots exist without a valid ownership manifest'; fi
+    if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then fail 'ACE native profile exists without a valid ownership manifest'; fi
     if [[ -e "$internal_kubeconfig" || -L "$internal_kubeconfig" ]]; then fail 'ACE kubeconfig exists without a valid ownership manifest'; fi
     if [[ -e "$user_config" || -L "$user_config" ]]; then fail 'operator kubeconfig exists without a valid ownership manifest'; fi
     printf '%s\n' 'ACE local services are already absent; persistent data and the shared Nix installation were left untouched.'
@@ -1122,27 +1128,12 @@ uninstall_environment() {
   if [[ "$k3s_link_present" -eq 1 ]]; then rm -f -- "$k3s_unit_link"; fi
   if [[ "$docker_link_present" -eq 1 ]]; then rm -f -- "$docker_unit_link"; fi
   systemctl_run daemon-reload
-  remove_owned_gcroot "${manifest[k3sRoot]}" "${manifest[k3sUnit]}" k3s
-  remove_owned_gcroot "${manifest[dockerRoot]}" "${manifest[dockerUnit]}" docker
-  if [[ -n "${manifest[retiredRoots]}" ]]; then
-    local -a retired_array=()
-    IFS=',' read -r -a retired_array <<<"${manifest[retiredRoots]}"
-    for root_path in "${retired_array[@]}"; do
-      if [[ ! -e "$root_path" && ! -L "$root_path" ]]; then continue; fi
-      target="$(realpath -e -- "$root_path")"
-      case "$(basename -- "$root_path")" in
-        k3s-*) kind=k3s ;;
-        docker-*) kind=docker ;;
-        *) fail 'unexpected retained root path' ;;
-      esac
-      remove_owned_gcroot "$root_path" "$target" "$kind"
-    done
-  fi
+  remove_owned_profile
   if [[ -e "$internal_kubeconfig" || -L "$internal_kubeconfig" ]]; then rm -f -- "$internal_kubeconfig"; fi
   if [[ -e "$user_config" || -L "$user_config" ]]; then rm -f -- "$user_config"; fi
   rm -f -- "$ownership_record"
   rm -f -- "$uninstall_record"
-  printf '%s\n' 'ACE services, unit links, GC roots and generated kubeconfig were removed; k3s/Docker data and shared Nix were preserved.'
+  printf '%s\n' 'ACE services, unit links, native profile and generated kubeconfig were removed; k3s/Docker data and shared Nix were preserved.'
 }
 
 

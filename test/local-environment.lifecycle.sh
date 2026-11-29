@@ -44,6 +44,16 @@ assert_failure_contains() {
   [[ "$output" == *"$expected"* ]] || fail "failure did not contain '$expected': $output"
 }
 
+make_service_bundle() {
+  local digest
+  digest="$(printf '%s\n%s\n' "$k3s_unit" "$docker_unit" | sha256sum | cut -c1-32)"
+  ACE_LOCAL_TEST_SERVICE_BUNDLE="$test_root/nix/store/$digest-ace-local-services"
+  export ACE_LOCAL_TEST_SERVICE_BUNDLE
+  mkdir -p -- "$ACE_LOCAL_TEST_SERVICE_BUNDLE"
+  ln -sfn -- "$k3s_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-k3s.service"
+  ln -sfn -- "$docker_unit" "$ACE_LOCAL_TEST_SERVICE_BUNDLE/ace-local-docker.service"
+}
+
 new_case() {
   test_root="$(mktemp -d /tmp/ace-local-environment-test.XXXXXX)"
   test_roots+=("$test_root")
@@ -88,18 +98,50 @@ UNIT
   cat >"$test_root/bin/nix-store" <<'NIXSTORE'
 #!/usr/bin/env bash
 set -euo pipefail
-case "$1" in
-  --verify-path)
-    [[ "$#" == 2 && "$(sha256sum -- "$2" | awk '{print $1}')" == "$(cat -- "$2.sha256")" ]]
+[[ "$#" == 2 && "$1" == --verify-path ]]
+if [[ -d "$2" ]]; then
+  [[ -L "$2/ace-local-k3s.service" && -L "$2/ace-local-docker.service" ]]
+  "$0" --verify-path "$(realpath -e "$2/ace-local-k3s.service")"
+  "$0" --verify-path "$(realpath -e "$2/ace-local-docker.service")"
+else
+  [[ "$(sha256sum -- "$2" | awk '{print $1}')" == "$(cat -- "$2.sha256")" ]]
+fi
+NIXSTORE
+  cat >"$test_root/bin/nix-env" <<'NIXENV'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" == 4 && "$1" == --profile ]]
+profile="$2"
+directory="$(dirname -- "$profile")"
+case "$3" in
+  --set)
+    number=0
+    for generation in "$profile"-*-link; do
+      [[ -L "$generation" ]] || continue
+      suffix="${generation#"$profile"-}"
+      suffix="${suffix%-link}"
+      if (( suffix > number )); then number="$suffix"; fi
+    done
+    number=$((number+1))
+    ln -s -- "$4" "$profile-$number-link"
+    ln -sfn -- "services-$number-link" "$profile"
     ;;
-  --add-root)
-    [[ "$#" == 4 && "$3" == --realise ]]
-    "$0" --verify-path "$4"
-    ln -s -- "$4" "$2"
+  --switch-generation)
+    [[ -L "$profile-$4-link" ]]
+    ln -sfn -- "services-$4-link" "$profile"
+    ;;
+  --delete-generations)
+    [[ "$4" == old ]]
+    current="$(readlink -- "$profile")"
+    for generation in "$profile"-*-link; do
+      [[ -L "$generation" ]] || continue
+      [[ "${generation##*/}" == "$current" ]] || rm -- "$generation"
+    done
     ;;
   *) exit 2 ;;
 esac
-NIXSTORE
+NIXENV
+  make_service_bundle
 
   cat >"$test_root/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
@@ -214,6 +256,7 @@ make_replacement_units() {
   done
   k3s_unit="$replacement_k3s"
   docker_unit="$replacement_docker"
+  make_service_bundle
 }
 
 make_incompatible_k3s_unit() {
@@ -233,6 +276,7 @@ UNIT
   printf '%s\n' 'v1.38.1+k3s1' >"$replacement_unit.version"
   sha256sum -- "$replacement_unit" | awk '{print $1}' >"$replacement_unit.sha256"
   k3s_unit="$replacement_unit"
+  make_service_bundle
 }
 
 test_repeated_install_and_uninstall() {
@@ -263,6 +307,7 @@ test_repeated_install_and_uninstall() {
   assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
   assert_absent "$test_root/etc/systemd/system/ace-local-docker.service"
   assert_absent "$home_path/.config/ace/local-kubeconfig"
+  assert_absent "$test_root/nix/var/nix/profiles/ace-local"
   assert_file "$test_root/var/lib/rancher/k3s/cluster-state"
   assert_file "$test_root/var/lib/ace-local/docker/image-state"
   assert_success run_manager uninstall "${uninstall_args[@]}"
@@ -481,14 +526,13 @@ test_unsafe_metadata_directory_mode_fails_before_service_changes() {
   assert_absent "$test_root/var/lib/ace-local-environment/ownership.manifest"
 }
 
-test_missing_gcroot_fails_before_service_changes() {
+test_missing_native_generation_fails_before_service_changes() {
   new_case
   install_once
-  local k3s_root
-  k3s_root="$(sed -n 's/^k3sRoot=//p' "$test_root/var/lib/ace-local-environment/ownership.manifest")"
-  [[ -n "$k3s_root" && -L "$k3s_root" ]] || fail 'fixture k3s GC root is missing before tamper test'
-  rm -f -- "$k3s_root"
-  assert_failure_contains 'GC root is missing' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
+  local profile="$test_root/nix/var/nix/profiles/ace-local/services"
+  [[ -L "$profile" ]] || fail 'fixture service profile missing before tamper test'
+  rm -f -- "$(dirname -- "$profile")/$(readlink -- "$profile")"
+  assert_failure_contains 'native service profile generation is missing or changed' run_manager uninstall "$test_uid" "$test_gid" "$home_path"
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
   assert_success test -L "$test_root/etc/systemd/system/ace-local-docker.service"
 }
@@ -577,12 +621,36 @@ test_native_unit_admission_rejects_modified_store_object() {
 test_native_unit_admission_reconciles_old_generation() {
   new_case
   install_once
-  local original="$k3s_unit"
+  local original="$k3s_unit" old_bundle="$ACE_LOCAL_TEST_SERVICE_BUNDLE"
+  local profile="$test_root/nix/var/nix/profiles/ace-local/services"
+  local old_link
+  old_link="$(readlink -- "$profile")"
   make_replacement_units
   [[ "$original" != "$k3s_unit" ]] || fail 'expected a changed Nix pin'
   install_once
   [[ "$(realpath -e -- "$test_root/etc/systemd/system/ace-local-k3s.service")" == "$k3s_unit" ]] \
     || fail 'fresh pin did not replace the independently verified prior generation'
+  [[ "$(realpath -e -- "$(dirname -- "$profile")/$old_link")" == "$old_bundle" ]] \
+    || fail 'native previous generation was not retained'
+  [[ "$(realpath -e -- "$profile")" == "$ACE_LOCAL_TEST_SERVICE_BUNDLE" ]] \
+    || fail 'native current generation is not the selected bundle'
+}
+
+test_failed_native_switch_restores_exact_generation() {
+  new_case
+  install_once
+  local profile="$test_root/nix/var/nix/profiles/ace-local/services"
+  local previous
+  previous="$(readlink -- "$profile")"
+  make_replacement_units
+  assert_failure_contains 'did not become ready' env ACE_TEST_NOT_READY=1 ACE_LOCAL_TEST_MODE=1 \
+    ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_K3S_UNIT="$k3s_unit" \
+    ACE_LOCAL_TEST_DOCKER_UNIT="$docker_unit" HOME="$home_path" \
+    bash "$repository_root/scripts/local-environment.sh" install "$repository_root" "$k3s_unit" "$docker_unit" \
+    "$test_uid" "$test_gid" "$home_path" '' unknown
+  [[ "$(readlink -- "$profile")" == "$previous" ]] || fail 'failed activation did not switch to exact old generation'
+  install_once
+  [[ "$(realpath -e -- "$profile")" == "$ACE_LOCAL_TEST_SERVICE_BUNDLE" ]] || fail 'retry did not converge'
 }
 
 test_helm_target_requires_owned_kubeconfig() {
@@ -856,10 +924,11 @@ test_unsafe_metadata_directory_mode_fails_before_service_changes
 test_missing_manifest_fails_closed
 test_unowned_active_ace_name_fails_closed
 test_k3s_version_change_requires_migration
-test_missing_gcroot_fails_before_service_changes
+test_missing_native_generation_fails_before_service_changes
 test_concurrent_installs_serialize_service_mutations
 test_native_unit_admission_rejects_modified_store_object
 test_native_unit_admission_reconciles_old_generation
+test_failed_native_switch_restores_exact_generation
 test_helm_target_requires_owned_kubeconfig
 test_falkordb_helm_lifecycle_is_idempotent
 printf '%s\n' 'PASS: local environment lifecycle contracts'
