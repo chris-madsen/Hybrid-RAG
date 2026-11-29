@@ -33,8 +33,8 @@ const ContextInput = Schema.Struct({
     })),
   })),
   source_obligations: Schema.optional(Schema.Struct({
-    required: Schema.optional(Schema.Array(Schema.Literal('code', 'structural', 'lsp', 'documentation', 'memory', 'history'))),
-    optional: Schema.optional(Schema.Array(Schema.Literal('code', 'structural', 'lsp', 'documentation', 'memory', 'history'))),
+    required: Schema.optional(Schema.Array(Schema.Literals(['code', 'structural', 'lsp', 'documentation', 'memory', 'history']))),
+    optional: Schema.optional(Schema.Array(Schema.Literals(['code', 'structural', 'lsp', 'documentation', 'memory', 'history']))),
   })),
 });
 
@@ -42,7 +42,7 @@ const ExpandInput = Schema.Struct({
   handle: Schema.String,
   cursor: Schema.optional(Schema.String),
   max_bytes: Schema.optional(Schema.Number),
-  format: Schema.optional(Schema.Literal('base64', 'utf8')),
+  format: Schema.optional(Schema.Literals(['base64', 'utf8'])),
 });
 
 const WorkspaceStatusInput = Schema.Struct({ workspace_id: Schema.String });
@@ -87,7 +87,7 @@ export interface ContextCommandPorts extends WorkspaceServicePorts {
 
 export type MemoryProvider = MemorySearchPort;
 
-const decode = <Value>(schema: Schema.Schema<Value, Value, never>, input: unknown): Result<Value, DomainError> => {
+const decode = <Value>(schema: Schema.Codec<Value, Value, never, never>, input: unknown): Result<Value, DomainError> => {
   try {
     return ok(Schema.decodeUnknownSync(schema)(input));
   } catch {
