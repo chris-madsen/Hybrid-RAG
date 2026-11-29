@@ -118,7 +118,8 @@ jq -n --arg task "$output/task" --arg jobs "$output/jobs" --arg namespace "$name
 # The Docker reference arm is a separate, optional prerequisite on this host.
 # It is executed only when explicitly requested, before the Kubernetes arm.
 if [[ "${ACE_HARBOR_DOCKER_REFERENCE:-0}" == 1 ]]; then
-  jq '.job_name="docker" | .environment={type:"docker",force_build:false,delete:true,cpu_enforcement_policy:"guarantee",memory_enforcement_policy:"guarantee"}' \
+  # Docker supports hard limits, not Kubernetes scheduler resource requests.
+  jq '.job_name="docker" | .environment={type:"docker",force_build:false,delete:true,cpu_enforcement_policy:"limit",memory_enforcement_policy:"limit"}' \
     "$output/kubernetes-job.json" > "$output/docker-job.json"
   (cd "$output" && env -i HOME="$credential_directory/home" PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" DOCKER_HOST=unix:///run/docker.sock timeout --kill-after=10s 240s "$harbor" run --config "$output/docker-job.json")
 fi
