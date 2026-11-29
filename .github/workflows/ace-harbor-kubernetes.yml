@@ -31,7 +31,11 @@ jobs:
           curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error --output "$RUNNER_TEMP/k3s" 'https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s'
           printf '%s  %s\n' '265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda' "$RUNNER_TEMP/k3s" | sha256sum --check --status
           sudo install -m 755 "$RUNNER_TEMP/k3s" /usr/local/bin/k3s
-          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=exec --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity --no-block /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --disable local-storage --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600 --kubelet-arg=pod-pids-limit=256
+          # Kubernetes 1.37 removed the legacy pod-pids-limit CLI flag.
+          # k3s reads the native KubeletConfiguration drop-in directory.
+          sudo install -d -m 755 /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+          printf '%s\n' 'apiVersion: kubelet.config.k8s.io/v1beta1' 'kind: KubeletConfiguration' 'podPidsLimit: 256' | sudo tee /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/90-harbor-pids.conf >/dev/null
+          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=exec --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity --no-block /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --disable local-storage --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600
           diagnose() {
             sudo systemctl show ace-harbor-ci-k3s.service --property=ActiveState,SubState,Result,ExecMainStatus
             sudo journalctl -u ace-harbor-ci-k3s.service --no-pager -n 120 | sed -E 's/K10[[:alnum:]:_-]+/[redacted]/g; s/(token=)[^ ]+/\1[redacted]/Ig'
