@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Effect } from 'effect';
+import { Effect, Semaphore } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
 import { makeFileAuditSink } from '../adapters/file-audit-sink.js';
@@ -365,7 +365,7 @@ const main = async (): Promise<void> => {
       const provider = makeNativeCbmContextProvider({ ...published, workspaceSync: sync, reconcile: reconcileNative });
       // Serialize the complete search/reconciliation transaction; no query
       // may read a candidate list while another query mutates the native index.
-      const semaphore = await Effect.runPromise(Effect.makeSemaphore(1));
+      const semaphore = await Effect.runPromise(Semaphore.make(1));
       context = {
         // Interrupt the caller's wait, retire its actual native I/O, then
         // drain the owned transaction in the interrupt finalizer BEFORE
