@@ -1,9 +1,14 @@
-name: ACE TypeScript 7 compatibility research
+name: ACE native TypeScript compiler identity
 
 on:
   pull_request:
     paths:
-      - 'scripts/probe-typescript7-compatibility.sh'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'typespec/package.json'
+      - 'typespec/package-lock.json'
+      - 'scripts/generate-runtime-provenance.mjs'
+      - 'test/typescript-toolchain.contracts.test.ts'
       - '.github/workflows/ace-typescript-compatibility.yml'
   workflow_dispatch:
 
@@ -11,8 +16,8 @@ permissions:
   contents: read
 
 jobs:
-  compatibility-research:
-    name: Reproduce TypeScript 7 blockers (not migration acceptance)
+  compiler-identity:
+    name: Verify native compiler identity and npm lock reproducibility
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,25 +32,40 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             typespec/package-lock.json
-      - name: Generate exact candidate npm locks for review
+      - name: Install both exact lockfiles with strict peers
+        run: |
+          npm ci --ignore-scripts --strict-peer-deps
+          npm ci --prefix typespec --ignore-scripts --strict-peer-deps
+      - name: Verify the native compiler and retained upstream JS API in each package
         shell: bash
         run: |
           set -euo pipefail
-          export npm_config_legacy_peer_deps=false npm_config_force=false
           for scope in . typespec; do
             (
               cd "$scope"
-              cp package-lock.json "$RUNNER_TEMP/$(basename "$PWD")-old-lock.json"
-              npm install --package-lock-only --ignore-scripts --strict-peer-deps --save-exact typescript@6.0.3
-              npm install --package-lock-only --ignore-scripts --strict-peer-deps --save-dev --save-exact typescript-native@npm:typescript@7.0.2
-              node --input-type=module - "$RUNNER_TEMP/$(basename "$PWD")-old-lock.json" "$scope" <<'NODE'
+              node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
           import { readFileSync } from 'node:fs';
-          const old = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          import ts from 'typescript';
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
           const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-          const changed = Object.fromEntries([...new Set([...Object.keys(old.packages), ...Object.keys(lock.packages)])].filter(k => JSON.stringify(old.packages[k]) !== JSON.stringify(lock.packages[k])).map(k => [k, lock.packages[k] ?? null]));
-          console.log('ACE_LOCK_DELTA:' + JSON.stringify({scope: process.argv[3], changed}));
-          console.log('ACE_MANIFEST:' + JSON.stringify({scope: process.argv[3], manifest: JSON.parse(readFileSync('package.json', 'utf8'))}));
+          const compiler = lock.packages['node_modules/typescript-native'];
+          assert.equal(compiler.name, 'typescript');
+          assert.equal(manifest.devDependencies['typescript-native'], 'npm:typescript@' + compiler.version);
+          assert.match(compiler.version, /^7\.[0-9]+\.[0-9]+$/);
+          assert.equal(execFileSync(process.execPath, ['node_modules/typescript-native/bin/tsc', '--version'], {encoding:'utf8'}).trim(), 'Version ' + compiler.version);
+          assert.equal(ts.version, lock.packages['node_modules/typescript'].version);
+          assert.equal(typeof ts.createSourceFile, 'function');
+          assert.equal(typeof ts.SyntaxKind.AnyKeyword, 'number');
           NODE
+              npm install --package-lock-only --offline --ignore-scripts --strict-peer-deps --no-audit --no-fund
             )
           done
-          git grep -n -E '(^|[^[:alnum:]_-])tsc([[:space:]]|["/]|$)|5[.]9[.]3|dependencies[.]typescript' -- src scripts test typespec/package.json package.json .github Dockerfile.ace flake.nix nix ':!typespec/package-lock.json' ':!scripts/probe-typescript7-compatibility.sh' || test "$?" = 1
+          git diff --exit-code -- package.json package-lock.json typespec/package.json typespec/package-lock.json
+      - name: Verify native compiler contract and strict source types
+        run: |
+          npx --no-install tsx --test test/typescript-toolchain.contracts.test.ts
+          npm run check
+          npm run check:public-contract-types
+          npm --prefix typespec run check:sdk
