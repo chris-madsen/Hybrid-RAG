@@ -26,6 +26,7 @@
 
       packages.${system} = {
         ace-bifrost-nodejs = localEnvironment.bifrostNode;
+        ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
         ace-docker-cli = localEnvironment.dockerCli;
         ace-local-environment-manager = localEnvironment.manager;
         ace-local-docker-unit = localEnvironment.dockerUnit;

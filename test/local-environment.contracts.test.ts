@@ -173,6 +173,15 @@ test('Docker CLI wrapper uses only the existing Docker socket and keeps host per
   assert.doesNotMatch(dockerCli, /ace-docker\.sock|dockerd|usermod|chmod.*docker\.sock/u);
 });
 
+test('Nix devShell exposes the pinned C++ runtime to Python provider extensions', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const shellHook = nixSource.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
+
+  assert.ok(shellHook, 'expected a Nix devShell shellHook');
+  assert.match(shellHook, /export LD_LIBRARY_PATH=\$\{pkgs\.stdenv\.cc\.cc\.lib\}\/lib/u);
+  assert.match(shellHook, /LD_LIBRARY_PATH:\+/u);
+});
+
 test('Nix shell reports k3s package metadata without running the stateful binary', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
   const shellHook = nixSource.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
@@ -180,6 +189,7 @@ test('Nix shell reports k3s package metadata without running the stateful binary
 
   assert.match(shellHook, /pkgs\.k3s_1_37\.version/u);
   assert.doesNotMatch(shellHook, /k3s --version/u);
+  assert.match(shellHook, /kubectl version --client --output=json/u);
 });
 
 test('Nix packages the immutable lifecycle manager with a serialized system mutation entrypoint', {
@@ -251,4 +261,38 @@ test('local service lifecycle converges, fails closed on conflicts, and preserve
   });
 
   assert.equal(result.status, 0, result.stderr || result.stdout || 'local lifecycle contract harness failed');
+});
+
+test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with retained storage', () => {
+  const gitmodules = readFileSync(join(repositoryRoot, '.gitmodules'), 'utf8');
+  const bifrostValues = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
+  const bifrostPin = spawnSync('git', ['ls-files', '--stage', 'infra/upstream/bifrost'], { cwd: repositoryRoot, encoding: 'utf8' });
+  const localHelm = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  const imageBuilder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
+  const statePvc = readFileSync(join(repositoryRoot, 'infra', 'helm', 'ace-local-state', 'templates', 'pvc.yaml'), 'utf8');
+
+  assert.match(gitmodules, /path = infra\/upstream\/bifrost/u);
+  assert.match(gitmodules, /url = https:\/\/github\.com\/chris-madsen\/bifrost\.git/u);
+  assert.match(bifrostValues, /http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/project/u);
+  assert.match(bifrostValues, /name: ace-context/u);
+  assert.match(bifrostValues, /readOnly: true/u);
+  assert.match(bifrostValues, /secretKeyRef:/u);
+  assert.doesNotMatch(bifrostValues, /ACE_ENABLE_GRAPHITI/u);
+  assert.match(localHelm, /upgrade --install bifrost "\$bifrost_chart"/u);
+  assert.match(localHelm, /env \\\n\s*ACE_LOCAL_IMAGE_TAG=.*\\\n\s*ACE_LOCAL_WORKSPACE_ROOT=.*\\\n\s*envsubst/u);
+  assert.match(localHelm, /delete secret "\$secret_name" --ignore-not-found/u);
+  assert.doesNotMatch(localHelm, /delete pvc/u);
+  assert.match(statePvc, /helm\.sh\/resource-policy:\s*keep/u);
+  assert.match(imageBuilder, /ctr --namespace k8s\.io images import/u);
+  assert.match(imageBuilder, /node:22\.23\.5-bookworm-slim@sha256:/u);
+  assert.match(bifrostPin.stdout, /039f8964b3b8312170fbeb01d6fcbf7a556cdccd/u);
+});
+
+
+test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
+  const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const shellHook = nixSource.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
+  assert.match(nixSource, /pkgs\.pkgsMusl\.stdenv\.cc/u);
+  assert.match(nixSource, /inherit bifrostMuslCompiler/u);
+  assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
 });

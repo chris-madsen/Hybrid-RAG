@@ -49,6 +49,7 @@ let
 
   helm = pkgs.kubernetes-helm;
   bifrostNode = pkgs.nodejs_26;
+  bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
 
   dockerCli = pkgs.writeShellScriptBin "docker" ''
     set -euo pipefail
@@ -182,6 +183,7 @@ let
       pkgs.python314
       uv0123
       pkgs.gcc
+      bifrostMuslCompiler
       pkgs.rustc
       pkgs.cargo
       pkgs.rustfmt
@@ -197,9 +199,12 @@ let
       pkgs.gnused
       pkgs.gnugrep
       pkgs.findutils
+      pkgs.gettext
     ];
 
     shellHook = ''
+      export LD_LIBRARY_PATH=${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+      export ACE_BIFROST_CGO_CC=${bifrostMuslCompiler}/bin/cc
       export PATH=${pkgs.python314}/bin:${pkgs.python313}/bin:${goPkgs.go_1_27}/bin:${go123}/bin:$PATH
       printf '%s\n' 'ACE local toolchain (Nix flake):' \
         "  Node: $(node --version)" \
@@ -207,11 +212,11 @@ let
         "  Python: $(python3.13 --version) / $(python3.14 --version)" \
         "  uv: $(uv --version)" \
         "  k3s: ${pkgs.k3s_1_37.version}" \
-        "  kubectl: $(kubectl version --client --output=yaml | head -n 2 | tail -n 1)" \
+        "  kubectl: $(kubectl version --client --output=json | jq -r .clientVersion.gitVersion)" \
         "  Docker endpoint: unix:///run/docker.sock (existing system Docker)"
     '';
   };
 in
 {
-  inherit bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager;
+  inherit bifrostMuslCompiler bifrostNode devShell dockerCli dockerUnit helm k3sUnit manager;
 }

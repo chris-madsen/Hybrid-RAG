@@ -40,7 +40,7 @@ Mermaid is used for compact diagrams; Markdown tables and prose carry explicit s
 | VP-03 v1.1 | SP-01, SP-02, SP-03, SP-04 | CR-03, CR-04, CR-07 | Source authority and retrieval choices; [ADR-006](../references/ADR-006-context-integrity.md), [ADR-014](../references/ADR-014-hybrid-context-engine.md), [CBM](../operations/codebase-memory-provider.md) |
 | VP-04 v1.1 | SP-01, SP-02, SP-03 | CR-01, CR-02, CR-03, CR-05 | Request fidelity; [ADR-021](../references/ADR-021-bifrost-single-gateway-ace-context-service.md), [TypeSpec](../../typespec/context-v3.tsp) |
 | VP-05 v1.1 | SP-03, SP-04 | CR-03, CR-05, CR-08, CR-09 | Trust and policy; [ADR-007](../references/ADR-007-security-failure-policy.md), [security gates](../operations/security-gates.md) |
-| VP-06 v1.1 | SP-02, SP-03, SP-04 | CR-04, CR-05, CR-08 | Placement, readiness and recovery; [ADR-008](../references/ADR-008-local-kubernetes.md), [configuration matrix](../operations/ace-configuration-and-readiness-matrix.md) |
+| VP-06 v1.1 | SP-02, SP-03, SP-04 | CR-04, CR-05, CR-08 | Placement, readiness and recovery; [ADR-008](../references/ADR-008-local-kubernetes.md), [Ubuntu Nix runbook](../operations/local-ubuntu-nix.md), [configuration matrix](../operations/ace-configuration-and-readiness-matrix.md) |
 | VP-07 v1.1 | SP-01, SP-03, SP-04 | CR-02, CR-06, CR-07, CR-08, CR-09 | Independent evidence; [ADR-009](../references/ADR-009-harbor-benchmark.md), [testing strategy](../operations/testing-strategy.md) |
 | VP-08 v1.1 | SP-02, SP-04 | CR-01, CR-02, CR-07, CR-09 | Controlled evolution; [ADR register](../references/ADR-000-decision-register.md), [SDLC](../operations/ai-assisted-sdlc.md) |
 

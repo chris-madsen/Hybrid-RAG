@@ -109,6 +109,16 @@
 - [x] Run the bounded `npm run verify:pr`; typecheck, affected selection/contracts, lint and gateway-only audit passed, then `check:gateway-only` failed on matches in the two unchanged lockfiles. Later gates did not run. No full suite or provider E2E was run.
 - [x] Repeat `npm run verify:pr` at exact implementation/head SHA `0c69bc0b8b0b8470c665c3ffff6322c1819fadb1`: typecheck, impact self-test, lint and gateway-only audit tests passed; affected-test selection reported no tests; the gate stopped at `check:gateway-only` on matches in unchanged `package-lock.json` and `typespec/package-lock.json`. Later gates did not run. Local readiness is not provider, agent or benchmark acceptance.
 
+### Owner scope extension (2026-11-29): Graphiti storage and ACE/Bifrost k3s release
+
+- [x] Pin Graphiti Core 0.31.2 and Harbor 0.24.0 in the locked Python environment; expose the Nix C++ runtime needed by Python extension wheels.
+- [x] Add a retained FalkorDB chart and deploy the pinned Bifrost chart with an ACE context RPC sidecar, loopback RPC, and local retained claims.
+- [x] Keep Graphiti extraction/recall disabled and Harbor task containers on the existing Docker API.
+- [x] Install the pinned Python provider environment; verify Graphiti Core/FalkorDB driver imports and Harbor CLI version.
+- [x] Verify local Helm chart lint/render and the focused shell lifecycle/contract harness.
+- [x] Build the pinned Bifrost UI and Go subscriber; compile the local server for Alpine/musl with upstream static-link flags and pass the pinned required-guard tests.
+- [ ] Run the real install-twice, uninstall-twice, reinstall cycle and verify k3s readiness, FalkorDB/PVC readiness, and retained data. The current Ubuntu WSL has no Docker Engine or API socket, so this host acceptance remains NOT-RUN.
+
 ## Self-Review
 
 - Spec coverage: Nix toolchain and service declarations are in Task 1; bootstrap, ownership and lifecycle are in Task 2; real WSL idempotence and operator instructions are in Task 3; subsequent ACE checks are explicitly separate in Task 4.

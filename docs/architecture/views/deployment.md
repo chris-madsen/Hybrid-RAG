@@ -2,47 +2,88 @@
 
 **Governing viewpoint:** VP-06 · **Model kinds:** MK-07, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.3; ACE-AD-001 v1.3; 2026-11-29. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
 ~~~mermaid
 flowchart TD
-    Agent["Hermes host / task container"] --> B["Bifröst HTTP runtime + Go plugin"]
-    subgraph Local["Required colocation / shared network namespace"]
-        B <-->|"loopback authenticated RPC"| A["ACE Node.js / Effect process"]
-        A --> CBM["CBM stdio frontend / native daemon"]
+    subgraph Host["Ubuntu Linux host: pinned Nix toolchain and systemd"]
+        Harbor["Harbor CLI"]
+        Docker["Existing system Docker Engine"]
+        Graphiti["Graphiti Core 0.31.2 host Python environment"]
+        subgraph Cluster["ACE-managed local k3s; bundled containerd"]
+            Service["Bifrost ClusterIP service"]
+            B["Pinned Bifrost pod"]
+            A["ACE context RPC sidecar"]
+            State["ACE state PVC"]
+            SQLite["Bifrost SQLite PVC"]
+            F["FalkorDB StatefulSet and retained PVC"]
+        end
+        Docker -. "build images and import into k3s" .-> Cluster
+        Harbor -->|"task containers"| Docker
+        Service --> B
+        B <-->|"authenticated loopback RPC"| A
+        A --> State
+        B --> SQLite
+        Graphiti -. "future provider; not connected" .-> F
     end
-    A --> S["Workspace + local archive"]
-    A -.->|"separate authorized document adapter"| V["Vertex"]
-    B -->|"approved model route"| P["ChatGPT provider"]
+    Hermes["Hermes or local client"] -->|"kubectl port-forward"| Service
+    A --> CBM["Local Codebase Memory provider"]
 ~~~
 
-The diagram is a placement constraint and development topology, not a certified Kubernetes installation. The current internal RPC listens on loopback by default; a future colocated Bifröst/ACE deployment must satisfy that constraint rather than exposing ACE on an external address.
+The diagram describes the selected Linux deployment target. It is not evidence
+that the host or Kubernetes workloads are currently deployed. The Bifrost and
+ACE containers share a pod network namespace; ACE context RPC binds to loopback
+and is not exposed through a Kubernetes Service. The workspace mount is
+read-only. Kubernetes services are ClusterIP only; local clients use
+kubectl port-forward.
+
+Harbor task containers use the host Docker API. k3s workloads use k3s bundled
+containerd. The image builder uses Docker to build ACE/Bifrost images and
+imports them into the k3s containerd namespace. The Docker daemon is not a
+Kubernetes workload runtime. ACE does not install or configure another Docker
+daemon.
+
+## Current implementation and evidence
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
-| ACE artifact | Clean source build and runtime provenance; Docker packaging | Exact release build/image/signature evidence and deployed runtime identity |
-| Local providers | Native-only runtime and container; separate vector manifests retired; LSP retained separately | Absolute scale, daemon/cache ownership, lifecycle and host-helper topology |
-| Kubernetes | Local dependency manifests, host-worktree design | Accepted ACE/Bifröst deployment, network/resource constraints and real workload lifecycle |
-| Crash/recovery | Archive and index publication/reconciliation mechanisms; documented runbooks | Cross-process and real-provider restart/outage evidence for applicable release |
-| Observability | Typed status, diagnostics and evidence records | Actual incident/latency/resource observations, not inferred operational SLOs |
+| Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s/Docker units, Helm and the C++ runtime required by Python extension wheels | Exact clean-host tool installation and unit activation |
+| Graphiti and Harbor CLI | Graphiti Core 0.31.2/FalkorDB driver and Harbor 0.24.0 installed in the Nix-managed host Python environment; driver import verified | ACE Graphiti provider remains NOT_READY; no ingestion, extraction, retrieval or model-backed E2E |
+| ACE/Bifrost k3s release | Pinned Bifrost submodule, custom subscriber image, loopback ACE sidecar, local PVC charts and install/uninstall orchestration implemented | Image build, pod readiness, final provider-wire delivery and real agent E2E |
+| FalkorDB | Repository-owned StatefulSet, ClusterIP Service and retained data PVC; chart lint and render verified | Real PVC Bound status, database PING and restart/recovery behavior |
+| Harbor task runtime | Harbor CLI is installed; task containers are designed to use the existing system Docker Engine | Existing Docker service/API is absent in the inspected Ubuntu WSL; task execution and local install are NOT-RUN |
+| Persistence/uninstall | k3s data, Nix, and chart-owned PVCs are intended to survive uninstall | Real install-twice/uninstall-twice/reinstall cycle and retained-data assertions |
+
+The inspected Ubuntu WSL currently has no Docker package, service, daemon, or
+socket at /run/docker.sock. The local install therefore stops at its Docker
+preflight before changing system services. This host observation blocks host
+acceptance; it does not authorize installing a second daemon or changing the
+selected Docker architecture.
 
 ## Supporting sources and evaluation references
 
-[Local provider infrastructure](../../../infra/k8s/ace-local/README.md), [Dockerfile](../../../Dockerfile.ace), [runtime configuration](../../operations/ace-configuration-and-readiness-matrix.md), [Hermes E2E recovery runbook](../../operations/2026-11-21-hermes-e2e-repair-runbook.md), [archive backup/restore](../../operations/local-memory-backup-restore.md), [supply-chain release evidence](../../operations/supply-chain-release-evidence.md), [ADR-008](../../references/ADR-008-local-kubernetes.md).
+[Local provider infrastructure](../../../infra/k8s/ace-local/README.md), [Ubuntu Nix runbook](../../operations/local-ubuntu-nix.md), [Dockerfile](../../../Dockerfile.ace), [runtime configuration](../../operations/ace-configuration-and-readiness-matrix.md), [Hermes E2E recovery runbook](../../operations/2026-11-21-hermes-e2e-repair-runbook.md), [archive backup/restore](../../operations/local-memory-backup-restore.md), [supply-chain release evidence](../../operations/supply-chain-release-evidence.md), [ADR-008](../../references/ADR-008-local-kubernetes.md).
 
-The release owner must verify the real deployment and recovery scope; local manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
+The release owner must verify the real deployment and recovery scope; local
+manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
 
 ## Identified view components
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-06A v1.2 | Deployment topology | MK-07 |
-| VC-06B v1.2 | Operational verification matrix | MK-08 |
+| VC-06A v1.3 | Deployment topology | MK-07 |
+| VC-06B v1.3 | Operational verification matrix | MK-08 |
 
-The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-04, CR-05, CR-08.
+The [versioned catalog](../viewpoints.md) supplies the conventions, construction
+and analysis methods, and interpretation legends. Linked historical source
+documents are supporting material, not automatically current components.
+Correspondence methods: CR-04, CR-05, CR-08.
 
 ## Known issues
 
-Full production Kubernetes and provider recovery proof remain open. See the [correspondence results and inconsistency register](../correspondences.md). No additional deviation from the governing notation conventions is identified in this documentation review.
+Local workload deployment and persistent-volume behavior have not been
+accepted on the currently inspected host. Graphiti extraction/recall,
+provider-wire, agent and benchmark acceptance remain separate gates. See the
+[correspondence results and inconsistency register](../correspondences.md).

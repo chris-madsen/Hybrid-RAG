@@ -1,6 +1,6 @@
 # Ubuntu Nix local environment design
 
-**Status:** The selected existing-Docker lifecycle was verified on Ubuntu 24.04.4 WSL with systemd at PR head `0c69bc0b8b0b8470c665c3ffff6322c1819fadb1`. A fresh Windows Git worktree checked out LF for the Makefile, Nix and Bash files under `.gitattributes`. `nix flake check`, shell syntax and local lifecycle/staging/bootstrap harnesses passed. The real host cycle—install twice, uninstall twice, reinstall and final uninstall—passed; the system Docker daemon stayed active with the same container and data. This does not certify ACE provider, agent or benchmark behavior.
+**Status (2026-11-29):** PR #407 now extends the earlier Nix/k3s foundation with a Nix-managed Graphiti Core/FalkorDB environment and an ACE/Bifrost Helm deployment. The provider import, pinned Bifrost UI/typecheck/Go build, musl/static Alpine artifact check, chart lint/render, and bounded lifecycle/contract checks pass in the current Ubuntu WSL. A real local install is NOT-RUN: this distro has no existing Docker Engine package, service, daemon, or socket, and install fails closed before service mutation. The prior 0c69bc0b8b0b8470c665c3ffff6322c1819fadb1 host cycle is historical evidence for the earlier service-only lifecycle, not acceptance of the new Helm workloads.
 
 ## Intent
 
@@ -59,6 +59,12 @@ On the stated Ubuntu/WSL environment:
 ## Owner-selected lifecycle boundary
 
 The owner selected removal of ACE-owned units while preserving cluster data and the shared Nix installation. On 2026-11-29, the owner selected use of the existing system Docker Engine instead of a second ACE-managed daemon. `uninstall-local` must leave that host Docker service and its data running and intact.
+
+## Owner-directed local memory and Kubernetes extension
+
+The owner expanded this work to install Graphiti Core as a pinned Python dependency and FalkorDB as a local k3s database, then deploy ACE context RPC beside the pinned upstream Bifrost release. This installs the memory library and its storage only. The ACE Graphiti provider, extraction models, embeddings, reranking, ingestion, and recall remain outside this change and stay NOT_READY. No model-invoked context tool is installed.
+
+Harbor remains a host CLI and keeps using the existing Docker Engine for task containers. The Nix configuration does not create a second daemon. The inspected Ubuntu WSL has no Docker Engine at all, so image builds, k3s workload install, PVC binding, and real install/uninstall/reinstall idempotency cannot be verified on this host until the selected existing Docker API is available.
 
 ## Implementation evidence
 

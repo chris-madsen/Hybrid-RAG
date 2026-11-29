@@ -1,19 +1,49 @@
-# ACE local provider dependencies
+# Local ACE Kubernetes environment
 
-Native code retrieval uses the pinned Codebase Memory executable in the ACE runtime image, with no separate vector database service. This directory documents local provider boundaries; it is not evidence that production ACE context delivery or a real-agent workflow has passed acceptance.
+The Linux-only local stack runs the ACE context RPC process as a sidecar in the
+pinned upstream Bifrost pod. Both containers share a pod network namespace, so
+the context RPC listens only on loopback and has no Kubernetes Service. The ACE
+workspace is mounted read-only. Local state uses retained persistent volume
+claims.
 
-## Native code retrieval
+The local image builder uses the existing system Docker API to build ACE and the
+Bifrost subscriber from committed source, then imports those images into the
+k3s containerd namespace. The Bifrost subscriber and ACE plugin are built with
+the Nix-pinned musl compiler to match the upstream Alpine runtime; the subscriber
+uses the upstream static-link flags. k3s runs Kubernetes workloads through its
+bundled containerd. Harbor task containers continue to use the existing system
+Docker Engine.
 
-Use the native image and a local, registered workspace accessible to ACE. The previous remote host-helper code retrieval topology is not accepted by this runtime. Do not create a public source mount or relax the loopback RPC boundary. Use a dedicated service identity for ACE; do not share mutable CBM indexes with unrelated code retrieval clients. Upstream CBM owns its cache coordination. Cross-runtime/remote workspace acceptance remains a separate requirement.
+The Bifrost chart is pinned at
+039f8964b3b8312170fbeb01d6fcbf7a556cdccd. The repository-owned FalkorDB chart
+creates a ClusterIP service and a retained data claim. The local installation
+also creates a retained ACE state claim and a Bifrost SQLite claim.
 
-## Graphiti and FalkorDB
+The local install stores a generated ACE-to-Bifrost RPC token with mode 0600
+under the operator home and creates a Kubernetes Secret from that file.
+Provider OAuth credentials are not copied into the cluster. Graphiti Core
+0.31.2 and Harbor 0.24.0 are installed in the Nix-managed host Python
+environment. FalkorDB provides storage only: ACE Graphiti extraction and recall
+remain NOT_READY, and no model-invoked context tool is installed.
 
-The make install-local target installs pinned Graphiti Core 0.31.2 and deploys FalkorDB from infra/helm/falkordb. The Helm chart exposes only a cluster-internal ClusterIP service and retains its persistent volume claim when the release is removed. Its data volume is mounted at FalkorDB's /var/lib/falkordb/data path.
+make install-local installs the pinned Python providers, ACE-managed k3s and
+Docker readiness units, and the local state, FalkorDB, and upstream Bifrost
+Helm releases. It requires the existing system Docker API for image builds.
+It does not install or start a second Docker daemon.
 
-Graphiti Core and FalkorDB availability do not mean ACE extraction or recall is implemented. The ACE-native Graphiti provider, extraction/embedding model configuration, and real memory end-to-end checks remain a separate implementation stage. Do not enable ACE_ENABLE_GRAPHITI or claim memory retrieval based on installation alone. The legacy Graphiti tool-server adapter is not part of this architecture; MCP is not installed.
+make uninstall-local removes the Helm releases and generated RPC token, then
+stops and removes the ACE-owned systemd units and kubeconfig. It preserves the
+k3s data directory, shared Nix installation, and persistent volume claims.
+PVC retention annotations protect ACE and FalkorDB data; Kubernetes retains the
+Bifrost StatefulSet claim when the StatefulSet is removed.
 
-## Gateway-only deployment requirement
+The Bifrost service is ClusterIP only. No ingress or NodePort is created.
+Forward it to localhost with:
 
-The only agent-facing ACE route is **Bifr\u00f6st \u2192 ACE context extension Projection HTTP**. The projection service listens on **loopback only** (127.0.0.1:8765 by default), so a Bifr\u00f6st+ACE deployment must share a network namespace (for example, containers in one Kubernetes Pod) or use an explicitly reviewed secure transport.
+~~~sh
+kubectl --kubeconfig "$HOME/.config/ace/local-kubeconfig" -n ace-local \
+  port-forward service/bifrost 8080:8080
+~~~
 
-Do not open the ACE context extension on an external IP or invent a service/CIDR. A local installation is not a production certification: real signed container provenance, startup behavior, host-helper egress policy and final-provider wire evidence remain separate acceptance requirements.
+Local builds, chart rendering and shell lifecycle checks do not certify provider
+delivery, Graphiti ingestion or recall, agent E2E, or benchmark acceptance.

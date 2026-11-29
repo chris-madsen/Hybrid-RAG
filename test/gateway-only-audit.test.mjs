@@ -103,3 +103,20 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Gateway-only audit skips tracked submodule directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-gateway-submodule-'));
+  try {
+    assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
+    mkdirSync(join(root, 'infra', 'upstream', 'bifrost'), { recursive: true });
+    writeFileSync(join(root, 'infra', 'upstream', 'bifrost', 'README.md'), 'pinned upstream content\n');
+    assert.equal(exec('git', ['update-index', '--add', '--cacheinfo',
+      '160000,' + 'a'.repeat(40) + ',infra/upstream/bifrost'], root).status, 0);
+    const result = exec(process.execPath, [script], root);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).matchingFiles, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -144,3 +144,44 @@ test('native Bifröst metadata never claims authenticated multi-tenant workspace
   assert.match(source, /singleWorkspaceAllowed/u);
   assert.match(source, /"providerManagedHistoryCapability"\s*:\s*"unknown"/u);
 });
+
+
+test('single-gateway audit skips tracked submodule directory entries', async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'ace-bifrost-audit-submodule-'));
+  try {
+    await mkdir(join(tempRoot, 'infra', 'upstream', 'bifrost'), { recursive: true });
+    await writeFile(join(tempRoot, 'infra', 'upstream', 'bifrost', 'README.md'), 'pinned upstream content\n');
+    execFileSync('git', ['init', '--quiet'], { cwd: tempRoot });
+    execFileSync('git', ['update-index', '--add', '--cacheinfo',
+      '160000,' + 'a'.repeat(40) + ',infra/upstream/bifrost'], { cwd: tempRoot });
+    const audit = join(process.cwd(), 'scripts', 'bifrost-single-gateway-audit.mjs');
+    const result = spawnSync(process.execPath, [audit], { cwd: tempRoot, encoding: 'utf8' });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).violations.length, 0);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+
+test('local Bifröst image build uses a musl compiler and static upstream server linking', async () => {
+  const nixSource = await readFile('nix/local-environment.nix', 'utf8');
+  const buildScript = await readFile('scripts/build-bifrost-subscriber-server.sh', 'utf8');
+  const localImageBuild = await readFile('scripts/build-local-images.sh', 'utf8');
+  const bifrostDockerfile = await readFile('infra/k8s/ace-local/Dockerfile.bifrost', 'utf8');
+  assert.ok(nixSource.includes('export ACE_BIFROST_CGO_CC='));
+  assert.ok(buildScript.includes('BIFROST_CGO_CC'));
+  assert.ok(buildScript.includes('BIFROST_CGO_CC must target a musl C compiler'));
+  assert.ok(buildScript.includes("-extldflags '-static'"));
+  assert.ok(localImageBuild.includes('BIFROST_CGO_CC="${ACE_BIFROST_CGO_CC:?'));
+  assert.ok(bifrostDockerfile.includes('apk add --no-cache ca-certificates musl=1.2.5-r24 musl-dev=1.2.5-r24 libgcc zlib'));
+  assert.doesNotMatch(bifrostDockerfile, /libc_runtime/u);
+  assert.match(bifrostDockerfile, /&& adduser -D -s \/bin\/sh appuser \\\n  && mkdir -p \/app\/data\/logs/u);
+});
+
+test('pinned Bifrost source initializer uses supported Git submodule update flags', async () => {
+  const script = await readFile('scripts/ensure-local-bifrost-source.sh', 'utf8');
+  assert.match(script, /submodule update --init --depth 1 --filter=blob:none/u);
+  assert.doesNotMatch(script, /--no-checkout/u);
+});

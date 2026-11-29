@@ -1,0 +1,112 @@
+replicaCount: 1
+image:
+  repository: ace-local/bifrost-subscriber
+  tag: "${ACE_LOCAL_IMAGE_TAG}"
+  pullPolicy: Never
+service:
+  type: ClusterIP
+  port: 8080
+bifrost:
+  host: 0.0.0.0
+  port: 8080
+  plugins:
+    custom:
+      - name: ace-bifrost-context
+        enabled: true
+        version: 1
+        path: /app/plugins/ace-bifrost-context.so
+        config:
+          context_rpc_url: http://127.0.0.1:8765/internal/ace-context/v3/project
+env:
+  - name: ACE_CONTEXT_RPC_URL
+    value: http://127.0.0.1:8765/internal/ace-context/v3/project
+  - name: ACE_CONTEXT_RPC_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: ace-bifrost-context
+        key: token
+  - name: ACE_BIFROST_TENANCY_MODE
+    value: single-workspace
+  - name: ACE_BIFROST_WORKSPACE_ID
+    value: ace-local
+storage:
+  mode: sqlite
+  persistence:
+    enabled: true
+    accessMode: ReadWriteOnce
+    size: 10Gi
+podSecurityContext:
+  fsGroup: 1000
+  runAsUser: 1000
+  runAsNonRoot: true
+securityContext:
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: false
+  runAsUser: 1000
+  runAsNonRoot: true
+extraContainers:
+  - name: ace-context
+    image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
+    imagePullPolicy: Never
+    command:
+      - node
+      - /opt/ace/dist/bin/ace-context-rpc.js
+    env:
+      - name: ACE_WORKSPACE_ROOT
+        value: /workspace
+      - name: ACE_ALLOWED_ROOTS
+        value: /workspace
+      - name: ACE_CONTEXT_RPC_HOST
+        value: 127.0.0.1
+      - name: ACE_CONTEXT_RPC_PORT
+        value: "8765"
+      - name: ACE_CONTEXT_RPC_SHARED_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: ace-bifrost-context
+            key: token
+    volumeMounts:
+      - name: ace-workspace
+        mountPath: /workspace
+        readOnly: true
+      - name: ace-state
+        mountPath: /var/lib/ace
+      - name: ace-tmp
+        mountPath: /tmp
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 4Gi
+    readinessProbe:
+      tcpSocket:
+        port: 8765
+      periodSeconds: 5
+      failureThreshold: 12
+    livenessProbe:
+      tcpSocket:
+        port: 8765
+      periodSeconds: 10
+      failureThreshold: 6
+volumes:
+  - name: ace-workspace
+    hostPath:
+      path: "${ACE_LOCAL_WORKSPACE_ROOT}"
+      type: Directory
+  - name: ace-state
+    persistentVolumeClaim:
+      claimName: ace-local-state
+  - name: ace-tmp
+    emptyDir: {}

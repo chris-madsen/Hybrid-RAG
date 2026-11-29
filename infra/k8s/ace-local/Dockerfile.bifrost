@@ -1,0 +1,23 @@
+FROM alpine:3.23.7@sha256:ff7f0c727dd796aa36787bfcd9a64bf35a6ce72a73451b3359fde849b6703d63
+WORKDIR /app
+
+RUN apk add --no-cache ca-certificates musl=1.2.5-r24 musl-dev=1.2.5-r24 libgcc zlib \
+  && adduser -D -s /bin/sh appuser \
+  && mkdir -p /app/data/logs /app/plugins \
+  && chown -R appuser:0 /app \
+  && chmod -R g=rwX /app/data
+
+COPY --chown=1000:0 bifrost-subscriber-server /app/main
+COPY --chown=1000:0 docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY --chown=1000:0 ace-bifrost-context.so /app/plugins/ace-bifrost-context.so
+
+ENV APP_PORT=8080 \
+    APP_HOST=0.0.0.0 \
+    LOG_LEVEL=info \
+    LOG_STYLE=json \
+    APP_DIR=/app/data
+
+USER 1000:0
+EXPOSE 8080
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD ["/app/main"]

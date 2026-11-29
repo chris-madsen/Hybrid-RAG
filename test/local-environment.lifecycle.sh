@@ -544,7 +544,8 @@ test_concurrent_installs_serialize_service_mutations() {
 test_falkordb_helm_lifecycle_is_idempotent() {
   new_case
   local helm_log="$test_root/helm.log"
-  local release_state="$test_root/falkordb.release"
+  local release_state_dir="$test_root/helm-releases"
+  mkdir -p "$release_state_dir"
   touch "$test_root/kubeconfig"
   cat >"$test_root/bin/helm" <<'HELM'
 #!/usr/bin/env bash
@@ -553,21 +554,43 @@ printf 'helm %s\n' "$*" >>"$ACE_LOCAL_HELM_TEST_LOG"
 while [[ "$1" == --kubeconfig || "$1" == --namespace ]]; do shift 2; done
 case "$1" in
   status)
+    if [[ -v ACE_LOCAL_HELM_STATUS_ERROR && "$ACE_LOCAL_HELM_STATUS_ERROR" == 1 ]]; then
+      printf '%s\\n' 'Error: Kubernetes cluster unreachable' >&2
+      exit 1
+    fi
+    [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$2" ]] && exit 0
+    printf '%s\\n' 'Error: release: not found' >&2
+    exit 1
+    ;;
+  get)
+    [[ "$2" == metadata && "$4" == --output && "$5" == json ]]
+    if [[ ! -f "$ACE_LOCAL_TEST_ROOT/kubernetes-namespaces/ace-local" ]]; then
+      printf '%s\\n' 'Error: namespaces "ace-local" not found' >&2
+      exit 1
+    fi
     if [[ "${ACE_LOCAL_HELM_STATUS_ERROR:-0}" == 1 ]]; then
       printf '%s\n' 'Error: Kubernetes cluster unreachable' >&2
       exit 1
     fi
-    if [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_STATE" ]]; then exit 0; fi
+    if [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$3" ]]; then
+      printf '{"labels":{"ace.local/managed-by":"%s"}}\n' "$(cat "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$3")"
+      exit 0
+    fi
     printf '%s\n' 'Error: release: not found' >&2
     exit 1
     ;;
   upgrade)
-    [[ "$2" == --install && "$3" == falkordb ]]
-    : >"$ACE_LOCAL_HELM_TEST_RELEASE_STATE"
+    [[ "$2" == --install ]]
+    release="$3"
+    shift 3
+    owner=''
+    while [[ "$#" -gt 0 ]]; do
+      if [[ "$1" == --labels ]]; then owner="$2"; shift 2; else shift; fi
+    done
+    printf '%s\n' "${owner#*=}" >"$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$release"
     ;;
   uninstall)
-    [[ "$2" == falkordb ]]
-    rm -f -- "$ACE_LOCAL_HELM_TEST_RELEASE_STATE"
+    rm -f -- "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$2"
     ;;
   *)
     printf 'unexpected helm command: %s\n' "$*" >&2
@@ -580,44 +603,160 @@ HELM
 set -euo pipefail
 printf 'kubectl %s\n' "$*" >>"$ACE_LOCAL_HELM_TEST_LOG"
 case "$*" in
+  *'get namespace ace-local --ignore-not-found -o name'*)
+    if [[ -f "$ACE_LOCAL_TEST_ROOT/kubernetes-namespaces/ace-local" ]]; then
+      printf '%s\\n' 'namespace/ace-local'
+    fi
+    ;;
+  *'create namespace ace-local'*)
+    mkdir -p "$ACE_LOCAL_TEST_ROOT/kubernetes-namespaces"
+    touch "$ACE_LOCAL_TEST_ROOT/kubernetes-namespaces/ace-local"
+    ;;
+  *'get secret ace-bifrost-context'*)
+    if [[ "$*" == *'-o name'* ]]; then
+      if [[ -f "$ACE_LOCAL_TEST_ROOT/kubernetes-secrets/ace-bifrost-context" ]]; then
+        printf '%s\n' 'secret/ace-bifrost-context'
+      fi
+    elif [[ "$*" == *'jsonpath'* ]]; then
+      cat -- "$ACE_LOCAL_TEST_ROOT/kubernetes-secrets/ace-bifrost-context"
+    else
+      printf 'unexpected secret inspection: %s\n' "$*" >&2
+      exit 2
+    fi
+    ;;
+  *'create secret generic ace-bifrost-context'*) printf '%s\n' 'kind: Secret' ;;
+  *'label --local -f - ace.local/managed-by=ace-local-environment -o yaml'*)
+    cat >/dev/null
+    printf '%s\n' 'kind: Secret' 'metadata:' '  labels:' '    ace.local/managed-by: ace-local-environment'
+    ;;
+  *'apply -f -'*)
+    object="$(cat)"
+    if [[ "$object" == *'ace.local/managed-by: ace-local-environment'* ]]; then
+      mkdir -p "$ACE_LOCAL_TEST_ROOT/kubernetes-secrets"
+      printf '%s\n' ace-local-environment >"$ACE_LOCAL_TEST_ROOT/kubernetes-secrets/ace-bifrost-context"
+    fi
+    ;;
+  *'wait --for=jsonpath={.status.phase}=Bound pvc/ace-local-state'*) ;;
   *'wait --for=jsonpath={.status.phase}=Bound pvc/falkordb-data'*) ;;
+  *'wait --for=jsonpath={.status.phase}=Bound pvc/data-bifrost-0'*) ;;
   *'rollout status statefulset/falkordb'*) ;;
+  *'rollout status statefulset/bifrost'*) ;;
   *'exec statefulset/falkordb -- redis-cli PING'*) printf '%s\n' PONG ;;
+  *'delete secret ace-bifrost-context --ignore-not-found'*)
+    rm -f -- "$ACE_LOCAL_TEST_ROOT/kubernetes-secrets/ace-bifrost-context"
+    ;;
   *'delete pvc'*) printf '%s\n' 'PVC deletion is forbidden' >&2; exit 3 ;;
-  *) printf 'unexpected kubectl command: %s\n' "$*" >&2; exit 2 ;;
+  *)
+    printf 'unexpected kubectl command: %s\n' "$*" >&2
+    exit 2
+    ;;
 esac
 KUBECTL
   chmod 755 "$test_root/bin/helm" "$test_root/bin/kubectl"
 
-  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
-    bash "$repository_root/scripts/local-helm-environment.sh" install
-  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
-    bash "$repository_root/scripts/local-helm-environment.sh" install
+  run_local_helm() {
+    PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" HOME="$home_path" \
+      ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_HELM=1 \
+      ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
+      bash "$repository_root/scripts/local-helm-environment.sh" "$@"
+  }
+
+  mkdir -p "$test_root/kubernetes-secrets"
+  printf '%s\n' foreign-owner >"$test_root/kubernetes-secrets/ace-bifrost-context"
+  local ownership_output
+  if ownership_output="$(run_local_helm install 2>&1)"; then
+    fail 'install unexpectedly adopted a foreign Kubernetes Secret'
+  fi
+  [[ "$ownership_output" == *'Refusing to modify unowned Kubernetes secret'* ]] \
+    || fail "install did not explain the foreign Secret conflict: $ownership_output"
+  [[ "$(cat "$test_root/kubernetes-secrets/ace-bifrost-context")" == foreign-owner ]] \
+    || fail 'install modified a foreign Kubernetes Secret'
+  if ownership_output="$(run_local_helm uninstall 2>&1)"; then
+    fail 'uninstall unexpectedly deleted a foreign Kubernetes Secret'
+  fi
+  [[ "$ownership_output" == *'Refusing to remove unowned Kubernetes secret'* ]] \
+    || fail "uninstall did not explain the foreign Secret conflict: $ownership_output"
+  [[ "$(cat "$test_root/kubernetes-secrets/ace-bifrost-context")" == foreign-owner ]] \
+    || fail 'uninstall modified a foreign Kubernetes Secret'
+  ! grep -q '^helm .*upgrade --install ' "$helm_log" \
+    || fail 'a foreign Secret conflict occurred after Helm releases had already changed'
+  ! grep -q '^helm .*uninstall ' "$helm_log" \
+    || fail 'uninstall removed Helm releases before detecting a foreign Secret'
+
+  rm -- "$test_root/kubernetes-secrets/ace-bifrost-context"
+  printf '%s\n' foreign-owner >"$release_state_dir/bifrost"
+  if ownership_output="$(run_local_helm install 2>&1)"; then
+    fail 'install unexpectedly upgraded a foreign Helm release'
+  fi
+  [[ "$ownership_output" == *'Refusing to modify unowned Helm release bifrost'* ]] \
+    || fail "install did not explain the foreign Helm release conflict: $ownership_output"
+  [[ "$(cat "$release_state_dir/bifrost")" == foreign-owner ]] \
+    || fail 'install modified a foreign Helm release'
+  if ownership_output="$(run_local_helm uninstall 2>&1)"; then
+    fail 'uninstall unexpectedly removed a foreign Helm release'
+  fi
+  [[ "$ownership_output" == *'Refusing to remove unowned Helm release bifrost'* ]] \
+    || fail "uninstall did not explain the foreign Helm release conflict: $ownership_output"
+  [[ "$(cat "$release_state_dir/bifrost")" == foreign-owner ]] \
+    || fail 'uninstall modified a foreign Helm release'
+  ! grep -q '^helm .*upgrade --install ' "$helm_log" \
+    || fail 'a foreign Helm release conflict occurred after other releases had already changed'
+  ! grep -q '^helm .*uninstall ' "$helm_log" \
+    || fail 'uninstall removed releases before detecting a foreign Helm release'
+  rm -- "$release_state_dir/bifrost"
+
+  run_local_helm install
+  local token_hash
+  token_hash="$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')"
+  [[ "$(stat -c '%a' "$home_path/.config/ace/local-bifrost-context-token")" == 600 ]] \
+    || fail 'the internal RPC token is not mode 0600'
+  run_local_helm install
+  [[ "$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')" == "$token_hash" ]] \
+    || fail 'repeated install rotated the internal RPC token'
+
+  local token_path="$home_path/.config/ace/local-bifrost-context-token"
+  local saved_token="$test_root/saved-context-token"
+  local uninstall_count secret_delete_count
+  uninstall_count="$(grep -c '^helm .*uninstall ' "$helm_log" || true)"
+  secret_delete_count="$(grep -c 'delete secret ace-bifrost-context' "$helm_log" || true)"
+  mv -- "$token_path" "$saved_token"
+  ln -s -- "$saved_token" "$token_path"
+  if ownership_output="$(run_local_helm uninstall 2>&1)"; then
+    fail 'uninstall unexpectedly proceeded with a symlinked local token path'
+  fi
+  [[ "$ownership_output" == *'Refusing to remove an unexpected local context-token path'* ]] \
+    || fail "uninstall did not explain the local token path conflict: $ownership_output"
+  [[ "$(grep -c '^helm .*uninstall ' "$helm_log" || true)" == "$uninstall_count" ]] \
+    || fail 'uninstall removed Helm releases before validating the local token path'
+  [[ "$(grep -c 'delete secret ace-bifrost-context' "$helm_log" || true)" == "$secret_delete_count" ]] \
+    || fail 'uninstall deleted the Kubernetes Secret before validating the local token path'
+  rm -- "$token_path"
+  mv -- "$saved_token" "$token_path"
+
   local status_output
-  if status_output="$(PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
+  if status_output="$(PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" HOME="$home_path" \
+    ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_HELM=1 \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
     ACE_LOCAL_HELM_STATUS_ERROR=1 bash "$repository_root/scripts/local-helm-environment.sh" uninstall 2>&1)"; then
     fail 'uninstall unexpectedly succeeded when the Kubernetes API was unreachable'
   fi
   [[ "$status_output" == *'Kubernetes cluster unreachable'* ]] \
     || fail "uninstall did not preserve the Helm API error: $status_output"
-  assert_file "$release_state"  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
-    bash "$repository_root/scripts/local-helm-environment.sh" uninstall  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
-    bash "$repository_root/scripts/local-helm-environment.sh" uninstall
-  PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" \
-    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_STATE="$release_state" \
-    bash "$repository_root/scripts/local-helm-environment.sh" uninstall
+  assert_file "$release_state_dir/bifrost"
+  assert_file "$home_path/.config/ace/local-bifrost-context-token"
 
-  [[ "$(grep -c '^helm .*upgrade --install falkordb ' "$helm_log")" -eq 2 ]] \
-    || fail 'install did not reconcile the FalkorDB Helm release twice'
-  [[ "$(grep -c '^helm .*uninstall falkordb$' "$helm_log")" -eq 1 ]] \
-    || { cat "$helm_log" >&2; fail 'uninstall did not remove the existing FalkorDB release exactly once'; }
-  ! grep -q 'delete pvc' "$helm_log" || fail 'FalkorDB uninstall attempted to delete persistent storage'
-  [[ ! -e "$release_state" ]] || fail 'FalkorDB Helm release remains after uninstall'
+  run_local_helm uninstall
+  run_local_helm uninstall
+  for release in ace-local-state falkordb bifrost; do
+    [[ "$(grep -c "^helm .*upgrade --install $release " "$helm_log")" -eq 2 ]] \
+      || { cat "$helm_log" >&2; fail "install did not reconcile $release twice"; }
+    [[ "$(grep -c "^helm .*uninstall $release$" "$helm_log")" -eq 1 ]] \
+      || { cat "$helm_log" >&2; fail "uninstall did not remove $release exactly once"; }
+    [[ ! -e "$release_state_dir/$release" ]] || fail "Helm release remains after uninstall: $release"
+  done
+  ! grep -q 'delete pvc' "$helm_log" || fail 'local uninstall attempted to delete persistent storage'
+  [[ ! -e "$home_path/.config/ace/local-bifrost-context-token" ]] \
+    || fail 'the generated internal context token remains after uninstall'
 }
 cleanup() {
   local root
