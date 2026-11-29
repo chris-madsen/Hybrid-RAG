@@ -105,10 +105,10 @@ else
   docker build --pull=false \
     -f "$repository_root/infra/k8s/ace-local/Dockerfile.bifrost" \
     -t "$bifrost_image" "$build_directory"
-  
+
   ACE_NODE_IMAGE="$node_image" ACE_IMAGE_TAG="$ace_image" \
     make -C "$repository_root" ace-image
-  
+
   docker image inspect "$ace_image" "$bifrost_image" >/dev/null
   docker save "$ace_image" "$bifrost_image" \
     | sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import -
