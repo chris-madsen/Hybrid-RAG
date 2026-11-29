@@ -47,3 +47,11 @@ kubectl --kubeconfig "$HOME/.config/ace/local-kubeconfig" -n ace-local \
 
 Local builds, chart rendering and shell lifecycle checks do not certify provider
 delivery, Graphiti ingestion or recall, agent E2E, or benchmark acceptance.
+
+The local deployment explicitly requires the physical-send ACE plugin and
+subscription-only passthrough, disables content logging, and uses the same
+workspace ID on both sides of Context RPC. The sidecar probes authenticated
+loopback HTTP from inside the container (kubelet TCP probes use the pod IP).
+These probes establish RPC liveness only, not provider or task certification.
+A retained workspace registry from another deployment must not silently be
+reassigned; investigate any identity mismatch before real acceptance.

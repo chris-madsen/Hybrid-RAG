@@ -9,15 +9,25 @@ service:
 bifrost:
   host: 0.0.0.0
   port: 8080
+  sourceOfTruth: config.json
+  client:
+    enableLogging: false
+    disableContentLogging: true
+    retainContentInObjectStorage: false
   plugins:
     custom:
       - name: ace-bifrost-context
         enabled: true
         version: 1
+        placement: post_builtin
         path: /app/plugins/ace-bifrost-context.so
         config:
           context_rpc_url: http://127.0.0.1:8765/internal/ace-context/v3/project
 env:
+  - name: BIFROST_REQUIRED_PHYSICAL_SEND_PLUGIN
+    value: ace-bifrost-context
+  - name: BIFROST_CHATGPT_PASSTHROUGH_SUBSCRIPTION_ONLY
+    value: "true"
   - name: ACE_CONTEXT_RPC_URL
     value: http://127.0.0.1:8765/internal/ace-context/v3/project
   - name: ACE_CONTEXT_RPC_TOKEN
@@ -56,6 +66,8 @@ extraContainers:
     env:
       - name: ACE_WORKSPACE_ROOT
         value: /workspace
+      - name: ACE_WORKSPACE_ID
+        value: ace-local
       - name: ACE_ALLOWED_ROOTS
         value: /workspace
       - name: ACE_CONTEXT_RPC_HOST
@@ -91,13 +103,21 @@ extraContainers:
         cpu: "2"
         memory: 4Gi
     readinessProbe:
-      tcpSocket:
-        port: 8765
+      exec:
+        command:
+          - node
+          - -e
+          - 'fetch("http://127.0.0.1:8765/internal/ace-context/v3/health",{headers:{Authorization:"Bearer "+process.env.ACE_CONTEXT_RPC_SHARED_SECRET},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1;return r.body?.cancel()}).catch(()=>{process.exitCode=1})'
+      timeoutSeconds: 3
       periodSeconds: 5
       failureThreshold: 12
     livenessProbe:
-      tcpSocket:
-        port: 8765
+      exec:
+        command:
+          - node
+          - -e
+          - 'fetch("http://127.0.0.1:8765/internal/ace-context/v3/health",{headers:{Authorization:"Bearer "+process.env.ACE_CONTEXT_RPC_SHARED_SECRET},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1;return r.body?.cancel()}).catch(()=>{process.exitCode=1})'
+      timeoutSeconds: 3
       periodSeconds: 10
       failureThreshold: 6
 volumes:

@@ -277,6 +277,18 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(bifrostValues, /name: ace-context/u);
   assert.match(bifrostValues, /readOnly: true/u);
   assert.match(bifrostValues, /secretKeyRef:/u);
+  assert.match(bifrostValues, /name: BIFROST_REQUIRED_PHYSICAL_SEND_PLUGIN\s+value: ace-bifrost-context/u);
+  assert.match(bifrostValues, /name: BIFROST_CHATGPT_PASSTHROUGH_SUBSCRIPTION_ONLY\s+value: "true"/u);
+  assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: ace-local/u);
+  assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: ace-local/u);
+  assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
+  assert.match(bifrostValues, /placement: post_builtin/u);
+  assert.match(bifrostValues, /enableLogging: false/u);
+  assert.match(bifrostValues, /disableContentLogging: true/u);
+  assert.doesNotMatch(bifrostValues, /tcpSocket:/u);
+  assert.equal((bifrostValues.match(/fetch\("http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/health"/gu) ?? []).length, 2);
+  assert.ok(localHelm.indexOf('ensure-local-bifrost-source.sh') < localHelm.indexOf('chart_files='),
+    'initialize the reviewed gitlink before checking for its chart');
   assert.doesNotMatch(bifrostValues, /ACE_ENABLE_GRAPHITI/u);
   assert.match(localHelm, /upgrade --install bifrost "\$bifrost_chart"/u);
   assert.match(localHelm, /env \\\n\s*ACE_LOCAL_IMAGE_TAG=.*\\\n\s*ACE_LOCAL_WORKSPACE_ROOT=.*\\\n\s*envsubst/u);

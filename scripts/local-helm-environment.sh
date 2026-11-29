@@ -114,6 +114,11 @@ remove_internal_token() {
 }
 
 install_local_helm_environment() {
+  # A clean checkout has no initialized upstream chart yet. Initialize the
+  # reviewed gitlink before checking chart existence or mutating the cluster.
+  if [[ "$test_adapter" != '1' ]]; then
+    bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
+  fi
   chart_files=("$ace_state_chart/Chart.yaml" "$falkordb_chart/Chart.yaml")
   if [[ "$test_adapter" != '1' ]]; then chart_files+=("$bifrost_chart/Chart.yaml"); fi
   for chart_file in "${chart_files[@]}"; do
@@ -132,7 +137,6 @@ install_local_helm_environment() {
   if [[ "$test_adapter" != '1' ]]; then
     command -v envsubst >/dev/null 2>&1 \
       || { printf '%s\n' 'Nix-managed envsubst is required to render the local Bifrost values.' >&2; exit 2; }
-    bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
     bash "$repository_root/scripts/build-local-images.sh"
   fi
 
@@ -158,10 +162,10 @@ install_local_helm_environment() {
     | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" label --local -f - "$ownership_label" -o yaml \
     | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" apply -f -
 
-  helm "${helm_args[@]}" upgrade --install ace-local-state "$ace_state_chart" --labels "$ownership_label" --wait --timeout 5m
+  # local-path may use WaitForFirstConsumer. Do not wait on this standalone
+  # claim before the Bifrost pod that consumes it has been created.
+  helm "${helm_args[@]}" upgrade --install ace-local-state "$ace_state_chart" --labels "$ownership_label" --timeout 5m
   helm "${helm_args[@]}" upgrade --install falkordb "$falkordb_chart" --labels "$ownership_label" --wait --timeout 5m
-  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
-    wait --for=jsonpath='{.status.phase}'=Bound pvc/ace-local-state --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
     wait --for=jsonpath='{.status.phase}'=Bound pvc/falkordb-data --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
@@ -186,6 +190,8 @@ install_local_helm_environment() {
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m
   rm -- "$values_temporary"
   trap - EXIT
+  kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
+    wait --for=jsonpath='{.status.phase}'=Bound pvc/ace-local-state --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
     wait --for=jsonpath='{.status.phase}'=Bound pvc/data-bifrost-0 --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \

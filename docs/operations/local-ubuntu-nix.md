@@ -102,8 +102,10 @@ valid host it:
    Docker API.
 4. Builds the committed ACE and Bifrost subscriber images with the existing
    Docker Engine and imports them into k3s containerd.
-5. Installs the retained ACE state and FalkorDB Helm releases, waits for both
-   PVCs and FalkorDB readiness, then installs the pinned Bifrost release.
+5. Creates the retained ACE state claim without waiting for binding, installs
+   FalkorDB and waits for its readiness, then installs the pinned Bifrost release.
+   The ACE state claim is checked after its Bifrost pod consumer exists, so
+   WaitForFirstConsumer storage classes do not deadlock installation.
 6. Stores the local RPC token with mode 0600 and mounts it as a Kubernetes
    Secret. Provider OAuth credentials are not copied into the cluster.
 

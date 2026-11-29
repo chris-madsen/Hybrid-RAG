@@ -583,6 +583,11 @@ case "$1" in
     [[ "$2" == --install ]]
     release="$3"
     shift 3
+    # The standalone claim cannot bind until its consumer is deployed.
+    if [[ "$release" == ace-local-state && " $* " == *' --wait '* ]]; then
+      printf '%s\n' 'standalone PVC wait would deadlock before Bifrost' >&2
+      exit 3
+    fi
     owner=''
     while [[ "$#" -gt 0 ]]; do
       if [[ "$1" == --labels ]]; then owner="$2"; shift 2; else shift; fi
@@ -636,7 +641,12 @@ case "$*" in
       printf '%s\n' ace-local-environment >"$ACE_LOCAL_TEST_ROOT/kubernetes-secrets/ace-bifrost-context"
     fi
     ;;
-  *'wait --for=jsonpath={.status.phase}=Bound pvc/ace-local-state'*) ;;
+  *'wait --for=jsonpath={.status.phase}=Bound pvc/ace-local-state'*)
+    [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/bifrost" ]] || {
+      printf '%s\n' 'ACE claim cannot bind before its consumer exists' >&2
+      exit 3
+    }
+    ;;
   *'wait --for=jsonpath={.status.phase}=Bound pvc/falkordb-data'*) ;;
   *'wait --for=jsonpath={.status.phase}=Bound pvc/data-bifrost-0'*) ;;
   *'rollout status statefulset/falkordb'*) ;;
