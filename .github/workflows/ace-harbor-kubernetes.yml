@@ -51,7 +51,7 @@ jobs:
           # k3s reads the native KubeletConfiguration drop-in directory.
           sudo install -d -m 755 /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
           printf '%s\n' 'apiVersion: kubelet.config.k8s.io/v1beta1' 'kind: KubeletConfiguration' 'podPidsLimit: 256' | sudo tee /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/90-harbor-pids.conf >/dev/null
-          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=exec --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity --no-block /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600
+          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=exec --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600
           diagnose() {
             sudo systemctl show ace-harbor-ci-k3s.service --property=ActiveState,SubState,Result,ExecMainStatus
             sudo journalctl -u ace-harbor-ci-k3s.service --no-pager -n 120 | sed -E 's/K10[[:alnum:]:_-]+/[redacted]/g; s/(token=)[^ ]+/\1[redacted]/Ig'
