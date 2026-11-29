@@ -132,6 +132,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           ACE_TEST_BASE: ${{ github.event.pull_request.base.sha }}
+          ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:pr
       - name: Run dependency usage analysis on npm manifest changes
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
@@ -160,6 +161,7 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
       - name: Nightly verify source-clean compiled runtime provenance
         if: github.event_name != 'pull_request'

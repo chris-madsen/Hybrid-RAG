@@ -112,7 +112,7 @@
 ### Owner scope extension (2026-11-29): Graphiti storage and ACE/Bifrost k3s release
 
 - [x] Pin Graphiti Core 0.31.2 and Harbor 0.24.0 in the locked Python environment; expose the Nix C++ runtime needed by Python extension wheels.
-- [x] Add a retained FalkorDB chart and deploy the pinned Bifrost chart with an ACE context RPC sidecar, loopback RPC, and local retained claims.
+- [x] Configure the pinned upstream app-template for retained FalkorDB and ACE claims and deploy the pinned Bifrost chart with an ACE context RPC sidecar, loopback RPC, and local retained claims.
 - [x] Keep Graphiti extraction/recall disabled and Harbor task containers on the existing Docker API.
 - [x] Install the pinned Python provider environment; verify Graphiti Core/FalkorDB driver imports and Harbor CLI version.
 - [x] Verify local Helm chart lint/render and the focused shell lifecycle/contract harness.

@@ -19,18 +19,57 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
   assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
 });
 
-test('FalkorDB chart retains its data claim and exposes no external service', () => {
-  const chartRoot = join(repositoryRoot, 'infra', 'helm', 'falkordb');
-  const pvc = readFileSync(join(chartRoot, 'templates', 'pvc.yaml'), 'utf8');
-  const service = readFileSync(join(chartRoot, 'templates', 'service.yaml'), 'utf8');
-  const stateful = readFileSync(join(chartRoot, 'templates', 'statefulset.yaml'), 'utf8');
-  const values = readFileSync(join(chartRoot, 'values.yaml'), 'utf8');
+test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
+  const valuesRoot = join(repositoryRoot, 'infra', 'k8s', 'ace-local');
+  const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');
+  const state = readFileSync(join(valuesRoot, 'ace-state-values.yaml'), 'utf8');
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  assert.match(installer, /app_template_chart='oci:\/\/ghcr\.io\/bjw-s-labs\/helm\/app-template@sha256:[a-f0-9]{64}'/u);
+  assert.match(installer, /upgrade --install falkordb "\$app_template_chart" --values "\$falkordb_values"/u);
+  assert.match(installer, /upgrade --install ace-local-state "\$app_template_chart" --values "\$ace_state_values"/u);
+  assert.match(falkordb, /forceRename: falkordb-data/u);
+  assert.match(falkordb, /retain: true/u);
+  assert.match(falkordb, /path: \/var\/lib\/falkordb\/data/u);
+  assert.match(falkordb, /type: ClusterIP/u);
+  assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
+  assert.match(state, /forceRename: ace-local-state/u);
+  assert.match(state, /retain: true/u);
+});
 
-  assert.match(pvc, /helm\.sh\/resource-policy:\s*keep/u);
-  assert.match(stateful, /mountPath:\s*\/var\/lib\/falkordb\/data/u);
-  assert.match(service, /type:\s*\{\{\s*\.Values\.service\.type\s*\}\}/u);
-  assert.match(values, /type:\s*ClusterIP/u);
-  assert.match(values, /tag:\s*v4\.20\.4-alpine/u);
+test('render the real pinned OCI chart and verify the actual storage and workload resources', {
+  skip: process.env.ACE_TEST_HELM_RENDER !== '1' && 'set ACE_TEST_HELM_RENDER=1 to fetch and render the pinned upstream chart',
+}, () => {
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  const chart = installer.match(/readonly app_template_chart='([^']+)'/u)?.[1];
+  assert.ok(chart);
+  const render = (release: string, values: string): string[] => {
+    const result = spawnSync('helm', ['template', release, chart, '--namespace', 'ace-local',
+      '--kube-version', '1.37.2', '--values', join(repositoryRoot, 'infra', 'k8s', 'ace-local', values)],
+    { encoding: 'utf8', timeout: 120_000, maxBuffer: 2 * 1024 * 1024 });
+    assert.equal(result.status, 0, result.stderr || String(result.error));
+    return result.stdout.split(/^---\s*$/mu).filter((document) => /^kind: /mu.test(document));
+  };
+  const state = render('ace-local-state', 'ace-state-values.yaml');
+  assert.equal(state.length, 1, 'state release owns only its persistent claim');
+  assert.match(state[0]!, /^kind: PersistentVolumeClaim$/mu);
+  assert.match(state[0]!, /^  name: ace-local-state$/mu);
+  assert.match(state[0]!, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  const db = render('falkordb', 'falkordb-values.yaml');
+  assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
+  const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
+  const service = db.find((document) => /^kind: Service$/mu.test(document));
+  const workload = db.find((document) => /^kind: StatefulSet$/mu.test(document));
+  assert.ok(pvc && service && workload);
+  assert.match(pvc, /^  name: falkordb-data$/mu);
+  assert.match(pvc, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  assert.match(service, /^  name: falkordb$/mu);
+  assert.match(service, /^  type: ClusterIP$/mu);
+  assert.match(workload, /^  name: falkordb$/mu);
+  assert.match(workload, /claimName: falkordb-data/u);
+  assert.match(workload, /mountPath:\s*\/var\/lib\/falkordb\/data/u);
+  assert.match(workload, /image:\s*["']?falkordb\/falkordb:v4\.20\.4-alpine/u);
+  assert.match(workload, /readinessProbe:/u);
+  assert.match(workload, /livenessProbe:/u);
 });
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -269,7 +308,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   const bifrostPin = spawnSync('git', ['ls-files', '--stage', 'infra/upstream/bifrost'], { cwd: repositoryRoot, encoding: 'utf8' });
   const localHelm = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
   const imageBuilder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
-  const statePvc = readFileSync(join(repositoryRoot, 'infra', 'helm', 'ace-local-state', 'templates', 'pvc.yaml'), 'utf8');
+  const statePvc = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'ace-state-values.yaml'), 'utf8');
 
   assert.match(gitmodules, /path = infra\/upstream\/bifrost/u);
   assert.match(gitmodules, /url = https:\/\/github\.com\/chris-madsen\/bifrost\.git/u);
@@ -294,7 +333,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(localHelm, /env \\\n\s*ACE_LOCAL_IMAGE_TAG=.*\\\n\s*ACE_LOCAL_WORKSPACE_ROOT=.*\\\n\s*envsubst/u);
   assert.match(localHelm, /delete secret "\$secret_name" --ignore-not-found/u);
   assert.doesNotMatch(localHelm, /delete pvc/u);
-  assert.match(statePvc, /helm\.sh\/resource-policy:\s*keep/u);
+  assert.match(statePvc, /retain:\s*true/u);
   assert.match(imageBuilder, /ctr --namespace k8s\.io images import/u);
   assert.match(imageBuilder, /node:22\.23\.5-bookworm-slim@sha256:/u);
   assert.match(bifrostPin.stdout, /039f8964b3b8312170fbeb01d6fcbf7a556cdccd/u);

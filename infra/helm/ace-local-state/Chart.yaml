@@ -1,6 +1,0 @@
-apiVersion: v2
-name: ace-local-state
-description: Persistent local state claim for the ACE context sidecar
-type: application
-version: 0.1.0
-appVersion: "1"

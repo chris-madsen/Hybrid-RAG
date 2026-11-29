@@ -193,3 +193,7 @@ install and uninstall cycle must verify services, workload pods, PVC binding,
 FalkorDB availability, Docker API continuity, and data retention. None of
 these checks certify Graphiti extraction/recall, model egress, provider wire
 delivery, agent E2E, or benchmarks.
+
+### Upstream chart reuse
+
+The ACE state and FalkorDB releases now use the same pinned upstream app-template 4.5.0 chart directly. Only values files remain under the local Kubernetes directory. The pinned Bifrost chart is unchanged. For real schema/template verification run `ACE_TEST_HELM_RENDER=1 node --import tsx --test test/local-environment.contracts.test.ts` in the locked shell. This requires access to the pinned public OCI artifact and does not contact a cluster. Retained claims and release names are unchanged; an old deployed StatefulSet with incompatible immutable selectors requires reviewed migration, not automatic force replacement.

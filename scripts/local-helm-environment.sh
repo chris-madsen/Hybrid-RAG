@@ -12,8 +12,11 @@ readonly secret_name='ace-bifrost-context'
 readonly ownership_label_key='ace.local/managed-by'
 readonly ownership_label_value='ace-local-environment'
 readonly ownership_label="$ownership_label_key=$ownership_label_value"
-readonly falkordb_chart="$repository_root/infra/helm/falkordb"
-readonly ace_state_chart="$repository_root/infra/helm/ace-local-state"
+# Published app-template 4.5.0 (Apache-2.0), including common 4.5.0.
+# Use the immutable OCI manifest rather than maintaining local chart templates.
+readonly app_template_chart='oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822'
+readonly falkordb_values="$repository_root/infra/k8s/ace-local/falkordb-values.yaml"
+readonly ace_state_values="$repository_root/infra/k8s/ace-local/ace-state-values.yaml"
 readonly bifrost_chart="$repository_root/infra/upstream/bifrost/helm-charts/bifrost"
 readonly test_adapter="${ACE_LOCAL_TEST_HELM:-0}"
 
@@ -152,7 +155,7 @@ install_local_helm_environment() {
   if [[ "$test_adapter" != '1' ]]; then
     bash "$repository_root/scripts/ensure-local-bifrost-source.sh"
   fi
-  chart_files=("$ace_state_chart/Chart.yaml" "$falkordb_chart/Chart.yaml")
+  chart_files=("$ace_state_values" "$falkordb_values")
   if [[ "$test_adapter" != '1' ]]; then chart_files+=("$bifrost_chart/Chart.yaml"); fi
   for chart_file in "${chart_files[@]}"; do
     [[ -f "$chart_file" && ! -L "$chart_file" ]] \
@@ -196,8 +199,8 @@ install_local_helm_environment() {
 
   # local-path may use WaitForFirstConsumer. Do not wait on this standalone
   # claim before the Bifrost pod that consumes it has been created.
-  helm "${helm_args[@]}" upgrade --install ace-local-state "$ace_state_chart" --labels "$ownership_label" --timeout 5m
-  helm "${helm_args[@]}" upgrade --install falkordb "$falkordb_chart" --labels "$ownership_label" --wait --timeout 5m
+  helm "${helm_args[@]}" upgrade --install ace-local-state "$app_template_chart" --values "$ace_state_values" --labels "$ownership_label" --timeout 5m
+  helm "${helm_args[@]}" upgrade --install falkordb "$app_template_chart" --values "$falkordb_values" --labels "$ownership_label" --wait --timeout 5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
     wait --for=jsonpath='{.status.phase}'=Bound pvc/falkordb-data --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \

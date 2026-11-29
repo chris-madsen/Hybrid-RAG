@@ -15,8 +15,10 @@ bundled containerd. Harbor task containers continue to use the existing system
 Docker Engine.
 
 The Bifrost chart is pinned at
-039f8964b3b8312170fbeb01d6fcbf7a556cdccd. The repository-owned FalkorDB chart
-creates a ClusterIP service and a retained data claim. The local installation
+039f8964b3b8312170fbeb01d6fcbf7a556cdccd. The two storage releases consume the
+published bjw-s-labs app-template 4.5.0 directly, pinned by OCI digest. The
+repository owns only values: a retained ACE claim and the FalkorDB StatefulSet,
+ClusterIP service and retained data claim. No local storage chart templates. The local installation
 also creates a retained ACE state claim and a Bifrost SQLite claim.
 
 The local install stores a generated ACE-to-Bifrost RPC token with mode 0600
@@ -55,3 +57,5 @@ loopback HTTP from inside the container (kubelet TCP probes use the pod IP).
 These probes establish RPC liveness only, not provider or task certification.
 A retained workspace registry from another deployment must not silently be
 reassigned; investigate any identity mismatch before real acceptance.
+
+The chart upstream is [app-template 4.5.0](https://github.com/bjw-s-labs/helm-charts/tree/app-template-4.5.0/charts/other/app-template), Apache-2.0. Existing claim and release names are preserved. An already-deployed historical local FalkorDB StatefulSet may have incompatible immutable selector labels; do not use Helm force replacement or delete its PVC. Verify a separately reviewed controller migration if such a deployment exists. The new chart is checked by real OCI rendering, not evidence of live deployment.

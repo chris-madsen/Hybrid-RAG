@@ -1,4 +1,0 @@
-persistence:
-  storageClassName: local-path
-  accessMode: ReadWriteOnce
-  size: 8Gi

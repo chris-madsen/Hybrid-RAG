@@ -1,0 +1,65 @@
+# Values for the pinned upstream app-template 4.5.0. No local chart.
+controllers:
+  main:
+    type: statefulset
+    forceRename: falkordb
+    replicas: 1
+    statefulset:
+      serviceName: falkordb
+    pod:
+      automountServiceAccountToken: false
+    containers:
+      main:
+        nameOverride: falkordb
+        image:
+          repository: falkordb/falkordb
+          tag: v4.20.4-alpine
+          pullPolicy: IfNotPresent
+        env:
+          BROWSER: "0"
+        ports:
+          - name: redis
+            containerPort: 6379
+        probes:
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [redis-cli, PING]
+              initialDelaySeconds: 5
+              periodSeconds: 5
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [redis-cli, PING]
+              initialDelaySeconds: 15
+              periodSeconds: 10
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 1Gi
+service:
+  main:
+    controller: main
+    forceRename: falkordb
+    type: ClusterIP
+    ports:
+      redis:
+        port: 6379
+        protocol: TCP
+persistence:
+  data:
+    type: persistentVolumeClaim
+    forceRename: falkordb-data
+    accessMode: ReadWriteOnce
+    storageClass: local-path
+    size: 8Gi
+    retain: true
+    globalMounts:
+      - path: /var/lib/falkordb/data
