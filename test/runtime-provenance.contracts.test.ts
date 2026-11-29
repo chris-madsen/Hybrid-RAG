@@ -18,7 +18,7 @@ const sourceManifestSha256 = (entries: readonly RuntimeSourceManifestEntry[]): s
 const runtime: RuntimeIdentity = {
   acePackage: 'ace-harness@0.1.0',
   node: 'v24.15.0',
-  typescript: '5.9.3',
+  typescript: '7.0.2',
 };
 const sourceFiles: readonly RuntimeSourceManifestEntry[] = [{
   path: 'src/bin/ace-runtime.ts',

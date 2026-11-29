@@ -168,7 +168,7 @@ test('pinned Harbor builder and Gateway container probe remain explicit', async 
 
 test('Harbor runtime builder bootstraps missing source dependencies before TypeScript build', async () => {
   const builder = await readFile('scripts/build-harbor-ace-runtime.mjs', 'utf8');
-  assert.match(builder, /node_modules\/\.bin\/tsc/u);
+  assert.match(builder, /node_modules\/typescript-native\/bin\/tsc/u);
   assert.match(builder, /node_modules\/@types\/node/u);
   assert.match(builder, /npm', \['ci', '--ignore-scripts'\]/u);
   assert.match(builder, /chmod -R a\+rwX \/ace/u);

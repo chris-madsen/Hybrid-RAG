@@ -95,7 +95,7 @@ const sourceCommit = run('git', ['-C', sourceRoot, 'rev-parse', 'HEAD']).trim();
 if (!/^[a-f0-9]{40,64}$/iu.test(sourceCommit)) throw new Error('BLOCKED: source checkout has no valid commit');
 
 try {
-  await stat(join(sourceRoot, 'node_modules/.bin/tsc'));
+  await stat(join(sourceRoot, 'node_modules/typescript-native/bin/tsc'));
   await stat(join(sourceRoot, 'node_modules/@types/node'));
 } catch {
   run('npm', ['ci', '--ignore-scripts'], { cwd: sourceRoot, stdio: 'inherit' });
