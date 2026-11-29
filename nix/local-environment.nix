@@ -228,7 +228,7 @@ let
     text = ''
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
       readonly ACE_LOCAL_EXPECTED_PODMAN_UNIT="${podmanUnit}"
-      readonly ACE_LOCAL_EXPECTED_PODMAN_CLI="${podmanCli}"
+      readonly ACE_LOCAL_EXPECTED_PODMAN_CLI="${podmanCli}/bin/podman"
       readonly ACE_LOCAL_USERMOD="${shadow}/bin/usermod"
       readonly ACE_LOCAL_NEWUIDMAP="${shadow}/bin/newuidmap"
       readonly ACE_LOCAL_NEWGIDMAP="${shadow}/bin/newgidmap"

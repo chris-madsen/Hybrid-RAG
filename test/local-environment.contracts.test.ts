@@ -243,6 +243,7 @@ test('Nix packages the immutable lifecycle manager with a serialized system muta
   assert.match(manager, /flock -x/u);
   assert.match(manager, /ACE_LOCAL_EXPECTED_K3S_UNIT=/u);
   assert.match(manager, /ACE_LOCAL_EXPECTED_PODMAN_UNIT=/u);
+  assert.match(manager, /ACE_LOCAL_EXPECTED_PODMAN_CLI="[^"]+\/bin\/podman"/u);
   assert.match(manager, /ace-local-k3s\.service/u);
   assert.match(manager, /ace-local-podman@/u);
   assert.match(manager, /persistent data was retained/u);
