@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'typespec/**'
+      - 'scripts/probe-typescript7-compatibility.sh'
       - 'src/generated/ace-context/**'
       - 'src/transport/context-rpc-http.ts'
       - 'test/typespec-context-*.ts'

@@ -1,0 +1,27 @@
+# TypeScript 7 compatibility assessment (#353)
+
+## Decision boundary
+
+Owner-directed evaluation against [e0ea91ad](https://github.com/chris-madsen/Hybrid-RAG/commit/e0ea91adb75a0c42b31c2281b97c3a898f26bbbc), separate from the Effect migration. Keep the existing root and isolated TypeSpec TypeScript 5.9.3 pins, exact production locks, generated contracts, SDK and public DTOs. No new architecture decision or dependency split is approved by this research. The stable TypeScript release verified on 2026-11-30 is [7.0.2](https://github.com/microsoft/TypeScript/releases/tag/v7.0.2); [7.1 beta](https://github.com/microsoft/TypeScript/releases/tag/v7.1-beta) is not a stable replacement.
+
+## Source inventory and independent blockers
+
+| Boundary | Current source or package | Compatibility finding |
+| --- | --- | --- |
+| Native compiler CLI | Root [tsconfig](../../tsconfig.json), [public contract tsconfig](../../tsconfig.public-contracts.json), [SDK tsconfig](../../typespec/tsconfig.sdk.json) | Evaluate actual standalone 7.0.2; a successful CLI compile does not prove library API compatibility. |
+| Affected-test graph | [run-affected-tests.mjs](../../scripts/run-affected-tests.mjs) | Calls createSourceFile, forEachChild, SyntaxKind, and AST predicates; no stable legacy JS API in 7.0. |
+| Typed lint | Root manifest and npm lock: typescript-eslint 8.74.0 | Published peer range is >=4.8.4 <6.1.0. [Upstream package](https://github.com/typescript-eslint/typescript-eslint/blob/v8.74.0/packages/typescript-estree/package.json); [#12518](https://github.com/typescript-eslint/typescript-eslint/issues/12518) closed not planned, [#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940) open. |
+| Independent LSP | [ACE adapter](../../src/adapters/typescript-language-service.ts), typescript-language-server 6.1.0 | Type-only compiler options; external server still resolves tsserver.js. See [upstream resolver](https://github.com/typescript-language-server/typescript-language-server/blob/v6.1.0/src/tsServer/versionProvider.ts). Native LSP replacement would be a separate owner decision under #364. |
+| TypeSpec / SDK | TypeSpec 1.18.0, @hey-api/openapi-ts 0.99.0, [generation scripts](../../typespec/package.json) | Hey API's published peer range admits TS7 but the implementation depends on the legacy API. [Upstream manifest](https://github.com/hey-api/hey-api/blob/%40hey-api%2Fopenapi-ts%400.99.0/packages/openapi-ts/package.json), [upstream #4235](https://github.com/hey-api/hey-api/issues/4235) remains open and describes the same AnyKeyword crash observed in [ACE #341 CI](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/45465517926/job/138699284020). |
+
+Microsoft's [TypeScript 7 announcement](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) explicitly distinguishes the native compiler from the forthcoming different programmatic API. A side-by-side CLI experiment is not the same as a complete dependency migration. No forced peer resolution, compatibility shims, custom parser or alternate code generator is introduced. Existing upstream issues already cover the blocker; do not file duplicate upstream issues.
+
+## Reproducible CI research
+
+[Probe](../../scripts/probe-typescript7-compatibility.sh) and [workflow](../../.github/workflows/ace-typescript-compatibility.yml) run against the exact PR head with read-only permissions. They retain source identity, actual npm-generated candidate locks, package API observations and compiler/SDK diagnostics outside the checkout. The root positive control uses the current lock. The independent native compiler tests runtime, public contract and SDK types without replacing the installed legacy API. A separate disposable copy of the real root manifests attempts strict peer resolution; the actual TypeSpec project attempts genuine generation with the candidate. OpenAPI and JSON Schema must match the tracked artifacts before the known SDK error is accepted as evidence. Only the exact known blockers count as a successful reproduction; a changed blocker, missing evidence or unrelated infrastructure failure fails the probe. The assessment verdict remains BLOCKED even when its research job succeeds.
+
+The existing [TypeSpec codegen workflow](../../.github/workflows/ace-typespec-codegen.yml) also runs on probe changes to establish the normal locked positive control, including SDK regeneration/drift checks, generated DTO mapping and fail-closed contracts. It is not replaced by this probe. Candidate full regression, typed lint and real candidate CBM/LSP cannot be honestly certified when the candidate root is not installable. Do not mark the migration accepted based on independent native CLI compilation, or on baseline-only tests.
+
+## Exit criteria
+
+Wait for stable upstream programmatic API and compatible maintained typed lint, codegen and required LSP versions. Re-evaluate the exact native API consumers and existing upstream trackers; a split toolchain or alternate LSP requires its own explicit design decision. Then generate both candidate locks using npm without forced peers, regenerate all tracked contracts and SDK, review semantic compatibility, run strict compile/lint and full deterministic regression, real CBM/LSP and the complete TypeSpec workflow on the migration head. Preserve source, policy, cancellation and authorization invariants. Until then #353 remains open. This research does not require local ACE or live Hermes/provider egress.
