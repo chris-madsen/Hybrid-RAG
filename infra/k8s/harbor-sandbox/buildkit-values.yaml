@@ -1,0 +1,62 @@
+# Upstream BuildKit v0.34.2 rootless Pod contract, rendered by app-template.
+# This is a separate trusted-build namespace, never the task sandbox.
+# Source: https://github.com/moby/buildkit/blob/v0.34.2/examples/kubernetes/pod.rootless.yaml
+controllers:
+  builder:
+    type: deployment
+    forceRename: ace-buildkit
+    replicas: 1
+    pod:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+    containers:
+      main:
+        nameOverride: buildkitd
+        image:
+          repository: docker.io/moby/buildkit
+          digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+          pullPolicy: Never
+        args: ["--oci-worker-no-process-sandbox", "--oci-worker-snapshotter=native"]
+        securityContext:
+          privileged: false
+          seccompProfile:
+            type: Unconfined
+          appArmorProfile:
+            type: Unconfined
+        probes:
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [buildctl, debug, workers]
+              initialDelaySeconds: 5
+              periodSeconds: 5
+              timeoutSeconds: 5
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              exec:
+                command: [buildctl, debug, workers]
+              initialDelaySeconds: 15
+              periodSeconds: 30
+              timeoutSeconds: 5
+        resources:
+          requests:
+            cpu: "1"
+            memory: 1Gi
+            ephemeral-storage: 2Gi
+          limits:
+            cpu: "2"
+            memory: 3Gi
+            ephemeral-storage: 6Gi
+persistence:
+  build-state:
+    type: emptyDir
+    globalMounts:
+      - path: /home/user/.local/share/buildkit

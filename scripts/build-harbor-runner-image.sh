@@ -19,7 +19,17 @@ readonly revision
 readonly tag=docker.io/library/ace-harbor-runner:33e3a17
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]
-[[ "${BUILDKIT_HOST:-}" == unix:///* ]]
+case "${BUILDKIT_HOST:-}" in
+  unix:///*) ;;
+  kube-pod://*)
+    # Use BuildKit's native Kubernetes connection helper; it invokes kubectl
+    # from the operator environment. Do not mount that kubeconfig in a pod.
+    [[ -n "${KUBECONFIG:-}" && -f "$KUBECONFIG" ]]
+    kubectl --kubeconfig "$KUBECONFIG" config view --minify -o json |
+      jq -e '.clusters[0].cluster.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")' >/dev/null
+    ;;
+  *) printf '%s\n' 'Use an explicitly provisioned local Unix or kube-pod BuildKit endpoint.' >&2; exit 2 ;;
+esac
 [[ "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$(git -C "$source" rev-parse HEAD)" == "$revision" ]]
 git -C "$source" diff --quiet HEAD --
