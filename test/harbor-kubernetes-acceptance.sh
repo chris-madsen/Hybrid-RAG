@@ -3,18 +3,26 @@
 # Only use a fresh, disposable local cluster / separately approved sandbox.
 set -euo pipefail
 umask 077
-if [[ "$#" != 4 ]]; then
-  printf '%s\n' 'Usage: harbor-kubernetes-acceptance.sh CANDIDATE_DIR ADMIN_KUBECONFIG IMAGE_DIGEST NEW_OUTPUT_DIR' >&2
+if [[ "$#" != 4 && "$#" != 5 ]]; then
+  printf '%s\n' 'Usage: harbor-kubernetes-acceptance.sh CANDIDATE_DIR_OR_DASH ADMIN_KUBECONFIG TASK_IMAGE_DIGEST NEW_OUTPUT_DIR [RUNNER_IMAGE_DIGEST]' >&2
   exit 2
 fi
-readonly candidate="$1" admin_config="$2" image="$3" output="$4"
+readonly candidate="$1" admin_config="$2" image="$3" output="$4" runner_image="${5:-}"
+readonly app_template_chart='oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822'
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly root
 readonly harbor="$candidate/.venv/bin/harbor"
-[[ -x "$harbor" && -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
+[[ -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
-[[ "$(git -C "$candidate" rev-parse HEAD)" == '33e3a17b639bdb9b34a07f6418a9fe3d68fe7887' ]]
-git -C "$candidate" diff --quiet HEAD --
+if [[ -n "$runner_image" ]]; then
+  [[ "$candidate" == '-' && "${ACE_HARBOR_DOCKER_REFERENCE:-0}" == 0 ]]
+  [[ "$runner_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+  command -v helm >/dev/null
+else
+  [[ -x "$harbor" ]]
+  [[ "$(git -C "$candidate" rev-parse HEAD)" == '33e3a17b639bdb9b34a07f6418a9fe3d68fe7887' ]]
+  git -C "$candidate" diff --quiet HEAD --
+fi
 mkdir -- "$output"
 namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 readonly namespace
@@ -55,6 +63,27 @@ ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
 printf '%s\n' "$namespace $ns_uid" > "$output/namespace-identity.txt"
 admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37
 admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml"
+if [[ -n "$runner_image" ]]; then
+  # Only the trusted Runner has a PVC; task pods cannot create or mount it.
+  admin -n "$namespace" patch resourcequota ace-harbor-budget --type=merge -p '{"spec":{"hard":{"persistentvolumeclaims":"1"}}}'
+  # Kubernetes NetworkPolicy has no portable service selector for an API
+  # Service outside the pod network. Permit only the actual API ClusterIP
+  # and endpoint addresses/ports, for the trusted Runner label alone.
+  admin -n default get service kubernetes -o json > "$credential_directory/api-service.json"
+  admin -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o json > "$credential_directory/api-endpoints.json"
+  jq -n --slurpfile svc "$credential_directory/api-service.json" --slurpfile eps "$credential_directory/api-endpoints.json" '
+    def peer($ip): {ipBlock:{cidr:($ip + (if ($ip|contains(":")) then "/128" else "/32" end))}};
+    ($svc[0].spec.clusterIP) as $ip |
+    ([ $eps[0].items[] | .endpoints[] | .addresses[] ] | unique) as $endpoints |
+    ([ $eps[0].items[] | .ports[] | select(.protocol=="TCP") | .port ] | unique) as $ports |
+    if ($endpoints|length)==0 or ($ports|length)==0 or $ip=="None" then error("missing API endpoint evidence") else
+      {apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"runner-api-only"},
+       spec:{podSelector:{matchLabels:{"ace-harbor-runner":"true"}},policyTypes:["Egress"],egress:[
+         {to:[peer($ip)],ports:[{protocol:"TCP",port:443}]},
+         {to:[$endpoints[]|peer(.)],ports:[$ports[]|{protocol:"TCP",port:.}]}
+       ]}}
+    end' | admin create -n "$namespace" -f -
+fi
 # Use native Kubernetes token issuance and a kubeconfig containing only the
 # namespace-scoped service-account token, server and CA, not admin credentials.
 readonly restricted="$credential_directory/config.json"
@@ -129,8 +158,25 @@ fi
 # Observe the admitted real Pod independently of Harbor's own result. The
 # fixture remains alive briefly so the admin can capture the runtime identity.
 # Do not inherit host provider credentials or discover the ACE checkout's .env.
-(cd "$output" && exec env -i HOME="$credential_directory/home" PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json") &
-harbor_pid=$!
+if [[ -n "$runner_image" ]]; then
+  jq '.tasks[0].path="/work/task" | .jobs_dir="/output/jobs" | del(.environment.kwargs.context)' \
+    "$output/kubernetes-job.json" > "$output/runner-job.json"
+  tar -C "$output" -cf "$output/task.tar" task
+  admin -n "$namespace" create configmap ace-harbor-input --from-file=task.tar="$output/task.tar" --from-file=job.json="$output/runner-job.json"
+  # Helm owns the Job/PVC; no local Harbor process is used in this arm.
+  helm --kubeconfig "$admin_config" --namespace "$namespace" template harbor-runner "$app_template_chart" \
+    -f "$root/infra/k8s/harbor-sandbox/runner-values.yaml" \
+    --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" > "$output/runner-rendered.yaml"
+  admin -n "$namespace" create --dry-run=server -f "$output/runner-rendered.yaml" >/dev/null
+  helm --kubeconfig "$admin_config" --namespace "$namespace" install harbor-runner "$app_template_chart" \
+    -f "$root/infra/k8s/harbor-sandbox/runner-values.yaml" \
+    --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" --timeout 5m
+  (admin -n "$namespace" wait --for=condition=complete job/ace-harbor-runner --timeout=250s) &
+  harbor_pid=$!
+else
+  (cd "$output" && exec env -i HOME="$credential_directory/home" PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" KUBECONFIG="$restricted" timeout --kill-after=10s 240s "$harbor" run --config "$output/kubernetes-job.json") &
+  harbor_pid=$!
+fi
 pod_observed=0
 for ((attempt=0; attempt<90; attempt++)); do
   if ! kill -0 "$harbor_pid" 2>/dev/null; then break; fi
@@ -144,9 +190,34 @@ done
 harbor_status=0
 wait "$harbor_pid" || harbor_status=$?
 harbor_pid=''
+if [[ -n "$runner_image" ]]; then
+  # Logs are synthetic here; the actual evidence is independently read from
+  # the completed Job's PVC by a credential-free, read-only collector pod.
+  admin -n "$namespace" logs job/ace-harbor-runner > "$output/runner.log" || true
+  if [[ "$harbor_status" != 0 ]]; then
+    admin -n "$namespace" get pods -o wide >&2
+    cat "$output/runner.log" >&2
+    exit 1
+  fi
+  admin -n "$namespace" get pods -l job-name=ace-harbor-runner -o json | jq -e --arg image "$runner_image" '
+    .items | select(length==1) | .[0] |
+    select(.status.phase=="Succeeded" and .spec.containers[0].image==$image and .spec.serviceAccountName=="ace-harbor-controller" and .spec.automountServiceAccountToken==true and (.status.containerStatuses[0].imageID|length)>0) |
+    {uid:.metadata.uid,image:.spec.containers[0].image,imageID:.status.containerStatuses[0].imageID,serviceAccount:.spec.serviceAccountName}' > "$output/runner-identity.json"
+  admin -n "$namespace" get pvc ace-harbor-output -o json | jq -e '.status.phase=="Bound"' >/dev/null
+  jq -n --arg image "$runner_image" '
+    {apiVersion:"v1",kind:"Pod",metadata:{name:"artifact-reader"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,
+      securityContext:{runAsNonRoot:true,runAsUser:10001,runAsGroup:10001,fsGroup:10001,seccompProfile:{type:"RuntimeDefault"}},
+      containers:[{name:"reader",image:$image,imagePullPolicy:"Never",command:["sleep","120"],securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
+        resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}},
+        volumeMounts:[{name:"output",mountPath:"/output",readOnly:true}]}],
+      volumes:[{name:"output",persistentVolumeClaim:{claimName:"ace-harbor-output",readOnly:true}}]}}' | admin create -n "$namespace" -f -
+  admin -n "$namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
+  admin -n "$namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
+  admin -n "$namespace" delete pod artifact-reader --wait=true --timeout=60s
+fi
 test "$harbor_status" = 0
 test "$pod_observed" = 1
-"$candidate/.venv/bin/python" - "$output/jobs" "${ACE_HARBOR_DOCKER_REFERENCE:-0}" <<'PY'
+python3 - "$output/jobs" "${ACE_HARBOR_DOCKER_REFERENCE:-0}" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -170,4 +241,10 @@ for provider in providers:
     print(f"PASS: real Harbor {provider} Oracle, verifier and exact binary artifact")
 assert len(set(receipts)) == 1, "same source task and artifact must be used by both providers"
 PY
-test "$(admin -n "$namespace" get pods -o json | jq '.items | length')" = 0
+test "$(admin -n "$namespace" get pods -l "ace-harbor-run=$namespace" -o json | jq '.items | length')" = 0
+if [[ -n "$runner_image" ]]; then
+  # Only the synthetic run's owned namespace is deleted by the EXIT trap.
+  helm --kubeconfig "$admin_config" --namespace "$namespace" uninstall harbor-runner --wait --timeout 90s
+  admin -n "$namespace" get pvc ace-harbor-output -o json | jq -e '.status.phase=="Bound"' >/dev/null
+  printf '%s\n' 'PASS: Helm Job ran Harbor in k3s; artifact PVC retained across Helm uninstall'
+fi

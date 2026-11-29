@@ -31,6 +31,7 @@ spec:
         (has(object.metadata.labels) &&
         'ace-harbor-run' in object.metadata.labels &&
         object.metadata.labels['ace-harbor-run'] == request.namespace &&
+        !('ace-harbor-runner' in object.metadata.labels) &&
         object.spec.serviceAccountName == 'ace-harbor-task' &&
         has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&

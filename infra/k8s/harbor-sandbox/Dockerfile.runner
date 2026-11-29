@@ -1,0 +1,20 @@
+# Only the trusted, exact upstream source and its lock are the build context.
+# Both base-image arguments must be immutable registry digests.
+ARG PYTHON_IMAGE
+ARG UV_IMAGE
+FROM ${UV_IMAGE} AS uv
+FROM ${PYTHON_IMAGE} AS build
+COPY --from=uv /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/harbor UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
+WORKDIR /src
+COPY . .
+RUN uv sync --locked --no-dev --no-editable --extra kubernetes --python /usr/local/bin/python3 && \
+    /opt/harbor/bin/python -c 'from importlib.metadata import version; from harbor.environments.kubernetes import KubernetesEnvironment; assert version("harbor") == "0.27.0"; assert KubernetesEnvironment.type().value == "kubernetes"'
+FROM ${PYTHON_IMAGE}
+ARG HARBOR_REVISION
+LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" org.opencontainers.image.revision="${HARBOR_REVISION}"
+COPY --from=build /opt/harbor /opt/harbor
+ENV PATH="/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /work
+USER 10001:10001
+ENTRYPOINT ["/opt/harbor/bin/harbor"]
