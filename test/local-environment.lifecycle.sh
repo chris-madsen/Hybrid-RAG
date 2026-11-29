@@ -541,6 +541,21 @@ test_concurrent_installs_serialize_service_mutations() {
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
   assert_success test -f "$test_root/state/active/ace-local-docker.service"
 }
+test_helm_target_requires_owned_kubeconfig() {
+  new_case
+  install_once
+  local path="$home_path/.config/ace/local-kubeconfig"
+  local expected
+  expected="$(sha256sum -- "$path" | awk '{print $1}')"
+  verify_target() {
+    ACE_LOCAL_TEST_MODE=1 ACE_LOCAL_TEST_ROOT="$test_root" \
+      bash "$repository_root/scripts/local-environment-root.sh" verify-helm-target "$test_uid" "$test_gid" "$home_path"
+  }
+  [[ "$(verify_target)" == "$expected" ]] || fail 'Helm target did not return the owned kubeconfig digest'
+  printf '%s\n' 'unrelated replacement' >"$path"
+  assert_failure_contains 'ACE user kubeconfig changed after installation' verify_target
+}
+
 test_falkordb_helm_lifecycle_is_idempotent() {
   new_case
   local helm_log="$test_root/helm.log"
@@ -799,5 +814,6 @@ test_unowned_active_ace_name_fails_closed
 test_k3s_version_change_requires_migration
 test_missing_gcroot_fails_before_service_changes
 test_concurrent_installs_serialize_service_mutations
+test_helm_target_requires_owned_kubeconfig
 test_falkordb_helm_lifecycle_is_idempotent
 printf '%s\n' 'PASS: local environment lifecycle contracts'

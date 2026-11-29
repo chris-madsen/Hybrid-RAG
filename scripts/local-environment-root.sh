@@ -1064,6 +1064,22 @@ install_environment() {
   printf 'ACE local services are ready; kubeconfig: %s\n' "$user_config"
 }
 
+# Verify the existing root-owned manifest before any Helm mutation. Return
+# only the expected digest; the unprivileged caller snapshots and checks the
+# exact kubeconfig bytes used by Helm and kubectl.
+verify_helm_target() {
+  [[ "$#" -eq 3 ]] || fail 'verify-helm-target requires the operator uid/gid and home path'
+  local uid="$1" gid="$2" home="$3"
+  validate_home "$uid" "$gid" "$home"
+  [[ ! -e "$install_record" && ! -L "$install_record" && ! -e "$uninstall_record" && ! -L "$uninstall_record" ]] \
+    || fail 'an interrupted lifecycle transaction must be reconciled before Helm changes'
+  read_ownership_record "$(id -u)" || fail 'Helm target has no valid ACE ownership manifest'
+  [[ "${manifest_uid}" == "$uid" && "${manifest_gid}" == "$gid" && "${manifest[home]}" == "$home" ]] \
+    || fail 'only the recorded operator may manage ACE Helm releases'
+  validate_manifest_resources "$home/.config/ace/local-kubeconfig" "$(id -u)" >/dev/null
+  printf '%s\n' "${manifest[userKubeconfigSha256]}"
+}
+
 uninstall_environment() {
   [[ "$#" -eq 3 ]] || fail 'uninstall requires the operator uid/gid and home path'
   local operator_uid="$1" operator_gid="$2" operator_home="$3" owner_uid
@@ -1158,11 +1174,14 @@ shift || true
 if [[ "$action" =~ ^(install|uninstall)$ ]]; then
   acquire_lifecycle_lock
   recover_interrupted_install
+elif [[ "$action" == verify-helm-target ]]; then
+  acquire_lifecycle_lock
 else
-  fail 'usage: ace-local-environment-manager install <source> <k3s-unit> <docker-unit> <uid> <gid> <home> <docker-endpoint> | uninstall'
+  fail 'usage: ace-local-environment-manager install <source> <k3s-unit> <docker-unit> <uid> <gid> <home> <docker-endpoint> | uninstall | verify-helm-target <uid> <gid> <home>'
 fi
 declare -Ar MANAGER_ACTIONS=(
   [install]=install_environment
   [uninstall]=uninstall_environment
+  [verify-helm-target]=verify_helm_target
 )
 "${MANAGER_ACTIONS[$action]}" "$@"

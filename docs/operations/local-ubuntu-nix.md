@@ -112,8 +112,12 @@ valid host it:
 Before changing Kubernetes resources, the installer checks the ACE ownership
 label ace.local/managed-by=ace-local-environment on each fixed-name Helm
 release and the local RPC Secret. It refuses unmarked or differently marked
-resources. Uninstall validates every release, the Secret, and the host token
-path before removing any release.
+resources. Before either Helm action, the immutable lifecycle manager
+validates the existing root-owned manifest and the exact generated
+kubeconfig. Helm and kubectl use a private, digest-checked temporary
+snapshot of that file, not an arbitrary operator-selected configuration.
+Uninstall validates every release, the Secret, and the host token path
+before removing any release.
 
 The local ACE context API listens on loopback inside the Bifrost pod. The
 Bifrost service is ClusterIP only; local access uses kubectl port-forward.

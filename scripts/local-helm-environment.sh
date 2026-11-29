@@ -5,7 +5,7 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
 readonly action="${1:-}"
 readonly namespace="${ACE_LOCAL_KUBERNETES_NAMESPACE:-ace-local}"
-readonly kubeconfig="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
+readonly kubeconfig_source="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
 readonly config_directory="$HOME/.config/ace"
 readonly context_token="$config_directory/local-bifrost-context-token"
 readonly secret_name='ace-bifrost-context'
@@ -40,8 +40,8 @@ for executable in helm kubectl jq; do
   command -v "$executable" >/dev/null 2>&1 \
     || { printf 'Required Nix-managed command is unavailable: %s\n' "$executable" >&2; exit 2; }
 done
-[[ -f "$kubeconfig" && ! -L "$kubeconfig" ]] \
-  || { printf 'ACE kubeconfig is missing or not a regular file: %s\n' "$kubeconfig" >&2; exit 2; }
+[[ -f "$kubeconfig_source" && ! -L "$kubeconfig_source" && -O "$kubeconfig_source" ]] \
+  || { printf 'ACE kubeconfig is missing or not an owned regular file: %s\n' "$kubeconfig_source" >&2; exit 2; }
 
 install -d -m 700 -- "$config_directory"
 [[ -d "$config_directory" && ! -L "$config_directory" && -O "$config_directory" ]] \
@@ -51,6 +51,39 @@ exec 9>"$config_directory/local-helm-environment.lock"
 chmod 600 "$config_directory/local-helm-environment.lock"
 flock -x 9
 
+if [[ "$test_adapter" == '1' ]]; then
+  # The unprivileged temporary-root harness has no real cluster identity.
+  expected_kubeconfig_sha="$(sha256sum -- "$kubeconfig_source" | awk '{print $1}')"
+else
+  [[ "$kubeconfig_source" == "$config_directory/local-kubeconfig" ]] \
+    || { printf '%s\n' 'Refusing to use a kubeconfig other than the ACE-managed local file.' >&2; exit 2; }
+  manager="$(command -v ace-local-environment-manager 2>/dev/null || true)"
+  [[ "$manager" == /nix/store/* && -x "$manager" ]] \
+    || { printf '%s\n' 'Enter the locked Nix devShell before managing Helm releases.' >&2; exit 2; }
+  expected_kubeconfig_sha="$(sudo -n -- "$manager" verify-helm-target "$(id -u)" "$(id -g)" "$HOME")"
+fi
+[[ "$expected_kubeconfig_sha" =~ ^[a-f0-9]{64}$ ]] \
+  || { printf '%s\n' 'The owned kubeconfig digest is unavailable.' >&2; exit 2; }
+
+# Use one private snapshot so a later replacement of the operator's original
+# file cannot redirect Helm or kubectl to a different target.
+umask 077
+kubeconfig="$(mktemp "$config_directory/.helm-kubeconfig.XXXXXX")"
+readonly kubeconfig
+token_temporary=''
+values_temporary=''
+cleanup_temporary_files() {
+  rm -f -- "$kubeconfig"
+  if [[ -n "$token_temporary" ]]; then rm -f -- "$token_temporary"; fi
+  if [[ -n "$values_temporary" ]]; then rm -f -- "$values_temporary"; fi
+}
+trap cleanup_temporary_files EXIT
+cat -- "$kubeconfig_source" >"$kubeconfig"
+[[ "$(sha256sum -- "$kubeconfig" | awk '{print $1}')" == "$expected_kubeconfig_sha" ]] \
+  || { printf '%s\n' 'ACE kubeconfig changed before Helm execution; preserving cluster resources.' >&2; exit 2; }
+# Helm's environment overrides must not supersede the verified kubeconfig.
+unset HELM_KUBEAPISERVER HELM_KUBECAFILE HELM_KUBECONTEXT HELM_KUBEINSECURE_SKIP_TLS_VERIFY
+unset HELM_KUBETLS_SERVER_NAME HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS
 helm_args=(--kubeconfig "$kubeconfig" --namespace "$namespace")
 
 assert_release_owner() {
@@ -147,13 +180,12 @@ install_local_helm_environment() {
       || { printf '%s\n' 'The internal context token must have mode 0600.' >&2; exit 2; }
   else
     token_temporary="$(mktemp "$config_directory/.local-bifrost-context-token.XXXXXX")"
-    trap 'rm -f -- "$token_temporary"' EXIT
     od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$token_temporary"
     [[ "$(wc -c <"$token_temporary")" -eq 64 ]] \
       || { printf '%s\n' 'Unable to generate the local internal context token.' >&2; exit 1; }
     chmod 600 "$token_temporary"
     mv -T -- "$token_temporary" "$context_token"
-    trap - EXIT
+    token_temporary=''
   fi
 
   assert_secret_owner modify
@@ -176,7 +208,6 @@ install_local_helm_environment() {
     || { printf 'FalkorDB readiness probe returned an unexpected response: %s\n' "$response" >&2; exit 1; }
 
   values_temporary="$(mktemp "$config_directory/.bifrost-values.XXXXXX")"
-  trap 'rm -f -- "$values_temporary"' EXIT
   if [[ "$test_adapter" == '1' ]]; then
     cp -- "$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" "$values_temporary"
   else
@@ -189,7 +220,7 @@ install_local_helm_environment() {
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m
   rm -- "$values_temporary"
-  trap - EXIT
+  values_temporary=''
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
     wait --for=jsonpath='{.status.phase}'=Bound pvc/ace-local-state --timeout=5m
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \
