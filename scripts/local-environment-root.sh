@@ -76,8 +76,6 @@ declare -A manifest=()
 declare -A uninstall_journal=()
 declare -A install_journal=()
 
-declare -a CREATED_ROOTS=()
-
 rollback_install() {
   local status=$?
   trap - EXIT
@@ -208,84 +206,59 @@ store_path_for_unit() {
   printf '%s\n' "$canonical"
 }
 
-validate_k3s_unit_output() {
-  local unit_path="$1" exec_line binary expected
-  exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
-  [[ "$exec_line" != *$'\n'* ]] || fail 'k3s unit must have exactly one ExecStart'
-  binary="${exec_line#ExecStart=}"
-  binary="${binary%% *}"
-  expected="ExecStart=$binary server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600"
-  [[ "$exec_line" == "$expected" && "$binary" == */bin/k3s ]] || fail 'k3s unit does not match the reviewed data and kubeconfig paths'
-  [[ "$(grep -Fc 'Restart=always' "$unit_path")" == '1' ]] || fail 'k3s unit must declare Restart=always'
-  [[ "$unit_path" == *-ace-local-k3s.service ]] || fail 'unexpected k3s unit output name'
-  [[ -x "$binary" ]] || fail "service binary is not executable: $binary"
-  K3S_BINARY="$binary"
-  K3S_UNIT_PATH="$unit_path"
-}
-validate_docker_unit_output() {
-  local unit_path="$1" exec_line binary expected
-  exec_line="$(sed -n '/^ExecStart=/p' "$unit_path")"
-  [[ "$exec_line" != *$'\n'* ]] || fail 'Docker unit must have exactly one ExecStart'
-  binary="${exec_line#ExecStart=}"
-  binary="${binary%% *}"
-  expected="ExecStart=$binary --host=unix:///run/docker.sock info --format={{.ServerVersion}}"
-  [[ "$exec_line" == "$expected" && "$binary" == */bin/docker ]] || fail 'Docker unit must check the existing system Docker API through /run/docker.sock'
-  [[ "$(grep -Fc 'Type=oneshot' "$unit_path")" == '1' && "$(grep -Fc 'RemainAfterExit=yes' "$unit_path")" == '1' ]] \
-    || fail 'Docker API readiness unit must be a successful oneshot check'
-  grep -Fqx 'Requires=docker.service' "$unit_path" || fail 'Docker API readiness unit must require the existing system Docker service'
-  ! grep -qE 'dockerd|data-root|exec-root|pidfile|tcp://' "$unit_path" || fail 'Docker API readiness unit must not manage a Docker daemon or storage'
-  [[ "$unit_path" == *-ace-local-docker.service ]] || fail 'unexpected Docker unit output name'
-  [[ -x "$binary" ]] || fail "service binary is not executable: $binary"
-  DOCKER_BINARY="$binary"
-  DOCKER_UNIT_PATH="$unit_path"
-}
-declare -Ar UNIT_OUTPUT_VALIDATORS=(
-  [k3s]=validate_k3s_unit_output
-  [docker]=validate_docker_unit_output
-)
-declare -Ar PINNED_UNIT_PATHS=(
-  [k3s]="${ACE_LOCAL_EXPECTED_K3S_UNIT:-}"
-  [docker]="${ACE_LOCAL_EXPECTED_DOCKER_UNIT:-}"
-)
-declare -Ar PINNED_UNIT_SHA256=(
-  [k3s]="${ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256:-}"
-  [docker]="${ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256:-}"
-)
-validate_unit_output() {
-  local kind="$1" unit_path="$2" validator
-  [[ "$kind" =~ ^(k3s|docker)$ ]] || fail "unknown unit kind: $kind"
-  unit_path="$(store_path_for_unit "$unit_path")"
-  if [[ "$test_mode" != '1' ]]; then
-    [[ "$unit_path" == "${PINNED_UNIT_PATHS[$kind]}" \
-      && "$(file_sha256 "$unit_path")" == "${PINNED_UNIT_SHA256[$kind]}" ]] \
-      || fail "$kind unit is not the exact pinned Nix flake output"
+# Nix owns the generated unit, its closure integrity, and package version
+# metadata. Do not parse systemd's unit language or execute previously recorded
+# binaries as root merely to discover their versions.
+nix_store_run() {
+  if [[ "$test_mode" == '1' ]]; then
+    "$test_root/bin/nix-store" "$@"
+  else
+    command nix-store "$@"
   fi
-  validator="${UNIT_OUTPUT_VALIDATORS[$kind]}"
-  "$validator" "$unit_path"
 }
 
-read_k3s_unit_version() {
-  local version_line="$1" version
-  version="$(awk '{print $3}' <<<"$version_line")"
-  [[ "$version" == v*+k3s* ]] || fail 'unrecognized k3s version output'
-  printf '%s\n' "$version"
+verify_store_unit() {
+  local kind="$1" path="$2"
+  [[ "$kind" == k3s || "$kind" == docker ]] || fail "unknown unit kind: $kind"
+  [[ "$path" == *-ace-local-"$kind".service ]] || fail "unexpected $kind unit output name"
+  store_path_for_unit "$path" >/dev/null
+  nix_store_run --verify-path "$path" >/dev/null || fail "Nix store integrity check failed for $kind unit"
 }
-read_docker_unit_version() {
-  local version_line="$1" version
-  version="$(awk '{gsub(/,/, "", $3); print $3}' <<<"$version_line")"
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'unrecognized Docker version output'
+
+# Fresh input must match the current immutable manager's declarations. A
+# previously installed generation is authenticated separately by its root-owned
+# manifest, registered Nix object and owned roots; it need not equal today's pin.
+admit_new_unit() {
+  local kind="$1" path="$2" expected_path expected_sha version
+  case "$kind" in
+    k3s)
+      expected_path="${ACE_LOCAL_EXPECTED_K3S_UNIT:-}"
+      expected_sha="${ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256:-}"
+      version="${ACE_LOCAL_EXPECTED_K3S_VERSION:-}"
+      if [[ "$test_mode" == '1' ]]; then expected_path="${ACE_LOCAL_TEST_K3S_UNIT:-}"; fi
+      ;;
+    docker)
+      expected_path="${ACE_LOCAL_EXPECTED_DOCKER_UNIT:-}"
+      expected_sha="${ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256:-}"
+      version="${ACE_LOCAL_EXPECTED_DOCKER_VERSION:-}"
+      if [[ "$test_mode" == '1' ]]; then expected_path="${ACE_LOCAL_TEST_DOCKER_UNIT:-}"; fi
+      ;;
+    *) fail "unknown unit kind: $kind" ;;
+  esac
+  [[ -n "$expected_path" && "$path" == "$expected_path" ]] \
+    || fail "$kind unit is not the exact pinned Nix flake output"
+  verify_store_unit "$kind" "$path"
+  if [[ "$test_mode" == '1' ]]; then
+    expected_sha="$(cat -- "$path.sha256")"
+    version="$(cat -- "$path.version")"
+  fi
+  [[ "$(file_sha256 "$path")" == "$expected_sha" ]] || fail "$kind unit is not the exact pinned Nix flake output"
+  if [[ "$kind" == k3s ]]; then
+    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ ]] || fail 'unrecognized pinned k3s package version'
+  else
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'unrecognized pinned Docker package version'
+  fi
   printf '%s\n' "$version"
-}
-declare -Ar UNIT_VERSION_READERS=(
-  [k3s]=read_k3s_unit_version
-  [docker]=read_docker_unit_version
-)
-unit_version() {
-  local kind="$1" binary="$2" version_line reader
-  [[ "$kind" =~ ^(k3s|docker)$ ]] || fail "unknown unit kind: $kind"
-  version_line="$("$binary" --version 2>/dev/null | head -n 1)" || fail "cannot read $kind binary version"
-  reader="${UNIT_VERSION_READERS[$kind]}"
-  "$reader" "$version_line"
 }
 root_path_for() {
   local kind="$1" unit_path="$2" digest
@@ -308,8 +281,10 @@ add_gcroot() {
   if [[ -e "$root_path" || -L "$root_path" ]]; then
     validate_gcroot "$root_path" "$unit_path" "$kind"
   else
-    ln -s -- "$unit_path" "$root_path"
-    CREATED_ROOTS+=("$root_path")
+    # Register through Nix rather than racing the garbage collector with an
+    # unmanaged symlink. Existing recorded direct roots remain compatible.
+    nix_store_run --add-root "$root_path" --realise "$unit_path" >/dev/null
+    validate_gcroot "$root_path" "$unit_path" "$kind"
   fi
   printf '%s\n' "$root_path"
 }
@@ -675,6 +650,8 @@ recover_interrupted_install() {
   fi
 
   if [[ "${install_journal[hadManifest]}" == '1' ]]; then
+    verify_store_unit k3s "${install_journal[oldK3sUnit]}"
+    verify_store_unit docker "${install_journal[oldDockerUnit]}"
     validate_gcroot "${install_journal[oldK3sRoot]}" "${install_journal[oldK3sUnit]}" k3s
     validate_gcroot "${install_journal[oldDockerRoot]}" "${install_journal[oldDockerUnit]}" docker
     restore_install_link "$k3s_unit_link" "${install_journal[newK3sUnit]}" "${install_journal[oldK3sUnit]}"
@@ -722,15 +699,19 @@ recover_interrupted_install() {
 
 validate_manifest_resources() {
   local user_config="$1" owner_uid="$2" allow_missing='0'
-  local recorded_k3s_version recorded_docker_version root_path target kind
+  local root_path target kind
   if [[ "$#" -ge 3 ]]; then allow_missing="$3"; fi
   [[ "${manifest[userKubeconfig]}" == "$user_config" ]] || fail 'ownership manifest kubeconfig identity differs from this operator'
-  validate_unit_output k3s "${manifest[k3sUnit]}"
-  recorded_k3s_version="$(unit_version k3s "$K3S_BINARY")"
-  validate_unit_output docker "${manifest[dockerUnit]}"
-  recorded_docker_version="$(unit_version docker "$DOCKER_BINARY")"
-  [[ "${manifest[k3sVersion]}" == "$recorded_k3s_version" ]] || fail 'recorded k3s binary version does not match its rooted unit'
-  [[ "${manifest[dockerVersion]}" == "$recorded_docker_version" ]] || fail 'recorded Docker binary version does not match its rooted unit'
+  [[ "${manifest[k3sVersion]}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$ \
+    && "${manifest[dockerVersion]}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'invalid recorded package version'
+  # During interrupted cleanup, a detached old closure may already be GC'd.
+  # All remaining links/roots are independently checked below.
+  if [[ "$allow_missing" != '1' || -e "${manifest[k3sUnit]}" || -L "$k3s_unit_link" || -L "${manifest[k3sRoot]}" ]]; then
+    verify_store_unit k3s "${manifest[k3sUnit]}"
+  fi
+  if [[ "$allow_missing" != '1' || -e "${manifest[dockerUnit]}" || -L "$docker_unit_link" || -L "${manifest[dockerRoot]}" ]]; then
+    verify_store_unit docker "${manifest[dockerUnit]}"
+  fi
 
   if [[ -e "$k3s_unit_link" || -L "$k3s_unit_link" ]]; then
     check_unit_link "$k3s_unit_link" "${manifest[k3sUnit]}"
@@ -842,12 +823,9 @@ install_environment() {
   lock_sha="$(file_sha256 "$source_root/flake.lock")"
   [[ "$source_revision" == 'unknown' || "$source_revision" =~ ^[a-f0-9]{40}$ ]] || fail 'invalid source revision'
 
-  validate_unit_output k3s "$requested_k3s_unit"
-  k3s_version="$(unit_version k3s "$K3S_BINARY")"
-  local k3s_unit="$K3S_UNIT_PATH"
-  validate_unit_output docker "$requested_docker_unit"
-  docker_version="$(unit_version docker "$DOCKER_BINARY")"
-  local docker_unit="$DOCKER_UNIT_PATH"
+  k3s_version="$(admit_new_unit k3s "$requested_k3s_unit")"
+  docker_version="$(admit_new_unit docker "$requested_docker_unit")"
+  local k3s_unit="$requested_k3s_unit" docker_unit="$requested_docker_unit"
 
   if [[ "$test_mode" != '1' ]]; then
     [[ -d /run/systemd/system ]] || fail 'systemd is not running'
@@ -922,7 +900,6 @@ install_environment() {
   if systemctl_run is-enabled --quiet "$k3s_service"; then old_k3s_enabled=1; fi
   if systemctl_run is-enabled --quiet "$docker_service"; then old_docker_enabled=1; fi
 
-  CREATED_ROOTS=()
   trap rollback_install EXIT
 
   install_journal=()

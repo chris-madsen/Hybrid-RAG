@@ -254,6 +254,13 @@ test('production service admission binds both unit paths and contents to the fla
   assert.match(source, /unit is not the exact pinned Nix flake output/u);
   assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile k3sUnit\)/u);
   assert.match(nixSource, /builtins\.hashString "sha256" \(builtins\.readFile dockerUnit\)/u);
+  assert.match(nixSource, /ACE_LOCAL_EXPECTED_K3S_VERSION=/u);
+  assert.match(nixSource, /ACE_LOCAL_EXPECTED_DOCKER_VERSION=/u);
+  assert.match(nixSource, /Type=notify/u);
+  assert.match(source, /nix_store_run --verify-path/u);
+  assert.match(source, /nix_store_run --add-root "\$root_path" --realise/u);
+  assert.doesNotMatch(source, /sed -n '\/\^ExecStart=/u);
+  assert.doesNotMatch(source, /unit_version\(\)/u);
 });
 
 test('local Make targets stage the pinned flake for WSL and stay separate from project dependency installation', () => {

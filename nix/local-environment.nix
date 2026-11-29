@@ -112,7 +112,9 @@ let
     After=network-online.target
 
     [Service]
-    Type=simple
+    # Match the pinned upstream k3s install.sh service notification contract.
+    Type=notify
+    TimeoutStartSec=120s
     Environment=PATH=${lib.makeBinPath [
       pkgs.k3s_1_37
       pkgs.iptables
@@ -162,12 +164,15 @@ let
       pkgs.kubectl
       pkgs.docker
       pkgs.util-linux
+      pkgs.nix
     ];
     text = ''
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT="${k3sUnit}"
       readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT="${dockerUnit}"
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
       readonly ACE_LOCAL_EXPECTED_DOCKER_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile dockerUnit)}"
+      readonly ACE_LOCAL_EXPECTED_K3S_VERSION="v${pkgs.k3s_1_37.version}"
+      readonly ACE_LOCAL_EXPECTED_DOCKER_VERSION="${pkgs.docker.version}"
       ${builtins.readFile ../scripts/local-environment-root.sh}
     '';
   };

@@ -80,6 +80,26 @@ Type=oneshot
 ExecStart=$docker_store/bin/docker --host=unix:///run/docker.sock info --format={{.ServerVersion}}
 RemainAfterExit=yes
 UNIT
+  # The fixture simulates immutable Nix object metadata, not systemd parsing.
+  printf '%s\n' 'v1.37.0+k3s1' >"$k3s_unit.version"
+  printf '%s\n' '29.1.0' >"$docker_unit.version"
+  sha256sum -- "$k3s_unit" | awk '{print $1}' >"$k3s_unit.sha256"
+  sha256sum -- "$docker_unit" | awk '{print $1}' >"$docker_unit.sha256"
+  cat >"$test_root/bin/nix-store" <<'NIXSTORE'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  --verify-path)
+    [[ "$#" == 2 && "$(sha256sum -- "$2" | awk '{print $1}')" == "$(cat -- "$2.sha256")" ]]
+    ;;
+  --add-root)
+    [[ "$#" == 4 && "$3" == --realise ]]
+    "$0" --verify-path "$4"
+    ln -s -- "$4" "$2"
+    ;;
+  *) exit 2 ;;
+esac
+NIXSTORE
 
   cat >"$test_root/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
@@ -188,6 +208,10 @@ make_replacement_units() {
   local replacement_docker="$test_root/nix/store/51234567890123456789012345678901-ace-local-docker.service"
   cp -- "$k3s_unit" "$replacement_k3s"
   cp -- "$docker_unit" "$replacement_docker"
+  for extension in version sha256; do
+    cp -- "$k3s_unit.$extension" "$replacement_k3s.$extension"
+    cp -- "$docker_unit.$extension" "$replacement_docker.$extension"
+  done
   k3s_unit="$replacement_k3s"
   docker_unit="$replacement_docker"
 }
@@ -206,6 +230,8 @@ K3S
 ExecStart=$replacement_store/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600
 Restart=always
 UNIT
+  printf '%s\n' 'v1.38.1+k3s1' >"$replacement_unit.version"
+  sha256sum -- "$replacement_unit" | awk '{print $1}' >"$replacement_unit.sha256"
   k3s_unit="$replacement_unit"
 }
 
@@ -541,6 +567,24 @@ test_concurrent_installs_serialize_service_mutations() {
   assert_success test -f "$test_root/state/active/ace-local-k3s.service"
   assert_success test -f "$test_root/state/active/ace-local-docker.service"
 }
+test_native_unit_admission_rejects_modified_store_object() {
+  new_case
+  printf '%s\n' 'ExecStartPre=/unexpected' >>"$k3s_unit"
+  assert_failure_contains 'Nix store integrity check failed for k3s unit' install_once
+  assert_absent "$test_root/etc/systemd/system/ace-local-k3s.service"
+}
+
+test_native_unit_admission_reconciles_old_generation() {
+  new_case
+  install_once
+  local original="$k3s_unit"
+  make_replacement_units
+  [[ "$original" != "$k3s_unit" ]] || fail 'expected a changed Nix pin'
+  install_once
+  [[ "$(realpath -e -- "$test_root/etc/systemd/system/ace-local-k3s.service")" == "$k3s_unit" ]] \
+    || fail 'fresh pin did not replace the independently verified prior generation'
+}
+
 test_helm_target_requires_owned_kubeconfig() {
   new_case
   install_once
@@ -814,6 +858,8 @@ test_unowned_active_ace_name_fails_closed
 test_k3s_version_change_requires_migration
 test_missing_gcroot_fails_before_service_changes
 test_concurrent_installs_serialize_service_mutations
+test_native_unit_admission_rejects_modified_store_object
+test_native_unit_admission_reconciles_old_generation
 test_helm_target_requires_owned_kubeconfig
 test_falkordb_helm_lifecycle_is_idempotent
 printf '%s\n' 'PASS: local environment lifecycle contracts'
