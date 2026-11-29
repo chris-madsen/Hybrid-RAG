@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
 import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
 import type { CodeCandidate } from '../src/domain/retrieval.js';
 import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
-import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
+import { cbmOutlineToAnalysis, makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
+import { makeLspSemanticAnalysisPort } from '../src/adapters/lsp-semantic.js';
+import { exactUtf8ByteRange } from '../src/domain/utf8-range.js';
 import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
 import { makeRoutedLspSession } from '../src/application/lsp/routed-semantic.js';
 import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
@@ -367,5 +371,104 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     }
   } finally {
     await provider.close();
+  }
+});
+
+test('native CBM declaration spans and independent LSP alias definitions have distinct evidence contracts', {
+  skip: process.env.ACE_TEST_REAL_CBM !== 'true',
+  timeout: 180_000,
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-cbm-lsp-contract-'));
+  const files = {
+    'user.ts': 'export function save(value: string) { return value; }\n',
+    'audit.ts': 'export function save(value: number) { return value; }\n',
+    'caller.ts': [
+      "import { save as saveUser } from './user';",
+      "import { save as saveAudit } from './audit';",
+      "export function callUser() { const note = '😀'; return saveUser(note); }",
+      'export function callAudit() { return saveAudit(1); }',
+    ].join('\n') + '\n',
+  } as const;
+  const snapshotIdentity = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+  const graph = makeCodebaseMemoryGraph({ rootPath: root, candidates: () => [] });
+  const lsp = makeLspSemanticAnalysisPort({
+    command: resolve('node_modules/.bin/typescript-language-server'),
+    rootPath: root, files, snapshotIdentity, timeoutMs: 30_000,
+  });
+  try {
+    for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content);
+    await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"strict":true},"include":["*.ts"]}\n');
+    const indexed = await Effect.runPromise(graph.reindex());
+    assert.equal(indexed._tag, 'Ok', JSON.stringify(indexed));
+    const names: string[] = [];
+    for (const path of ['user.ts', 'audit.ts'] as const) {
+      const outline = await Effect.runPromise(graph.outline(path as CodeCandidate['repoPath']));
+      assert.equal(outline._tag, 'Ok', JSON.stringify(outline));
+      if (outline._tag === 'Err') throw new Error('native outline failed');
+      const entry = outline.value.find((row) => row.name === 'save');
+      assert.ok(entry, path);
+      names.push(entry.qualifiedName);
+      const source = Buffer.from(files[path]);
+      const analysis = cbmOutlineToAnalysis(path as CodeCandidate['repoPath'], source, [entry]);
+      assert.equal(analysis._tag, 'Ok');
+      if (analysis._tag === 'Err') throw new Error('outline mapping failed');
+      const symbol = analysis.value.symbols[0]!;
+      assert.equal(symbol.nameStartColumn, undefined, 'line evidence is not an identifier selection range');
+      assert.equal(symbol.nameEndColumn, undefined);
+      assert.equal(symbol.startByteOffset, 0);
+      assert.equal(symbol.endByteOffset, source.length);
+      const docSymbols = await Effect.runPromise(lsp.documentSymbols!({ repoPath: path, snapshotIdentity }));
+      assert.equal(docSymbols._tag, 'Ok', JSON.stringify(docSymbols));
+      if (docSymbols._tag === 'Err') throw new Error('document symbols failed');
+      assert.deepEqual(docSymbols.value.find((row) => row.name === 'save')?.location, {
+        repoPath: path, startLine: 1, startColumn: 17, endLine: 1, endColumn: 21,
+      });
+    }
+    assert.notEqual(names[0], names[1], 'CBM native qualified names retain cross-file identity');
+    const callerLines = files['caller.ts'].split('\n');
+    for (const [line, alias, expectedPath] of [[3, 'saveUser', 'user.ts'], [4, 'saveAudit', 'audit.ts']] as const) {
+      // Query coordinates follow the LSP protocol (UTF-16); returned evidence
+      // coordinates are UTF-8 bytes. The emoji precedes the first call.
+      const sourceLine = callerLines[line - 1]!;
+      const column = sourceLine.indexOf(alias) + 1;
+      assert.ok(column > 1);
+      const definition = await Effect.runPromise(lsp.definition({
+        repoPath: 'caller.ts', line, column, snapshotIdentity,
+      }));
+      assert.equal(definition._tag, 'Ok', JSON.stringify(definition));
+      if (definition._tag === 'Err') throw new Error('definition failed');
+      assert.deepEqual(definition.value.map((row) => row.location), [{
+        repoPath: expectedPath, startLine: 1, startColumn: 17, endLine: 1, endColumn: 21,
+      }]);
+      const references = await Effect.runPromise(lsp.references({
+        repoPath: 'caller.ts', line, column, snapshotIdentity,
+      }));
+      assert.equal(references._tag, 'Ok', JSON.stringify(references));
+      if (references._tag === 'Err') throw new Error('references failed');
+      const call = references.value.find((row) => row.location.repoPath === 'caller.ts'
+        && row.location.startLine === line && !row.isDefinition);
+      assert.ok(call, 'the aliased call site must be returned');
+      const callerBytes = Buffer.from(files['caller.ts']);
+      const exact = exactUtf8ByteRange(callerBytes, call.location);
+      assert.ok(exact, 'LSP byte range must map to the original UTF-8 source');
+      assert.equal(callerBytes.subarray(exact.offset, exact.offset + exact.length).toString('utf8'), alias);
+      assert.ok(!references.value.some((row) => row.location.repoPath === 'caller.ts'
+        && row.location.startLine === (line === 3 ? 4 : 3)), 'same-named declarations must not conflate alias callers');
+    }
+    const stale = await Effect.runPromise(lsp.definition({
+      repoPath: 'caller.ts', line: 3, column: 1, snapshotIdentity: '0'.repeat(64),
+    }));
+    assert.equal(stale._tag, 'Err');
+    if (stale._tag === 'Err') assert.equal(stale.error.code, 'NOT_READY');
+    await lsp.close();
+    const closed = await Effect.runPromise(lsp.definition({
+      repoPath: 'caller.ts', line: 3, column: 1, snapshotIdentity,
+    }));
+    assert.equal(closed._tag, 'Err');
+    if (closed._tag === 'Err') assert.equal(closed.error.code, 'NOT_READY');
+  } finally {
+    await lsp.close();
+    await graph.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

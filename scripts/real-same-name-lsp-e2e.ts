@@ -9,8 +9,7 @@ import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { makeCodebaseMemoryGraph } from '../src/adapters/codebase-memory-graph.js';
 import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
-import { resolveLspProviderIdentity } from '../src/adapters/lsp-semantic.js';
-import { makeTypeScriptLanguageServicePort } from '../src/adapters/typescript-language-service.js';
+import { makeLspSemanticAnalysisPort, resolveLspProviderIdentity, type LspSemanticSession } from '../src/adapters/lsp-semantic.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
 import type { Result } from '../src/domain/result.js';
 
@@ -54,13 +53,15 @@ const sourceDigest = createHash('sha256').update(sourceBytes).digest('hex');
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().toLowerCase();
 if (!/^[a-f0-9]{40,64}$/u.test(sourceCommit)) throw new Error('could not resolve exact same-name evidence source commit');
 
+let cbm: ReturnType<typeof makeCodebaseMemoryGraph> | undefined;
+let semantics: LspSemanticSession | undefined;
 try {
   const files = makeNodeWorkspacePort({ allowedRoots: [parent] });
   const nativeCommand = process.env.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp';
   const structuralIdentity = execFileSync(nativeCommand, ['--version'], {
     encoding: 'utf8',
   }).trim();
-  const cbm = makeCodebaseMemoryGraph({
+  cbm = makeCodebaseMemoryGraph({
     rootPath: root, command: nativeCommand, candidates: () => [],
   });
   mustOk(await Effect.runPromise(cbm.reindex()));
@@ -68,7 +69,7 @@ try {
   const lspCommand = process.env.ACE_LSP_COMMAND?.trim() || resolve('node_modules/.bin/typescript-language-server');
   const lspIdentity = mustOk(await Effect.runPromise(resolveLspProviderIdentity({
     command: lspCommand,
-    snapshotIdentity: sourceCommit,
+    snapshotIdentity: sourceDigest,
   })));
   const indexed = mustOk(await Effect.runPromise(buildLocalCodeIndex(files, workspaceId, root, { generation: 1, structural })));
   const saves = indexed.index.candidates.filter((candidate) => candidate.symbolName === 'save');
@@ -77,27 +78,31 @@ try {
   assert.ok(saves.every((candidate) => candidate.sourceDigest === sourceDigest));
   assert.ok(saves.every((candidate) => candidate.text.includes('save')));
 
-  const semantics = makeTypeScriptLanguageServicePort({ rootPath: root, files: { 'repositories.ts': source } });
+  semantics = makeLspSemanticAnalysisPort({
+    command: lspIdentity.command, args: lspIdentity.args, providerVersion: lspIdentity.version,
+    rootPath: root, files: { 'repositories.ts': source }, snapshotIdentity: sourceDigest,
+    timeoutMs: 30_000,
+  });
   const userCall = queryAt(source, 'save', 2);
   const auditCall = queryAt(source, 'save', 3);
-  const userDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', ...userCall })));
-  const auditDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', ...auditCall })));
+  const userDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...userCall })));
+  const auditDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...auditCall })));
   assert.equal(userDefinition.length, 1);
   assert.equal(auditDefinition.length, 1);
   assert.equal(userDefinition[0]?.location.startLine, 2);
   assert.equal(auditDefinition[0]?.location.startLine, 5);
   assert.notEqual(userDefinition[0]?.location.startLine, auditDefinition[0]?.location.startLine);
 
-  const userReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 2, column: 3 })));
-  const auditReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 5, column: 3 })));
+  const userReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 2, column: 3 })));
+  const auditReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 5, column: 3 })));
   assert.ok(userReferences.some((reference) => reference.location.startLine === userCall.line && !reference.isDefinition));
   assert.ok(auditReferences.some((reference) => reference.location.startLine === auditCall.line && !reference.isDefinition));
   assert.ok(!userReferences.some((reference) => reference.location.startLine === auditCall.line));
   assert.ok(!auditReferences.some((reference) => reference.location.startLine === userCall.line));
 
-  const userType = mustOk(await Effect.runPromise(semantics.typeInfo({ repoPath: 'repositories.ts', ...queryAt(source, 'value', 0) })));
+  const userType = mustOk(await Effect.runPromise(semantics.typeInfo({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...queryAt(source, 'value', 0) })));
   assert.match(userType?.display ?? '', /string/u);
-  const writeReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 10, column: 7 })));
+  const writeReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 10, column: 7 })));
   assert.equal(writeReferences.filter((reference) => reference.isDefinition).length, 1);
   assert.ok(writeReferences.some((reference) => reference.location.startLine === 11 && !reference.isDefinition));
 
@@ -111,6 +116,8 @@ try {
     provider: `${structuralIdentity} + ${lspIdentity.server} ${lspIdentity.version}`,
     source: 'repositories.ts',
     sourceDigest,
+    semanticSnapshotIdentity: sourceDigest,
+    semanticProviderFingerprint: lspIdentity.fingerprint,
     structuralSaveSpans: saves.map((candidate) => candidate.range),
     userDefinition: userDefinition[0]?.location,
     auditDefinition: auditDefinition[0]?.location,
@@ -123,5 +130,9 @@ try {
   await writeFile('benchmarks/reports/real-same-name-lsp-e2e.json', `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({ ...report, report: 'benchmarks/reports/real-same-name-lsp-e2e.json' }, null, 2));
 } finally {
-  await rm(parent, { recursive: true, force: true });
+  try { await semantics?.close(); } finally {
+    try { await cbm?.close(); } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  }
 }
