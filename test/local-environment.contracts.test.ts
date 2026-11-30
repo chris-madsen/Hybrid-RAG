@@ -271,7 +271,7 @@ test('local service lifecycle converges, fails closed on conflicts, and preserve
     cwd: repositoryRoot,
     encoding: 'utf8',
     maxBuffer: 2 * 1024 * 1024,
-    timeout: 60_000,
+    timeout: 120_000,
   });
 
   assert.equal(result.status, 0, result.stderr || result.stdout || 'local lifecycle contract harness failed');

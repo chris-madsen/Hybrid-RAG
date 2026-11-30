@@ -68,6 +68,19 @@ run_local_python_checks() {
     bash "$repository_root/scripts/check-local-python-tools.sh" --graphiti-only
 }
 
+sudo_keepalive_pid=''
+stop_sudo_timestamp_keepalive() {
+  [[ -n "$sudo_keepalive_pid" ]] || return 0
+  kill -TERM "$sudo_keepalive_pid" 2>/dev/null || true
+  wait "$sudo_keepalive_pid" 2>/dev/null || true
+}
+start_sudo_timestamp_keepalive() {
+  [[ "$test_mode" == '0' ]] || return 0
+  bash "$script_directory/sudo-timestamp-keepalive.sh" 60 >/dev/null 2>&1 &
+  sudo_keepalive_pid=$!
+  trap stop_sudo_timestamp_keepalive EXIT
+}
+
 resolve_test_unit_paths() {
   k3s_paths=("${ACE_LOCAL_TEST_K3S_UNIT:-}")
 }
@@ -130,4 +143,5 @@ declare -Ar LOCAL_ENVIRONMENT_ACTIONS=(
   [install]=install_local_environment
   [uninstall]=uninstall_local_environment
 )
+start_sudo_timestamp_keepalive
 "${LOCAL_ENVIRONMENT_ACTIONS[$action]}"
