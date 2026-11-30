@@ -14,11 +14,11 @@ jobs:
           set -euo pipefail
           git init "$RUNNER_TEMP/cbm"
           git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=2 origin 873e31503355584cbfc902f20417f379747e327a
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=3 origin 4c39ab8862f5d0756b5e0e58542f73f6826d63db
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "873e31503355584cbfc902f20417f379747e327a"
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
-          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^ HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "4c39ab8862f5d0756b5e0e58542f73f6826d63db"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^ HEAD
       - name: Install upstream test prerequisites
         run: |
           sudo apt-get -o Acquire::Retries=3 --error-on=any update
@@ -35,11 +35,11 @@ jobs:
           set -euo pipefail
           git init "$RUNNER_TEMP/cbm"
           git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=2 origin 873e31503355584cbfc902f20417f379747e327a
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=3 origin 4c39ab8862f5d0756b5e0e58542f73f6826d63db
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "873e31503355584cbfc902f20417f379747e327a"
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
-          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^ HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "4c39ab8862f5d0756b5e0e58542f73f6826d63db"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^ HEAD
       - name: Install the upstream CI lint toolchain
         run: |
           set -euo pipefail
@@ -57,3 +57,60 @@ jobs:
       - name: Run unchanged upstream CI lint
         working-directory: ${{ runner.temp }}/cbm
         run: scripts/lint.sh --ci CLANG_FORMAT=clang-format-20
+  format-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch candidate
+        run: |
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 4c39ab8862f5d0756b5e0e58542f73f6826d63db
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+      - name: Verify clang-format 20
+        working-directory: ${{ runner.temp }}/cbm
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y clang-format-20
+          clang-format-20 --version
+          clang-format-20 -i src/mcp/mcp.c tests/test_mcp.c
+          git diff -- src/mcp/mcp.c tests/test_mcp.c
+          git diff --exit-code -- src/mcp/mcp.c tests/test_mcp.c
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare identical public corpus and both builds
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache
+          git init "$RUNNER_TEMP/zod"
+          git -C "$RUNNER_TEMP/zod" fetch --depth=1 https://github.com/colinhacks/zod.git d40c329910436e528d3c26cb1b9179e05abebf05
+          git -C "$RUNNER_TEMP/zod" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/zod" rev-parse HEAD)" = "d40c329910436e528d3c26cb1b9179e05abebf05"
+          for arm in baseline candidate; do
+            if [ "$arm" = baseline ]; then
+              remote=https://github.com/DeusData/codebase-memory-mcp.git
+              sha=d5e39e5a4838bbc6988dae487dbdb75fa914b64f
+            else
+              remote=https://github.com/chris-madsen/codebase-memory-mcp.git
+              sha=4c39ab8862f5d0756b5e0e58542f73f6826d63db
+            fi
+            git init "$RUNNER_TEMP/$arm"
+            git -C "$RUNNER_TEMP/$arm" fetch --depth=1 "$remote" "$sha"
+            git -C "$RUNNER_TEMP/$arm" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$arm" rev-parse HEAD)" = "$sha"
+            (cd "$RUNNER_TEMP/$arm" && scripts/build.sh CC=gcc CXX=g++)
+            sha256sum "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
+          done
+      - name: Run real E2E on exact formatted fork commit
+        run: python3 "$GITHUB_WORKSPACE/upstream-cbm-validation/e2e.py" "$RUNNER_TEMP/candidate/build/c/codebase-memory-mcp"
+      - name: Warm MCP benchmark on pinned Zod
+        run: |
+          set -euo pipefail
+          lscpu
+          python3 "$GITHUB_WORKSPACE/upstream-cbm-validation/benchmark.py" "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/zod"
