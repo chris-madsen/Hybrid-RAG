@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { Effect } from 'effect';
+import { Effect, Exit } from 'effect';
 import { makeFetchHttpPort } from '../src/adapters/http-provider-boundaries.js';
 
 const listen = async (): Promise<{
@@ -50,15 +50,15 @@ test('Effect cancellation aborts an in-flight fetch socket instead of leaving pr
   const port = makeFetchHttpPort();
   const controller = new AbortController();
   try {
-    const running = Effect.runPromise(port.request({
+    const running = Effect.runPromiseExit(port.request({
       method: 'GET',
       url: server.url,
       timeoutMs: 10_000,
-    }), { signal: controller.signal }).catch(() => undefined);
+    }), { signal: controller.signal });
 
     await within(server.waitForRequest, 1_000, 'request arrival');
     controller.abort();
-    await within(running, 1_000, 'Effect cancellation');
+    assert.equal(Exit.isFailure(await within(running, 1_000, 'Effect cancellation')), true);
     await within(server.waitForClose, 1_000, 'server-side socket close');
   } finally {
     await server.close();

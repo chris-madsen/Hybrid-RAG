@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-07 · **Model kinds:** MK-08, MK-09 · **Concerns:** C-02, C-05, C-07, C-09, C-10, C-11.
 
-**Identity/version:** V-07 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-03, SP-04. **Aspects:** AS-07, AS-08. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-07 v1.3; ACE-AD-001 v1.2; 2026-11-30. **Perspectives:** SP-01, SP-03, SP-04. **Aspects:** AS-07, AS-08. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Quality goals and verification scope
 
@@ -20,7 +20,7 @@
 
 Use the evidence progression defined by the engineering rules: contract designed → adapter implemented → real provider tested → agent E2E tested → benchmark evaluated → owner approved. These are separate facts, not a single completion flag.
 
-The deterministic PR gate and full scheduled/manual regression have distinct scopes. The independent retrieval benchmarks (Agent Retrieval Bench, ContextBench, CodeGraph Bench) and real Harbor agent comparison are different experiments. The 5× accepted-task token target remains unproven. Historical local projection fixtures and build evidence are useful diagnostics, not final provider-wire or production proof.
+The deterministic PR gate and full scheduled/manual regression have distinct scopes. Effect major-version changes also require full deterministic regression, lock regeneration verification and applicable real local CBM/LSP evidence on the PR head, because the application-wide execution semantics change. This does not certify external agent behavior. The independent retrieval benchmarks (Agent Retrieval Bench, ContextBench, CodeGraph Bench) and real Harbor agent comparison are different experiments. The 5× accepted-task token target remains unproven. Historical local projection fixtures and build evidence are useful diagnostics, not final provider-wire or production proof.
 
 ## Supporting sources and evaluation references
 
@@ -33,7 +33,7 @@ CR-02, CR-06, CR-07, CR-08 and CR-09 apply. Evidence status is intentionally not
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
 | VC-07A v1.2 | Quality goals and evidence model | MK-08 |
-| VC-07B v1.2 | Verification and acceptance relationships | MK-09 |
+| VC-07B v1.3 | Verification and acceptance relationships | MK-09 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-02, CR-06, CR-07, CR-08, CR-09.
 
