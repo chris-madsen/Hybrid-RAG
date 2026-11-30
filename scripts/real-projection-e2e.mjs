@@ -167,6 +167,9 @@ const providerTracePath = join(directory, 'provider-trace.jsonl');
 const nativeHome = join(directory, 'native-home');
 await mkdir(nativeHome);
 const nativeCache = join(nativeHome, 'cbm-cache');
+// CBM_CACHE_DIR does not isolate the upstream account-wide rendezvous.
+const nativeRuntimeDir = join(directory, 'r');
+await mkdir(nativeRuntimeDir, { mode: 0o700 });
 const nativeEnvironment = {
   // The zero-egress chain must not inherit operator credentials, provider flags,
   // proxy configuration or unrelated runtime policy from the invoking shell.
@@ -175,6 +178,7 @@ const nativeEnvironment = {
   XDG_CACHE_HOME: join(nativeHome, 'cache'),
   XDG_DATA_HOME: join(nativeHome, 'data'),
   CBM_CACHE_DIR: nativeCache,
+  CBM_RUNTIME_DIR: nativeRuntimeDir,
   CBM_ALLOWED_ROOT: workspace,
 };
 const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPath, [runtime.executable], {
@@ -213,6 +217,70 @@ const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPa
   },
   stdio: ['ignore', 'ignore', 'pipe'],
 });
+// The upstream daemon detaches from the frontend process group via setsid().
+// Use the pinned native command and fixture-scoped rendezvous to retire it.
+const { resolveCodebaseMemoryCommand } = await import(join(runtime.runtimeRoot, 'dist/adapters/codebase-memory-stdio.js'));
+const nativeCommand = resolveCodebaseMemoryCommand(nativeEnvironment.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp');
+const daemonControl = (subcommand) => execFileAsync(nativeCommand, ['daemon', subcommand], {
+  env: nativeEnvironment, encoding: 'utf8', timeout: 15_000,
+});
+const processIdentity = async (pid) => {
+  try {
+    const stat = await readFile('/proc/' + pid + '/stat', 'utf8');
+    const fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+    if (fields[0] === 'Z' || fields[0] === 'X') return undefined;
+    return { pid, start: fields[19] };
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return undefined;
+    throw error;
+  }
+};
+const isSameProcess = async (identity) => {
+  const current = await processIdentity(identity.pid);
+  return current !== undefined && current.start === identity.start;
+};
+const ownedDaemon = async () => {
+  let stdout;
+  let muted = false;
+  try {
+    ({ stdout } = await daemonControl('status'));
+  } catch (error) {
+    if (error?.code !== 1) throw error;
+    if (/^daemon: not running$/mu.test(error.stdout ?? '')) return undefined;
+    if (!/^daemon: not responding \(endpoint held by pid \d+\)$/mu.test(error.stdout ?? '')) throw error;
+    stdout = error.stdout;
+    muted = true;
+  }
+  if (!muted) assert.match(stdout, /^daemon: active \(session-managed\)$/mu);
+  const match = muted ? /^daemon: not responding \(endpoint held by pid (\d+)\)$/mu.exec(stdout) : /^\s*pid: (\d+)\s*$/mu.exec(stdout);
+  assert.ok(match, 'fixture daemon must expose its PID');
+  const pid = Number(match[1]);
+  const identity = await processIdentity(pid);
+  if (identity === undefined) return undefined;
+  try {
+    const env = (await readFile('/proc/' + pid + '/environ', 'utf8')).split('\0');
+    const executable = await readlink('/proc/' + pid + '/exe');
+    if (!await isSameProcess(identity)) return undefined;
+    assert.ok(env.includes('HOME=' + nativeHome)
+      && env.includes('CBM_CACHE_DIR=' + nativeCache)
+      && env.includes('CBM_RUNTIME_DIR=' + nativeRuntimeDir),
+    'refusing cleanup of a daemon outside this fixture');
+    assert.equal(executable, nativeCommand);
+    assert.ok(identity.start);
+    return { ...identity, muted };
+  } catch (error) {
+    if (!await isSameProcess(identity)) return undefined;
+    throw error;
+  }
+};
+const waitForDaemonExit = async (identity) => {
+  if (identity === undefined) return;
+  const until = Date.now() + 15_000;
+  while (await isSameProcess(identity)) {
+    assert.ok(Date.now() < until, 'fixture-owned native daemon did not exit; preserving its cache');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
 const startupAt = performance.now();
 let child = spawnRuntime();
 let startupLog = '';
@@ -956,6 +1024,27 @@ try {
   }
   throw error;
 } finally {
-  await stopRealProviderProcess(child);
+  let before;
+  try {
+    if (!outage) before = await ownedDaemon();
+  } finally {
+    await stopRealProviderProcess(child);
+  }
+  if (!outage) {
+    const after = await ownedDaemon();
+    if (after !== undefined) {
+      if (before !== undefined) assert.ok(after.pid === before.pid && after.start === before.start, 'unexpected daemon replacement during teardown');
+      // A detached daemon can temporarily hold its rendezvous while its last
+      // session closes. Do not send control requests to a muted endpoint.
+      if (!after.muted) {
+        try {
+          await daemonControl('stop');
+        } catch (error) {
+          if (await isSameProcess(after)) throw error;
+        }
+      }
+    }
+    await waitForDaemonExit(after ?? before);
+  }
   await rm(directory, { recursive: true, force: true });
 }

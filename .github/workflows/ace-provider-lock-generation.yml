@@ -1,0 +1,44 @@
+name: Temporary Python lock regeneration for dependency review
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ace-provider-lock-generation.yml"
+permissions:
+  contents: read
+jobs:
+  regenerate:
+    name: Generate exact Python locks (review only)
+    if: github.event.pull_request.number == 415
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Resolve HTTPX and Graphiti lock candidates using the Nix-selected uv version
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check uv==0.13.9
+          uv --version
+          uv lock --python 3.13 --default-index https://pypi.org/simple
+          uv lock --check
+          cp uv.lock "$RUNNER_TEMP/ace-httpx.lock"
+          sed -i 's/graphiti-core\[falkordb\]==0.31.2/graphiti-core[falkordb]==0.32.1/' pyproject.toml
+          uv lock --python 3.13 --default-index https://pypi.org/simple
+          uv lock --check
+          cp uv.lock "$RUNNER_TEMP/ace-graphiti.lock"
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          for name in ("httpx", "graphiti"):
+              data = (Path(os.environ["RUNNER_TEMP"]) / f"ace-{name}.lock").read_bytes()
+              text = data.decode("utf-8")
+              print(f"ACE_LOCK_SHA {name} {hashlib.sha256(data).hexdigest()} {len(data)}")
+              for i in range(0, len(text), 3000):
+                  print(f"ACE_LOCK_DATA {name} {i} " + json.dumps(text[i:i+3000]))
+          PY
+      - name: Prevent merging temporary generation workflow
+        run: exit 1
