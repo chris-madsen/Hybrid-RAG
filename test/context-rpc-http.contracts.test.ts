@@ -151,14 +151,14 @@ test('gateway allows Base64 and JSON framing beyond the raw four MiB body limit'
   assert.ok(maxEnvelopeBytesFor(rawBytes) >= encodedBytes + rawBytes + 1024, 'query duplicates the user message outside Base64');
 });
 
-test('disconnect interrupts a long-running local projection instead of leaving retrieval running', async () => {
+test('disconnect interrupts a long-running local projection instead of leaving retrieval running', { timeout: 10_000 }, async () => {
   let started!: () => void;
   let finalized!: () => void;
   const began = new Promise<void>((resolve) => { started = resolve; });
   const interrupted = new Promise<void>((resolve) => { finalized = resolve; });
   const hanging = {
     projectResponses: () => Effect.sync(() => started()).pipe(
-      Effect.zipRight(Effect.never),
+      Effect.andThen(Effect.never),
       Effect.onInterrupt(() => Effect.sync(() => finalized())),
     ),
   };
@@ -167,16 +167,23 @@ test('disconnect interrupts a long-running local projection instead of leaving r
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+  const controller = new AbortController();
   try {
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    const controller = new AbortController();
     const request = fetch(`http://127.0.0.1:${address.port}/internal/ace-context/v3/project`, {
       method: 'POST',
       headers: { Authorization: 'Bearer interrupt-fixture' },
       body: '{}', signal: controller.signal,
     }).catch(() => undefined);
-    await began;
+    await Promise.race([
+      began,
+      request.then(() => { throw new Error('projection completed before starting the hanging effect'); }),
+      new Promise<never>((_resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('projection did not start')), 3000);
+        timeout.unref();
+      }),
+    ]);
     controller.abort();
     await Promise.race([
       interrupted,
@@ -187,6 +194,8 @@ test('disconnect interrupts a long-running local projection instead of leaving r
     ]);
     await request;
   } finally {
+    controller.abort();
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
