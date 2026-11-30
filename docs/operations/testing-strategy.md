@@ -25,6 +25,8 @@ This document describes the operational test loop. Normative capability acceptan
 | `npm run verify:pr:affected` | Compatibility alias to the bounded `verify:pr` | Legacy local invocations |
 | `npm run verify:full` | All deterministic TS/Hermes, lint, build/source provenance, architecture, SDLC and Gateway property tests | Scheduled nightly/manual; also the native CBM dependency-change workflow |
 
+The ACE build, strict source/public-contract checks and generated SDK typecheck use the pinned native TypeScript 7 compiler directly. TypeScript 6 remains only for upstream JavaScript compiler API consumers (typed lint, affected-test selection, Hey API and independent LSP). The [compiler migration record](../research/2026-11-30-typescript-7-compatibility.md) explains the explicit alias and retirement conditions.
+
 A clean CI worker installs dependencies once with:
 
 ```bash

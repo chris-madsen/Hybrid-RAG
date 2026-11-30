@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'typespec/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'test/typescript-toolchain.contracts.test.ts'
       - 'src/generated/ace-context/**'
       - 'src/transport/context-rpc-http.ts'
       - 'test/typespec-context-*.ts'
