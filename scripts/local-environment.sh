@@ -82,7 +82,7 @@ start_sudo_timestamp_keepalive() {
     printf '%s\n' 'Cannot refresh sudo timestamp; subsequent non-interactive privileged commands must still authorize.' >&2
     return 0
   fi
-  bash "$script_directory/sudo-timestamp-keepalive.sh" 60 "$" &
+  bash "$script_directory/sudo-timestamp-keepalive.sh" 60 "$$" &
   sudo_keepalive_pid=$!
   trap stop_sudo_timestamp_keepalive EXIT
   trap 'exit 130' INT

@@ -258,7 +258,7 @@ SUDO
   chmod 755 -- "$test_root/bin/sudo"
 
   PATH="$test_root/bin:$PATH" ACE_TEST_SUDO_REFRESH_LOG="$refresh_log" \
-    bash "$repository_root/scripts/sudo-timestamp-keepalive.sh" 0.01 "$" >/dev/null 2>&1 &
+    bash "$repository_root/scripts/sudo-timestamp-keepalive.sh" 0.01 "$$" >/dev/null 2>&1 &
   keepalive_pid=$!
   local attempt
   for attempt in {1..100}; do

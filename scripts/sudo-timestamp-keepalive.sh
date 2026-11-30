@@ -21,7 +21,7 @@ trap stop_keepalive INT TERM
 while :; do
   # A killed operator shell must not leave an orphan refreshing privileges.
   # The kernel's current PPid, unlike Bash's cached PPID, detects reparenting.
-  grep -Eq "^PPid:[[:space:]]+$owner_pid$" "/proc/$/status" || exit 0
+  grep -Eq "^PPid:[[:space:]]+$owner_pid$" "/proc/$$/status" || exit 0
   if ! sudo -n -v >/dev/null 2>&1; then
     printf '%s\n' 'ACE sudo timestamp refresh failed; privileged commands remain fail-closed.' >&2
     exit 1
