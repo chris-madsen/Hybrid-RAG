@@ -12,7 +12,7 @@ jobs:
       - name: Fetch candidate
         run: |
           git init "$RUNNER_TEMP/cbm"
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 67b67f80b2a1b375b2c5049087f8d58bd1941107
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 7aac6e4c0e3bc438d0b251eb6f548b66a9d384f4
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
       - name: Verify clang-format 20
         working-directory: ${{ runner.temp }}/cbm
@@ -33,4 +33,4 @@ jobs:
           git show d5e39e5a4838bbc6988dae487dbdb75fa914b64f:tests/test_mcp.c > "$RUNNER_TEMP/base-test.c"
           clang-format-20 --assume-filename=tests/test_mcp.c < "$RUNNER_TEMP/base-test.c" > "$RUNNER_TEMP/base-test.formatted.c"
           clang-format-20 tests/test_mcp.c > "$RUNNER_TEMP/candidate-test.formatted.c"
-          python3 -c 'import difflib, pathlib, sys; a,b,c,d=[pathlib.Path(p).read_text().splitlines() for p in sys.argv[1:]]; delta=lambda x,y:[(tag,x[i:j],y[k:l]) for tag,i,j,k,l in difflib.SequenceMatcher(None,x,y,autojunk=False).get_opcodes() if tag!="equal"]; before,after=delta(a,b),delta(c,d); print("Baseline formatting edits:",len(before),"Candidate formatting edits:",len(after)); assert before==after, "New or changed test formatting drift"' "$RUNNER_TEMP/base-test.c" "$RUNNER_TEMP/base-test.formatted.c" tests/test_mcp.c "$RUNNER_TEMP/candidate-test.formatted.c"
+          python3 -c 'import difflib, pathlib, sys; a,b,c,d=[pathlib.Path(p).read_text().splitlines() for p in sys.argv[1:]]; delta=lambda x,y:[(tag,x[i:j],y[k:l]) for tag,i,j,k,l in difflib.SequenceMatcher(None,x,y,autojunk=False).get_opcodes() if tag!="equal"]; before,after=delta(a,b),delta(c,d); print("Baseline formatting edits:",len(before),"Candidate formatting edits:",len(after)); print("New edits:", [x for x in after if x not in before]); assert before==after, "New or changed test formatting drift"' "$RUNNER_TEMP/base-test.c" "$RUNNER_TEMP/base-test.formatted.c" tests/test_mcp.c "$RUNNER_TEMP/candidate-test.formatted.c"
