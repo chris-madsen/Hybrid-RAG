@@ -39,9 +39,14 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
   assert.match(localValues, /ACE_ALLOWED_ROOTS\n\s+value: \/workspace\/Hybrid-RAG/u);
   assert.match(localValues, /mountPath: \/workspace\/Hybrid-RAG\n\s+readOnly: true/u);
   assert.doesNotMatch(localValues, /mountPath: \/workspace\s*$/mu);
-  assert.match(localValues, /CBM_CACHE_DIR\n\s+value: \/dev\/shm\/ace-cbm/u);
+  assert.match(localValues, /CBM_CACHE_DIR\n\s+value: \/var\/lib\/ace\/cbm-cache/u);
+  assert.match(localValues, /name: ace-state\n\s+mountPath: \/var\/lib\/ace/u);
+  assert.match(localValues, /name: ace-state\n\s+persistentVolumeClaim:\n\s+claimName: ace-local-state/u);
   assert.match(localValues, /CBM_RUNTIME_DIR\n\s+value: \/dev\/shm/u);
-  assert.match(localValues, /umask 077[\s\S]*mkdir -p \/dev\/shm\/ace-cbm[\s\S]*chmod 700 \/dev\/shm\/ace-cbm/u);
+  assert.match(
+    localValues,
+    /umask 077[\s\S]*mkdir -p \/var\/lib\/ace\/cbm-cache \/dev\/shm\/ace-cbm[\s\S]*chmod 700 \/var\/lib\/ace\/cbm-cache \/dev\/shm\/ace-cbm/u,
+  );
   assert.match(localValues, /startupProbe:/u);
   assert.match(localValues, /failureThreshold: 120/u);
   assert.match(localValues, /periodSeconds: 5/u);

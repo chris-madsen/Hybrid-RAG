@@ -66,8 +66,8 @@ extraContainers:
     args:
       - |
         umask 077
-        mkdir -p /dev/shm/ace-cbm
-        chmod 700 /dev/shm/ace-cbm
+        mkdir -p /var/lib/ace/cbm-cache /dev/shm/ace-cbm
+        chmod 700 /var/lib/ace/cbm-cache /dev/shm/ace-cbm
         exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT
@@ -77,7 +77,7 @@ extraContainers:
       - name: ACE_ALLOWED_ROOTS
         value: /workspace/Hybrid-RAG
       - name: CBM_CACHE_DIR
-        value: /dev/shm/ace-cbm
+        value: /var/lib/ace/cbm-cache
       - name: CBM_RUNTIME_DIR
         value: /dev/shm
       - name: ACE_CONTEXT_RPC_HOST

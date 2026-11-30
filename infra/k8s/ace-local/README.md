@@ -4,9 +4,11 @@ The Linux-only local stack runs the ACE context RPC process as a sidecar in the
 pinned upstream Bifrost pod. Both containers share a pod network namespace, so
 the context RPC listens only on loopback and has no Kubernetes Service. The ACE
 workspace is mounted read-only at `/workspace/Hybrid-RAG`, so the pinned
-Codebase Memory runtime receives a project-depth path. Its private cache and daemon
-coordination live under `/dev/shm`; they are recreated with mode 0700 at sidecar
-startup and rebuilt from the mounted source after a pod restart.
+Codebase Memory runtime receives a project-depth path. Its private index cache
+lives on the retained `ace-local-state` PVC at `/var/lib/ace/cbm-cache`, with
+mode 0700, so the full graph does not depend on the container's 64 MiB
+`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated at
+sidecar startup; the persisted index can be reused and updated after a restart.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration
