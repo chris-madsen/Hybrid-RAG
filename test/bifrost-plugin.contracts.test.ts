@@ -129,6 +129,8 @@ test('local Bifröst host keeps dynamic loading enabled for the ACE Go plugin', 
   assert.match(script, /CGO_ENABLED=1/u);
   assert.doesNotMatch(script, /-extldflags ['"]?-static/u);
   assert.match(script, /common_build_flags=\(-a -trimpath\)/u);
+  assert.match(script, /local_server_ldflags=.*-linkmode=external/u);
+  assert.match(script, /--dynamic-linker=\/lib\/ld-musl-x86_64\.so\.1/u);
   assert.match(script, /local_server_build_flags=\(-ldflags "\$local_server_ldflags" "\$\{common_build_flags\[@\]\}"\)/u);
   assert.match(script, /build -mod=readonly "\$\{common_build_flags\[@\]\}" -tags "\$build_tags" \\\n\s+-buildmode=plugin/u);
 });
