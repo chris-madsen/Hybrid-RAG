@@ -1,0 +1,155 @@
+name: CBM fast ranking iteration
+on:
+  push:
+    branches: ['research/363-cbm-fast-iteration']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cbm-fast-iteration-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CBM_PIN: 2d4e67da0dd9eed400f6568798966c15cf11a417
+  BASELINE_RUN: '46435313279'
+  BASELINE_SHA: d91b849382f15add49493285cbed59f586154f76
+jobs:
+  sql-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch candidate and test its actual SQL
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git "$CBM_PIN"
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "$CBM_PIN"
+          python3 upstream-cbm-ranking/sql-preflight.py "$RUNNER_TEMP/cbm"
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ccache
+          key: cbm-ranking-prod-ubuntu24-gcc-${{ github.sha }}
+          restore-keys: cbm-ranking-prod-ubuntu24-gcc-
+      - name: Fetch and build only the exact candidate
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git "$CBM_PIN"
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "$CBM_PIN"
+          (cd "$RUNNER_TEMP/cbm" && scripts/build.sh CC=gcc CXX=g++)
+          mkdir -p "$RUNNER_TEMP/binary"
+          cp "$RUNNER_TEMP/cbm/build/c/codebase-memory-mcp" "$RUNNER_TEMP/binary/"
+          (cd "$RUNNER_TEMP/binary" && sha256sum codebase-memory-mcp > SHA256SUMS && printf '%s\n' "$CBM_PIN" > source-sha)
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -sv || ccache -s
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: success()
+        with:
+          path: .ccache
+          key: cbm-ranking-prod-ubuntu24-gcc-${{ github.sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cbm-candidate-binary
+          path: ${{ runner.temp }}/binary
+          if-no-files-found: error
+  e2e:
+    needs: [build, sql-preflight]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: cbm-candidate-binary
+          path: ${{ runner.temp }}/binary
+      - name: Original saturated and pagination E2E on exact candidate
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/binary"
+          test "$(cat source-sha)" = "$CBM_PIN"
+          sha256sum -c SHA256SUMS
+          chmod +x codebase-memory-mcp
+          python3 "$GITHUB_WORKSPACE/upstream-cbm-validation/e2e.py" "$PWD/codebase-memory-mcp"
+  retrieval:
+    needs: [build, sql-preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        corpus: [zod, django, kubernetes, cbm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: cbm-candidate-binary
+          path: ${{ runner.temp }}/binary
+      - name: Verify the immutable baseline run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASELINE_RUN" --jq .head_sha)" = "$BASELINE_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ranking-${{ matrix.corpus }}
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline
+      - name: Index pinned corpus once and run candidate retrieval
+        env:
+          CORPUS: ${{ matrix.corpus }}
+        run: |
+          set -euo pipefail
+          DATA="$GITHUB_WORKSPACE/upstream-cbm-ranking/dataset.json"
+          read -r repo sha < <(python3 -c 'import json,sys; c=next(x for x in json.load(open(sys.argv[1]))["corpora"] if x["id"]==sys.argv[2]); print(c["repository"],c["sha"])' "$DATA" "$CORPUS")
+          git init "$RUNNER_TEMP/corpus"
+          git -C "$RUNNER_TEMP/corpus" fetch --depth=1 "https://github.com/$repo.git" "$sha"
+          git -C "$RUNNER_TEMP/corpus" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/corpus" rev-parse HEAD)" = "$sha"
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git "$CBM_PIN"
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "$CBM_PIN"
+          test "$(cat "$RUNNER_TEMP/binary/source-sha")" = "$CBM_PIN"
+          (cd "$RUNNER_TEMP/binary" && sha256sum -c SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/cbm/build/c" "$RUNNER_TEMP/results"
+          install -m 755 "$RUNNER_TEMP/binary/codebase-memory-mcp" "$RUNNER_TEMP/cbm/build/c/codebase-memory-mcp"
+          if [ "$CORPUS" = cbm ]; then
+            export CBM_WORKERS=1
+            export CBM_MEM_BUDGET_MB="$(python3 upstream-cbm-ranking/memory_budget.py)"
+            test "$CBM_MEM_BUDGET_MB" -ge 8192
+            echo "CBM_WORKERS=$CBM_WORKERS CBM_MEM_BUDGET_MB=$CBM_MEM_BUDGET_MB"
+          fi
+          python3 upstream-cbm-ranking/evaluate.py "$RUNNER_TEMP/cbm" candidate "$RUNNER_TEMP/corpus" "$DATA" "$CORPUS" "$RUNNER_TEMP/results/candidate.json"
+      - name: Compare with preserved baseline (quality only; no cross-run latency claims)
+        env:
+          CORPUS: ${{ matrix.corpus }}
+        run: python3 upstream-cbm-ranking/compare-iteration.py "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/results" "$CORPUS" upstream-cbm-ranking/dataset.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: candidate-${{ matrix.corpus }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
