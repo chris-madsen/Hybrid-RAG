@@ -1,16 +1,16 @@
 # Harbor Kubernetes candidate runbook (#408)
 
-Status: experimental executable candidate. Main Harbor remains 0.24.0; its historical Docker-backed reference task path remains separate until exact k3s acceptance and owner promotion. The current local ACE host lifecycle and image packaging do not require Docker or Podman. The Runner is preloaded by install-local, not deployed as a production task service. The [local install report in #414](https://github.com/chris-madsen/Hybrid-RAG/pull/414) is host lifecycle evidence, not final Harbor acceptance. Earlier sections below retain their dated candidate evidence and must not override this current status. This candidate uses the existing contributor's Kubernetes backend, not a local reimplementation.
+Status: experimental Kubernetes execution candidate. By owner direction, Harbor task execution in this candidate runs only through Helm-managed Jobs in k3s; do not install or run the Harbor CLI on the host, or use Docker Engine or Podman as its task runtime. The hosted Docker parity arm and Docker reference path have been retired from current acceptance. Historical Docker comparisons below remain provenance only and do not authorize a current Docker run. The current local ACE host lifecycle and image packaging do not require Docker or Podman. This candidate uses the existing contributor's Kubernetes backend, not a local reimplementation; production acceptance remains open.
 
-## Install
+## Fetch pinned source for the in-cluster Runner image
 
-On the reviewed Ubuntu/k3s host, from the exact ACE branch:
+The reviewed Nix shell fetches the exact contributor source for building the Runner OCI image without installing a host Harbor CLI:
 
 ```bash
-nix develop .#harbor-kubernetes --command bash scripts/install-harbor-kubernetes-candidate.sh "$HOME/.local/share/ace/harbor-kubernetes-candidate"
+nix develop .#harbor-kubernetes --command bash scripts/fetch-harbor-kubernetes-source.sh "$HARBOR_CHECKOUT"
 ```
 
-The parent directory must already exist and the candidate directory must not exist. The separate shell uses the existing Nix lock; the source commit and its Python lock are checked. Do not overwrite the supported local Python environment.
+The helper verifies the pinned source commit. The Runner image builder validates and uses the upstream checkout's original `uv.lock`. The Runner executes as a Helm-managed Job in k3s; do not install or run the Harbor CLI on the host.
 
 ## Real acceptance
 
@@ -20,19 +20,19 @@ Use only a disposable k3s cluster or an explicitly approved separate sandbox clu
 kubectl --kubeconfig "$KUBECONFIG" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
 ```
 
-Preload the chosen exact public Ubuntu manifest digest into the node's containerd with the existing k3s CLI. Use the same digest in both reference and treatment. For parity run, the optional Docker reference must also have that image. No private source, OAuth credential, model call, or external provider request is needed. The namespace policy denies task network access; cluster node image downloads are preparation only.
+Preload the exact public Ubuntu manifest digest into the node's containerd with the existing k3s CLI. No private source, OAuth credential, model call, or external provider request is needed. The namespace policy denies task network access; cluster node image downloads are preparation only.
 
 ```bash
 nix develop .#harbor-kubernetes --command bash test/harbor-kubernetes-acceptance.sh \
-  "$HOME/.local/share/ace/harbor-kubernetes-candidate" "$KUBECONFIG" \
-  "$IMAGE_DIGEST" "$PWD/artifacts/harbor-kubernetes-acceptance"
+  "$KUBECONFIG" "$IMAGE_DIGEST" \
+  "$PWD/artifacts/harbor-kubernetes-acceptance" "$RUNNER_IMAGE_DIGEST"
 ```
 
-For parity set ACE_HARBOR_DOCKER_REFERENCE=1 before the command. Only the disposable hosted CI runner stops its Docker daemon, not this script. The job output directory must be new. It retains synthetic trial artifacts, source checksum, pod UID/imageID, and the namespace UID. A scoped service-account token is held outside outputs and removed on exit; the admin credential is never passed to Harbor. The dedicated namespace is created rather than adopted, and cleanup uses the Kubernetes DeleteOptions UID precondition. The native admission policy remains operator-managed. On a hard process kill, use the saved namespace name and UID to recover with the same API precondition; do not delete any existing namespace by name alone.
+The runner image must be built from the pinned Harbor checkout and imported into k3s containerd before this command. The job output directory must be new. It retains synthetic trial artifacts, source checksum, pod UID/imageID, and the namespace UID. A scoped service-account token is held outside outputs and removed on exit; the admin credential is never passed to Harbor. The dedicated namespace is created rather than adopted, and cleanup uses the Kubernetes DeleteOptions UID precondition. The native admission policy remains operator-managed. On a hard process kill, use the saved namespace name and UID to recover with the same API precondition; do not delete any existing namespace by name alone.
 
 ## Open acceptance
 
-This first slice executes an actual Harbor Oracle and verifier with artifact parity, namespace isolation and no Docker Engine during the Kubernetes-only CI run. CI success is not yet asserted. Force-build and arbitrary Dockerfile/Compose task semantics, isolated non-root/security profiles, exact OCI platform digest vs node image identity, timeout/cancel and hard-kill recovery matrix, version compatibility with the actual Hermes adapter and #323 receipts, local environment acceptance, and the final supported pin/cutover remain open. No production task may use this experimental route until those requirements are resolved. Existing Docker-backed tasks and the local agent's current environment are unchanged.
+This slice executes the actual Harbor Oracle and verifier in a Helm-managed Kubernetes Job, verifies the exact artifact, and checks namespace isolation and the task network boundary. Force-build and arbitrary Dockerfile/Compose task semantics, isolated non-root/security profiles, exact OCI platform digest vs node image identity, timeout/cancel and hard-kill recovery matrix, version compatibility with the actual Hermes adapter and #323 receipts, local environment acceptance, and the final supported pin/cutover remain open. Production acceptance is not implied by this synthetic task.
 
 ## Helm-managed in-cluster Runner (owner-approved extension)
 
@@ -43,14 +43,16 @@ The Runner and its output PVC are generated by the same pinned upstream bjw-s-la
 bash scripts/build-harbor-runner-image.sh "$HARBOR_CHECKOUT" "$OCI_OUTPUT"
 # Import OCI_OUTPUT/runner.oci.tar into the reviewed local k3s containerd and
 # bind the exact repository@manifest digest from OCI_OUTPUT/image.txt.
-bash test/harbor-kubernetes-acceptance.sh - "$KUBECONFIG" "$TASK_IMAGE_DIGEST" "$NEW_OUTPUT" "$(cat "$OCI_OUTPUT/image.txt")"
+bash test/harbor-kubernetes-acceptance.sh \
+  "$KUBECONFIG" "$TASK_IMAGE_DIGEST" "$NEW_OUTPUT" \
+  "$(cat "$OCI_OUTPUT/image.txt")"
 ```
 
-This mode uses an in-cluster scoped service account, no host Harbor Python environment or kubeconfig in the Job, no Docker socket, and a dedicated API-only runner egress policy. Task pods remain denied network access and tokens. The Job writes real Harbor outputs to a PVC; an admin-owned read-only reader extracts the synthetic results after the Job has completed. Helm uninstall preserves its claim; the final synthetic namespace cleanup intentionally deletes its disposable data. A real benchmark namespace/output retention policy, task-image builds/Compose, interruption tests and integration with normal install-local/uninstall-local remain open. No provider egress is authorized or exercised. Hosted acceptance is pending at publication.
+This mode uses an in-cluster scoped service account, no host Harbor CLI or kubeconfig in the Job, no Docker socket, and a dedicated API-only runner egress policy. Task pods remain denied network access and tokens. The Job writes real Harbor outputs to a PVC; an admin-owned read-only reader extracts the synthetic results after the Job has completed. Helm uninstall preserves its claim; the final synthetic namespace cleanup intentionally deletes its disposable data. A real benchmark namespace/output retention policy, task-image builds/Compose, interruption tests and integration with normal install-local/uninstall-local remain open. No provider egress is authorized or exercised. Hosted exact-head acceptance is required for each source update.
 
-The hosted workflow separates the old parity test from the Helm Runner test into independent matrix runners. The Helm arm stops Docker before setup, fetches only the pinned Harbor source (no host Python installation), preloads its public synthetic task image directly through containerd, builds/imports its own runner OCI image through native BuildKit, and executes the Job. The separate parity arm is the only one requiring a Docker image pull. This is intentionally a stronger test than stopping Docker after a prebuilt task image was prepared with Docker.
+The hosted workflow now runs only the Helm Runner and rootless-builder Kubernetes modes. Both stop the preinstalled Docker daemon before setup, preload task images through k3s containerd, and execute Harbor inside a Helm-managed Runner Job. The Helm mode builds/imports the Runner and task images through native BuildKit; the rootless-builder mode exercises the local packaging path and uses that exact Runner image for the same in-cluster acceptance. No host Harbor CLI or Docker reference arm is used.
 
-Exact predecessor evidence: [CI run 46308881670](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/46308881670) at 915a1b26 passed both matrix arms. The independently provisioned Helm arm stopped Docker before setup, fetched source only, built/imported the Runner with native BuildKit, executed the upstream-chart Job with an in-cluster service account, verified the Oracle reward of 1.0 and binary artifact from the PVC, and proved the PVC remains Bound after Helm uninstall. All seven workflows were green. These results cover the synthetic prebuilt single-container scope; the shared-pin and committed base-input follow-up requires its own CI result. Normal install-local/uninstall-local, arbitrary task builds/Compose, hard-kill recovery and supported runtime migration remain open.
+Historical Docker-parity evidence: [CI run 46308881670](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/46308881670) at 915a1b26 passed both matrix arms. That run predates the owner-directed Kubernetes-only acceptance path and is not part of current CI. Its independently provisioned Helm arm stopped Docker before setup, fetched source only, built/imported the Runner with native BuildKit, executed the upstream-chart Job with an in-cluster service account, verified the Oracle reward of 1.0 and binary artifact from the PVC, and proved the PVC remains Bound after Helm uninstall. These results cover the synthetic prebuilt single-container scope; normal install-local/uninstall-local, arbitrary task builds/Compose, hard-kill recovery and supported runtime migration remain open.
 
 An independent rootless-builder feasibility arm uses the exact upstream BuildKit v0.34.2 rootless Pod contract from its Kubernetes examples, rendered by the same app-template and connected through the native `kube-pod://` helper. This requires a separate trusted build namespace allowing the upstream Unconfined AppArmor/seccomp profiles and `--oci-worker-no-process-sandbox`. It is not an untrusted task builder; it has no API token, privileged container, host mounts or TCP Service. Do not relax the task namespace's baseline policy. The existing proven local Unix builder remains the reference until this independent arm passes. No rootless activation or local Ubuntu compatibility is yet certified.
 

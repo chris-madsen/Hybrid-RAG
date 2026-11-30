@@ -25,15 +25,17 @@ test('Harbor collision sentinel uses an existing namespace service account', () 
   assert.match(script, /metadata:\{name:"foreign-sentinel"\},spec:\{serviceAccountName:"ace-harbor-task"/u);
 });
 
-test('Harbor k3s resolves its synthetic Ubuntu task image through the ECR mirror', () => {
+test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
-  assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 2);
-  const parityImageStep = workflow.match(/- name: Freeze one public task image for both runtimes([\s\S]*?)(?=\n      - name:)/u)?.[1];
-  assert.ok(parityImageStep, 'the parity image-resolution step must remain present');
-  assert.match(parityImageStep, /nix .*develop \.#harbor-kubernetes[\s\S]*--command bash scripts\/resolve-harbor-kubernetes-task-image\.sh/u,
-    'the parity runner must resolve the image inside the pinned Nix devshell that provides skopeo');
+  assert.match(workflow, /mode: \[helm, helm-rootless-builder\]/u);
+  assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
+  assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
+  const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];
+  assert.ok(preloadStep, 'the Kubernetes task image must be preloaded directly through k3s containerd');
+  assert.match(preloadStep, /nix .*develop \.#harbor-kubernetes[\s\S]*--command bash -s[\s\S]*bash scripts\/resolve-harbor-kubernetes-task-image\.sh/u,
+    'the Kubernetes runner must resolve the image inside the pinned Nix devshell that provides skopeo');
   const validationFragments = [...workflow.matchAll(/printf '([^']+)' "\$image" \| grep -Eq '([^']+)'/gu)];
-  assert.equal(validationFragments.length, 2);
+  assert.equal(validationFragments.length, 1);
   for (const [, format, pattern] of validationFragments) {
     const formatted = spawnSync('printf', [format, 'public.ecr.aws/docker/library/ubuntu@sha256:' + 'a'.repeat(64)], { encoding: 'utf8' });
     assert.equal(formatted.status, 0, formatted.stderr || formatted.stdout);
@@ -68,6 +70,16 @@ test('Harbor k3s resolves its synthetic Ubuntu task image through the ECR mirror
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
+});
+
+test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
+  const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  const fetcher = readFileSync(join(repositoryRoot, 'scripts', 'fetch-harbor-kubernetes-source.sh'), 'utf8');
+  assert.match(fetcher, /readonly revision='33e3a17b639bdb9b34a07f6418a9fe3d68fe7887'/u);
+  assert.doesNotMatch(fetcher, /uv sync|\.venv|harbor --version/u);
+  assert.match(script, /Usage: harbor-kubernetes-acceptance\.sh ADMIN_KUBECONFIG TASK_IMAGE_DIGEST NEW_OUTPUT_DIR RUNNER_IMAGE_DIGEST/u);
+  assert.match(script, /helm .* install harbor-runner/u);
+  assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
