@@ -20,6 +20,7 @@ jobs:
       root_deps: ${{ steps.paths.outputs.root_deps }}
       effect_major: ${{ steps.paths.outputs.effect_major }}
       typescript_changed: ${{ steps.paths.outputs.typescript_changed }}
+      transport_changed: ${{ steps.paths.outputs.transport_changed }}
       provider_deps: ${{ steps.paths.outputs.provider_deps }}
       local_environment: ${{ steps.paths.outputs.local_environment }}
     steps:
@@ -88,6 +89,7 @@ jobs:
           fi
           effect_major=false
           typescript_changed=false
+          transport_changed=false
           if [[ "$root_deps" == true ]]; then
             base_effect="$(git show "$PR_BASE_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
             head_effect="$(git show "$PR_HEAD_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
@@ -95,8 +97,11 @@ jobs:
             base_ts="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
             head_ts="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
             if [[ "$base_ts" != "$head_ts" ]]; then typescript_changed=true; fi
+            base_transport="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
+            head_transport="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
+            if [[ "$base_transport" != "$head_transport" ]]; then transport_changed=true; fi
           fi
-          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" >> "$GITHUB_OUTPUT"
+          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\ntransport_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" "$transport_changed" >> "$GITHUB_OUTPUT"
           echo "[scope] PR node=$node go=$go effect_major=$effect_major"
 
   native-nix-profile:
@@ -203,7 +208,7 @@ jobs:
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
       - name: Verify source-clean compiled runtime provenance
-        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
+        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -406,7 +411,7 @@ jobs:
   real-non-ts-lsp:
     # Real rust-analyzer protocol conformance, no fake LSP or fixture server.
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
+    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
