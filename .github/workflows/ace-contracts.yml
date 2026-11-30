@@ -20,6 +20,7 @@ jobs:
       root_deps: ${{ steps.paths.outputs.root_deps }}
       effect_major: ${{ steps.paths.outputs.effect_major }}
       typescript_changed: ${{ steps.paths.outputs.typescript_changed }}
+      transport_changed: ${{ steps.paths.outputs.transport_changed }}
       provider_deps: ${{ steps.paths.outputs.provider_deps }}
       local_environment: ${{ steps.paths.outputs.local_environment }}
     steps:
@@ -59,7 +60,7 @@ jobs:
             echo "[scope] changed path: ${path}"
             case "${path}" in
               package.json|package-lock.json|knip.jsonc|knip.json|knip.config.*) node=true; root_deps=true ;;
-              requirements-provider.txt) node=true; provider_deps=true ;;
+              requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
@@ -88,6 +89,7 @@ jobs:
           fi
           effect_major=false
           typescript_changed=false
+          transport_changed=false
           if [[ "$root_deps" == true ]]; then
             base_effect="$(git show "$PR_BASE_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
             head_effect="$(git show "$PR_HEAD_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
@@ -95,8 +97,11 @@ jobs:
             base_ts="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
             head_ts="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
             if [[ "$base_ts" != "$head_ts" ]]; then typescript_changed=true; fi
+            base_transport="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
+            head_transport="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
+            if [[ "$base_transport" != "$head_transport" ]]; then transport_changed=true; fi
           fi
-          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" >> "$GITHUB_OUTPUT"
+          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\ntransport_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" "$transport_changed" >> "$GITHUB_OUTPUT"
           echo "[scope] PR node=$node go=$go effect_major=$effect_major"
 
   native-nix-profile:
@@ -191,11 +196,23 @@ jobs:
       - name: Verify changed provider dependencies
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'
         run: |
-          python -m venv "$RUNNER_TEMP/ace-provider"
-          py="$RUNNER_TEMP/ace-provider/bin/python"
-          "$py" -m pip install --disable-pip-version-check -r requirements-provider.txt
-          "$py" -m pip check
+          set -euo pipefail
+          # Match the default Nix devShell, not the experimental Harbor shell.
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv --version
+          uv lock --check
+          sha256sum uv.lock
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/ace-provider"
+          py="$UV_PROJECT_ENVIRONMENT/bin/python"
+          uv sync --locked --python 3.13 --no-dev --no-install-project --no-install-package harbor
+          uv pip check --python "$py"
+          ACE_LOCAL_PYTHON="$py" bash scripts/check-local-python-tools.sh --graphiti-only
           "$py" scripts/dependency-provider-smoke.py provider
+          # Independently validate the retained reference CLI; never execute a task.
+          uv sync --locked --python 3.13 --no-dev --no-install-project
+          uv pip check --python "$py"
+          ACE_LOCAL_PYTHON="$py" ACE_LOCAL_HARBOR_CLI="$UV_PROJECT_ENVIRONMENT/bin/harbor" bash scripts/check-local-python-tools.sh
+          git diff --exit-code -- pyproject.toml uv.lock requirements-provider.txt
       - name: Full nightly deterministic TypeScript, architecture, build and property suite
         if: github.event_name != 'pull_request'
         env:
@@ -203,7 +220,7 @@ jobs:
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
       - name: Verify source-clean compiled runtime provenance
-        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
+        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -406,7 +423,7 @@ jobs:
   real-non-ts-lsp:
     # Real rust-analyzer protocol conformance, no fake LSP or fixture server.
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
+    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

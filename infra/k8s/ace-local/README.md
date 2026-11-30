@@ -6,13 +6,18 @@ the context RPC listens only on loopback and has no Kubernetes Service. The ACE
 workspace is mounted read-only. Local state uses retained persistent volume
 claims.
 
-The local image builder uses the existing system Docker API to build ACE and the
-Bifrost subscriber from committed source, then imports those images into the
-k3s containerd namespace. The Bifrost subscriber and ACE plugin are built with
-the Nix-pinned musl compiler to match the upstream Alpine runtime; the subscriber
-uses the upstream static-link flags. k3s runs Kubernetes workloads through its
-bundled containerd. Harbor task containers continue to use the existing system
-Docker Engine.
+The local image builder runs a disposable rootless BuildKit workload in k3s,
+builds ACE, the Bifröst subscriber, and the Harbor Runner from committed source,
+then imports their exact OCI manifests into the k3s containerd namespace. No
+Docker or Podman daemon or socket is used. The Bifröst subscriber and ACE plugin
+are built with the Nix-pinned musl compiler to match the upstream Alpine
+runtime. The subscriber is dynamically linked so Bifröst can load the ACE Go
+plugin at runtime; the host and plugin use the same compiler, CGO mode, module
+workspace, build tags, and trim-path options.
+
+The Harbor Kubernetes runner is an experimental candidate. Local image import
+does not certify Harbor task execution or promote the candidate to the
+supported Harbor runtime.
 
 The Bifrost chart is pinned at
 039f8964b3b8312170fbeb01d6fcbf7a556cdccd. The two storage releases consume the
@@ -24,14 +29,15 @@ also creates a retained ACE state claim and a Bifrost SQLite claim.
 The local install stores a generated ACE-to-Bifrost RPC token with mode 0600
 under the operator home and creates a Kubernetes Secret from that file.
 Provider OAuth credentials are not copied into the cluster. Graphiti Core
-0.31.2 and Harbor 0.24.0 are installed in the Nix-managed host Python
-environment. FalkorDB provides storage only: ACE Graphiti extraction and recall
+0.32.1 is verified in the locked Nix-managed host Python environment. The
+separate explicit reference-tool install retains Harbor 0.24.0; normal local
+installation does not install or invoke the host Harbor CLI. FalkorDB provides storage only: ACE Graphiti extraction and recall
 remain NOT_READY, and no model-invoked context tool is installed.
 
-make install-local installs the pinned Python providers, ACE-managed k3s and
-Docker readiness units, and the local state, FalkorDB, and upstream Bifrost
-Helm releases. It requires the existing system Docker API for image builds.
-It does not install or start a second Docker daemon.
+make install-local verifies pinned Graphiti Core, installs the ACE-managed k3s
+service, and deploys the local state, FalkorDB, and upstream Bifröst Helm
+releases. It builds all three local OCI images with the in-cluster BuildKit
+workload. It does not require, install, or start Docker or Podman.
 
 make uninstall-local removes the Helm releases and generated RPC token, then
 stops and removes the ACE-owned systemd units and kubeconfig. It preserves the

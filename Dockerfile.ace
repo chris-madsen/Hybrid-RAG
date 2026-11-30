@@ -24,7 +24,8 @@ COPY dist ./dist
 RUN npm prune --omit=dev --ignore-scripts \
   && node --input-type=module -e 'import { verifyCompiledRuntimeProvenance } from "./dist/application/runtime-provenance.js"; const root = process.cwd(); const verified = await verifyCompiledRuntimeProvenance(root, `${root}/dist/bin/ace-runtime.js`); if (verified._tag !== "Ok") throw new Error(verified.error.message);' \
   && mkdir -p /var/lib/ace/state /var/lib/ace/artifacts /tmp/ace \
-  && chown -R node:node /var/lib/ace /tmp/ace
+  && chown -R node:node /var/lib/ace /tmp/ace \
+  && chmod -R a+rX /opt/ace
 
 ENV ACE_STATE_DIR=/var/lib/ace/state \
     ACE_ARTIFACT_DIR=/var/lib/ace/artifacts \
