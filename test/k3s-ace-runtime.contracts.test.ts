@@ -42,6 +42,9 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
   assert.match(localValues, /CBM_CACHE_DIR\n\s+value: \/dev\/shm\/ace-cbm/u);
   assert.match(localValues, /CBM_RUNTIME_DIR\n\s+value: \/dev\/shm/u);
   assert.match(localValues, /umask 077[\s\S]*mkdir -p \/dev\/shm\/ace-cbm[\s\S]*chmod 700 \/dev\/shm\/ace-cbm/u);
+  assert.match(localValues, /startupProbe:/u);
+  assert.match(localValues, /failureThreshold: 120/u);
+  assert.match(localValues, /periodSeconds: 5/u);
   const http = await readFile('src/transport/context-rpc-http.ts', 'utf8');
   assert.match(http, /isLoopbackContextRpcHost/u);
   assert.match(http, /ACE_CONTEXT_RPC_HOST/u);

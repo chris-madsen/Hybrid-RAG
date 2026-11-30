@@ -68,6 +68,8 @@ subscription-only passthrough, disables content logging, and uses the same
 workspace ID on both sides of Context RPC. The sidecar probes authenticated
 loopback HTTP from inside the container (kubelet TCP probes use the pod IP).
 These probes establish RPC liveness only, not provider or task certification.
+The startup probe allows up to 10 minutes for the native CBM initial index to finish before liveness checks begin; otherwise Kubernetes can restart the sidecar while its RPC listener is still initializing.
+
 A retained workspace registry from another deployment must not silently be
 reassigned; investigate any identity mismatch before real acceptance.
 

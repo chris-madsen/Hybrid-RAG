@@ -112,6 +112,15 @@ extraContainers:
       limits:
         cpu: "2"
         memory: 4Gi
+    startupProbe:
+      exec:
+        command:
+          - node
+          - -e
+          - 'fetch("http://127.0.0.1:8765/internal/ace-context/v3/health",{headers:{Authorization:"Bearer "+process.env.ACE_CONTEXT_RPC_SHARED_SECRET},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1;return r.body?.cancel()}).catch(()=>{process.exitCode=1})'
+      timeoutSeconds: 3
+      periodSeconds: 5
+      failureThreshold: 120
     readinessProbe:
       exec:
         command:
