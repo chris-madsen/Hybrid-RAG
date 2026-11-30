@@ -1,0 +1,59 @@
+name: CBM upstream exact fork validation
+on:
+  push:
+    branches: ['research/363-cbm-upstream-validation']
+permissions:
+  contents: read
+jobs:
+  native-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Fetch and verify exact candidate
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=2 origin 873e31503355584cbfc902f20417f379747e327a
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "873e31503355584cbfc902f20417f379747e327a"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^ HEAD
+      - name: Install upstream test prerequisites
+        run: |
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache zip curl
+      - name: Run upstream full sanitizer suite
+        working-directory: ${{ runner.temp }}/cbm
+        run: scripts/test.sh CC=gcc CXX=g++
+  native-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Fetch and verify exact candidate
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=2 origin 873e31503355584cbfc902f20417f379747e327a
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "873e31503355584cbfc902f20417f379747e327a"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^ HEAD
+      - name: Install the upstream CI lint toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev cmake
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm-20.list
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y clang-format-20
+          git clone --depth 1 --branch 2.20.0 https://github.com/danmar/cppcheck.git "$RUNNER_TEMP/cppcheck"
+          cmake -S "$RUNNER_TEMP/cppcheck" -B "$RUNNER_TEMP/cppcheck/build" -DCMAKE_BUILD_TYPE=Release -DHAVE_RULES=OFF -DCMAKE_INSTALL_PREFIX=/opt/cppcheck
+          cmake --build "$RUNNER_TEMP/cppcheck/build" -j"$(nproc)"
+          sudo cmake --install "$RUNNER_TEMP/cppcheck/build"
+          echo "/opt/cppcheck/bin" >> "$GITHUB_PATH"
+      - name: Run unchanged upstream CI lint
+        working-directory: ${{ runner.temp }}/cbm
+        run: scripts/lint.sh --ci CLANG_FORMAT=clang-format-20
