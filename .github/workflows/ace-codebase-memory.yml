@@ -216,8 +216,10 @@ jobs:
           set +e
           output="$(docker run --rm --init --network bridge \
             -v "$PWD:/evidence:ro" \
+            -v "$PWD/node_modules:/evidence/node_modules:ro" \
+            -w /evidence \
             -e ACE_CBM_HOLDOUT_ISOLATED=true \
-            --entrypoint node ace-native-holdout-ci --import /evidence/node_modules/tsx/dist/loader.mjs /evidence/scripts/run-native-retrieval-holdout.ts /nonexistent/holdout /nonexistent/manifest fixture /nonexistent/checkout /nonexistent/output 2>&1)"
+            --entrypoint node ace-native-holdout-ci --import tsx /evidence/scripts/run-native-retrieval-holdout.ts /nonexistent/holdout /nonexistent/manifest fixture /nonexistent/checkout /nonexistent/output 2>&1)"
           status=$?
           set -e
           test "$status" -ne 0

@@ -30,7 +30,12 @@ jobs:
         with:
           node-version: '22'
       - name: Install from generated lockfile
-        run: npm ci --prefix typespec --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix typespec --ignore-scripts --strict-peer-deps --no-audit --no-fund
+      - name: Verify the isolated npm lock is reproducible and free of known high advisories
+        run: |
+          npm install --prefix typespec --package-lock-only --ignore-scripts --strict-peer-deps --offline --no-audit --no-fund
+          git diff --exit-code -- typespec/package.json typespec/package-lock.json
+          npm audit --prefix typespec --audit-level=high
       - name: Seed an obsolete generated artifact (negative drift fixture)
         run: |
           mkdir -p typespec/generated
