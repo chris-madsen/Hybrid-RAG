@@ -101,7 +101,7 @@ test "$(scoped auth can-i get secrets -n "$namespace")" = no
 test "$(scoped auth can-i delete pods -n default)" = no
 # Exercise the exact collision boundary before starting a trial. A controller
 # deletion of a foreign pod in the namespace must be denied by native admission.
-jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"foreign-sentinel"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"sentinel",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
+jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"foreign-sentinel"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"sentinel",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
   | admin create -n "$namespace" -f -
 if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/collision-check.log" 2>&1; then
   printf '%s\n' 'Unsafe controller deletion was admitted.' >&2

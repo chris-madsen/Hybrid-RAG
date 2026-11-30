@@ -19,6 +19,11 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
   assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
 });
 
+test('Harbor collision sentinel uses an existing namespace service account', () => {
+  const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  assert.match(script, /metadata:\{name:"foreign-sentinel"\},spec:\{serviceAccountName:"ace-harbor-task"/u);
+});
+
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
   const valuesRoot = join(repositoryRoot, 'infra', 'k8s', 'ace-local');
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');
