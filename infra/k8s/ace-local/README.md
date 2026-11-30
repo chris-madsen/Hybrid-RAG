@@ -29,8 +29,9 @@ also creates a retained ACE state claim and a Bifrost SQLite claim.
 The local install stores a generated ACE-to-Bifrost RPC token with mode 0600
 under the operator home and creates a Kubernetes Secret from that file.
 Provider OAuth credentials are not copied into the cluster. Graphiti Core
-0.31.2 and Harbor 0.24.0 are installed in the Nix-managed host Python
-environment. FalkorDB provides storage only: ACE Graphiti extraction and recall
+0.32.1 is verified in the locked Nix-managed host Python environment. The
+separate explicit reference-tool install retains Harbor 0.24.0; normal local
+installation does not install or invoke the host Harbor CLI. FalkorDB provides storage only: ACE Graphiti extraction and recall
 remain NOT_READY, and no model-invoked context tool is installed.
 
 make install-local verifies pinned Graphiti Core, installs the ACE-managed k3s
