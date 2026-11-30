@@ -26,7 +26,7 @@ jobs:
           cp uv.lock "$RUNNER_TEMP/ace-original.lock"
           cp pyproject.toml "$RUNNER_TEMP/ace-httpx.toml"
           sed -i 's/httpx==0.29.0/httpx==0.28.1/; s/graphiti-core\[falkordb\]==0.31.2/graphiti-core[falkordb]==0.32.1/' pyproject.toml
-          uv lock --python 3.13 --default-index https://pypi.org/simple --prerelease disallow
+          uv lock --python 3.13 --default-index https://pypi.org/simple
           uv lock --check
           cp uv.lock "$RUNNER_TEMP/ace-graphiti.lock"
           python - <<'PY'
