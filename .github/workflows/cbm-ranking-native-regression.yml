@@ -43,7 +43,37 @@ jobs:
           if [ "${{ matrix.arm }}" = B ]; then
             test "$code" -ne 0
             grep -F 'broad variable crowd displaced callable definitions' "$RUNNER_TEMP/native-test.log"
-            grep -E '0 passed, 1 failed, 0 skipped' "$RUNNER_TEMP/native-test.log"
+            grep -E '^  0 passed, 1 failed(, [0-9]+ deselected)? "$RUNNER_TEMP/native-test.log"
+          else
+            test "$code" = 0
+            grep -E '^  1 passed(, [0-9]+ deselected)? "$RUNNER_TEMP/native-test.log"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-regression-${{ matrix.arm }}
+          path: ${{ runner.temp }}/native-test.log
+          if-no-files-found: warn
+ "$RUNNER_TEMP/native-test.log"
+          else
+            test "$code" = 0
+            grep -E '1 passed, 0 failed, 0 skipped' "$RUNNER_TEMP/native-test.log"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-regression-${{ matrix.arm }}
+          path: ${{ runner.temp }}/native-test.log
+          if-no-files-found: warn
+ "$RUNNER_TEMP/native-test.log"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-regression-${{ matrix.arm }}
+          path: ${{ runner.temp }}/native-test.log
+          if-no-files-found: warn
+ "$RUNNER_TEMP/native-test.log"
           else
             test "$code" = 0
             grep -E '1 passed, 0 failed, 0 skipped' "$RUNNER_TEMP/native-test.log"
