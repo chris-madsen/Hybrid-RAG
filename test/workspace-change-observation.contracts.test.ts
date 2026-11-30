@@ -31,6 +31,65 @@ const createGitWorkspace = async (): Promise<string> => {
   return root;
 };
 
+test('NodeWorkspacePort keeps Git submodule contents outside the parent workspace snapshot', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const submodulePath = 'infra/upstream/bifrost';
+    const submoduleRoot = join(root, submodulePath);
+    await mkdir(join(submoduleRoot, 'src'), { recursive: true });
+    await git(submoduleRoot, ['init', '-q']);
+    await git(submoduleRoot, ['config', 'user.email', 'ace-submodule@example.invalid']);
+    await git(submoduleRoot, ['config', 'user.name', 'ACE Submodule']);
+    await writeFile(join(submoduleRoot, 'src', 'upstream.ts'), 'export const upstream = true;\n');
+    await git(submoduleRoot, ['add', '.']);
+    await git(submoduleRoot, ['commit', '-qm', 'submodule fixture']);
+    const submoduleHead = (await git(submoduleRoot, ['rev-parse', 'HEAD'])).stdout.trim();
+
+    await writeFile(join(root, '.gitmodules'),
+      `[submodule "bifrost"]\n\tpath = ${submodulePath}\n\turl = https://example.invalid/bifrost.git\n`);
+    await git(root, ['add', '.gitmodules']);
+    await git(root, ['update-index', '--add', '--cacheinfo', `160000,${submoduleHead},${submodulePath}`]);
+    await git(root, ['commit', '-qm', 'pin submodule fixture']);
+    await writeFile(join(root, 'src', 'untracked.ts'), 'export const untracked = true;\n');
+
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const snapshot = await Effect.runPromise(port.snapshot(root, 2));
+    assert.equal(snapshot._tag, 'Ok');
+    if (snapshot._tag === 'Err') return;
+
+    assert.equal(snapshot.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.equal(snapshot.value.files.find((file) => file.repoPath === 'src/untracked.ts')?.state, 'untracked');
+
+    const nestedFile = join(submoduleRoot, 'src', 'upstream.ts');
+    await writeFile(nestedFile, 'export const upstream = false;\n');
+    await git(submoduleRoot, ['add', '.']);
+    await git(submoduleRoot, ['commit', '-qm', 'advance submodule']);
+    const changes = await Effect.runPromise(port.observeChanges(root, snapshot.value.headRevision));
+    assert.equal(changes._tag, 'Ok');
+    if (changes._tag === 'Err') return;
+    const changedPaths = [
+      ...changes.value.changedPaths,
+      ...changes.value.addedPaths,
+      ...changes.value.deletedPaths,
+      ...changes.value.renamed.flatMap(({ from, to }) => [from, to]),
+      ...(changes.value.untrackedPaths ?? []),
+      ...(changes.value.stagedPaths ?? []),
+      ...(changes.value.unstagedPaths ?? []),
+    ];
+    assert.equal(changedPaths.some((repoPath) =>
+      repoPath === submodulePath || repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.ok(changes.value.untrackedPaths?.includes(path('src/untracked.ts')));
+
+    await git(root, ['update-index', '--force-remove', submodulePath]);
+    const stagedRemoval = await Effect.runPromise(port.snapshot(root, 3));
+    assert.equal(stagedRemoval._tag, 'Ok');
+    if (stagedRemoval._tag === 'Err') return;
+    assert.equal(stagedRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('NodeWorkspacePort observes changed, added, deleted, and renamed paths without a full snapshot', async () => {
   const root = await createGitWorkspace();
   try {
