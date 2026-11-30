@@ -34,15 +34,19 @@ esac
 bifrost_cgo_cc="${BIFROST_CGO_CC:-}"
 go_environment=()
 local_server_build_flags=()
+common_build_flags=()
 if [[ -n "$bifrost_cgo_cc" ]]; then
   [[ -x "$bifrost_cgo_cc" ]] \
     || { printf 'BIFROST_CGO_CC is not executable: %s\n' "$bifrost_cgo_cc" >&2; exit 2; }
   cgo_target="$("$bifrost_cgo_cc" -dumpmachine)"
   [[ "$cgo_target" == *musl* ]] \
     || { printf 'BIFROST_CGO_CC must target a musl C compiler; got: %s\n' "$cgo_target" >&2; exit 2; }
-  go_environment+=(CC="$bifrost_cgo_cc")
-  local_server_ldflags="-w -s -X main.Version=v${BIFROST_VERSION:-unknown} -extldflags '-static'"
-  local_server_build_flags=(-ldflags "$local_server_ldflags" -a -trimpath)
+  go_environment+=(CC="$bifrost_cgo_cc" CGO_ENABLED=1)
+  # The ACE extension is a Go shared-object plugin loaded with dlopen.
+  # A static musl executable cannot load it at runtime.
+  common_build_flags=(-a -trimpath)
+  local_server_ldflags="-w -s -X main.Version=v${BIFROST_VERSION:-unknown}"
+  local_server_build_flags=(-ldflags "$local_server_ldflags" "${common_build_flags[@]}")
 fi
 if [[ "$OUTPUT" = /* ]]; then output_path="$OUTPUT"; else output_path="$(pwd)/$OUTPUT"; fi
 mkdir -p "$(dirname "$output_path")"
@@ -86,7 +90,7 @@ fi
   -mod=readonly "${local_server_build_flags[@]}" -tags "$build_tags" -o "$output_path" ./bifrost-http)
 if [[ -n "${ACE_PLUGIN_OUTPUT:-}" ]]; then
   (cd "$plugin_root" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" test -mod=readonly -tags "$build_tags" -count=1 .)
-  (cd "$plugin_root" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" build -mod=readonly -tags "$build_tags" \
+  (cd "$plugin_root" && env GOWORK="$workspace_dir/go.work" "${go_environment[@]}" "$GO_BIN" build -mod=readonly "${common_build_flags[@]}" -tags "$build_tags" \
     -buildmode=plugin -ldflags "-X main.aceSourceCommit=$ace_commit -X main.aceBifrostCommit=$actual" -o "$ACE_PLUGIN_OUTPUT" .)
   test -s "$ACE_PLUGIN_OUTPUT"
   test -z "$(git -C "$ace_root" status --porcelain --untracked-files=all)"

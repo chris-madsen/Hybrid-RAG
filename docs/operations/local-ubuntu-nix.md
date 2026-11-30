@@ -56,10 +56,11 @@ multi-user path, the bootstrap exits without downloading or invoking sudo.
 The default devShell pins Node.js, Go, Python, uv, Rust, k3s, kubectl, Helm,
 shellcheck, and BuildKit. It also exposes the Nix C++ runtime to Python wheels
 with native extensions, including NumPy used by Graphiti Core. For local
-Bifrost images it supplies a pinned musl C compiler; the subscriber binary
-uses the static linker flags from the upstream Alpine build, and the ACE Go
-plugin uses the same compiler and module workspace. This prevents the Alpine
-runtime from depending on the host Nix glibc.
+Bifrost images it supplies a pinned musl C compiler. The subscriber binary is
+dynamically linked because Bifröst loads the ACE shared-object plugin at
+runtime; the host and plugin share the compiler, CGO mode, module workspace,
+build tags, and trim-path options. The Alpine runtime installs the pinned musl
+packages needed by the executable and plugin.
 
 Install the project dependencies once:
 
