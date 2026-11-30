@@ -1,6 +1,6 @@
 # Harbor Kubernetes candidate runbook (#408)
 
-Status: experimental executable candidate. Main Harbor remains 0.24.0 and Docker remains supported until exact k3s acceptance and owner promotion. This candidate uses the existing contributor's Kubernetes backend, not a local reimplementation.
+Status: experimental executable candidate. Main Harbor remains 0.24.0; its historical Docker-backed reference task path remains separate until exact k3s acceptance and owner promotion. The current local ACE host lifecycle and image packaging do not require Docker or Podman. The Runner is preloaded by install-local, not deployed as a production task service. The [local install report in #414](https://github.com/chris-madsen/Hybrid-RAG/pull/414) is host lifecycle evidence, not final Harbor acceptance. Earlier sections below retain their dated candidate evidence and must not override this current status. This candidate uses the existing contributor's Kubernetes backend, not a local reimplementation.
 
 ## Install
 
