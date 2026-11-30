@@ -18,6 +18,8 @@ jobs:
       node: ${{ steps.paths.outputs.node }}
       go: ${{ steps.paths.outputs.go }}
       root_deps: ${{ steps.paths.outputs.root_deps }}
+      effect_major: ${{ steps.paths.outputs.effect_major }}
+      typescript_changed: ${{ steps.paths.outputs.typescript_changed }}
       provider_deps: ${{ steps.paths.outputs.provider_deps }}
       local_environment: ${{ steps.paths.outputs.local_environment }}
     steps:
@@ -84,8 +86,18 @@ jobs:
             echo "[scope] BLOCKED: no changed files between PR base and head" >&2
             exit 1
           fi
-          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\n' "${node}" "${go}" "${root_deps}" "${provider_deps}" "${local_environment}" >> "${GITHUB_OUTPUT}"
-          echo "[scope] PR node=${node} go=${go} (full runs nightly)"
+          effect_major=false
+          typescript_changed=false
+          if [[ "$root_deps" == true ]]; then
+            base_effect="$(git show "$PR_BASE_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
+            head_effect="$(git show "$PR_HEAD_SHA:package.json" | jq -er '.dependencies.effect | capture("^(?<major>[0-9]+)\\.").major')"
+            if [[ "$base_effect" != "$head_effect" ]]; then effect_major=true; fi
+            base_ts="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
+            head_ts="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
+            if [[ "$base_ts" != "$head_ts" ]]; then typescript_changed=true; fi
+          fi
+          printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" >> "$GITHUB_OUTPUT"
+          echo "[scope] PR node=$node go=$go effect_major=$effect_major"
 
   native-nix-profile:
     name: Real isolated Nix profile generation
@@ -146,6 +158,11 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
+      - name: Verify npm-generated dependency lock on Effect major changes
+        if: github.event_name == 'pull_request' && needs.scope.outputs.effect_major == 'true'
+        run: |
+          npm install --package-lock-only --ignore-scripts --offline --no-audit --no-fund
+          git diff --exit-code -- package.json package-lock.json
       - name: Install pinned native Codebase Memory code-intelligence provider
         run: | # zizmor: ignore[adhoc-packages] exact upstream v0.12.1 verifies its binary archive
           npm install --global codebase-memory-mcp@0.12.1
@@ -185,8 +202,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
-      - name: Nightly verify source-clean compiled runtime provenance
-        if: github.event_name != 'pull_request'
+      - name: Verify source-clean compiled runtime provenance
+        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -388,7 +405,8 @@ jobs:
 
   real-non-ts-lsp:
     # Real rust-analyzer protocol conformance, no fake LSP or fixture server.
-    if: github.event_name != 'pull_request'
+    needs: scope
+    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

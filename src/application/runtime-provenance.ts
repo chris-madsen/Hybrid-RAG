@@ -27,13 +27,16 @@ const readSourceFiles = async (
 const readRuntimeIdentity = async (runtimeRoot: string): Promise<RuntimeIdentity> => {
   const packageBytes = await readFile(join(runtimeRoot, 'package.json'));
   const packageJson = JSON.parse(packageBytes.toString('utf8')) as Record<string, unknown>;
-  const dependencies = typeof packageJson.dependencies === 'object' && packageJson.dependencies !== null
-    ? packageJson.dependencies as Record<string, unknown>
+  const devDependencies = typeof packageJson.devDependencies === 'object' && packageJson.devDependencies !== null
+    ? packageJson.devDependencies as Record<string, unknown>
     : {};
+  const pin = devDependencies['typescript-native'];
+  const version = typeof pin === 'string' ? /^npm:typescript@(7\.\d+\.\d+)$/u.exec(pin)?.[1] : undefined;
+  if (version === undefined) throw new Error('native TypeScript compiler pin is missing or invalid');
   return {
     acePackage: `${String(packageJson.name ?? 'unknown')}@${String(packageJson.version ?? 'unknown')}`,
     node: process.version,
-    typescript: String(dependencies.typescript ?? 'unknown'),
+    typescript: version,
   };
 };
 

@@ -1,0 +1,71 @@
+name: ACE native TypeScript compiler identity
+
+on:
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'typespec/package.json'
+      - 'typespec/package-lock.json'
+      - 'scripts/generate-runtime-provenance.mjs'
+      - 'test/typescript-toolchain.contracts.test.ts'
+      - '.github/workflows/ace-typescript-compatibility.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler-identity:
+    name: Verify native compiler identity and npm lock reproducibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            typespec/package-lock.json
+      - name: Install both exact lockfiles with strict peers
+        run: |
+          npm ci --ignore-scripts --strict-peer-deps
+          npm ci --prefix typespec --ignore-scripts --strict-peer-deps
+      - name: Verify the native compiler and retained upstream JS API in each package
+        shell: bash
+        run: |
+          set -euo pipefail
+          for scope in . typespec; do
+            (
+              cd "$scope"
+              node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import ts from 'typescript';
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+          const compiler = lock.packages['node_modules/typescript-native'];
+          assert.equal(compiler.name, 'typescript');
+          assert.equal(manifest.devDependencies['typescript-native'], 'npm:typescript@' + compiler.version);
+          assert.match(compiler.version, /^7\.[0-9]+\.[0-9]+$/);
+          assert.equal(execFileSync(process.execPath, ['node_modules/typescript-native/bin/tsc', '--version'], {encoding:'utf8'}).trim(), 'Version ' + compiler.version);
+          assert.equal(ts.version, lock.packages['node_modules/typescript'].version);
+          assert.equal(typeof ts.createSourceFile, 'function');
+          assert.equal(typeof ts.SyntaxKind.AnyKeyword, 'number');
+          NODE
+              npm install --package-lock-only --offline --ignore-scripts --strict-peer-deps --no-audit --no-fund
+            )
+          done
+          git diff --exit-code -- package.json package-lock.json typespec/package.json typespec/package-lock.json
+      - name: Verify native compiler contract and strict source types
+        run: |
+          npx --no-install tsx --test test/typescript-toolchain.contracts.test.ts
+          npm run check
+          npm run check:public-contract-types
+          npm --prefix typespec run check:sdk
