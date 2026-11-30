@@ -60,7 +60,7 @@ jobs:
             echo "[scope] changed path: ${path}"
             case "${path}" in
               package.json|package-lock.json|knip.jsonc|knip.json|knip.config.*) node=true; root_deps=true ;;
-              requirements-provider.txt) node=true; provider_deps=true ;;
+              requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
@@ -196,11 +196,23 @@ jobs:
       - name: Verify changed provider dependencies
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'
         run: |
-          python -m venv "$RUNNER_TEMP/ace-provider"
-          py="$RUNNER_TEMP/ace-provider/bin/python"
-          "$py" -m pip install --disable-pip-version-check -r requirements-provider.txt
-          "$py" -m pip check
+          set -euo pipefail
+          # Match the default Nix devShell, not the experimental Harbor shell.
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv --version
+          uv lock --check
+          sha256sum uv.lock
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/ace-provider"
+          py="$UV_PROJECT_ENVIRONMENT/bin/python"
+          uv sync --locked --python 3.13 --no-dev --no-install-project --no-install-package harbor
+          uv pip check --python "$py"
+          ACE_LOCAL_PYTHON="$py" bash scripts/check-local-python-tools.sh --graphiti-only
           "$py" scripts/dependency-provider-smoke.py provider
+          # Independently validate the retained reference CLI; never execute a task.
+          uv sync --locked --python 3.13 --no-dev --no-install-project
+          uv pip check --python "$py"
+          ACE_LOCAL_PYTHON="$py" ACE_LOCAL_HARBOR_CLI="$UV_PROJECT_ENVIRONMENT/bin/harbor" bash scripts/check-local-python-tools.sh
+          git diff --exit-code -- pyproject.toml uv.lock requirements-provider.txt
       - name: Full nightly deterministic TypeScript, architecture, build and property suite
         if: github.event_name != 'pull_request'
         env:

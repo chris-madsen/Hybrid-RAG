@@ -6,7 +6,7 @@ infrastructure-as-code source of truth for the development toolchain, the
 ACE-owned k3s service, Helm lifecycle, in-cluster BuildKit image builder, and
 local lifecycle manager.
 
-The local install verifies Graphiti Core 0.31.2, deploys FalkorDB with
+The local install verifies Graphiti Core 0.32.1, deploys FalkorDB with
 persistent storage, and installs the pinned upstream Bifrost chart with ACE
 context RPC as a loopback sidecar. It also builds and imports the pinned Harbor
 Runner OCI image into k3s containerd. The Harbor Kubernetes provider remains an
