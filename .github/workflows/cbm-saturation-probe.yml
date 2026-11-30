@@ -1,0 +1,56 @@
+name: CBM saturation probe performance experiment
+on:
+  push:
+    branches: ['research/363-cbm-saturation-probe']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Kubernetes and identical prototype source builds
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache
+          git init "$RUNNER_TEMP/corpus"
+          git -C "$RUNNER_TEMP/corpus" fetch --depth=1 https://github.com/kubernetes/kubernetes.git ce9710e510979a14cdbe27f70fd695cf5a703db7
+          git -C "$RUNNER_TEMP/corpus" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/corpus" rev-parse HEAD)" = ce9710e510979a14cdbe27f70fd695cf5a703db7
+          for arm in B P; do
+            git init "$RUNNER_TEMP/$arm"
+            git -C "$RUNNER_TEMP/$arm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 70e173c63155262c991de4083af243222f49d20d
+            git -C "$RUNNER_TEMP/$arm" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$arm" rev-parse HEAD)" = 70e173c63155262c991de4083af243222f49d20d
+            if [ "$arm" = P ]; then
+              python3 upstream-cbm-ranking/perf-probe.py "$RUNNER_TEMP/$arm"
+              git -C "$RUNNER_TEMP/$arm" diff --check
+              git -C "$RUNNER_TEMP/$arm" diff
+            fi
+            (cd "$RUNNER_TEMP/$arm" && scripts/build.sh CC=gcc CXX=g++)
+            sha256sum "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
+          done
+      - name: Original saturated and pagination E2E on both binaries
+        run: |
+          set -euo pipefail
+          for arm in B P; do
+            python3 upstream-cbm-validation/e2e.py "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
+          done
+      - name: Paired warm native retrieval
+        run: |
+          set -euo pipefail
+          lscpu
+          for arm in B P; do
+            python3 upstream-cbm-ranking/evaluate.py "$RUNNER_TEMP/$arm" "$arm" "$RUNNER_TEMP/corpus" "$GITHUB_WORKSPACE/upstream-cbm-ranking/dataset.json" kubernetes "$RUNNER_TEMP/results/$arm.json"
+          done
+          python3 upstream-cbm-ranking/compare-perf.py "$RUNNER_TEMP/results"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: saturation-perf
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn

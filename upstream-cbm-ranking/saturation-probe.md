@@ -1,0 +1,5 @@
+# Saturation existence probe experiment
+
+This is independent of the ranking choice. The old probe orders all matching FTS5 rows to ask whether a row exists after offset 2000. The order cannot affect existence; a non-ranked FTS scan can stop after the 2001st row. The proposed experiment removes just that ORDER BY, retains the same MATCH, conservative handling of SQL errors, OFFSET, count and ranked queries, and compares native B/P on a pinned Kubernetes checkout with the same 33-query corpus and original E2E.
+
+A local synthetic SQLite FTS5 check (50,000 rows, seven calls; not a native CBM benchmark) confirmed equivalent existence at boundary offsets and an illustrative median of 28.026 ms vs 0.075 ms, with the original query requiring a temporary sort B-tree. Real CBM measurements are required. No claim that this removes the full cost of exhaustive ranking, and no upstream production changes. If useful, discuss as a separate performance contribution rather than folding an unrelated optimization into #3131 without approval.
