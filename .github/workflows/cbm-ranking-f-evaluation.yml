@@ -1,0 +1,77 @@
+name: CBM exact F candidate ranking evaluation
+on:
+  push:
+    branches: ['research/363-cbm-explicit-ranking-validation']
+permissions:
+  contents: read
+jobs:
+  retrieval:
+    strategy:
+      fail-fast: false
+      matrix:
+        corpus: [zod, django, kubernetes, cbm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned corpus and build three native arms
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache
+          DATA="$GITHUB_WORKSPACE/upstream-cbm-ranking/dataset.json"
+          read -r repo sha < <(python3 -c 'import json,sys; c=next(x for x in json.load(open(sys.argv[1]))["corpora"] if x["id"]==sys.argv[2]); print(c["repository"],c["sha"])' "$DATA" "${{ matrix.corpus }}")
+          git init "$RUNNER_TEMP/corpus"
+          git -C "$RUNNER_TEMP/corpus" fetch --depth=1 "https://github.com/$repo.git" "$sha"
+          git -C "$RUNNER_TEMP/corpus" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/corpus" rev-parse HEAD)" = "$sha"
+          for arm in A B F; do
+            if [ "$arm" = A ]; then remote=https://github.com/DeusData/codebase-memory-mcp.git; pin=d5e39e5a4838bbc6988dae487dbdb75fa914b64f; elif [ "$arm" = B ]; then remote=https://github.com/chris-madsen/codebase-memory-mcp.git; pin=70e173c63155262c991de4083af243222f49d20d; else remote=https://github.com/chris-madsen/codebase-memory-mcp.git; pin=5f1cf424cf8067f821b4090fa462cce20920f5e0; fi
+            git init "$RUNNER_TEMP/$arm"
+            git -C "$RUNNER_TEMP/$arm" fetch --depth=1 "$remote" "$pin"
+            git -C "$RUNNER_TEMP/$arm" checkout --detach FETCH_HEAD
+            test "$(git -C "$RUNNER_TEMP/$arm" rev-parse HEAD)" = "$pin"
+            test -z "$(git -C "$RUNNER_TEMP/$arm" status --porcelain)"
+            (cd "$RUNNER_TEMP/$arm" && scripts/build.sh CC=gcc CXX=g++)
+            sha256sum "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
+          done
+      - name: Reproduce original exact-variable regression for all three arms
+        if: matrix.corpus == 'zod'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          for arm in A B F; do
+            set +e
+            python3 "$GITHUB_WORKSPACE/upstream-cbm-validation/e2e.py" "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
+            code=$?
+            set -e
+            echo "EXACT_VARIABLE_E2E $arm exit=$code"
+            printf '%s\n' "$code" > "$RUNNER_TEMP/results/$arm.e2e-exit"
+            if [ "$arm" = A ]; then test "$code" = 42; elif [ "$arm" = B ]; then test "$code" = 0; else test "$code" = 0 || test "$code" = 42; fi
+          done
+      - name: Run source-anchored warm MCP queries
+        run: |
+          set -euo pipefail
+          lscpu
+          free -m
+          if [ "${{ matrix.corpus }}" = cbm ]; then
+            # Use only documented upstream controls. Leave at least 3 GiB
+            # of currently available host/cgroup memory for other processes.
+            export CBM_WORKERS=1
+            export CBM_MEM_BUDGET_MB="$(python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/memory_budget.py")"
+            test "$CBM_MEM_BUDGET_MB" -ge 8192
+            echo "CBM_WORKERS=$CBM_WORKERS CBM_MEM_BUDGET_MB=$CBM_MEM_BUDGET_MB"
+          fi
+          for arm in A B F; do
+            python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/evaluate.py" "$RUNNER_TEMP/$arm" "$arm" "$RUNNER_TEMP/corpus" "$GITHUB_WORKSPACE/upstream-cbm-ranking/dataset.json" "${{ matrix.corpus }}" "$RUNNER_TEMP/results/$arm.json"
+          done
+      - name: Compare ranking and metadata
+        run: python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/compare-f.py" "$RUNNER_TEMP/results" "${{ matrix.corpus }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ranking-${{ matrix.corpus }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
