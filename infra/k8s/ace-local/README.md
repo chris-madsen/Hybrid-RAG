@@ -6,8 +6,12 @@ the context RPC listens only on loopback and has no Kubernetes Service. The ACE
 workspace is mounted read-only at `/workspace/Hybrid-RAG`, so the pinned
 Codebase Memory runtime receives a project-depth path. Its private cache and daemon
 coordination live under `/dev/shm`; they are recreated with mode 0700 at sidecar
-startup and rebuilt from the mounted source after a pod restart. Local state uses
-retained persistent volume claims.
+startup and rebuilt from the mounted source after a pod restart.
+
+The active registration uses the stable ID ace-local-workspace-v2; earlier
+deployments registered the project under /workspace. The old registration
+remains in the PVC, and the new ID avoids rewriting that persisted root.
+Local state uses retained persistent volume claims.
 
 The local image builder runs a disposable rootless BuildKit workload in k3s,
 builds ACE, the Bifröst subscriber, and the Harbor Runner from committed source,

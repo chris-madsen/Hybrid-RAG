@@ -38,7 +38,7 @@ env:
   - name: ACE_BIFROST_TENANCY_MODE
     value: single-workspace
   - name: ACE_BIFROST_WORKSPACE_ID
-    value: ace-local
+    value: ace-local-workspace-v2
 storage:
   mode: sqlite
   persistence:
@@ -73,7 +73,7 @@ extraContainers:
       - name: ACE_WORKSPACE_ROOT
         value: /workspace/Hybrid-RAG
       - name: ACE_WORKSPACE_ID
-        value: ace-local
+        value: ace-local-workspace-v2
       - name: ACE_ALLOWED_ROOTS
         value: /workspace/Hybrid-RAG
       - name: CBM_CACHE_DIR
