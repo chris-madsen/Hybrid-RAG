@@ -1,0 +1,56 @@
+name: CBM native broad ranking regression
+on:
+  push:
+    branches: ['research/363-cbm-ranking-native-regression']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [A, B, E]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch exact source and add the same regression
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 --error-on=any update
+          sudo apt-get install -y zlib1g-dev ccache zip curl
+          arm="${{ matrix.arm }}"
+          if [ "$arm" = A ]; then remote=https://github.com/DeusData/codebase-memory-mcp.git; pin=d5e39e5a4838bbc6988dae487dbdb75fa914b64f; else remote=https://github.com/chris-madsen/codebase-memory-mcp.git; pin=70e173c63155262c991de4083af243222f49d20d; fi
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 "$remote" "$pin"
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "$pin"
+          if [ "$arm" = E ]; then python3 upstream-cbm-ranking/variant.py "$RUNNER_TEMP/cbm" E; fi
+          python3 upstream-cbm-ranking/add-native-regression.py "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" diff --check
+          git -C "$RUNNER_TEMP/cbm" diff
+      - name: Run real C test under upstream sanitizer defaults
+        working-directory: ${{ runner.temp }}/cbm
+        run: |
+          set -euo pipefail
+          export CBM_TEST_ONLY=mcp:tool_search_graph_bm25_broad_variable_does_not_hide_callables
+          set +e
+          scripts/test.sh --suites mcp CC=gcc CXX=g++ 2>&1 | tee "$RUNNER_TEMP/native-test.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "${{ matrix.arm }}" = B ]; then
+            test "$code" -ne 0
+            grep -F 'broad variable crowd displaced callable definitions' "$RUNNER_TEMP/native-test.log"
+            grep -E '0 passed, 1 failed, 0 skipped' "$RUNNER_TEMP/native-test.log"
+          else
+            test "$code" = 0
+            grep -E '1 passed, 0 failed, 0 skipped' "$RUNNER_TEMP/native-test.log"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-regression-${{ matrix.arm }}
+          path: ${{ runner.temp }}/native-test.log
+          if-no-files-found: warn
