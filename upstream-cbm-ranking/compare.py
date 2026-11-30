@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compare A/B/C/D without treating unjudged broad results as irrelevant."""
+"""Compare A/B/C/D/E without treating unjudged broad results as irrelevant."""
 import json,sys,statistics,math
 from pathlib import Path
 from collections import Counter
 folder=Path(sys.argv[1])
 corpus=sys.argv[2]
-reports={arm:json.loads((folder/f"{arm}.json").read_text())["queries"] for arm in "ABCD"}
+reports={arm:json.loads((folder/f"{arm}.json").read_text())["queries"] for arm in "ABCDE"}
 base=reports["A"]
 summary={}
 def percentile(xs,p):
@@ -34,7 +34,7 @@ for arm,rr in reports.items():
     summary[arm]=groups
 print("RANKING_SUMMARY",corpus,json.dumps(summary,sort_keys=True),flush=True)
 # Explicit labels must preserve totals, score profiles and non-tied known-item hits.
-for arm in "BCD":
+for arm in "BCDE":
     for k,q in base.items():
         if q["kind"]!="label":continue
         p=reports[arm][k]
@@ -45,10 +45,25 @@ if corpus=="zod":
     k="broad:parse string schema validation"
     counts={arm:Counter(r["label"] for r in rr[k]["rows"]) for arm,rr in reports.items()}
     assert counts["B"]["Variable"]==10 and counts["A"]["Variable"]==0,counts
-    for arm in "CD":
+    for arm in "CDE":
         p=reports[arm][k]
+        exit_code=int((folder/f"{arm}.e2e-exit").read_text())
+        broad_smoke=(counts[arm]["Variable"]<10 and any(r["label"] in ("Function","Method") for r in p["rows"]) and (p["metrics"] or {}).get("recall10",0)>0)
         print("BROAD_REGRESSION",arm,dict(counts[arm]),"known-target metrics",p["metrics"],flush=True)
-        print("RANKING_CANDIDATE_GATE",arm,
-            "PASS" if counts[arm]["Variable"]<10 and any(r["label"] in ("Function","Method") for r in p["rows"]) and (p["metrics"] or {}).get("recall10",0)>0 else "FAIL",flush=True)
+        print("CANDIDATE_SCREEN",arm,json.dumps({"original_e2e_pass":exit_code==0,
+              "broad_smoke_pass":bool(broad_smoke),
+              "eligible_for_review":exit_code==0 and bool(broad_smoke)}),flush=True)
+# The baseline's reported saturation identifies a fixed paired subset, even
+# when the patched arm chooses exhaustive FTS and no longer sets the flag.
+sat=[k for k,q in base.items() if q["saturated"]]
+paired={}
+for arm,rr in reports.items():
+    samples=[x for k in sat for x in rr[k]["samples_ms"]]
+    if samples:
+        paired[arm]={"queries":len(sat),"p50_ms":statistics.median(samples),
+                     "p95_ms":percentile(samples,.95),
+                     "exact_total":sum(rr[k]["relation"]=="eq" for k in sat)}
+print("PAIRED_BASELINE_SATURATED",corpus,json.dumps(paired),flush=True)
+(folder/"paired-saturated.json").write_text(json.dumps(paired,indent=2))
 # Candidate acceptance is a separate review, not CI success alone.
 (folder/"summary.json").write_text(json.dumps(summary,indent=2))

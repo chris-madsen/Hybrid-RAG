@@ -1,4 +1,4 @@
-name: CBM ranking A B C D evaluation
+name: CBM ranking A B C D E evaluation
 on:
   push:
     branches: ['research/363-cbm-ranking-eval']
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Fetch pinned corpus and build four native arms
+      - name: Fetch pinned corpus and build five native arms
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 --error-on=any update
@@ -27,13 +27,13 @@ jobs:
           git -C "$RUNNER_TEMP/corpus" fetch --depth=1 "https://github.com/$repo.git" "$sha"
           git -C "$RUNNER_TEMP/corpus" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/corpus" rev-parse HEAD)" = "$sha"
-          for arm in A B C D; do
+          for arm in A B C D E; do
             if [ "$arm" = A ]; then remote=https://github.com/DeusData/codebase-memory-mcp.git; pin=d5e39e5a4838bbc6988dae487dbdb75fa914b64f; else remote=https://github.com/chris-madsen/codebase-memory-mcp.git; pin=70e173c63155262c991de4083af243222f49d20d; fi
             git init "$RUNNER_TEMP/$arm"
             git -C "$RUNNER_TEMP/$arm" fetch --depth=1 "$remote" "$pin"
             git -C "$RUNNER_TEMP/$arm" checkout --detach FETCH_HEAD
             test "$(git -C "$RUNNER_TEMP/$arm" rev-parse HEAD)" = "$pin"
-            if [[ "$arm" = C || "$arm" = D ]]; then
+            if [[ "$arm" = C || "$arm" = D || "$arm" = E ]]; then
               python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/variant.py" "$RUNNER_TEMP/$arm" "$arm"
               git -C "$RUNNER_TEMP/$arm" diff --check
               git -C "$RUNNER_TEMP/$arm" diff
@@ -45,19 +45,30 @@ jobs:
         if: matrix.corpus == 'zod'
         run: |
           set -euo pipefail
-          for arm in A B C D; do
+          mkdir -p "$RUNNER_TEMP/results"
+          for arm in A B C D E; do
             set +e
             python3 "$GITHUB_WORKSPACE/upstream-cbm-validation/e2e.py" "$RUNNER_TEMP/$arm/build/c/codebase-memory-mcp"
             code=$?
             set -e
             echo "EXACT_VARIABLE_E2E $arm exit=$code"
+            printf '%s\n' "$code" > "$RUNNER_TEMP/results/$arm.e2e-exit"
             if [ "$arm" = A ]; then test "$code" = 42; elif [ "$arm" = B ]; then test "$code" = 0; else test "$code" = 0 || test "$code" = 42; fi
           done
       - name: Run source-anchored warm MCP queries
         run: |
           set -euo pipefail
           lscpu
-          for arm in A B C D; do
+          free -m
+          if [ "${{ matrix.corpus }}" = cbm ]; then
+            # Use only documented upstream controls. Leave at least 3 GiB
+            # of currently available host/cgroup memory for other processes.
+            export CBM_WORKERS=1
+            export CBM_MEM_BUDGET_MB="$(python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/memory_budget.py")"
+            test "$CBM_MEM_BUDGET_MB" -ge 8192
+            echo "CBM_WORKERS=$CBM_WORKERS CBM_MEM_BUDGET_MB=$CBM_MEM_BUDGET_MB"
+          fi
+          for arm in A B C D E; do
             python3 "$GITHUB_WORKSPACE/upstream-cbm-ranking/evaluate.py" "$RUNNER_TEMP/$arm" "$arm" "$RUNNER_TEMP/corpus" "$GITHUB_WORKSPACE/upstream-cbm-ranking/dataset.json" "${{ matrix.corpus }}" "$RUNNER_TEMP/results/$arm.json"
           done
       - name: Compare ranking and metadata
