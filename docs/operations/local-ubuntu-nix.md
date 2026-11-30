@@ -168,8 +168,10 @@ Temporary-root lifecycle tests do not replace this host cycle.
   before running the bootstrap or lifecycle target.
 - Non-interactive sudo is unavailable: authenticate the approved operator
   account with `sudo -v` before starting the lifecycle target. The lifecycle
-  helper refreshes that timestamp during long operations; it never stores the
-  password or changes sudoers policy.
+  helper refreshes that timestamp during long operations only while its owning
+  operator process remains alive; it never stores the password or changes
+  sudoers policy. Refresh failures are reported; each privileged command
+  still requires non-interactive sudo authorization.
 - The checkout is dirty: commit the intended source and ensure the Bifrost
   gitlink matches the pinned upstream revision before building images.
 - The BuildKit build fails: inspect the sanitized pod/node diagnostics emitted

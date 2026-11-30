@@ -45,7 +45,7 @@ if [[ -n "$bifrost_cgo_cc" ]]; then
   # The ACE extension is a Go shared-object plugin loaded with dlopen.
   # A static musl executable cannot load it at runtime.
   common_build_flags=(-a -trimpath)
-  # Nix's musl compiler embeds its store loader path; BifrГ¶st runs on Alpine.
+  # Nix's musl compiler embeds its store loader path; Bifröst runs on Alpine.
   # Point the dynamic executable at the loader installed in the runtime image.
   local_server_ldflags="-w -s -X main.Version=v${BIFROST_VERSION:-unknown} -linkmode=external -extldflags=-Wl,--dynamic-linker=/lib/ld-musl-x86_64.so.1"
   local_server_build_flags=(-ldflags "$local_server_ldflags" "${common_build_flags[@]}")

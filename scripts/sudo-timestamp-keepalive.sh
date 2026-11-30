@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "$#" != 1 || ! "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-  printf '%s\n' 'Usage: sudo-timestamp-keepalive.sh INTERVAL_SECONDS' >&2
+if [[ "$#" != 2 || ! "$1" =~ ^[0-9]+([.][0-9]+)?$ || ! "$1" =~ [1-9] || ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+  printf '%s\n' 'Usage: sudo-timestamp-keepalive.sh POSITIVE_INTERVAL_SECONDS OWNER_PID' >&2
   exit 2
 fi
-readonly refresh_interval="$1"
+readonly refresh_interval="$1" owner_pid="$2"
 sleep_pid=''
 
 stop_keepalive() {
@@ -19,7 +19,13 @@ stop_keepalive() {
 trap stop_keepalive INT TERM
 
 while :; do
-  sudo -n -v >/dev/null 2>&1 || exit 1
+  # A killed operator shell must not leave an orphan refreshing privileges.
+  # The kernel's current PPid, unlike Bash's cached PPID, detects reparenting.
+  grep -Eq "^PPid:[[:space:]]+$owner_pid$" "/proc/$/status" || exit 0
+  if ! sudo -n -v >/dev/null 2>&1; then
+    printf '%s\n' 'ACE sudo timestamp refresh failed; privileged commands remain fail-closed.' >&2
+    exit 1
+  fi
   sleep "$refresh_interval" &
   sleep_pid=$!
   wait "$sleep_pid"

@@ -258,14 +258,24 @@ SUDO
   chmod 755 -- "$test_root/bin/sudo"
 
   PATH="$test_root/bin:$PATH" ACE_TEST_SUDO_REFRESH_LOG="$refresh_log" \
-    bash "$repository_root/scripts/sudo-timestamp-keepalive.sh" 0.01 >/dev/null 2>&1 &
+    bash "$repository_root/scripts/sudo-timestamp-keepalive.sh" 0.01 "$" >/dev/null 2>&1 &
   keepalive_pid=$!
-  sleep 0.08
+  local attempt
+  for attempt in {1..100}; do
+    [[ "$(wc -l <"$refresh_log")" -ge 2 ]] && break
+    sleep 0.02
+  done
   kill -TERM "$keepalive_pid" 2>/dev/null || true
   wait "$keepalive_pid" 2>/dev/null || true
 
   [[ "$(wc -l <"$refresh_log")" -ge 2 ]] \
     || fail 'long local installs did not refresh the non-interactive sudo timestamp'
+
+  # A helper with no live owning parent must never refresh authorization.
+  : >"$refresh_log"
+  PATH="$test_root/bin:$PATH" ACE_TEST_SUDO_REFRESH_LOG="$refresh_log" \
+    bash "$repository_root/scripts/sudo-timestamp-keepalive.sh" 0.01 1
+  [[ ! -s "$refresh_log" ]] || fail 'unowned keepalive refreshed the sudo timestamp'
 }
 
 test_repeated_install_and_uninstall() {

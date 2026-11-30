@@ -71,14 +71,22 @@ run_local_python_checks() {
 sudo_keepalive_pid=''
 stop_sudo_timestamp_keepalive() {
   [[ -n "$sudo_keepalive_pid" ]] || return 0
-  kill -TERM "$sudo_keepalive_pid" 2>/dev/null || true
+  if jobs -pr | grep -Fxq "$sudo_keepalive_pid"; then
+    kill -TERM "$sudo_keepalive_pid" 2>/dev/null || true
+  fi
   wait "$sudo_keepalive_pid" 2>/dev/null || true
 }
 start_sudo_timestamp_keepalive() {
   [[ "$test_mode" == '0' ]] || return 0
-  bash "$script_directory/sudo-timestamp-keepalive.sh" 60 >/dev/null 2>&1 &
+  if ! sudo -n -v; then
+    printf '%s\n' 'Cannot refresh sudo timestamp; subsequent non-interactive privileged commands must still authorize.' >&2
+    return 0
+  fi
+  bash "$script_directory/sudo-timestamp-keepalive.sh" 60 "$" &
   sudo_keepalive_pid=$!
   trap stop_sudo_timestamp_keepalive EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 }
 
 resolve_test_unit_paths() {

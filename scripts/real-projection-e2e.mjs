@@ -167,6 +167,9 @@ const providerTracePath = join(directory, 'provider-trace.jsonl');
 const nativeHome = join(directory, 'native-home');
 await mkdir(nativeHome);
 const nativeCache = join(nativeHome, 'cbm-cache');
+// CBM_CACHE_DIR does not isolate the upstream account-wide rendezvous.
+const nativeRuntimeDir = join(directory, 'r');
+await mkdir(nativeRuntimeDir, { mode: 0o700 });
 const nativeEnvironment = {
   // The zero-egress chain must not inherit operator credentials, provider flags,
   // proxy configuration or unrelated runtime policy from the invoking shell.
@@ -175,6 +178,7 @@ const nativeEnvironment = {
   XDG_CACHE_HOME: join(nativeHome, 'cache'),
   XDG_DATA_HOME: join(nativeHome, 'data'),
   CBM_CACHE_DIR: nativeCache,
+  CBM_RUNTIME_DIR: nativeRuntimeDir,
   CBM_ALLOWED_ROOT: workspace,
 };
 const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPath, [runtime.executable], {
@@ -213,6 +217,58 @@ const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPa
   },
   stdio: ['ignore', 'ignore', 'pipe'],
 });
+// The upstream daemon detaches from the frontend process group via setsid().
+// Use the pinned native command and fixture-scoped rendezvous to retire it.
+const { resolveCodebaseMemoryCommand } = await import(join(runtime.runtimeRoot, 'dist/adapters/codebase-memory-stdio.js'));
+const nativeCommand = resolveCodebaseMemoryCommand(nativeEnvironment.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp');
+const daemonControl = (subcommand) => execFileAsync(nativeCommand, ['daemon', subcommand], {
+  env: nativeEnvironment, encoding: 'utf8', timeout: 15_000,
+});
+const ownedDaemon = async () => {
+  let stdout;
+  try {
+    ({ stdout } = await daemonControl('status'));
+  } catch (error) {
+    if (error?.code === 1 && /^daemon: not running$/mu.test(error.stdout ?? '')) return undefined;
+    throw error;
+  }
+  assert.match(stdout, /^daemon: active \(session-managed\)$/mu);
+  const match = /^\s*pid: (\d+)\s*$/mu.exec(stdout);
+  assert.ok(match, 'fixture daemon must expose its PID');
+  const pid = Number(match[1]);
+  // Capture an identity, not merely a PID that could be reused during teardown.
+  try {
+    const stat = await readFile('/proc/' + pid + '/stat', 'utf8');
+    const start = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19];
+    const env = (await readFile('/proc/' + pid + '/environ', 'utf8')).split('\0');
+    assert.ok(env.includes('HOME=' + nativeHome)
+      && env.includes('CBM_CACHE_DIR=' + nativeCache)
+      && env.includes('CBM_RUNTIME_DIR=' + nativeRuntimeDir),
+    'refusing cleanup of a daemon outside this fixture');
+    assert.equal(await readlink('/proc/' + pid + '/exe'), nativeCommand);
+    assert.ok(start);
+    return { pid, start };
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return undefined;
+    throw error;
+  }
+};
+const waitForDaemonExit = async (identity) => {
+  if (identity === undefined) return;
+  const until = Date.now() + 15_000;
+  while (true) {
+    try {
+      const stat = await readFile('/proc/' + identity.pid + '/stat', 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
+      if (fields[19] !== identity.start || fields[0] === 'Z' || fields[0] === 'X') return;
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return;
+      throw error;
+    }
+    assert.ok(Date.now() < until, 'fixture-owned native daemon did not exit; preserving its cache');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
 const startupAt = performance.now();
 let child = spawnRuntime();
 let startupLog = '';
@@ -956,6 +1012,19 @@ try {
   }
   throw error;
 } finally {
-  await stopRealProviderProcess(child);
+  let before;
+  try {
+    if (!outage) before = await ownedDaemon();
+  } finally {
+    await stopRealProviderProcess(child);
+  }
+  if (!outage) {
+    const after = await ownedDaemon();
+    if (after !== undefined) {
+      if (before !== undefined) assert.deepEqual(after, before, 'unexpected daemon replacement during teardown');
+      await daemonControl('stop');
+    }
+    await waitForDaemonExit(after ?? before);
+  }
   await rm(directory, { recursive: true, force: true });
 }
