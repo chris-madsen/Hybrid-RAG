@@ -1,5 +1,5 @@
 graphiti-core[falkordb]==0.31.2
-httpx==0.28.1
+httpx==0.29.0
 # Keep the vulnerable transitive HTTP dependencies on reviewed versions.
 certifi==2026.11.20
 httpcore2==2.16.2
