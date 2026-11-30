@@ -32,6 +32,14 @@ test('ACE image requires an operator-supplied pinned base and contains pinned lo
 test('Bifröst-only deployment never falls back to a retired kubectl tool launcher', async () => {
   await assert.rejects(readFile('infra/k8s/ace-local/ace-' + String.fromCharCode(109, 99, 112) + '.yaml', 'utf8'), { code: 'ENOENT' });
   await assert.rejects(readFile('scripts/kubectl-ace-' + String.fromCharCode(109, 99, 112) + '.sh', 'utf8'), { code: 'ENOENT' });
+  const localValues = await readFile('infra/k8s/ace-local/bifrost-values.yaml.in', 'utf8');
+  assert.match(localValues, /ACE_WORKSPACE_ROOT\n\s+value: \/workspace\/Hybrid-RAG/u);
+  assert.match(localValues, /ACE_ALLOWED_ROOTS\n\s+value: \/workspace\/Hybrid-RAG/u);
+  assert.match(localValues, /mountPath: \/workspace\/Hybrid-RAG\n\s+readOnly: true/u);
+  assert.doesNotMatch(localValues, /mountPath: \/workspace\s*$/mu);
+  assert.match(localValues, /CBM_CACHE_DIR\n\s+value: \/dev\/shm\/ace-cbm/u);
+  assert.match(localValues, /CBM_RUNTIME_DIR\n\s+value: \/dev\/shm/u);
+  assert.match(localValues, /umask 077[\s\S]*mkdir -p \/dev\/shm\/ace-cbm[\s\S]*chmod 700 \/dev\/shm\/ace-cbm/u);
   const http = await readFile('src/transport/context-rpc-http.ts', 'utf8');
   assert.match(http, /isLoopbackContextRpcHost/u);
   assert.match(http, /ACE_CONTEXT_RPC_HOST/u);

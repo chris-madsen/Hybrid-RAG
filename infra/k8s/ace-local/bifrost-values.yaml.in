@@ -61,15 +61,25 @@ extraContainers:
     image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
     imagePullPolicy: Never
     command:
-      - node
-      - /opt/ace/dist/bin/ace-context-rpc.js
+      - /bin/sh
+      - -ec
+    args:
+      - |
+        umask 077
+        mkdir -p /dev/shm/ace-cbm
+        chmod 700 /dev/shm/ace-cbm
+        exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT
-        value: /workspace
+        value: /workspace/Hybrid-RAG
       - name: ACE_WORKSPACE_ID
         value: ace-local
       - name: ACE_ALLOWED_ROOTS
-        value: /workspace
+        value: /workspace/Hybrid-RAG
+      - name: CBM_CACHE_DIR
+        value: /dev/shm/ace-cbm
+      - name: CBM_RUNTIME_DIR
+        value: /dev/shm
       - name: ACE_CONTEXT_RPC_HOST
         value: 127.0.0.1
       - name: ACE_CONTEXT_RPC_PORT
@@ -81,7 +91,7 @@ extraContainers:
             key: token
     volumeMounts:
       - name: ace-workspace
-        mountPath: /workspace
+        mountPath: /workspace/Hybrid-RAG
         readOnly: true
       - name: ace-state
         mountPath: /var/lib/ace
