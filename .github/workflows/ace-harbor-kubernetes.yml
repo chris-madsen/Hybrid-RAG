@@ -16,6 +16,7 @@ on:
       - 'infra/k8s/app-template.oci-ref'
       - 'scripts/install-harbor-kubernetes-candidate.sh'
       - 'scripts/build-harbor-runner-image.sh'
+      - 'scripts/resolve-harbor-kubernetes-task-image.sh'
       - 'test/harbor-kubernetes-acceptance.sh'
       - 'test/fixtures/harbor-kubernetes/**'
       - '.github/workflows/ace-harbor-kubernetes.yml'
@@ -87,10 +88,10 @@ jobs:
         if: matrix.mode == 'parity'
         run: |
           set -eu
-          docker pull ubuntu:24.04
-          image="$(docker image inspect --format '{{index .RepoDigests 0}}' ubuntu:24.04)"
-          case "$image" in ubuntu@sha256:*) image="docker.io/library/$image";; esac
-          printf '%s\n' "$image" | grep -Eq '^docker.io/library/ubuntu@sha256:[a-f0-9]{64}$'
+          image="$(/nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash scripts/resolve-harbor-kubernetes-task-image.sh)"
+          docker pull "$image"
+          docker image inspect "$image" >/dev/null
+          printf '%s\n' "$image" | grep -Eq '^public\.ecr\.aws/docker/library/ubuntu@sha256:[a-f0-9]{64}$'
           sudo k3s ctr images pull --platform linux/amd64 "$image"
           printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
       - name: Preload the synthetic task image through containerd alone
@@ -98,9 +99,8 @@ jobs:
         run: |
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'PRELOAD'
           set -euo pipefail
-          digest="$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/ubuntu:24.04)"
-          image="docker.io/library/ubuntu@$digest"
-          printf '%s\n' "$image" | grep -Eq '^docker.io/library/ubuntu@sha256:[a-f0-9]{64}$'
+          image="$(bash scripts/resolve-harbor-kubernetes-task-image.sh)"
+          printf '%s\n' "$image" | grep -Eq '^public\.ecr\.aws/docker/library/ubuntu@sha256:[a-f0-9]{64}$'
           sudo k3s ctr images pull --platform linux/amd64 "$image"
           printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
           PRELOAD

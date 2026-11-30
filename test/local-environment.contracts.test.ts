@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
@@ -22,6 +23,51 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
 test('Harbor collision sentinel uses an existing namespace service account', () => {
   const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
   assert.match(script, /metadata:\{name:"foreign-sentinel"\},spec:\{serviceAccountName:"ace-harbor-task"/u);
+});
+
+test('Harbor k3s resolves its synthetic Ubuntu task image through the ECR mirror', () => {
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
+  assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 2);
+  const parityImageStep = workflow.match(/- name: Freeze one public task image for both runtimes([\s\S]*?)(?=\n      - name:)/u)?.[1];
+  assert.ok(parityImageStep, 'the parity image-resolution step must remain present');
+  assert.match(parityImageStep, /nix .*develop \.#harbor-kubernetes[\s\S]*--command bash scripts\/resolve-harbor-kubernetes-task-image\.sh/u,
+    'the parity runner must resolve the image inside the pinned Nix devshell that provides skopeo');
+  const validationFragments = [...workflow.matchAll(/printf '([^']+)' "\$image" \| grep -Eq '([^']+)'/gu)];
+  assert.equal(validationFragments.length, 2);
+  for (const [, format, pattern] of validationFragments) {
+    const formatted = spawnSync('printf', [format, 'public.ecr.aws/docker/library/ubuntu@sha256:' + 'a'.repeat(64)], { encoding: 'utf8' });
+    assert.equal(formatted.status, 0, formatted.stderr || formatted.stdout);
+    const checked = spawnSync('grep', ['-Eq', pattern], { encoding: 'utf8', input: formatted.stdout });
+    assert.equal(checked.status, 0, 'workflow image validation rejected the ECR digest: ' + pattern);
+  }
+
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'ace-harbor-image-resolver-'));
+  const callLog = join(temporaryDirectory, 'skopeo-args');
+  const skopeo = join(temporaryDirectory, 'skopeo');
+  const digest = 'sha256:' + 'a'.repeat(64);
+  writeFileSync(skopeo, '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$ACE_TEST_SKOPEO_LOG"\nprintf "%s\\n" "$ACE_TEST_SKOPEO_DIGEST"\n', { mode: 0o700 });
+  chmodSync(skopeo, 0o700);
+  const environment = {
+    PATH: temporaryDirectory + ':' + (process.env.PATH ?? ''),
+    ACE_TEST_SKOPEO_LOG: callLog,
+    ACE_TEST_SKOPEO_DIGEST: digest,
+  };
+
+  try {
+    const resolver = join(repositoryRoot, 'scripts', 'resolve-harbor-kubernetes-task-image.sh');
+    const result = spawnSync('bash', [resolver], { cwd: repositoryRoot, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(result.stdout.trim(), 'public.ecr.aws/docker/library/ubuntu@' + digest);
+    assert.equal(readFileSync(callLog, 'utf8').trim(),
+      'inspect --format {{.Digest}} docker://public.ecr.aws/docker/library/ubuntu:24.04');
+
+    const invalid = spawnSync('bash', [resolver], {
+      cwd: repositoryRoot, encoding: 'utf8', env: { ...environment, ACE_TEST_SKOPEO_DIGEST: 'not-a-digest' },
+    });
+    assert.notEqual(invalid.status, 0, 'a malformed registry digest must not be emitted as an image reference');
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
