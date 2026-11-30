@@ -47,6 +47,30 @@ let
     '';
   };
 
+  codebaseMemoryCli = pkgs.stdenvNoCC.mkDerivation {
+    pname = "codebase-memory-mcp";
+    version = "0.12.1";
+    src = pkgs.fetchurl {
+      url = "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz";
+      hash = "sha256-jD0DQQZDAeeOzITPc0jU4sZWKg9XRIJD6lYKqjTeNsE=";
+    };
+    nativeBuildInputs = [ pkgs.gnutar ];
+    dontUnpack = true;
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      install -dm755 "$out/bin"
+      mkdir source
+      tar --extract --gzip --file="$src" --directory=source codebase-memory-mcp
+      install -m 0555 source/codebase-memory-mcp "$out/bin/codebase-memory-mcp"
+      runHook postInstall
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      "$out/bin/codebase-memory-mcp" --version | grep -F "0.12.1"
+    '';
+  };
+
   helm = pkgs.kubernetes-helm;
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
@@ -136,6 +160,7 @@ let
       pkgs.gnugrep
       pkgs.findutils
       pkgs.gettext
+      codebaseMemoryCli
     ];
 
     shellHook = ''
@@ -153,5 +178,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode devShell helm k3sUnit manager serviceBundle;
+  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle;
 }

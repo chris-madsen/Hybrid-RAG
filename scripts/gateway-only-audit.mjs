@@ -8,9 +8,9 @@ const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).spli
 const results = [];
 const matcher = new RegExp(removed, 'gi');
 // Codebase Memory is a THIRD-PARTY native code-index CLI, not the retired
-// model-invoked tool transport. Allow exactly its branded executable/package
-// name while rejecting every other occurrence of the retired protocol token.
-const approvedNativeCLI = new RegExp(`(?<![\\w-])codebase-memory-${removed}(?![\\w-])`, 'gi');
+// model-invoked tool transport. Allow its exact binary name and pinned portable
+// Linux release asset while rejecting every other occurrence of the retired token.
+const approvedNativeCLI = new RegExp(`(?<![\\w-])codebase-memory-${removed}(?:-linux-amd64-portable\\.tar\\.gz)?(?![\\w-])`, 'gi');
 // Only the two maintained npm lockfiles and canonical, correctly sized SRI
 // fields are exempt. Package names, URLs, other fields and malformed digests
 // are still scanned.
