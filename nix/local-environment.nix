@@ -71,7 +71,7 @@ let
       pkgs.ethtool
       pkgs.socat
     ]}
-    ExecStart=${pkgs.k3s_1_37}/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600
+    ExecStart=${pkgs.k3s_1_37}/bin/k3s server --data-dir=/var/lib/rancher/k3s --write-kubeconfig=/var/lib/rancher/k3s/ace-local.yaml --write-kubeconfig-mode=0600 --kubelet-arg=pod-max-pids=256
     Restart=always
     RestartSec=5s
     KillMode=process

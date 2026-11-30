@@ -130,6 +130,7 @@ test('generated k3s unit is pinned and has no Docker dependency', {
   assert.match(k3sUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/k3s server/u);
   assert.match(k3sUnit, /--data-dir=\/var\/lib\/rancher\/k3s/u);
   assert.match(k3sUnit, /--write-kubeconfig=\/var\/lib\/rancher\/k3s\/ace-local\.yaml/u);
+  assert.match(k3sUnit, /--kubelet-arg=pod-max-pids=256/u);
   assert.match(k3sUnit, /Restart=always/u);
   assert.doesNotMatch(k3sUnit, /docker|podman/iu);
 

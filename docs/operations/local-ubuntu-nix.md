@@ -62,6 +62,9 @@ runtime; the host and plugin share the compiler, CGO mode, module workspace,
 build tags, and trim-path options. The Alpine runtime installs the pinned musl
 packages needed by the executable and plugin.
 
+The Nix-generated k3s unit sets kubelet `pod-max-pids=256`, the process limit
+required by the isolated Harbor Kubernetes task acceptance.
+
 Install the project dependencies once:
 
 ~~~bash
