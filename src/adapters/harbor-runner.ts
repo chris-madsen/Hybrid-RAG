@@ -61,7 +61,7 @@ export const makeNodeCommandPort = (): CommandPort => ({
 });
 
 export const makeHarborRunner = (command: CommandPort, executable = 'harbor'): HarborRunner => ({
-  run: (args, timeoutMs = 3_600_000) => Effect.catchAll(Effect.tryPromise<Result<HarborRunOutput, ReturnType<typeof domainError>>, ReturnType<typeof domainError>>({
+  run: (args, timeoutMs = 3_600_000) => Effect.catch(Effect.tryPromise<Result<HarborRunOutput, ReturnType<typeof domainError>>, ReturnType<typeof domainError>>({
     try: async () => {
       if (args.length === 0) return err(domainError('INVALID_INPUT', 'harbor_args', 'Harbor arguments must not be empty'));
       const result = await command.run(executable, args, timeoutMs);

@@ -23,7 +23,7 @@ This document describes the operational test loop. Normative capability acceptan
 | `npm run build` | Emit `dist/`; incremental state is reused locally | Runtime/E2E preparation |
 | `npm run verify:pr` | Typecheck + selected affected/limited smoke TS tests + lint + architecture + SDLC preflight | Fast PR/handoff; **not a full acceptance claim** |
 | `npm run verify:pr:affected` | Compatibility alias to the bounded `verify:pr` | Legacy local invocations |
-| `npm run verify:full` | All deterministic TS/Hermes, lint, build/source provenance, architecture, SDLC and Gateway property tests | Scheduled nightly/manual; not every PR |
+| `npm run verify:full` | All deterministic TS/Hermes, lint, build/source provenance, architecture, SDLC and Gateway property tests | Scheduled nightly/manual; also the native CBM dependency-change workflow |
 
 A clean CI worker installs dependencies once with:
 
@@ -102,6 +102,7 @@ There are **two automatic execution scopes**, with optional manual full verifica
 4. Go/Bifröst changes: only Go `test`/`vet` on changed Go scope. Hermes plugin changes: only its Python tests. Shared public-contract fixture changes trigger all three applicable language gates.
 5. Keep scoped secret scanning and actionlint/zizmor on changed workflows. These security checks are fast and independent; do not disable them to save minutes.
 6. No unrelated full native-provider, non-TS rust-analyzer, Harbor, TypeScript-wide `npm test`, Knip or OSV scans on an ordinary PR unless an applicable dependency scope explicitly triggers the checks below. A green fast PR is **not** a provider/release/whole-repo certification.
+7. Effect major-version changes affect application-wide execution semantics. On those PRs only, verify the npm lock by offline npm regeneration after the clean install, check source-clean provenance after the real TypeScript LSP build, and run the real non-TypeScript LSP job. The existing native CBM workflow already triggers full deterministic regression on the changed npm manifest/lock; do not duplicate that full suite in the focused job. The dependency-change CBM/TypeScript LSP and native projection gates still apply. These are local/synthetic CI tests, not authorization for real model-provider egress.
 
 **Nightly full** (`schedule`, plus manual `workflow_dispatch`):
 

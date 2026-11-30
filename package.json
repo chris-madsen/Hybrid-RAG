@@ -97,7 +97,7 @@
     "test:ace-plan-refinement": "node --test test/ace-plan-refinement.test.mjs"
   },
   "dependencies": {
-    "effect": "3.22.5",
+    "effect": "4.1.5",
     "typescript": "5.9.3",
     "typescript-language-server": "6.1.0",
     "vscode-jsonrpc": "10.0.1",

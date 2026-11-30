@@ -37,7 +37,7 @@ const externalFailure = (response: HttpResponse, provider: string): Result<never
 const successful = (response: HttpResponse): boolean => response.status >= 200 && response.status < 300;
 
 export const makeFetchHttpPort = (): HttpPort => ({
-  request: (request: HttpRequest) => Effect.catchAll(Effect.tryPromise<Result<HttpResponse, DomainError>, DomainError>({
+  request: (request: HttpRequest) => Effect.catch(Effect.tryPromise<Result<HttpResponse, DomainError>, DomainError>({
     try: async (signal) => {
       const timeout = AbortSignal.timeout(request.timeoutMs ?? 10_000);
       const response = await fetch(request.url, {
