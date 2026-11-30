@@ -1,0 +1,53 @@
+name: CBM upstream isolated BM25 experiment
+on:
+  push:
+    branches: ['research/363-cbm-upstream-bm25-e2e']
+permissions:
+  contents: read
+jobs:
+  native-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch exact public upstream source
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/cbm"
+          git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/DeusData/codebase-memory-mcp.git
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 origin d5e39e5a4838bbc6988dae487dbdb75fa914b64f
+          git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+      - name: Apply proposed native source change
+        if: matrix.variant == 'candidate'
+        run: |
+          git -C "$RUNNER_TEMP/cbm" apply --check "$GITHUB_WORKSPACE/upstream-cbm-experiment/named-variable.patch"
+          git -C "$RUNNER_TEMP/cbm" apply "$GITHUB_WORKSPACE/upstream-cbm-experiment/named-variable.patch"
+          git -C "$RUNNER_TEMP/cbm" diff --check
+      - name: Build actual native binary
+        working-directory: ${{ runner.temp }}/cbm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+          scripts/build.sh CC=gcc CXX=g++
+          sha256sum build/c/codebase-memory-mcp
+      - name: Execute identical production-binary regression oracle
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          set +e
+          python3 "$GITHUB_WORKSPACE/upstream-cbm-experiment/e2e.py" "$RUNNER_TEMP/cbm/build/c/codebase-memory-mcp"
+          status=$?
+          set -e
+          if [ "$VARIANT" = baseline ]; then
+            test "$status" -eq 42
+          else
+            test "$status" -eq 0
+          fi
