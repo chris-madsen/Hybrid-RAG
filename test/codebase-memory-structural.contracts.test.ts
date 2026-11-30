@@ -54,6 +54,26 @@ test('CBM outline failures never silently fall back to ast-grep or a custom pars
   if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
 });
 
+test('CBM outline with valid start but impossible end never becomes a clipped source citation', () => {
+  const source = Buffer.from('export const marker = 913;\nexport const other = 914;\n');
+  for (const endLine of [999, 0, 1.5, Number.NaN]) {
+    const analysis = cbmOutlineToAnalysis('src/marker.ts' as never, source, [{
+      name: 'marker', label: 'Variable', startLine: 1, endLine, qualifiedName: 'fixture.marker',
+    }]);
+    assert.equal(analysis._tag, 'Err', String(endLine));
+    if (analysis._tag === 'Err') assert.equal(analysis.error.code, 'INVALID_EXTERNAL_RESPONSE');
+  }
+  const valid = cbmOutlineToAnalysis('src/marker.ts' as never, source, [{
+    name: 'marker', label: 'Variable', startLine: 1, endLine: 1, qualifiedName: 'fixture.marker',
+  }]);
+  assert.equal(valid._tag, 'Ok');
+  if (valid._tag === 'Ok') {
+    const symbol = valid.value.symbols[0]!;
+    assert.equal(source.subarray(symbol.startByteOffset, symbol.endByteOffset).toString('utf8'),
+      'export const marker = 913;\n');
+  }
+});
+
 test('declaration-free files still become exact, bounded source chunks', () => {
   const source = Buffer.from('{"feature":true}\n');
   const analysis = cbmOutlineToAnalysis('src/config.json' as never, source, []);

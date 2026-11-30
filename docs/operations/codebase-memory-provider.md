@@ -110,9 +110,13 @@ The native context provider reuses the verified source-plan pipeline with CBM's 
 
 Execution plan: [native CBM cutover and legacy retirement](../plans/2026-11-25-native-cbm-cutover-and-legacy-retirement.md). The dated acceptance reports remain historical evidence; the merge of #366 accepted only the migration slice, not production readiness or completion of #363/#364.
 
-### Explicit symbol lookup
+### Native free-text retrieval and outline integrity
 
-The native adapter supplements semantic search for bounded, explicitly named identifiers with CBM's own read-only graph query (`n.name`), preserving the qualified-symbol-to-source verification pipeline. Explicit file mentions only disambiguate graph-returned candidates. This is not a second lexical index or external LSP. Real scale acceptance remains measured at the final assembled context; secret policy is unchanged.
+The current adapter sends the original free-text request to upstream `search_graph` BM25 without local keyword extraction, fallback ranking, or score fusion. The previously documented explicit-symbol expansion was retired; it is not an active runtime path.
+
+The standalone-variable development probe remains an observed quality miss. At [v0.12.1, a7158ac2](https://github.com/DeusData/codebase-memory-mcp/blob/a7158ac2f48ca646b4527341b76f930f2aeff87e/src/mcp/mcp.c#L4283-L4300), `bm25_search` excludes File, Folder, Variable and Project nodes before applying the optional label filter. This is a provider-side retrieval limitation, not evidence that the variable was absent from the source index. The latest published release checked on 2026-11-30 is still v0.12.1. Upstream [main d5e39e5](https://github.com/DeusData/codebase-memory-mcp/blob/d5e39e5a4838bbc6988dae487dbdb75fa914b64f/src/mcp/mcp.c#L4146-L4160) permits explicit label-scoped retrieval (see [upstream #2386](https://github.com/DeusData/codebase-memory-mcp/issues/2386)) but intentionally still excludes Variable nodes from unlabelled BM25. Do not claim that a version bump alone resolves the free-text miss. Investigate a maintained upstream solution for broader native ranking before proposing a changed retrieval strategy; do not restore ACE-side query heuristics or silently omit this observation from the quality report.
+
+ACE verifies the native outline's raw pagination metadata (offset, limit, returned, total and has_more), rejects changing totals and invalidated local publication generations, and rejects malformed nonempty or out-of-source line spans rather than clipping to EOF. Empty line fields are native non-source nodes; they count toward raw page completeness but cannot become source candidates. These checks do not prove an immutable upstream daemon snapshot against a separate writer with unchanged totals. Independent shared-cache and frozen retrieval holdout acceptance remain open.
 
 ## Native daemon boundary
 

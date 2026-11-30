@@ -186,6 +186,50 @@ test('free-text retrieval delegates unchanged query and ranking to native CBM BM
   }
 });
 
+test('native outline accepts complete raw pages and rejects missing or mixed generations', async () => {
+  const operations: string[] = [];
+  let invalidateOnOutline = false;
+  let reindexDuringOutline: Promise<{ readonly _tag: string }> | undefined;
+  const graph = makeCodebaseMemoryGraph({
+    rootPath: resolve(process.cwd()),
+    command: process.execPath,
+    args: [resolve('test/fixtures/cbm-stdio-fixture.mjs'), '--native-outline-pages'],
+    candidates: () => [],
+    trace: { record: (event) => {
+      if (event.operation !== 'get_file_outline') return;
+      operations.push(event.operation);
+      if (invalidateOnOutline) {
+        invalidateOnOutline = false;
+        reindexDuringOutline = Effect.runPromise(graph.reindex());
+      }
+    } },
+  });
+  try {
+    assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
+    const complete = await Effect.runPromise(graph.outline('src/paged.ts' as never));
+    assert.equal(complete._tag, 'Ok');
+    if (complete._tag === 'Ok') {
+      assert.equal(complete.value.length, 200);
+      assert.equal(complete.value[0]?.qualifiedName, 'fixture.symbol1');
+      assert.equal(complete.value.at(-1)?.qualifiedName, 'fixture.symbol200');
+    }
+    assert.equal(operations.length, 2);
+    for (const file of ['false-terminal', 'short-page', 'wrong-offset', 'changing-total', 'malformed-range']) {
+      const result = await Effect.runPromise(graph.outline(('src/' + file + '.ts') as never));
+      assert.equal(result._tag, 'Err', file);
+      if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE', file);
+    }
+    operations.length = 0;
+    invalidateOnOutline = true;
+    const raced = await Effect.runPromise(graph.outline('src/paged.ts' as never));
+    assert.equal(raced._tag, 'Err');
+    if (raced._tag === 'Err') assert.equal(raced.error.code, 'NOT_READY');
+    assert.equal(operations.length, 1, 'a retired outline generation cannot continue paging');
+    assert.ok(reindexDuringOutline);
+    assert.equal((await reindexDuringOutline)._tag, 'Ok');
+  } finally { await graph.close(); }
+});
+
 test('native Cypher diagnostics decode source paths from upstream wire shape', () => {
   assert.deepEqual(nativeQueryGraphFiles(resolve(process.cwd()), {
     columns: ['file', 'qn'], rows: [

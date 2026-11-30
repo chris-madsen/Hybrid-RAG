@@ -45,6 +45,13 @@ export const cbmOutlineToAnalysis = (
   const symbols: StructuralSymbol[] = [];
   const seen = new Set<string>();
   for (const entry of outline) {
+    // The upstream range is inclusive. Never clamp a malformed end line to
+    // EOF and turn an invalid graph coordinate into apparently verified bytes.
+    if (!Number.isSafeInteger(entry.startLine) || !Number.isSafeInteger(entry.endLine)
+      || entry.startLine < 1 || entry.endLine < entry.startLine || entry.endLine > starts.length) {
+      return err(domainError('INVALID_EXTERNAL_RESPONSE', repoPath,
+        'native CBM outline references lines outside the verified source'));
+    }
     const start = starts[entry.startLine - 1];
     const end = starts[entry.endLine] ?? source.byteLength;
     if (start === undefined || !Number.isSafeInteger(end) || end <= start

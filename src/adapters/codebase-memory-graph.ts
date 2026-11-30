@@ -59,8 +59,8 @@ export const parseCodebaseMemoryFileOutline = (
 ): readonly NativeOutlineRow[] | undefined => {
   const o = object(value);
   if (o === undefined || o.file_path !== file || !Array.isArray(o.cols)
-    || !Array.isArray(o.rows) || typeof o.total !== 'number'
-    || typeof o.has_more !== 'boolean' || o.has_more) return undefined;
+    || !Array.isArray(o.rows) || typeof o.total !== 'number' || !Number.isSafeInteger(o.total)
+    || o.total < 0 || typeof o.has_more !== 'boolean' || o.has_more) return undefined;
   const ni = o.cols.indexOf('name'), li = o.cols.indexOf('label');
   const ri = o.cols.indexOf('lines'), qi = o.cols.indexOf('qn');
   if ([ni, li, ri, qi].some(i => i < 0)) return undefined;
@@ -69,8 +69,9 @@ export const parseCodebaseMemoryFileOutline = (
     if (!Array.isArray(row) || typeof row[ni] !== 'string'
       || typeof row[li] !== 'string' || typeof row[ri] !== 'string'
       || typeof row[qi] !== 'string') return undefined;
+    if (row[ri] === '') continue; // Native non-source nodes have an empty line field.
     const match = /^(\d+)-(\d+)$/u.exec(row[ri]);
-    if (!match) continue; // Non-source graph nodes have no byte-addressable range.
+    if (!match) return undefined;
     const startLine = Number(match[1]), endLine = Number(match[2]);
     if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)
       || startLine < 1 || endLine < startLine) return undefined;
@@ -253,28 +254,42 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
 
   const outline = (filePath: RepoPath): Effect.Effect<Result<readonly NativeOutlineRow[], DomainError>> =>
     Effect.promise(async () => {
-      if (project === undefined || reindexing !== undefined) {
+      if (closed || project === undefined || reindexing !== undefined) {
         return err(domainError('NOT_READY', 'codebase_memory', 'native graph must be indexed before extracting symbols'));
       }
+      const outlineProject = project;
+      const outlineGeneration = generation;
+      const isCurrent = (): boolean => !closed && project === outlineProject
+        && reindexing === undefined && generation === outlineGeneration;
+      const invalidated = () => err(domainError('NOT_READY', 'codebase_memory.outline',
+        'native graph invalidated during file outline retrieval'));
+      const invalidPage = () => err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.outline',
+        'native file outline pagination metadata is missing or contradictory'));
       const rows: NativeOutlineRow[] = [];
-      // Native API has stable pagination; no truncated file can silently be
-      // considered fully indexed. The cap is an explicit coverage failure.
+      let previousTotal: number | undefined;
+      // Upstream v0.12.1 handle_get_file_outline reports the raw row count,
+      // offset, limit, exact total and has_more. Validate before filtering
+      // non-source rows; otherwise skipped rows can silently hide declarations.
       for (let offset = 0; offset < 4000; offset += 200) {
+        if (!isCurrent()) return invalidated();
         const output = await invoke('get_file_outline', {
-          project, file_path: filePath, limit: 200, offset, format: 'json',
+          project: outlineProject, file_path: filePath, limit: 200, offset, format: 'json',
         });
+        if (!isCurrent()) return invalidated();
         if (output._tag === 'Err') return output;
         const o = object(output.value);
         if (o === undefined || o.file_path !== filePath || !Array.isArray(o.cols)
-          || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean') {
-          return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.outline', 'invalid native file outline'));
-        }
-        // Per-page parse must not pretend an incomplete page is complete.
+          || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean'
+          || typeof o.total !== 'number' || !Number.isSafeInteger(o.total) || o.total < offset
+          || o.offset !== offset || o.limit !== 200 || o.returned !== o.rows.length
+          || o.rows.length !== Math.min(200, o.total - offset)
+          || o.has_more !== (offset + o.rows.length < o.total)
+          || (previousTotal !== undefined && o.total !== previousTotal)) return invalidPage();
+        previousTotal = o.total;
         const page = parseCodebaseMemoryFileOutline(filePath, { ...o, has_more: false });
         if (page === undefined) return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.outline', 'invalid native outline table'));
         rows.push(...page);
         if (!o.has_more) return ok(rows);
-        if (o.rows.length === 0) break;
       }
       return err(domainError('NOT_READY', 'codebase_memory.outline', 'native file outline exceeded bounded pagination'));
     });
