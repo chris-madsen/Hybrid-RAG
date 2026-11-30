@@ -33,6 +33,19 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
   await assert.rejects(readFile('infra/k8s/ace-local/ace-' + String.fromCharCode(109, 99, 112) + '.yaml', 'utf8'), { code: 'ENOENT' });
   await assert.rejects(readFile('scripts/kubectl-ace-' + String.fromCharCode(109, 99, 112) + '.sh', 'utf8'), { code: 'ENOENT' });
   const localValues = await readFile('infra/k8s/ace-local/bifrost-values.yaml.in', 'utf8');
+  assert.match(
+    localValues,
+    /initContainers:\n\s+- name: ace-state-permissions[\s\S]*?test ! -L \/var\/lib\/ace[\s\S]*?chmod 0755 \/var\/lib\/ace[\s\S]*?chmod 0700 \/var\/lib\/ace\/cbm-cache/u,
+  );
+  assert.match(
+    localValues,
+    /for directory in state artifacts cbm-cache native-home; do[\s\S]*?test ! -L "\$path"[\s\S]*?mkdir -p -- "\$path"[\s\S]*?test -d "\$path"/u,
+  );
+  assert.match(localValues, /name: ace-state-permissions[\s\S]*?runAsUser: 0/u);
+  assert.match(
+    localValues,
+    /name: ace-state-permissions[\s\S]*?capabilities:[\s\S]*?drop:[\s\S]*?- ALL[\s\S]*?add:[\s\S]*?- CHOWN[\s\S]*?- FOWNER/u,
+  );
   assert.match(localValues, /ACE_WORKSPACE_ID\n\s+value: ace-local-workspace-v2/u);
   assert.match(localValues, /ACE_BIFROST_WORKSPACE_ID\n\s+value: ace-local-workspace-v2/u);
   assert.match(localValues, /ACE_WORKSPACE_ROOT\n\s+value: \/workspace\/Hybrid-RAG/u);

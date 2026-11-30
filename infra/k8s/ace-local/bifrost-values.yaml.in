@@ -56,6 +56,49 @@ securityContext:
   readOnlyRootFilesystem: false
   runAsUser: 1000
   runAsNonRoot: true
+initContainers:
+  - name: ace-state-permissions
+    image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
+    imagePullPolicy: Never
+    command:
+      - /bin/sh
+      - -ec
+    args:
+      - |
+        set -eu
+        test ! -L /var/lib/ace
+        chmod 0755 /var/lib/ace
+        for directory in state artifacts cbm-cache native-home; do
+          path="/var/lib/ace/$directory"
+          test ! -L "$path"
+          mkdir -p -- "$path"
+          test -d "$path"
+        done
+        chown --no-dereference 1000:1000 /var/lib/ace/state /var/lib/ace/artifacts /var/lib/ace/cbm-cache /var/lib/ace/native-home
+        chmod 0750 /var/lib/ace/state /var/lib/ace/artifacts
+        chmod 0700 /var/lib/ace/cbm-cache /var/lib/ace/native-home
+    volumeMounts:
+      - name: ace-state
+        mountPath: /var/lib/ace
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+        add:
+          - CHOWN
+          - FOWNER
+      readOnlyRootFilesystem: true
+      runAsGroup: 0
+      runAsNonRoot: false
+      runAsUser: 0
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
 extraContainers:
   - name: ace-context
     image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
