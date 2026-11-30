@@ -150,8 +150,8 @@ diff --git a/src/mcp/mcp.c b/src/mcp/mcp.c
 +        return false;
 +    }
 +    const char *sql = "SELECT 1 FROM json_each(?1) AS tokens CROSS JOIN nodes AS n "
-+                      "WHERE n.project = ?2 AND n.name = tokens.value "
-+                      "AND n.label = 'Variable' LIMIT 1";
++                      "INDEXED BY idx_nodes_name WHERE n.project = ?2 "
++                      "AND n.name = tokens.value AND n.label = 'Variable' LIMIT 1";
 +    sqlite3_stmt *st = NULL;
 +    if (sqlite3_prepare_v2(db, sql, BM25_SQL_AUTO_LEN, &st, NULL) != SQLITE_OK) {
 +        return true; /* Cannot establish that the bounded window suffices. */

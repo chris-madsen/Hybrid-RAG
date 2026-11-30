@@ -29,6 +29,8 @@ jobs:
         run: |
           git -C "$RUNNER_TEMP/cbm" apply --check "$GITHUB_WORKSPACE/upstream-cbm-experiment/named-variable.patch"
           git -C "$RUNNER_TEMP/cbm" apply "$GITHUB_WORKSPACE/upstream-cbm-experiment/named-variable.patch"
+          git -C "$RUNNER_TEMP/cbm" apply --check "$GITHUB_WORKSPACE/upstream-cbm-experiment/native-regression.patch"
+          git -C "$RUNNER_TEMP/cbm" apply "$GITHUB_WORKSPACE/upstream-cbm-experiment/native-regression.patch"
           git -C "$RUNNER_TEMP/cbm" diff --check
       - name: Build actual native binary
         working-directory: ${{ runner.temp }}/cbm
@@ -51,3 +53,7 @@ jobs:
           else
             test "$status" -eq 0
           fi
+      - name: Run existing native MCP suite with the two new C regressions
+        if: matrix.variant == 'candidate'
+        working-directory: ${{ runner.temp }}/cbm
+        run: scripts/test.sh --suites mcp CC=gcc CXX=g++
