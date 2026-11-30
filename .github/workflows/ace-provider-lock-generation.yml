@@ -23,22 +23,24 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check uv==0.13.9
           uv --version
-          uv lock --python 3.13 --default-index https://pypi.org/simple
-          uv lock --check
-          cp uv.lock "$RUNNER_TEMP/ace-httpx.lock"
-          sed -i 's/graphiti-core\[falkordb\]==0.31.2/graphiti-core[falkordb]==0.32.1/' pyproject.toml
-          uv lock --python 3.13 --default-index https://pypi.org/simple
+          cp uv.lock "$RUNNER_TEMP/ace-original.lock"
+          cp pyproject.toml "$RUNNER_TEMP/ace-httpx.toml"
+          sed -i 's/httpx==0.29.0/httpx==0.28.1/; s/graphiti-core\[falkordb\]==0.31.2/graphiti-core[falkordb]==0.32.1/' pyproject.toml
+          uv lock --python 3.13 --default-index https://pypi.org/simple --prerelease disallow
           uv lock --check
           cp uv.lock "$RUNNER_TEMP/ace-graphiti.lock"
           python - <<'PY'
           import hashlib, json, os
           from pathlib import Path
-          for name in ("httpx", "graphiti"):
-              data = (Path(os.environ["RUNNER_TEMP"]) / f"ace-{name}.lock").read_bytes()
-              text = data.decode("utf-8")
-              print(f"ACE_LOCK_SHA {name} {hashlib.sha256(data).hexdigest()} {len(data)}")
-              for i in range(0, len(text), 3000):
-                  print(f"ACE_LOCK_DATA {name} {i} " + json.dumps(text[i:i+3000]))
+          name = "graphiti"
+          data = (Path(os.environ["RUNNER_TEMP"]) / f"ace-{name}.lock").read_bytes()
+          text = data.decode("utf-8")
+          print(f"ACE_LOCK_SHA {name} {hashlib.sha256(data).hexdigest()} {len(data)}")
+          for i in range(0, len(text), 3000):
+              print(f"ACE_LOCK_DATA {name} {i} " + json.dumps(text[i:i+3000]))
           PY
+          cp "$RUNNER_TEMP/ace-original.lock" uv.lock
+          cp "$RUNNER_TEMP/ace-httpx.toml" pyproject.toml
+          uv lock --python 3.13 --default-index https://pypi.org/simple --prerelease disallow
       - name: Prevent merging temporary generation workflow
         run: exit 1
