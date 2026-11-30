@@ -32,7 +32,7 @@ ENV ACE_STATE_DIR=/var/lib/ace/state \
     TMPDIR=/tmp
 
 # Native code retrieval only; no separate vector service or Python workers.
-FROM ace-base AS native-cbm
+FROM ace-base AS native-cbm-runtime
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git procps \
   && rm -rf /var/lib/apt/lists/* \
@@ -48,3 +48,15 @@ ENV HOME=/var/lib/ace/native-home
 USER node
 CMD ["node", "/opt/ace/dist/bin/ace-runtime.js"]
 
+
+# Test-only image: reuse the existing netlink namespace oracle for private holdouts.
+# The production native-cbm stage remains unchanged.
+FROM native-cbm-runtime AS native-cbm-holdout
+USER root
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends iproute2 \
+  && rm -rf /var/lib/apt/lists/*
+USER node
+
+# Keep the default and explicitly selected production target identical.
+FROM native-cbm-runtime AS native-cbm

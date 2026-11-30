@@ -15,6 +15,7 @@ import { assertNativeDevelopmentHoldout, assertNativeReleaseHoldout, checkedFroz
   type NativeProjectionCapture, type NativeProjectionEvidence } from './native-projection-evidence.js';
 import { resolveNativeCandidateLimitConfig } from './native-holdout-runner-config.mjs';
 import { resolveRealProviderRuntime } from './real-provider-runtime.mjs';
+import { assertLoopbackOnlyNetworkNamespace } from './network-namespace-evidence.mjs';
 import { spawnRealProviderProcess, stopRealProviderProcess } from './real-provider-process.mjs';
 
 const args = process.argv.slice(2);
@@ -22,7 +23,10 @@ const [holdoutArg, manifestArg, repositoryId, checkoutArg, outputArg, candidateL
 assert.ok(holdoutArg && manifestArg && repositoryId && checkoutArg && outputArg && (args.length === 5 || args.length === 6),
   'Usage: npm run run:native-retrieval-holdout -- <holdout.json> <manifest.json> <repo-id> <checkout> <new-external-output-dir> [--dev-candidate-limit=<1..20>]');
 assert.ok(process.platform === 'linux' && process.env.ACE_CBM_HOLDOUT_ISOLATED === 'true',
-  'run only in a dedicated Linux account or isolated container with no unrelated CBM daemon; no model egress');
+  'run only in a dedicated Linux loopback-only network namespace with no unrelated CBM daemon; no model egress');
+// A user-set flag is not evidence of kernel-enforced network isolation.
+// Reject before reading the private holdout or manifest, not just before sending.
+assertLoopbackOnlyNetworkNamespace();
 const runtime = await resolveRealProviderRuntime(import.meta.dirname);
 assert.ok(runtime.runnerClean && runtime.runnerCommit === runtime.sourceCommit, 'runner and compiled ACE must be the same clean commit');
 const command = process.env.ACE_CBM_COMMAND;
@@ -73,6 +77,8 @@ await verifyCheckout();
 await mkdir(output, { mode: 0o700 }); // fresh path, never overwrite evidence
 const home = join(output, 'native-home');
 await mkdir(home, { mode: 0o700 });
+const nativeRuntimeDir = join(output, 'r');
+await mkdir(nativeRuntimeDir, { mode: 0o700 });
 const tracePath = join(output, 'retrieval-trace.jsonl');
 const workspaceId = randomUUID();
 const secret = randomUUID();
@@ -92,7 +98,7 @@ const child = spawnRealProviderProcess(process.execPath, [runtime.executable], {
   env: {
     PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'C.UTF-8',
     HOME: home, XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'),
-    CBM_CACHE_DIR: join(home, 'cbm-cache'), CBM_ALLOWED_ROOT: workspace,
+    CBM_CACHE_DIR: join(home, 'cbm-cache'), CBM_RUNTIME_DIR: nativeRuntimeDir, CBM_ALLOWED_ROOT: workspace,
     ACE_CBM_COMMAND: command, ACE_RUNTIME_ROOT: runtime.runtimeRoot,
     ACE_WORKSPACE_ROOT: workspace, ACE_ALLOWED_ROOTS: workspace, ACE_WORKSPACE_ID: workspaceId,
     ACE_STATE_DIR: join(output, 'state'), ACE_ARTIFACT_DIR: join(output, 'artifacts'),
@@ -131,6 +137,7 @@ try {
     child.once('error', () => finish(new Error('native holdout runtime spawn failed')));
     child.once('exit', () => finish(new Error('native holdout runtime exited before ready')));
   });
+  assertLoopbackOnlyNetworkNamespace();
   const endpoint = 'http://127.0.0.1:' + port + '/internal/ace-context/v3';
   const headers = { authorization: 'Bearer ' + secret, 'content-type': 'application/json', connection: 'close' };
   const health = await fetch(endpoint + '/health', { headers, signal: AbortSignal.timeout(10_000), redirect: 'error' });

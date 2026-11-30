@@ -1,6 +1,20 @@
 name: ACE dependency usage and advisory reports
 
 on:
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'typespec/package.json'
+      - 'typespec/package-lock.json'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'requirements-provider.txt'
+      - 'integrations/bifrost/ace-connector/go.mod'
+      - 'integrations/bifrost/ace-connector/go.sum'
+      - 'rust/**/Cargo.toml'
+      - 'rust/**/Cargo.lock'
+      - '.github/workflows/ace-dependency-usage.yml'
   workflow_dispatch:
   schedule:
     - cron: "13 3 * * *"
@@ -10,6 +24,7 @@ permissions:
 
 jobs:
   knip-report:
+    if: github.event_name != 'pull_request'
     name: Knip non-blocking nightly report
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -29,8 +44,7 @@ jobs:
         run: npm run analyze:dependencies
 
   osv-scheduled-report:
-    name: Scheduled OSV report
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Scoped OSV advisory report
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
     permissions:
       actions: read
@@ -42,4 +56,4 @@ jobs:
         ./
       fail-on-vuln: false
       upload-sarif: false
-      ref: main
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}

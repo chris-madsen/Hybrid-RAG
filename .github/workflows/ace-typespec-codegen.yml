@@ -30,7 +30,10 @@ jobs:
         with:
           node-version: '22'
       - name: Install from generated lockfile
-        run: npm ci --prefix typespec --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix typespec --ignore-scripts --strict-peer-deps --no-audit --no-fund
+      # Lock reproducibility is independently covered by ace-typescript-compatibility.
+      - name: Block known high or critical TypeSpec npm dependency advisories
+        run: npm audit --prefix typespec --audit-level=high
       - name: Seed an obsolete generated artifact (negative drift fixture)
         run: |
           mkdir -p typespec/generated
