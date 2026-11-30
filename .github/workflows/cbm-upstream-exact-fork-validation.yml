@@ -14,11 +14,11 @@ jobs:
           set -euo pipefail
           git init "$RUNNER_TEMP/cbm"
           git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=3 origin 4c39ab8862f5d0756b5e0e58542f73f6826d63db
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=4 origin 70e173c63155262c991de4083af243222f49d20d
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "4c39ab8862f5d0756b5e0e58542f73f6826d63db"
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
-          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^ HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "70e173c63155262c991de4083af243222f49d20d"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^^ HEAD
       - name: Install upstream test prerequisites
         run: |
           sudo apt-get -o Acquire::Retries=3 --error-on=any update
@@ -35,11 +35,11 @@ jobs:
           set -euo pipefail
           git init "$RUNNER_TEMP/cbm"
           git -C "$RUNNER_TEMP/cbm" remote add origin https://github.com/chris-madsen/codebase-memory-mcp.git
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=3 origin 4c39ab8862f5d0756b5e0e58542f73f6826d63db
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=4 origin 70e173c63155262c991de4083af243222f49d20d
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "4c39ab8862f5d0756b5e0e58542f73f6826d63db"
-          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
-          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^ HEAD
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD)" = "70e173c63155262c991de4083af243222f49d20d"
+          test "$(git -C "$RUNNER_TEMP/cbm" rev-parse HEAD^^^)" = "d5e39e5a4838bbc6988dae487dbdb75fa914b64f"
+          git -C "$RUNNER_TEMP/cbm" diff --check HEAD^^^ HEAD
       - name: Install the upstream CI lint toolchain
         run: |
           set -euo pipefail
@@ -64,7 +64,7 @@ jobs:
       - name: Fetch candidate
         run: |
           git init "$RUNNER_TEMP/cbm"
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 4c39ab8862f5d0756b5e0e58542f73f6826d63db
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 70e173c63155262c991de4083af243222f49d20d
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
       - name: Verify clang-format 20
         working-directory: ${{ runner.temp }}/cbm
@@ -73,9 +73,15 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 --error-on=any update
           sudo apt-get install -y clang-format-20
           clang-format-20 --version
-          clang-format-20 -i src/mcp/mcp.c tests/test_mcp.c
-          git diff -- src/mcp/mcp.c tests/test_mcp.c
-          git diff --exit-code -- src/mcp/mcp.c tests/test_mcp.c
+          make -f Makefile.cbm lint-format CLANG_FORMAT=clang-format-20
+          # Whole-file formatting of test_mcp.c also finds pre-existing drift.
+          # Compare the proposed change against the same formatter applied to
+          # the pinned baseline, without modifying the source or test suite.
+          git fetch --depth=1 https://github.com/DeusData/codebase-memory-mcp.git d5e39e5a4838bbc6988dae487dbdb75fa914b64f
+          git show d5e39e5a4838bbc6988dae487dbdb75fa914b64f:tests/test_mcp.c > "$RUNNER_TEMP/base-test.c"
+          clang-format-20 --assume-filename=tests/test_mcp.c < "$RUNNER_TEMP/base-test.c" > "$RUNNER_TEMP/base-test.formatted.c"
+          clang-format-20 tests/test_mcp.c > "$RUNNER_TEMP/candidate-test.formatted.c"
+          python3 -c 'import difflib, pathlib, sys; a,b,c,d=[pathlib.Path(p).read_text().splitlines() for p in sys.argv[1:]]; delta=lambda x,y:[(tag,x[i:j],y[k:l]) for tag,i,j,k,l in difflib.SequenceMatcher(None,x,y,autojunk=False).get_opcodes() if tag!="equal"]; before,after=delta(a,b),delta(c,d); print("Baseline formatting edits:",len(before),"Candidate formatting edits:",len(after)); assert before==after, "New or changed test formatting drift"' "$RUNNER_TEMP/base-test.c" "$RUNNER_TEMP/base-test.formatted.c" tests/test_mcp.c "$RUNNER_TEMP/candidate-test.formatted.c"
   benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -98,7 +104,7 @@ jobs:
               sha=d5e39e5a4838bbc6988dae487dbdb75fa914b64f
             else
               remote=https://github.com/chris-madsen/codebase-memory-mcp.git
-              sha=4c39ab8862f5d0756b5e0e58542f73f6826d63db
+              sha=70e173c63155262c991de4083af243222f49d20d
             fi
             git init "$RUNNER_TEMP/$arm"
             git -C "$RUNNER_TEMP/$arm" fetch --depth=1 "$remote" "$sha"
