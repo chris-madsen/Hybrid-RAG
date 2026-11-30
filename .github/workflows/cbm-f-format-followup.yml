@@ -1,4 +1,4 @@
-name: CBM F formatting-only follow-up
+name: CBM G fast native format check
 on:
   push:
     branches: ['research/363-cbm-explicit-ranking-format']
@@ -12,7 +12,7 @@ jobs:
       - name: Fetch candidate
         run: |
           git init "$RUNNER_TEMP/cbm"
-          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 7aac6e4c0e3bc438d0b251eb6f548b66a9d384f4
+          git -C "$RUNNER_TEMP/cbm" fetch --depth=1 https://github.com/chris-madsen/codebase-memory-mcp.git 2d4e67da0dd9eed400f6568798966c15cf11a417
           git -C "$RUNNER_TEMP/cbm" checkout --detach FETCH_HEAD
       - name: Verify clang-format 20
         working-directory: ${{ runner.temp }}/cbm
