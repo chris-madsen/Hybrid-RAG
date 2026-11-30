@@ -24,5 +24,10 @@
     "ajv": "8.20.0",
     "typescript": "6.0.3",
     "typescript-native": "npm:typescript@7.0.2"
+  },
+  "overrides": {
+    "@hey-api/json-schema-ref-parser": {
+      "js-yaml": "4.3.2"
+    }
   }
 }

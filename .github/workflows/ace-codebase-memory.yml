@@ -31,6 +31,8 @@ on:
       - 'scripts/run-native-retrieval-holdout.ts'
       - 'scripts/native-projection-evidence.ts'
       - 'scripts/native-holdout-runner-smoke.mjs'
+      - 'scripts/network-namespace-evidence.mjs'
+      - 'test/network-namespace-evidence.test.ts'
       - 'scripts/native-release-evidence-reader.ts'
       - 'test/native-release-evidence-reader.contracts.test.ts'
       - 'scripts/merge-retrieval-runs.ts'
@@ -173,6 +175,7 @@ jobs:
           base="$(docker image inspect --format '{{index .RepoDigests 0}}' node:22.23.4-bookworm-slim)"
           printf '%s\n' "$base" | grep -Eq '@sha256:[a-f0-9]{64}$'
           docker build --target native-cbm --build-arg "ACE_NODE_IMAGE=$base" -f Dockerfile.ace -t ace-native-ci .
+          docker build --target native-cbm-holdout --build-arg "ACE_NODE_IMAGE=$base" -f Dockerfile.ace -t ace-native-holdout-ci .
           docker image inspect --format 'image={{.Id}} size={{.Size}}' ace-native-ci
           printf 'base=%s\n' "$base"
       - name: Inspect pinned native runtime without network
@@ -207,6 +210,18 @@ jobs:
               -e "$scenario=true" \
               --entrypoint node ace-native-ci /evidence/scripts/real-projection-e2e.mjs
           done
+      - name: Reject holdout execution on a network-enabled namespace before reading input
+        run: |
+          set -eu
+          set +e
+          output="$(docker run --rm --init --network bridge \
+            -v "$PWD:/evidence:ro" \
+            -e ACE_CBM_HOLDOUT_ISOLATED=true \
+            --entrypoint node ace-native-holdout-ci --import /evidence/node_modules/tsx/dist/loader.mjs /evidence/scripts/run-native-retrieval-holdout.ts /nonexistent/holdout /nonexistent/manifest fixture /nonexistent/checkout /nonexistent/output 2>&1)"
+          status=$?
+          set -e
+          test "$status" -ne 0
+          printf '%s\n' "$output" | grep -F NETWORK_NAMESPACE_NOT_LOOPBACK_ONLY
       - name: Real native holdout collection, merge and gate on disposable synthetic partitions
         # Read-only source and CI-installed dev tooling; no real corpus, secrets
         # or network. This validates the runner, not release-quality labels.
@@ -222,7 +237,7 @@ jobs:
             -e ACE_RUNTIME_ROOT=/opt/ace \
             -e ACE_CBM_COMMAND=/opt/ace-native/codebase-memory-mcp \
             -e ACE_CBM_HOLDOUT_ISOLATED=true \
-            --entrypoint node ace-native-ci /evidence/scripts/native-holdout-runner-smoke.mjs
+            --entrypoint node ace-native-holdout-ci /evidence/scripts/native-holdout-runner-smoke.mjs
       - name: Native CBM real source corpus and resource observations
         run: |
           docker run --rm --init --network none \

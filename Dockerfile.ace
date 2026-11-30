@@ -48,3 +48,12 @@ ENV HOME=/var/lib/ace/native-home
 USER node
 CMD ["node", "/opt/ace/dist/bin/ace-runtime.js"]
 
+
+# Test-only image: reuse the existing netlink namespace oracle for private holdouts.
+# The production native-cbm stage remains unchanged.
+FROM native-cbm AS native-cbm-holdout
+USER root
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends iproute2 \
+  && rm -rf /var/lib/apt/lists/*
+USER node
