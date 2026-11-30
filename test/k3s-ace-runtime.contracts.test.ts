@@ -21,6 +21,7 @@ test('ACE image requires an operator-supplied pinned base and contains pinned lo
   assert.doesNotMatch(native, /python3|pip install|fastembed==|onnxruntime==/u);
   assert.match(dockerfile, /npm ci --ignore-scripts/u);
   assert.match(dockerfile, /npm prune --omit=dev --ignore-scripts/u);
+  assert.match(dockerfile, /chmod -R a\+rX \/opt\/ace/u, 'the non-root runtime must read files copied from the private build context');
   assert.match(dockerfile, /USER node/u);
   assert.doesNotMatch(dockerfile, /(?:TOKEN|PASSWORD|PRIVATE_KEY)=\S+/u);
 });

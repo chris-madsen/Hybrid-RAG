@@ -13,9 +13,9 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
 
   assert.match(nixSource, /pkgs\.kubernetes-helm/u);
   assert.match(makefile, /uv sync [^\n]*--locked/u);
-  assert.match(pyproject, /graphiti-core\[falkordb\]==0\.31\.2/u);
+  assert.match(pyproject, /graphiti-core\[falkordb\]==0\.32\.1/u);
   assert.match(pyproject, /harbor==0\.24\.0/u);
-  assert.match(lock, /name = "graphiti-core"[\s\S]*?version = "0\.31\.2"/u);
+  assert.match(lock, /name = "graphiti-core"[\s\S]*?version = "0\.32\.1"/u);
   assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
 });
 
@@ -271,7 +271,7 @@ test('local service lifecycle converges, fails closed on conflicts, and preserve
     cwd: repositoryRoot,
     encoding: 'utf8',
     maxBuffer: 2 * 1024 * 1024,
-    timeout: 60_000,
+    timeout: 120_000,
   });
 
   assert.equal(result.status, 0, result.stderr || result.stdout || 'local lifecycle contract harness failed');

@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
 
       - name: Initialize pinned CodeQL
-        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4 tag, 2026-11-04
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5, 2026-11-24
         with:
           languages: javascript-typescript
           queries: security-extended
@@ -58,7 +58,7 @@ jobs:
 
       - name: Analyze source
         id: analyze
-        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4 tag, 2026-11-04
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5, 2026-11-24
         with:
           category: "/language:javascript-typescript"
           output: ${{ runner.temp }}/codeql-results
