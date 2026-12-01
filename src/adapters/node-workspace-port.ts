@@ -144,6 +144,9 @@ const walkFiles = async (
     for (const entry of entries) {
       if (excluded.has(entry.name) || entry.isSymbolicLink()) continue;
       const absolutePath = join(directory, entry.name);
+      // A gitlink path is outside parent source membership even if the
+      // worktree has replaced that directory with a regular file.
+      if (excludedRepositoryRoots.has(relative(rootPath, absolutePath).split(sep).join('/'))) continue;
       if (entry.isDirectory()) {
         await drain();
         await visit(absolutePath);
@@ -171,7 +174,8 @@ const walkMetadata = async (
   for (const entry of entries) {
     if (excluded.has(entry.name)) continue;
     const absolutePath = join(currentPath, entry.name);
-    if (entry.isSymbolicLink()) continue;
+    if (entry.isSymbolicLink()
+      || excludedRepositoryRoots.has(relative(rootPath, absolutePath).split(sep).join('/'))) continue;
     if (entry.isDirectory()) {
       for (const [repoPath, metadata] of await walkMetadata(rootPath, absolutePath, excluded, excludedRepositoryRoots)) files.set(repoPath, metadata);
       continue;
@@ -225,16 +229,28 @@ const parseGitlinkPaths = (
 // Keep that repository boundary intact; callers can register the submodule as its own workspace.
 const readGitlinkPaths = async (
   rootPath: string,
+  headRevision: string,
 ): Promise<Result<ReadonlySet<RepoPath>, ReturnType<typeof domainError>>> => {
   const [indexEntries, headTreeEntries] = await Promise.all([
     gitList(rootPath, ['ls-files', '--stage', '-z', '--', '.']),
-    gitList(rootPath, ['ls-tree', '-r', '-z', 'HEAD', '--', '.']),
+    gitList(rootPath, ['ls-tree', '-r', '-z', headRevision, '--', '.']),
   ]);
   const indexPaths = parseGitlinkPaths(indexEntries);
   if (indexPaths._tag === 'Err') return indexPaths;
   const headPaths = parseGitlinkPaths(headTreeEntries);
   if (headPaths._tag === 'Err') return headPaths;
-  return ok(new Set([...indexPaths.value, ...headPaths.value]));
+  // Retain a removed HEAD gitlink while its old checkout is still present,
+  // but do not hide source explicitly added back to the parent Git index.
+  // An index gitlink always wins (including conflicted index entries).
+  const parentTracked = new Set<string>();
+  for (const entry of indexEntries) {
+    const separator = entry.indexOf('\t');
+    const [mode, , stage] = entry.slice(0, separator).split(' ');
+    if (mode !== '160000' && stage === '0') parentTracked.add(entry.slice(separator + 1));
+  }
+  const retainedHeadPaths = [...headPaths.value].filter((gitlinkPath) =>
+    ![...parentTracked].some((repoPath) => repoPath === gitlinkPath || repoPath.startsWith(`${gitlinkPath}/`)));
+  return ok(new Set([...indexPaths.value, ...retainedHeadPaths]));
 };
 
 const isWithinGitlink = (repoPath: string, gitlinkPaths: ReadonlySet<RepoPath>): boolean =>
@@ -389,7 +405,7 @@ const observeGitChanges = async (
   }
   if (!/^[a-f0-9]{40,64}$/iu.test(headRevision)) return errorResult('SNAPSHOT_FAILED', 'git', 'Git HEAD revision is invalid');
   try {
-    const submodulePathsResult = await readGitlinkPaths(rootPath);
+    const submodulePathsResult = await readGitlinkPaths(rootPath, headRevision);
     if (submodulePathsResult._tag === 'Err') return submodulePathsResult;
     const submodulePaths = submodulePathsResult.value;
     // A workspace can be registered before Git exists and later become a clean
@@ -438,13 +454,28 @@ const observeGitChanges = async (
         if (!transitionMetadata.has(repoPath)) deleted.add(repoPath);
       }
     }
+    // A previous manifest may contain source from before a directory became
+    // a gitlink (or before this exclusion was introduced). Git only reports
+    // the link itself, not every former source member. Explicitly retire all
+    // excluded baseline members, including paths selected for exact refresh.
+    if (typeof previous === 'object' && previous !== null) {
+      for (const file of previous.files) {
+        if (isWithinGitlink(file.repoPath, submodulePaths)) deleted.add(file.repoPath);
+      }
+    }
     for (const entry of parsed) {
       if (entry.status === 'R') {
         const from = ingestRepoPath(entry.from);
         const to = ingestRepoPath(entry.to);
         if (from._tag === 'Err') return from;
         if (to._tag === 'Err') return to;
-        if (isWithinGitlink(from.value, submodulePaths) || isWithinGitlink(to.value, submodulePaths)) continue;
+        const fromExcluded = isWithinGitlink(from.value, submodulePaths);
+        const toExcluded = isWithinGitlink(to.value, submodulePaths);
+        if (fromExcluded || toExcluded) {
+          if (!fromExcluded) deleted.add(from.value);
+          if (!toExcluded) added.add(to.value);
+          continue;
+        }
         renamed.push({ from: from.value, to: to.value });
         continue;
       }
@@ -580,7 +611,7 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
               branchResult,
             ] = await Promise.all([
               gitList(rootPath, ['ls-files', '-z', '--', '.']),
-              readGitlinkPaths(rootPath),
+              readGitlinkPaths(rootPath, headRevision),
               gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),

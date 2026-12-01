@@ -9,6 +9,8 @@ import test from 'node:test';
 import { Effect } from 'effect';
 import { makeHostWorkspacePort } from '../src/adapters/host-worktree-helper.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
+import { observeWorkspaceManifest } from '../src/application/workspace-sync.js';
+import { workspaceManifestFromSnapshot } from '../src/domain/workspace-manifest.js';
 import type { HostHelperTransport, HostWorktreeValue } from '../src/adapters/host-worktree-helper.js';
 import { ok } from '../src/domain/result.js';
 import { makeWorkspaceId, type RepoPath } from '../src/domain/workspace.js';
@@ -85,6 +87,74 @@ test('NodeWorkspacePort keeps Git submodule contents outside the parent workspac
     assert.equal(stagedRemoval._tag, 'Ok');
     if (stagedRemoval._tag === 'Err') return;
     assert.equal(stagedRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Gitlink conversion retires previous source membership and staged parent files can re-enter it', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const boundary = 'vendor';
+    const oldPath = path('vendor/member.ts');
+    const nested = join(root, boundary);
+    await mkdir(nested);
+    await writeFile(join(root, oldPath), 'export const original = true;\n');
+    await git(root, ['add', boundary]);
+    await git(root, ['commit', '-qm', 'parent-owned directory']);
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const before = await Effect.runPromise(port.snapshot(root, 1));
+    assert.equal(before._tag, 'Ok');
+    const prior = workspaceManifestFromSnapshot(before.value, 'gitlink-boundary');
+    assert.ok(prior.files.some((file) => file.repoPath === oldPath));
+
+    // Turn the existing directory into a nested repository and stage its
+    // gitlink. Keep the same source name so an exact refresh could otherwise
+    // accidentally retain or reread it as parent-owned source.
+    await git(nested, ['init', '-q']);
+    await git(nested, ['-c', 'user.email=ace@example.invalid', '-c', 'user.name=ACE',
+      'add', '.']);
+    await git(nested, ['-c', 'user.email=ace@example.invalid', '-c', 'user.name=ACE',
+      'commit', '-qm', 'nested repository']);
+    const nestedHead = (await git(nested, ['rev-parse', 'HEAD'])).stdout.trim();
+    await git(root, ['rm', '--cached', '-r', boundary]);
+    await git(root, ['update-index', '--add', '--cacheinfo', `160000,${nestedHead},${boundary}`]);
+
+    const excluded = await Effect.runPromise(observeWorkspaceManifest(port, root, prior,
+      () => true, new Set([oldPath])));
+    assert.equal(excluded._tag, 'Ok');
+    assert.ok(excluded.value.manifest);
+    assert.ok(excluded.value.delta?.deleted.includes(oldPath));
+    assert.equal(excluded.value.manifest.files.some((file) => file.repoPath === oldPath), false);
+    const fullExcluded = await Effect.runPromise(port.snapshot(root, 2));
+    assert.equal(fullExcluded._tag, 'Ok');
+    assert.equal(excluded.value.manifest.contentIdentity,
+      workspaceManifestFromSnapshot(fullExcluded.value, 'gitlink-boundary').contentIdentity);
+
+    await git(root, ['commit', '-qm', 'nested gitlink']);
+    // Reconcile an old persisted membership even with no current Git diff.
+    const committed = await Effect.runPromise(port.snapshot(root, 3));
+    assert.equal(committed._tag, 'Ok');
+    const contaminated = { ...prior, headRevision: committed.value.headRevision };
+    const repaired = await Effect.runPromise(observeWorkspaceManifest(port, root, contaminated,
+      () => true, new Set([oldPath])));
+    assert.equal(repaired._tag, 'Ok');
+    assert.ok(repaired.value.delta?.deleted.includes(oldPath));
+
+    // The parent index now explicitly owns ordinary files under the former
+    // gitlink. Do not retain the old HEAD exclusion until commit.
+    await git(root, ['rm', '--cached', boundary]);
+    await rm(join(nested, '.git'), { recursive: true, force: true });
+    await writeFile(join(root, oldPath), 'export const ownedAgain = true;\n');
+    await git(root, ['add', boundary]);
+    const staged = await Effect.runPromise(port.snapshot(root, 4));
+    assert.equal(staged._tag, 'Ok');
+    assert.equal(staged.value.files.find((file) => file.repoPath === oldPath)?.state, 'tracked');
+    const reentered = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(committed.value, 'gitlink-boundary')));
+    assert.equal(reentered._tag, 'Ok');
+    assert.equal(reentered.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(staged.value, 'gitlink-boundary').contentIdentity);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
