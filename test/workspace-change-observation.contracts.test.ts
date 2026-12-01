@@ -109,6 +109,26 @@ test('NodeWorkspacePort keeps Git submodule contents outside the parent workspac
     assert.equal(nestedSnapshot._tag, 'Ok');
     if (nestedSnapshot._tag === 'Err') return;
     assert.ok(nestedSnapshot.value.files.some((file) => file.repoPath === 'src/upstream.ts'));
+
+    // Git's standard ignore list hides the old checkout entirely. The full
+    // snapshot still observes ordinary in-scope ignored files, not nested
+    // repository members. Forcing a never-admitted source path cannot add it.
+    await writeFile(join(root, '.gitignore'), 'infra/\n');
+    await git(root, ['add', '.gitignore']);
+    await git(root, ['commit', '-qm', 'ignore retired checkout']);
+    assert.ok(!(await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .stdout.split('\0').includes(`${submodulePath}/`));
+    const ignored = await Effect.runPromise(port.snapshot(root, 6));
+    assert.equal(ignored._tag, 'Ok');
+    if (ignored._tag === 'Err') return;
+    assert.equal(ignored.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    const forced = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(afterRemoval.value, 'retired-gitlink'),
+      () => true, new Set([path(`${submodulePath}/src/upstream.ts`)])));
+    assert.equal(forced._tag, 'Ok');
+    if (forced._tag === 'Err') return;
+    assert.equal(forced.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(ignored.value, 'retired-gitlink').contentIdentity);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

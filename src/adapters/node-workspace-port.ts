@@ -231,14 +231,23 @@ const parseGitlinkPaths = (
 const readRepositoryBoundaries = async (
   rootPath: string,
   headRevision: string,
+  excluded: ReadonlySet<string>,
 ): Promise<Result<{
   readonly excludedRoots: ReadonlySet<RepoPath>;
   readonly untracked: ReadonlySet<string>;
 }, ReturnType<typeof domainError>>> => {
-  const [indexEntries, headTreeEntries, untracked] = await Promise.all([
+  // Standard Git ignores hide embedded repositories too, but the workspace
+  // snapshot intentionally observes in-scope ignored files. Discover opaque
+  // directory records without those ignores, pruning the same literal
+  // excluded basenames as the workspace walk. Keep ordinary Git status
+  // semantics separate. Unusual exclusion names are not used as Git globs.
+  const scanExcludes = [...excluded].filter((name) => /^[a-zA-Z0-9._-]+$/u.test(name))
+    .map((name) => `--exclude=${name}`);
+  const [indexEntries, headTreeEntries, untracked, scopeEntries] = await Promise.all([
     gitList(rootPath, ['ls-files', '--stage', '-z', '--', '.']),
     gitList(rootPath, ['ls-tree', '-r', '-z', headRevision, '--', '.']),
     gitList(rootPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']),
+    gitList(rootPath, ['ls-files', '--others', '-z', ...scanExcludes, '--', '.']),
   ]);
   const indexPaths = parseGitlinkPaths(indexEntries);
   if (indexPaths._tag === 'Err') return indexPaths;
@@ -259,7 +268,7 @@ const readRepositoryBoundaries = async (
   // repository roots with a trailing slash, not ordinary file paths.
   // Never send that directory record to ingestRepoPath or hash its children.
   const excludedRoots = new Set([...indexPaths.value, ...retainedHeadPaths]);
-  for (const entry of untracked) {
+  for (const entry of new Set([...untracked, ...scopeEntries])) {
     if (!entry.endsWith('/')) continue;
     const repoPath = ingestRepoPath(entry.slice(0, -1));
     if (repoPath._tag === 'Err') return repoPath;
@@ -420,7 +429,7 @@ const observeGitChanges = async (
   }
   if (!/^[a-f0-9]{40,64}$/iu.test(headRevision)) return errorResult('SNAPSHOT_FAILED', 'git', 'Git HEAD revision is invalid');
   try {
-    const boundaries = await readRepositoryBoundaries(rootPath, headRevision);
+    const boundaries = await readRepositoryBoundaries(rootPath, headRevision, excluded);
     if (boundaries._tag === 'Err') return boundaries;
     const { excludedRoots: submodulePaths, untracked } = boundaries.value;
     // A workspace can be registered before Git exists and later become a clean
@@ -623,7 +632,7 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
               branchResult,
             ] = await Promise.all([
               gitList(rootPath, ['ls-files', '-z', '--', '.']),
-              readRepositoryBoundaries(rootPath, headRevision),
+              readRepositoryBoundaries(rootPath, headRevision, excluded),
               gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
