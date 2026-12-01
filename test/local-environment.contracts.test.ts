@@ -403,6 +403,18 @@ test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
   assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
 });
 
+test('ace-image Make target preserves the shell digest regex terminator', () => {
+  const result = spawnSync('make', [
+    '--dry-run',
+    'ace-image',
+    'ACE_IMAGE_TAG=docker.io/ace-local/ace:test',
+    'ACE_IMAGE_OUTPUT=/tmp/ace-image-dry-run',
+  ], { cwd: repositoryRoot, encoding: 'utf8' });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'make ace-image dry run failed');
+  assert.match(result.stdout, /grep -Eq '\^\.\+@sha256:\[a-f0-9\]\{64\}\$'/u);
+});
+
 test('application packaging has no Docker fallback and uses the pinned trusted builder', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
   const ace = readFileSync(join(repositoryRoot, 'scripts', 'build-ace-oci.sh'), 'utf8');

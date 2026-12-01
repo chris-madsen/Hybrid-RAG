@@ -86,7 +86,7 @@ build: ## Compile the foundation
 ACE_IMAGE_OUTPUT ?= $(CURDIR)/artifacts/ace-image
 
 ace-image: ## Export a source-verified ACE OCI image using an explicit BuildKit endpoint
-	@printf '%s\n' "$(ACE_NODE_IMAGE)" | grep -Eq '^.+@sha256:[a-f0-9]{64}$' || { echo 'ACE_NODE_IMAGE must be a pinned image@sha256:<64hex>'; exit 2; }
+	@printf '%s\n' "$(ACE_NODE_IMAGE)" | grep -Eq '^.+@sha256:[a-f0-9]{64}$$' || { echo 'ACE_NODE_IMAGE must be a pinned image@sha256:<64hex>'; exit 2; }
 	@mkdir -p "$(dir $(ACE_IMAGE_OUTPUT))"
 	bash scripts/build-ace-oci.sh "$(ACE_IMAGE_TAG)" "$(ACE_NODE_IMAGE)" "$(ACE_IMAGE_OUTPUT)"
 
