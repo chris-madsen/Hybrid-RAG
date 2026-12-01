@@ -109,8 +109,8 @@ extraContainers:
     args:
       - |
         umask 077
-        mkdir -p /var/lib/ace/cbm-cache /dev/shm/ace-cbm
-        chmod 700 /var/lib/ace/cbm-cache /dev/shm/ace-cbm
+        mkdir -p /var/lib/ace/cbm-cache
+        chmod 700 /var/lib/ace/cbm-cache
         exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT

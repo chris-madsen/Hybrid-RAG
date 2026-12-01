@@ -89,6 +89,12 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
   assert.doesNotMatch(fetcher, /uv sync|\.venv|harbor --version/u);
   assert.match(script, /Usage: harbor-kubernetes-acceptance\.sh ADMIN_KUBECONFIG TASK_IMAGE_DIGEST NEW_OUTPUT_DIR RUNNER_IMAGE_DIGEST/u);
   assert.match(script, /helm .* install harbor-runner/u);
+  for (const override of ['HELM_KUBEAPISERVER', 'HELM_KUBECAFILE', 'HELM_KUBECONTEXT',
+    'HELM_KUBEINSECURE_SKIP_TLS_VERIFY', 'HELM_KUBETLS_SERVER_NAME', 'HELM_KUBETOKEN',
+    'HELM_KUBEASUSER', 'HELM_KUBEASGROUPS']) {
+    assert.ok(script.split('\n').some((line) => line.startsWith('unset ') && line.split(' ').includes(override)),
+      'Helm must not override the admitted cluster/identity: ' + override);
+  }
   assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 

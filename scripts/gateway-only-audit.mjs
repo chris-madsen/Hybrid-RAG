@@ -10,7 +10,13 @@ const matcher = new RegExp(removed, 'gi');
 // Codebase Memory is a THIRD-PARTY native code-index CLI, not the retired
 // model-invoked tool transport. Allow its exact binary name and pinned portable
 // Linux release asset while rejecting every other occurrence of the retired token.
-const approvedNativeCLI = new RegExp(`(?<![\\w-])codebase-memory-${removed}(?:-linux-amd64-portable\\.tar\\.gz)?(?![\\w-])`, 'gi');
+const approvedNativeCLI = new RegExp(`(?<![\\w-])codebase-memory-${removed}(?![\\w-])`, 'gi');
+// The portable archive exception is the exact reviewed release URL, not
+// a basename wildcard usable for another origin, version or suffix.
+const approvedNativeRelease = new RegExp(
+  String.raw`(?<![\w./-])https://github\.com/DeusData/codebase-memory-${removed}/releases/download/v0\.12\.1/codebase-memory-${removed}-linux-amd64-portable\.tar\.gz(?=$|[\s"'\x60,;)])`,
+  'g',
+);
 // Only the two maintained npm lockfiles and canonical, correctly sized SRI
 // fields are exempt. Package names, URLs, other fields and malformed digests
 // are still scanned.
@@ -36,7 +42,10 @@ for (const path of paths) {
     // mutate a checked-in SRI digest solely because its base64 contains a
     // three-letter substring. The exception is restricted to this exact field.
     if (lockfiles.has(path) && opaqueIntegrity(lines[i])) continue;
-    if (matcher.test(lines[i].replace(approvedNativeCLI, 'codebase-memory-native-cli'))) hits.push(i + 1);
+    const nativeReferencesRemoved = lines[i]
+      .replace(approvedNativeRelease, 'approved-native-release')
+      .replace(approvedNativeCLI, 'codebase-memory-native-cli');
+    if (matcher.test(nativeReferencesRemoved)) hits.push(i + 1);
   }
   if (pathMatch || hits.length) results.push({
     path, fileNameMatch: pathMatch, count: hits.length, lines: hits.slice(0, 20),

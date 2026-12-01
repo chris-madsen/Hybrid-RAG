@@ -58,8 +58,9 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
   assert.match(localValues, /CBM_RUNTIME_DIR\n\s+value: \/dev\/shm/u);
   assert.match(
     localValues,
-    /umask 077[\s\S]*mkdir -p \/var\/lib\/ace\/cbm-cache \/dev\/shm\/ace-cbm[\s\S]*chmod 700 \/var\/lib\/ace\/cbm-cache \/dev\/shm\/ace-cbm/u,
+    /umask 077[\s\S]*mkdir -p \/var\/lib\/ace\/cbm-cache[\s\S]*chmod 700 \/var\/lib\/ace\/cbm-cache/u,
   );
+  assert.doesNotMatch(localValues, /\/dev\/shm\/ace-cbm/u);
   assert.match(localValues, /startupProbe:/u);
   assert.match(localValues, /failureThreshold: 120/u);
   assert.match(localValues, /periodSeconds: 5/u);

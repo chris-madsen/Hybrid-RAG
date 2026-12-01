@@ -66,6 +66,20 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(pinnedNativeReleaseAsset.status, 0, pinnedNativeReleaseAsset.stdout);
     assert.equal(JSON.parse(pinnedNativeReleaseAsset.stdout).matchingFiles, 0);
 
+    const nativeRelease = 'https://github.com/DeusData/codebase-memory-' + retiredToken
+      + '/releases/download/v0.12.1/codebase-memory-' + retiredToken + '-linux-amd64-portable.tar.gz';
+    for (const invalidRelease of [
+      nativeRelease.replace('github.com/DeusData/', 'example.invalid/DeusData/'),
+      nativeRelease.replace('/v0.12.1/', '/v0.12.2/'),
+      nativeRelease + '.unexpected',
+    ]) {
+      writeFileSync(releaseAssetPath, "asset = '" + invalidRelease + "';\n");
+      const invalid = exec(process.execPath, [script], root);
+      assert.equal(invalid.status, 1, invalid.stdout);
+      assert.equal(JSON.parse(invalid.stdout).matches.some((entry) => entry.path === 'src/cbm-runtime.nix'), true);
+    }
+    writeFileSync(releaseAssetPath, "asset = '" + nativeRelease + "';\n");
+
     writeFileSync(join(root, 'src', 'unapproved-cbm-artifact.nix'),
       "asset = 'codebase-memory-" + retiredToken + "-linux-amd64-plugin.tar.gz';\n");
     assert.equal(exec('git', ['add', '.'], root).status, 0);

@@ -11,8 +11,11 @@ because the local-path PVC root is world-writable, which Codebase Memory refuses
 as an ancestor of its private runtime data. The main ACE container remains non-root.
 Its private index cache lives on the PVC at `/var/lib/ace/cbm-cache`, with mode
 0700, so the full graph does not depend on the container's 64 MiB
-`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated at
-sidecar startup; the persisted index can be reused and updated after a restart.
+`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated by CBM itself
+at sidecar startup. The upstream daemon bootstrap creates and validates its
+own private `cbm-daemon-<uid>` directory under the configured runtime
+parent; ACE does not create an unused sibling. The persisted index can be
+reused and updated after a restart.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration

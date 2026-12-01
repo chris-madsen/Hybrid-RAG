@@ -17,6 +17,11 @@ readonly app_template_chart
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
 [[ "$runner_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
 command -v helm >/dev/null
+# Keep Helm pointed at the same explicitly selected cluster as kubectl.
+# Reuse the local installer boundary; environment overrides must not
+# redirect install/uninstall to a different API server, context or identity.
+unset HELM_KUBEAPISERVER HELM_KUBECAFILE HELM_KUBECONTEXT HELM_KUBEINSECURE_SKIP_TLS_VERIFY
+unset HELM_KUBETLS_SERVER_NAME HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS
 mkdir -- "$output"
 namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 readonly namespace
