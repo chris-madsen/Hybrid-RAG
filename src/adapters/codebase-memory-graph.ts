@@ -2,7 +2,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { Effect } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
-import type { CodeCandidate, RankedCandidate } from '../domain/retrieval.js';
+import type { CodeCandidate, NativeCbmSearchMode, RankedCandidate } from '../domain/retrieval.js';
 import type { CodeGraphCandidatePort, ProviderTraceSink } from '../application/ports.js';
 import type { RepoPath } from '../domain/workspace.js';
 import { makeCodebaseMemoryStdio } from './codebase-memory-stdio.js';
@@ -294,16 +294,25 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
       : invoke('detect_changes', { project, ...(since ? { since } : {}), scope: 'impact',
         direction: 'both', depth: 2, format: 'json' }));
 
-  const searchRows = async (query: string, limit: number,
+  const isNativeCbmSearchMode = (mode: unknown): mode is NativeCbmSearchMode => {
+    const value = object(mode);
+    if (value?._tag === 'bm25') return true;
+    return value?._tag === 'semantic'
+      && Array.isArray(value.keywords)
+      && value.keywords.length > 0
+      && value.keywords.length <= 32
+      && value.keywords.every((keyword) =>
+        typeof keyword === 'string' && keyword.length > 0
+        && keyword.trim() === keyword && !/\\s/u.test(keyword));
+  };
+
+  const searchRows = async (query: string, mode: NativeCbmSearchMode, limit: number,
     resolveCandidate: (target: NativeGraphRow) => Promise<CodeCandidate | undefined>,
     expectedGeneration: number, requestId?: string): Promise<Result<readonly RankedCandidate[], DomainError>> => {
     if (project === undefined || reindexing !== undefined) {
       return err(domainError('NOT_READY', 'codebase_memory', 'Codebase Memory index is not ready for the published source'));
     }
-    // CBM v0.12.1 query accepts an unmodified free-text string and owns
-    // tokenization (including camelCase) and BM25 ranking. semantic_query
-    // instead expects separately supplied keywords, not a full sentence.
-    // ACE must not invent keywords or combine independent rank lists.
+    const semanticMode = mode._tag === 'semantic';
     const pageSize = 20;
     const maxNativeRows = 500;
     const combined: RankedCandidate[] = [];
@@ -311,60 +320,102 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
     let hasMore = false;
     let previousTotal: number | undefined;
     let previousTotalRelation: string | undefined;
-    // A native row that cannot be mapped to an exact, verified ACE source
-    // candidate is not a delivered result. Continue through CBM's own ordered
-    // BM25 pages so such rows do not hide later mappable candidates.
+    let continuationUnavailable = false;
     let offset = 0;
     while (offset < maxNativeRows && combined.length < limit) {
       if (closed || project === undefined || reindexing !== undefined || generation !== expectedGeneration) {
         return err(domainError('NOT_READY', 'codebase_memory', 'native graph invalidated during paged retrieval'));
       }
       const pageLimit = Math.min(pageSize, maxNativeRows - offset);
-      const response = await transport.invoke('search_graph', {
-        project,
-        query,
-        limit: pageLimit,
-        offset,
-        format: 'json',
-        max_output_tokens: 8192,
-      }, requestId);
+      const request = mode._tag === 'semantic'
+        ? {
+          project,
+          semantic_query: [...mode.keywords],
+          semantic_limit: pageLimit,
+          semantic_offset: offset,
+          format: 'json',
+          max_output_tokens: 8192,
+        }
+        : { project, query, limit: pageLimit, offset, format: 'json', max_output_tokens: 8192 };
+      const response = await transport.invoke('search_graph', request, requestId);
       if (response._tag === 'Err') return response;
       const page = object(response.value);
-      const rows = page?.rows;
-      const hits = lexicalRows(root, response.value);
+      const semanticPage = semanticMode ? object(page?.semantic) : undefined;
+      const rows = semanticMode ? semanticPage?.rows : page?.rows;
+      const hits = semanticMode ? semanticRows(root, response.value) : lexicalRows(root, response.value);
       if (hits === undefined || !Array.isArray(rows) || rows.length > pageLimit) {
-        return err(domainError('UNSUPPORTED_PROVIDER', 'codebase_memory', 'Codebase Memory did not return its documented BM25 result table'));
+        return err(domainError('UNSUPPORTED_PROVIDER', 'codebase_memory', semanticMode
+          ? 'Codebase Memory did not return its documented semantic result table'
+          : 'Codebase Memory did not return its documented BM25 result table'));
       }
-      const pageHasMore = page?.has_more;
-      const truncated = page?.truncated;
-      const nextOffset = page?.next_offset;
-      const total = page?.total;
-      const totalRelation = page?.total_relation;
-      // The pinned provider's BM25 emitter defines has_more as
-      // total > offset + returned, even for a saturated candidate window.
-      // Never accept a falsely terminal page that conceals native rows.
-      if (typeof pageHasMore !== 'boolean' || typeof truncated !== 'boolean'
-        || typeof total !== 'number' || !Number.isSafeInteger(total) || total < offset + rows.length
+
+      const pageHasMore = semanticMode ? page?.semantic_has_more : page?.has_more;
+      const total = semanticMode ? page?.semantic_total : page?.total;
+      const totalRelation = semanticMode ? page?.semantic_total_relation : page?.total_relation;
+      const returned = semanticMode ? page?.semantic_returned : page?.returned;
+      const nextOffset = semanticMode ? page?.semantic_next_offset : page?.next_offset;
+      const terminalOffset = offset + rows.length;
+      const saturated = semanticMode && (page?.semantic_engine_saturated === true
+        || page?.semantic_continuation_unavailable === true);
+      const saturationFieldsValid = !semanticMode
+        || ((page?.semantic_engine_saturated === undefined || typeof page.semantic_engine_saturated === 'boolean')
+          && (page?.semantic_continuation_unavailable === undefined
+            || typeof page.semantic_continuation_unavailable === 'boolean'));
+      const stableTotal = previousTotal === undefined
+        || (total === previousTotal && totalRelation === previousTotalRelation);
+      const paginationFailure = (message: string) =>
+        err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph', message));
+      const semanticMetadataSummary = [
+        'offset=' + offset,
+        'total=' + (typeof total === 'number' && Number.isSafeInteger(total) ? total : 'invalid'),
+        'relation=' + (totalRelation === 'eq' || totalRelation === 'gte' ? totalRelation : 'invalid'),
+        'returned=' + (typeof returned === 'number' && Number.isSafeInteger(returned) ? returned : 'invalid'),
+        'rows=' + rows.length,
+        'hasMore=' + (typeof pageHasMore === 'boolean' ? pageHasMore : 'invalid'),
+        'next=' + (typeof nextOffset === 'number' && Number.isSafeInteger(nextOffset) ? nextOffset : 'invalid'),
+        'saturated=' + saturated,
+        'previousTotal=' + (previousTotal ?? 'none'),
+      ].join(',');
+      if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < terminalOffset
         || (totalRelation !== 'eq' && totalRelation !== 'gte')
-        || page?.returned !== rows.length || page?.count !== rows.length || page?.search_mode !== 'bm25'
-        || pageHasMore !== (total > offset + rows.length)
-        || ((pageHasMore || totalRelation === 'gte') && !truncated)
-        || (previousTotal !== undefined && (total !== previousTotal || totalRelation !== previousTotalRelation))) {
-        return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph', 'native BM25 pagination metadata is missing or contradictory'));
+        || typeof returned !== 'number' || !Number.isSafeInteger(returned) || returned !== rows.length
+        || typeof pageHasMore !== 'boolean' || !saturationFieldsValid
+        || (!semanticMode && !stableTotal)) {
+        return paginationFailure(semanticMode
+          ? 'native semantic pagination metadata is missing or contradictory (' + semanticMetadataSummary + ')'
+          : 'native BM25 pagination metadata is missing or contradictory');
+      }
+      if (semanticMode) {
+        if ((pageHasMore && total <= terminalOffset)
+          || (totalRelation === 'eq' && pageHasMore !== (total > terminalOffset))
+          || (!pageHasMore && total > terminalOffset && !saturated)
+          || (saturated && pageHasMore)) {
+          return paginationFailure('native semantic pagination metadata is missing or contradictory ('
+            + semanticMetadataSummary + ')');
+        }
+      } else if (page?.count !== rows.length || page?.search_mode !== 'bm25'
+        || typeof page?.truncated !== 'boolean'
+        || pageHasMore !== (total > terminalOffset)
+        || ((pageHasMore || totalRelation === 'gte') && page.truncated !== true)) {
+        return paginationFailure('native BM25 pagination metadata is missing or contradictory');
       }
       previousTotal = total;
       previousTotalRelation = totalRelation;
-      if (pageHasMore && rows.length === 0) {
-        return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph', 'native BM25 continuation requires a higher output budget and cannot advance'));
-      }
-      if (!pageHasMore && truncated) {
-        return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph', 'native BM25 response is truncated without a continuation page'));
-      }
-      if (pageHasMore && (!Number.isSafeInteger(nextOffset) || Number(nextOffset) <= offset
-        || Number(nextOffset) !== offset + rows.length)) {
-        return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph', 'native BM25 continuation cursor is malformed or non-advancing'));
-      }
       hasMore = pageHasMore;
+      if (hasMore && rows.length === 0) {
+        return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph',
+          'native continuation requires a non-empty result page'));
+      }
+      if (!semanticMode && !hasMore && page?.truncated === true) {
+        return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph',
+          'native BM25 response is truncated without a continuation page'));
+      }
+      if (hasMore && (!Number.isSafeInteger(nextOffset) || Number(nextOffset) <= offset
+        || Number(nextOffset) !== terminalOffset)) {
+        return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph',
+          'native continuation cursor is malformed or non-advancing'));
+      }
+      const pageCannotContinue = semanticMode && (saturated || (totalRelation === 'gte' && !hasMore));
       for (const hit of hits) {
         if (combined.length >= limit) break;
         const candidate = await resolveCandidate(hit);
@@ -372,12 +423,20 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         seen.add(candidate.candidateId);
         combined.push({ candidate, score: hit.score, freshness: 'unknown' });
       }
+      if (pageCannotContinue && combined.length < limit) {
+        continuationUnavailable = true;
+        break;
+      }
       if (!hasMore) break;
       offset = Number(nextOffset);
     }
+    if (continuationUnavailable) {
+      return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph',
+        'native semantic candidate window is incomplete and cannot be paged further'));
+    }
     if (hasMore && offset >= maxNativeRows && combined.length < limit) {
       return err(domainError('EXTERNAL_UNAVAILABLE', 'codebase_memory.search_graph',
-        'native BM25 row bound was reached before the requested candidate shortlist was filled'));
+        'native result row bound was reached before the requested candidate shortlist was filled'));
     }
     return ok(combined);
   };
@@ -385,6 +444,9 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
   const search: CodeGraphCandidatePort['search'] = (input) => Effect.promise(async () => {
     if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) {
       return err(domainError('INVALID_INPUT', 'limit', 'Codebase Memory search limit must be between 1 and 100'));
+    }
+    if (!isNativeCbmSearchMode(input.mode)) {
+      return err(domainError('INVALID_INPUT', 'mode', 'Codebase Memory search mode is invalid'));
     }
     const searchGeneration = generation;
     const candidatesByFile = new Map<RepoPath, CodeCandidate[]>();
@@ -417,7 +479,8 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         candidate.symbolName !== undefined && matchesName(target.qn, candidate.symbolName));
       return matches.length === 1 ? matches[0] : undefined;
     };
-    const native = await searchRows(input.query, input.limit, sourceCandidateFor, searchGeneration, input.requestId);
+    const native = await searchRows(input.query, input.mode, input.limit,
+      sourceCandidateFor, searchGeneration, input.requestId);
     if (native._tag === 'Err') return native;
     // Native ranking is the only ranking authority. Do not supplement it
     // with query-derived identifiers, graph expansion, dirty-path promotion,

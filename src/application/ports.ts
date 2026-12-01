@@ -11,7 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from '../domain/workspace.js';
 import type { Result } from '../domain/result.js';
-import type { ContextBundle, RankedCandidate } from '../domain/retrieval.js';
+import type { ContextBundle, NativeCbmSearchMode, RankedCandidate } from '../domain/retrieval.js';
 import type { DecisionRecord, EpisodeId, MemorySearchResult, ProjectionKey, ProjectionReceipt, SessionEpisode } from '../domain/memory.js';
 import type {
   SemanticDefinition,
@@ -49,6 +49,7 @@ export interface ProviderTraceSink {
 export interface CodeGraphCandidatePort {
   readonly search: (input: {
     readonly query: string;
+    readonly mode: NativeCbmSearchMode;
     readonly limit: number;
     /** Correlates native graph retrieval with one ACE ContextBundle. */
     readonly requestId?: string;
