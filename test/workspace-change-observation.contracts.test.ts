@@ -87,6 +87,28 @@ test('NodeWorkspacePort keeps Git submodule contents outside the parent workspac
     assert.equal(stagedRemoval._tag, 'Ok');
     if (stagedRemoval._tag === 'Err') return;
     assert.equal(stagedRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+
+    // Committing the removal loses the last HEAD gitlink, but Git still
+    // reports the retained independent checkout as an opaque directory.
+    await git(root, ['commit', '-qm', 'retire gitlink']);
+    assert.ok((await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .stdout.split('\0').includes(`${submodulePath}/`));
+    const afterRemoval = await Effect.runPromise(port.snapshot(root, 4));
+    assert.equal(afterRemoval._tag, 'Ok');
+    if (afterRemoval._tag === 'Err') return;
+    assert.equal(afterRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.ok(afterRemoval.value.untrackedPaths?.includes(path('src/untracked.ts')));
+    const incremental = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(stagedRemoval.value, 'retired-gitlink')));
+    assert.equal(incremental._tag, 'Ok');
+    if (incremental._tag === 'Err') return;
+    assert.equal(incremental.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(afterRemoval.value, 'retired-gitlink').contentIdentity);
+    // Separate registration still sees the independent checkout's source.
+    const nestedSnapshot = await Effect.runPromise(port.snapshot(submoduleRoot, 5));
+    assert.equal(nestedSnapshot._tag, 'Ok');
+    if (nestedSnapshot._tag === 'Err') return;
+    assert.ok(nestedSnapshot.value.files.some((file) => file.repoPath === 'src/upstream.ts'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

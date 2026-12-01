@@ -225,15 +225,20 @@ const parseGitlinkPaths = (
   return ok(paths);
 };
 
-// The parent repository pins a Git submodule but does not own its nested worktree files.
-// Keep that repository boundary intact; callers can register the submodule as its own workspace.
-const readGitlinkPaths = async (
+// Git identifies current gitlinks and untracked embedded repositories as
+// boundaries. A retired submodule checkout can remain a separate repository
+// even after both the index and HEAD have lost its gitlink.
+const readRepositoryBoundaries = async (
   rootPath: string,
   headRevision: string,
-): Promise<Result<ReadonlySet<RepoPath>, ReturnType<typeof domainError>>> => {
-  const [indexEntries, headTreeEntries] = await Promise.all([
+): Promise<Result<{
+  readonly excludedRoots: ReadonlySet<RepoPath>;
+  readonly untracked: ReadonlySet<string>;
+}, ReturnType<typeof domainError>>> => {
+  const [indexEntries, headTreeEntries, untracked] = await Promise.all([
     gitList(rootPath, ['ls-files', '--stage', '-z', '--', '.']),
     gitList(rootPath, ['ls-tree', '-r', '-z', headRevision, '--', '.']),
+    gitList(rootPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']),
   ]);
   const indexPaths = parseGitlinkPaths(indexEntries);
   if (indexPaths._tag === 'Err') return indexPaths;
@@ -250,17 +255,27 @@ const readGitlinkPaths = async (
   }
   const retainedHeadPaths = [...headPaths.value].filter((gitlinkPath) =>
     ![...parentTracked].some((repoPath) => repoPath === gitlinkPath || repoPath.startsWith(`${gitlinkPath}/`)));
-  return ok(new Set([...indexPaths.value, ...retainedHeadPaths]));
+  // Without --directory, Git's untracked listing emits opaque embedded
+  // repository roots with a trailing slash, not ordinary file paths.
+  // Never send that directory record to ingestRepoPath or hash its children.
+  const excludedRoots = new Set([...indexPaths.value, ...retainedHeadPaths]);
+  for (const entry of untracked) {
+    if (!entry.endsWith('/')) continue;
+    const repoPath = ingestRepoPath(entry.slice(0, -1));
+    if (repoPath._tag === 'Err') return repoPath;
+    excludedRoots.add(repoPath.value);
+  }
+  return ok({ excludedRoots, untracked });
 };
 
-const isWithinGitlink = (repoPath: string, gitlinkPaths: ReadonlySet<RepoPath>): boolean =>
+const isWithinExcludedRepository = (repoPath: string, gitlinkPaths: ReadonlySet<RepoPath>): boolean =>
   [...gitlinkPaths].some((gitlinkPath) =>
     repoPath === gitlinkPath || repoPath.startsWith(`${gitlinkPath}/`));
 
-const withoutGitlinks = (
+const withoutExcludedRepositories = (
   paths: ReadonlySet<string>,
   gitlinkPaths: ReadonlySet<RepoPath>,
-): ReadonlySet<string> => new Set([...paths].filter((repoPath) => !isWithinGitlink(repoPath, gitlinkPaths)));
+): ReadonlySet<string> => new Set([...paths].filter((repoPath) => !isWithinExcludedRepository(repoPath, gitlinkPaths)));
 
 const gitPaths = (values: ReadonlySet<string> | undefined): Result<RepoPath[], ReturnType<typeof domainError>> => {
   if (values === undefined) return ok([]);
@@ -405,9 +420,9 @@ const observeGitChanges = async (
   }
   if (!/^[a-f0-9]{40,64}$/iu.test(headRevision)) return errorResult('SNAPSHOT_FAILED', 'git', 'Git HEAD revision is invalid');
   try {
-    const submodulePathsResult = await readGitlinkPaths(rootPath, headRevision);
-    if (submodulePathsResult._tag === 'Err') return submodulePathsResult;
-    const submodulePaths = submodulePathsResult.value;
+    const boundaries = await readRepositoryBoundaries(rootPath, headRevision);
+    if (boundaries._tag === 'Err') return boundaries;
+    const { excludedRoots: submodulePaths, untracked } = boundaries.value;
     // A workspace can be registered before Git exists and later become a clean
     // repository. There is no commit range from the synthetic "unavailable"
     // baseline to the first real HEAD, so reconcile every prior/current path
@@ -428,8 +443,7 @@ const observeGitChanges = async (
       ] as const
       : [['diff', '--name-status', '-z', '-M', '--relative', 'HEAD', '--', '.']] as const;
     const outputs = await Promise.all(ranges.map((args) => execFileAsync('git', [...args], { cwd: rootPath, encoding: 'utf8' })));
-    const [untracked, staged, unstaged, branchResult] = await Promise.all([
-      gitList(rootPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']),
+    const [staged, unstaged, branchResult] = await Promise.all([
       gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
       gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
       execFileAsync('git', ['branch', '--show-current'], { cwd: rootPath, encoding: 'utf8' }),
@@ -460,7 +474,7 @@ const observeGitChanges = async (
     // excluded baseline members, including paths selected for exact refresh.
     if (typeof previous === 'object' && previous !== null) {
       for (const file of previous.files) {
-        if (isWithinGitlink(file.repoPath, submodulePaths)) deleted.add(file.repoPath);
+        if (isWithinExcludedRepository(file.repoPath, submodulePaths)) deleted.add(file.repoPath);
       }
     }
     for (const entry of parsed) {
@@ -469,8 +483,8 @@ const observeGitChanges = async (
         const to = ingestRepoPath(entry.to);
         if (from._tag === 'Err') return from;
         if (to._tag === 'Err') return to;
-        const fromExcluded = isWithinGitlink(from.value, submodulePaths);
-        const toExcluded = isWithinGitlink(to.value, submodulePaths);
+        const fromExcluded = isWithinExcludedRepository(from.value, submodulePaths);
+        const toExcluded = isWithinExcludedRepository(to.value, submodulePaths);
         if (fromExcluded || toExcluded) {
           if (!fromExcluded) deleted.add(from.value);
           if (!toExcluded) added.add(to.value);
@@ -481,20 +495,19 @@ const observeGitChanges = async (
       }
       const repoPath = ingestRepoPath(entry.path);
       if (repoPath._tag === 'Err') return repoPath;
-      if (isWithinGitlink(repoPath.value, submodulePaths)) continue;
+      if (isWithinExcludedRepository(repoPath.value, submodulePaths)) continue;
       if (entry.status === 'D') deleted.add(repoPath.value);
       else if (entry.status === 'A') added.add(repoPath.value);
       else changed.add(repoPath.value);
     }
-    for (const value of untracked) {
+    for (const value of withoutExcludedRepositories(untracked, submodulePaths)) {
       const repoPath = ingestRepoPath(value);
       if (repoPath._tag === 'Err') return repoPath;
-      if (isWithinGitlink(repoPath.value, submodulePaths)) continue;
       added.add(repoPath.value);
     }
-    const untrackedPaths = gitPaths(withoutGitlinks(untracked, submodulePaths));
-    const stagedPaths = gitPaths(withoutGitlinks(staged, submodulePaths));
-    const unstagedPaths = gitPaths(withoutGitlinks(unstaged, submodulePaths));
+    const untrackedPaths = gitPaths(withoutExcludedRepositories(untracked, submodulePaths));
+    const stagedPaths = gitPaths(withoutExcludedRepositories(staged, submodulePaths));
+    const unstagedPaths = gitPaths(withoutExcludedRepositories(unstaged, submodulePaths));
     if (untrackedPaths._tag === 'Err') return untrackedPaths;
     if (stagedPaths._tag === 'Err') return stagedPaths;
     if (unstagedPaths._tag === 'Err') return unstagedPaths;
@@ -602,34 +615,33 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
           try {
             const [
               trackedPaths,
-              submodulePaths,
+              boundaries,
               deletedWorktreePaths,
               deletedIndexPaths,
               stagedValues,
               unstagedValues,
-              untrackedValues,
               branchResult,
             ] = await Promise.all([
               gitList(rootPath, ['ls-files', '-z', '--', '.']),
-              readGitlinkPaths(rootPath, headRevision),
+              readRepositoryBoundaries(rootPath, headRevision),
               gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
               gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
               gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
-              gitList(rootPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']),
               execFileAsync('git', ['branch', '--show-current'], { cwd: rootPath, encoding: 'utf8' }),
             ]);
-            if (submodulePaths._tag === 'Err') return submodulePaths;
+            if (boundaries._tag === 'Err') return boundaries;
+            const { excludedRoots: submodulePaths, untracked: untrackedValues } = boundaries.value;
             const files = await walkFiles(
-              rootPath, rootPath, observedAtMs, excluded, trackedPaths, submodulePaths.value,
+              rootPath, rootPath, observedAtMs, excluded, trackedPaths, submodulePaths,
             );
-            const deletedValues = withoutGitlinks(
-              new Set([...deletedWorktreePaths, ...deletedIndexPaths]), submodulePaths.value,
+            const deletedValues = withoutExcludedRepositories(
+              new Set([...deletedWorktreePaths, ...deletedIndexPaths]), submodulePaths,
             );
             const removedPaths = gitPaths(deletedValues);
-            const stagedPaths = gitPaths(withoutGitlinks(stagedValues, submodulePaths.value));
-            const unstagedPaths = gitPaths(withoutGitlinks(unstagedValues, submodulePaths.value));
-            const untrackedPaths = gitPaths(withoutGitlinks(untrackedValues, submodulePaths.value));
+            const stagedPaths = gitPaths(withoutExcludedRepositories(stagedValues, submodulePaths));
+            const unstagedPaths = gitPaths(withoutExcludedRepositories(unstagedValues, submodulePaths));
+            const untrackedPaths = gitPaths(withoutExcludedRepositories(untrackedValues, submodulePaths));
             if (removedPaths._tag === 'Err') return removedPaths;
             if (stagedPaths._tag === 'Err') return stagedPaths;
             if (unstagedPaths._tag === 'Err') return unstagedPaths;
