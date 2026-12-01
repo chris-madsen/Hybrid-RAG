@@ -221,7 +221,7 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(stateClaim, /helm\.sh\/resource-policy:\s*["']?keep/u);
   assert.match(gatewayPolicy, /^  name: ace-local-bifrost-ingress$/mu);
   assert.match(gatewayPolicy, /^  podSelector:\n    matchLabels:\n      app\.kubernetes\.io\/component: server\n      app\.kubernetes\.io\/instance: bifrost\n      app\.kubernetes\.io\/name: bifrost$/mu);
-  assert.match(gatewayPolicy, /^  policyTypes:\n  - Ingress$/mu);
+  assert.match(gatewayPolicy, /^  policyTypes:\n {2,4}- Ingress$/mu);
   assert.doesNotMatch(gatewayPolicy, /^  (ingress|egress):/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
   assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
