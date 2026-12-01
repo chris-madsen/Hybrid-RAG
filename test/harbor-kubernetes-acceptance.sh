@@ -67,7 +67,7 @@ if ! jq -e '
     (."proxy-url" // "" | . == "") and
     (."insecure-skip-tls-verify" // false | . == false) and
     (."certificate-authority-data" | type == "string" and length > 0)) and
-  (.users[0].user | (has("exec") or has("auth-provider")) | not)
+  (.users[0].user | (has("exec") or has("auth-provider") or has("tokenFile")) | not)
 ' "$admin_config" >/dev/null; then
   printf '%s\n' 'Harbor requires a local TLS-verified kubeconfig without proxy or dynamic credential overrides.' >&2
   exit 1

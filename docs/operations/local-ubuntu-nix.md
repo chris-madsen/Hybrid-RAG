@@ -126,6 +126,9 @@ before removing any release.
 
 The local ACE context API listens on loopback inside the Bifrost pod. The
 Bifrost service is ClusterIP only; local access uses kubectl port-forward.
+The ACE state release also owns an ingress-only NetworkPolicy denying direct
+pod-network access to the Bifrost server when the cluster enforces policies.
+Node traffic and additive allow policies are not an authentication boundary.
 FalkorDB is a local ClusterIP service with a retained data claim. No public
 ingress or NodePort is created.
 

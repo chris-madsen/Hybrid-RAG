@@ -24,7 +24,8 @@ bifrost:
     enableLogging: false
     disableContentLogging: true
     retainContentInObjectStorage: false
-    # Local ClusterIP only; Hermes subscription OAuth remains the upstream credential.
+    # Local operator port-forward; the ACE state release denies pod-network ingress.
+    # Hermes subscription OAuth remains the upstream credential.
     enforceAuthOnInference: false
   plugins:
     custom:

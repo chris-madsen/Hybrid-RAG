@@ -142,6 +142,9 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
     { name: 'proxy', config: { ...localConfig, clusters: [{ name: 'local', cluster: {
       ...localConfig.clusters[0]?.cluster, 'proxy-url': 'https://example.invalid:8443',
     } }] }, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /without proxy or dynamic credential overrides/u, calls: 1 },
+    { name: 'token-file', config: { ...localConfig, users: [{ name: 'operator', user: {
+      tokenFile: '/tmp/rotating-token',
+    } }] }, nodes, beta: {}, expected: /without proxy or dynamic credential overrides/u, calls: 1 },
     { name: 'no-nodes', config: localConfig, nodes: { items: [] }, beta: {}, expected: /no Kubernetes nodes/u, calls: 2 },
     { name: 'unlimited', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: -1 } }, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
     { name: 'unknown', config: localConfig, nodes, beta: {}, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
@@ -192,6 +195,9 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
+  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?app\.kubernetes\.io\/name: bifrost[\s\S]*?app\.kubernetes\.io\/instance: bifrost[\s\S]*?app\.kubernetes\.io\/component: server[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules: \{\}/u);
+  assert.ok(installer.indexOf('upgrade --install ace-local-state') < installer.indexOf('upgrade --install bifrost'),
+    'the ingress policy must exist before the gateway is upgraded');
 });
 
 test('render the real pinned OCI chart and verify the actual storage and workload resources', {
@@ -207,10 +213,16 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
     return result.stdout.split(/^---\s*$/mu).filter((document) => /^kind: /mu.test(document));
   };
   const state = render('ace-local-state', 'ace-state-values.yaml');
-  assert.equal(state.length, 1, 'state release owns only its persistent claim');
-  assert.match(state[0]!, /^kind: PersistentVolumeClaim$/mu);
-  assert.match(state[0]!, /^  name: ace-local-state$/mu);
-  assert.match(state[0]!, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  assert.equal(state.length, 2, 'state release owns its retained claim and gateway ingress policy');
+  const stateClaim = state.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
+  const gatewayPolicy = state.find((document) => /^kind: NetworkPolicy$/mu.test(document));
+  assert.ok(stateClaim && gatewayPolicy);
+  assert.match(stateClaim, /^  name: ace-local-state$/mu);
+  assert.match(stateClaim, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  assert.match(gatewayPolicy, /^  name: ace-local-bifrost-ingress$/mu);
+  assert.match(gatewayPolicy, /^  podSelector:\n    matchLabels:\n      app\.kubernetes\.io\/component: server\n      app\.kubernetes\.io\/instance: bifrost\n      app\.kubernetes\.io\/name: bifrost$/mu);
+  assert.match(gatewayPolicy, /^  policyTypes:\n  - Ingress$/mu);
+  assert.doesNotMatch(gatewayPolicy, /^  (ingress|egress):/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
   assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));

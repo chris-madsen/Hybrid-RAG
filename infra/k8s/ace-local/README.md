@@ -62,6 +62,13 @@ PVC retention annotations protect ACE and FalkorDB data; Kubernetes retains the
 Bifrost StatefulSet claim when the StatefulSet is removed.
 
 The Bifrost service is ClusterIP only. No ingress or NodePort is created.
+The existing ACE state release installs an ingress-only NetworkPolicy selecting
+the pinned Bifrost server pod labels before the Bifrost release is installed.
+With k3s NetworkPolicy enforcement active and no additional allow policy, this
+denies direct pod-network ingress while retaining operator port-forward access.
+It is not application authentication: Kubernetes node traffic is exempt and
+other matching allow policies are additive. The local cluster and operator remain
+trusted; future in-cluster agent access needs an explicit separate decision.
 Forward it to localhost with:
 
 ~~~sh
