@@ -47,12 +47,19 @@ test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker p
   const callLog = join(temporaryDirectory, 'skopeo-args');
   const skopeo = join(temporaryDirectory, 'skopeo');
   const digest = 'sha256:' + 'a'.repeat(64);
-  writeFileSync(skopeo, '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$ACE_TEST_SKOPEO_LOG"\nprintf "%s\\n" "$ACE_TEST_SKOPEO_DIGEST"\n', { mode: 0o700 });
+  const index = JSON.stringify({
+    schemaVersion: 2,
+    manifests: [
+      { digest: 'sha256:' + 'b'.repeat(64), platform: { os: 'linux', architecture: 'arm64' } },
+      { digest, platform: { os: 'linux', architecture: 'amd64' } },
+    ],
+  });
+  writeFileSync(skopeo, '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$ACE_TEST_SKOPEO_LOG"\nprintf "%s\\n" "$ACE_TEST_SKOPEO_INDEX"\n', { mode: 0o700 });
   chmodSync(skopeo, 0o700);
   const environment = {
     PATH: temporaryDirectory + ':' + (process.env.PATH ?? ''),
     ACE_TEST_SKOPEO_LOG: callLog,
-    ACE_TEST_SKOPEO_DIGEST: digest,
+    ACE_TEST_SKOPEO_INDEX: index,
   };
 
   try {
@@ -61,12 +68,15 @@ test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker p
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.equal(result.stdout.trim(), 'public.ecr.aws/docker/library/ubuntu@' + digest);
     assert.equal(readFileSync(callLog, 'utf8').trim(),
-      'inspect --format {{.Digest}} docker://public.ecr.aws/docker/library/ubuntu:24.04');
+      'inspect --raw docker://public.ecr.aws/docker/library/ubuntu:24.04');
 
     const invalid = spawnSync('bash', [resolver], {
-      cwd: repositoryRoot, encoding: 'utf8', env: { ...environment, ACE_TEST_SKOPEO_DIGEST: 'not-a-digest' },
+      cwd: repositoryRoot, encoding: 'utf8', env: {
+        ...environment,
+        ACE_TEST_SKOPEO_INDEX: JSON.stringify({ schemaVersion: 2, manifests: [] }),
+      },
     });
-    assert.notEqual(invalid.status, 0, 'a malformed registry digest must not be emitted as an image reference');
+    assert.notEqual(invalid.status, 0, 'an index without one Linux amd64 manifest must fail closed');
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
