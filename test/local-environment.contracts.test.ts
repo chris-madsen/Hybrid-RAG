@@ -98,6 +98,81 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
   assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 
+test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID limits before mutation', () => {
+  const script = join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh');
+  const root = mkdtempSync(join(tmpdir(), 'ace-harbor-admission-'));
+  const config = join(root, 'admin.json');
+  const log = join(root, 'calls');
+  const localConfig = {
+    clusters: [{ name: 'local', cluster: { server: 'https://127.0.0.1:6443', 'certificate-authority-data': 'Y2E=' } }],
+    contexts: [{ name: 'local', context: { cluster: 'local', user: 'operator' } }],
+    users: [{ name: 'operator', user: { 'client-certificate-data': 'Y2VydA=', 'client-key-data': 'a2V5' } }],
+    'current-context': 'local',
+  };
+  writeFileSync(join(root, 'helm'), '#!/usr/bin/env bash\nprintf "UNEXPECTED HELM\\n" >> "$ACE_TEST_CALLS"\nexit 99\n', { mode: 0o700 });
+  writeFileSync(join(root, 'kubectl'), [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'printf "%s\\n" "$*" >> "$ACE_TEST_CALLS"',
+    '[[ "$1" == --kubeconfig ]] || exit 91',
+    'config="$2"; shift 2',
+    'if [[ "$*" == "config view --raw --flatten --minify -o json" ]]; then',
+    '  [[ "$config" == "$ACE_TEST_CONFIG" ]] || exit 92',
+    '  cat "$config"; exit 0',
+    'fi',
+    '[[ "$config" != "$ACE_TEST_CONFIG" && -f "$config" ]] || exit 93',
+    '[[ "$(jq -r \'.clusters[0].cluster.server\' "$config")" == https://127.0.0.1:6443 ]] || exit 94',
+    '[[ "$1" == --request-timeout=30s ]] || exit 95',
+    'shift',
+    'case "$*" in',
+    '  "get nodes -o json")',
+    '    printf "%s\\n" "$ACE_TEST_NODES"',
+    '    printf "%s\\n" "replaced original config" > "$ACE_TEST_CONFIG";;',
+    '  "get --raw /api/v1/nodes/alpha/proxy/configz") printf \'{"kubeletconfig":{"podPidsLimit":256}}\\n\';;',
+    '  "get --raw /api/v1/nodes/beta/proxy/configz") printf "%s\\n" "$ACE_TEST_BETA";;',
+    '  "get validatingadmissionpolicy ace-harbor-candidate-pods") echo "policy check reached" >&2; exit 97;;',
+    '  *) echo "unexpected cluster operation: $*" >&2; exit 98;;',
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o700 });
+  const image = 'docker.io/library/ubuntu@sha256:' + 'a'.repeat(64);
+  const runner = 'docker.io/library/ace-harbor-runner@sha256:' + 'b'.repeat(64);
+  const nodes = { items: [{ metadata: { name: 'alpha' } }, { metadata: { name: 'beta' } }] };
+  const scenarios = [
+    { name: 'proxy', config: { ...localConfig, clusters: [{ name: 'local', cluster: {
+      ...localConfig.clusters[0]?.cluster, 'proxy-url': 'https://example.invalid:8443',
+    } }] }, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /without proxy or dynamic credential overrides/u, calls: 1 },
+    { name: 'no-nodes', config: localConfig, nodes: { items: [] }, beta: {}, expected: /no Kubernetes nodes/u, calls: 2 },
+    { name: 'unlimited', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: -1 } }, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
+    { name: 'unknown', config: localConfig, nodes, beta: {}, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
+    { name: 'admitted', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /policy check reached/u, calls: 5 },
+  ];
+  try {
+    for (const scenario of scenarios) {
+      writeFileSync(config, JSON.stringify(scenario.config));
+      writeFileSync(log, '');
+      const result = spawnSync('bash', [script, config, image, join(root, scenario.name), runner], {
+        cwd: repositoryRoot, encoding: 'utf8', env: {
+          ...process.env, PATH: root + ':' + (process.env.PATH ?? ''),
+          ACE_TEST_CONFIG: config, ACE_TEST_CALLS: log, ACE_TEST_NODES: JSON.stringify(scenario.nodes),
+          ACE_TEST_BETA: JSON.stringify(scenario.beta),
+        },
+      });
+      assert.notEqual(result.status, 0, scenario.name);
+      assert.match(result.stderr, scenario.expected, scenario.name);
+      const calls = readFileSync(log, 'utf8').trim().split('\n');
+      assert.equal(calls.length, scenario.calls, scenario.name + ': ' + calls.join('\n'));
+      assert.ok(calls.every((line) => !/UNEXPECTED HELM| create | delete | patch /u.test(line)), scenario.name);
+      if (scenario.name === 'admitted') {
+        assert.equal(result.status, 97, 'both nodes were admitted through the pinned config');
+        assert.equal(readFileSync(config, 'utf8').trim(), 'replaced original config');
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
   const valuesRoot = join(repositoryRoot, 'infra', 'k8s', 'ace-local');
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');

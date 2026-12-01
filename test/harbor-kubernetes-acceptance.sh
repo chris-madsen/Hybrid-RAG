@@ -7,13 +7,13 @@ if [[ "$#" != 4 ]]; then
   printf '%s\n' 'Usage: harbor-kubernetes-acceptance.sh ADMIN_KUBECONFIG TASK_IMAGE_DIGEST NEW_OUTPUT_DIR RUNNER_IMAGE_DIGEST' >&2
   exit 2
 fi
-readonly admin_config="$1" image="$2" output="$3" runner_image="$4"
+readonly admin_config_source="$1" image="$2" output="$3" runner_image="$4"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly root
 app_template_chart="$(cat -- "$root/infra/k8s/app-template.oci-ref")"
 readonly app_template_chart
 [[ "$app_template_chart" =~ ^oci://ghcr\.io/bjw-s-labs/helm/app-template@sha256:[a-f0-9]{64}$ ]]
-[[ -f "$admin_config" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
+[[ -f "$admin_config_source" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
 [[ "$runner_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
 command -v helm >/dev/null
@@ -29,7 +29,7 @@ admin() { kubectl --kubeconfig "$admin_config" --request-timeout=30s "$@"; }
 ns_uid=''
 harbor_pid=''
 credential_directory="$(mktemp -d)"
-mkdir -- "$credential_directory/home"
+readonly admin_config="$credential_directory/admin-config.json"
 cleanup() {
   local status=$?
   trap - EXIT
@@ -37,16 +37,18 @@ cleanup() {
     kill -TERM "$harbor_pid" 2>/dev/null || true
     wait "$harbor_pid" 2>/dev/null || true
   fi
-  rm -rf -- "$credential_directory"
   if [[ -n "$ns_uid" ]]; then
     # UID precondition prevents removal of an unrelated replacement namespace.
     if ! jq -n --arg uid "$ns_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' \
         | admin delete --raw "/api/v1/namespaces/$namespace" -f - >/dev/null; then
       printf 'Namespace cleanup failed; inspect %s (UID %s).\n' "$namespace" "$ns_uid" >&2
-      exit 1
+      status=1
+    elif ! admin wait --for=delete "namespace/$namespace" --timeout=120s; then
+      status=1
     fi
-    if ! admin wait --for=delete "namespace/$namespace" --timeout=120s; then exit 1; fi
   fi
+  # The private kubeconfig is needed until cluster cleanup has finished.
+  rm -rf -- "$credential_directory"
   exit "$status"
 }
 trap cleanup EXIT
@@ -54,8 +56,31 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The operator must install the reviewed cluster-scoped policy first. Do not
 # overwrite or delete any pre-existing policy from this acceptance script.
-# Do not target a remote cluster accidentally.
-admin config view --minify -o json | jq -e '.clusters[0].cluster.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")' >/dev/null
+# Freeze one private, flattened kubeconfig before validation. Subsequent
+# kubectl, Helm and cleanup must not read a replaced input file or a
+# changed relative credential path. Never put this snapshot in artifacts.
+kubectl --kubeconfig "$admin_config_source" config view --raw --flatten --minify -o json > "$admin_config"
+if ! jq -e '
+  (.clusters | length == 1) and (.contexts | length == 1) and (.users | length == 1) and
+  (.clusters[0].cluster |
+    (.server | test("^https://(127\\.0\\.0\\.1|localhost):[0-9]+$")) and
+    (."proxy-url" // "" | . == "") and
+    (."insecure-skip-tls-verify" // false | . == false) and
+    (."certificate-authority-data" | type == "string" and length > 0)) and
+  (.users[0].user | (has("exec") or has("auth-provider")) | not)
+' "$admin_config" >/dev/null; then
+  printf '%s\n' 'Harbor requires a local TLS-verified kubeconfig without proxy or dynamic credential overrides.' >&2
+  exit 1
+fi
+# Check the effective kubelet PID limit on every node before creating
+# the namespace: a task may be scheduled on any of them.
+nodes="$(admin get nodes -o json | jq -er '.items | if length > 0 then .[].metadata.name else error("no Kubernetes nodes") end')"
+while IFS= read -r node; do
+  if ! admin get --raw "/api/v1/nodes/$node/proxy/configz" | jq -e '.kubeletconfig.podPidsLimit == 256' >/dev/null; then
+    printf 'Harbor requires effective podPidsLimit=256 on node %s.\n' "$node" >&2
+    exit 1
+  fi
+done <<< "$nodes"
 admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
 ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"

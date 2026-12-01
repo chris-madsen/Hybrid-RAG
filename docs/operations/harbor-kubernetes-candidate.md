@@ -14,7 +14,7 @@ The helper verifies the pinned source commit. The Runner image builder validates
 
 ## Real acceptance
 
-Use only a disposable k3s cluster or an explicitly approved separate sandbox cluster, not a cluster with production workloads. Ensure k3s v1.37.2+k3s1, NetworkPolicy enforcement and kubelet podPidsLimit=256. Install the native admission policy using a reviewed admin kubeconfig (create, not overwrite):
+Use only a disposable k3s cluster or an explicitly approved separate sandbox cluster, not a cluster with production workloads. Ensure k3s v1.37.2+k3s1, NetworkPolicy enforcement and kubelet podPidsLimit=256. Before namespace creation the acceptance script reads the effective kubelet configuration of every node and rejects a missing or different PID limit. It uses a private flattened snapshot of the supplied local TLS-verified kubeconfig for all subsequent cluster operations; proxy and dynamic credential overrides are rejected. Install the native admission policy using a reviewed admin kubeconfig (create, not overwrite):
 
 ```bash
 kubectl --kubeconfig "$KUBECONFIG" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
