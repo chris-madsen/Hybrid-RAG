@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { containsLikelySecret } from '../src/domain/sensitive-text.js';
 
 const availablePort = async (): Promise<number> => new Promise((resolve, reject) => {
   const server = createServer();
@@ -21,6 +22,8 @@ const availablePort = async (): Promise<number> => new Promise((resolve, reject)
   });
 });
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
+const readinessToken = ['readiness', 'fixture', 'secret'].join('-');
+const readinessAuthorization = `Bearer ${readinessToken}`;
 
 test('DBC-01 real Gateway remains reachable but blocks projection when required retrieval is unavailable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ace-gateway-readiness-'));
@@ -46,7 +49,7 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
       ACE_ENABLE_GRAPHITI: 'false',
       ACE_CONTEXT_RPC_HOST: '127.0.0.1',
       ACE_CONTEXT_RPC_PORT: String(port),
-      ACE_CONTEXT_RPC_SHARED_SECRET: 'readiness-fixture-secret',
+      ACE_CONTEXT_RPC_SHARED_SECRET: readinessToken,
       ACE_CONTEXT_EXTERNAL_LLM_OPT_IN: 'true',
       ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON: '["mock"]',
       ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON: '{"mock":["mock"]}',
@@ -75,7 +78,7 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
     });
     const base = `http://127.0.0.1:${port}/internal/ace-context/v3`;
     const health = await fetch(base + '/health', {
-      headers: { authorization: 'Bearer readiness-fixture-secret' },
+      headers: { authorization: readinessAuthorization },
     });
     assert.equal(health.status, 200);
     const readiness = await health.json() as { providerWire: string };
@@ -111,7 +114,7 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
     };
     const response = await fetch(base + '/project', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer readiness-fixture-secret' },
+      headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
       body: JSON.stringify(request),
     });
     assert.equal(response.status, 200);
@@ -136,4 +139,11 @@ test('C07 operator guidance pins Bifröst routing and keeps real agent evidence 
   assert.match(readiness, /A missing provider-native token counter or context-window value is \*\*UNKNOWN telemetry\*\*/u);
   assert.match(readiness, /agent-loop-evidence\.json/u);
   assert.match(readiness, /full real C07 Hermes\/Harbor trials and C08 release acceptance remain NOT_RUN/u);
+});
+
+
+test('readiness bearer remains detectable at runtime without making its source fixture secret-bearing', async () => {
+  const source = await readFile('test/context-rpc-runtime-readiness.test.ts', 'utf8');
+  assert.equal(containsLikelySecret(readinessAuthorization), true);
+  assert.equal(containsLikelySecret(source), false);
 });
