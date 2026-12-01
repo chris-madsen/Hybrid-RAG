@@ -10,10 +10,22 @@ bifrost:
   host: 0.0.0.0
   port: 8080
   sourceOfTruth: config.json
+  # Codex passthrough needs an OpenAI request queue, but may use only the caller's subscription bearer.
+  # The pinned passthrough handler skips key selection; this disabled placeholder cannot authenticate API calls.
+  providers:
+    openai:
+      keys:
+        - name: ace-chatgpt-passthrough-placeholder
+          value: synthetic-unused
+          weight: 1
+          enabled: false
+          models: [gpt-6-luna]
   client:
     enableLogging: false
     disableContentLogging: true
     retainContentInObjectStorage: false
+    # Local ClusterIP only; Hermes subscription OAuth remains the upstream credential.
+    enforceAuthOnInference: false
   plugins:
     custom:
       - name: ace-bifrost-context

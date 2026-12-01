@@ -448,6 +448,17 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(bifrostValues, /secretKeyRef:/u);
   assert.match(bifrostValues, /name: BIFROST_REQUIRED_PHYSICAL_SEND_PLUGIN\s+value: ace-bifrost-context/u);
   assert.match(bifrostValues, /name: BIFROST_CHATGPT_PASSTHROUGH_SUBSCRIPTION_ONLY\s+value: "true"/u);
+  assert.match(bifrostValues, /^service:\n[ \t]+type: ClusterIP$/mu);
+  assert.match(
+    bifrostValues,
+    /enforceAuthOnInference:[ \t]*false/u,
+    'the in-cluster local gateway accepts Hermes subscription bearer without a separate Bifrost virtual key',
+  );
+  assert.match(
+    bifrostValues,
+    /^bifrost:\n(?:[ \t].*\n)*?^[ \t]{2}providers:\n^[ \t]{4}openai:\n^[ \t]{6}keys:\n^[ \t]{8}- name: ace-chatgpt-passthrough-placeholder\n^[ \t]{10}value: synthetic-unused\n^[ \t]{10}weight: 1\n^[ \t]{10}enabled: false\n^[ \t]{10}models: \[gpt-6-luna\][ \t]*$/mu,
+    'the subscription passthrough needs an OpenAI queue with a disabled, non-secret placeholder key',
+  );
   assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
   assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
   assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
