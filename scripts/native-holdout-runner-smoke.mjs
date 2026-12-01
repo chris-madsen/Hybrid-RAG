@@ -94,5 +94,5 @@ try {
     (error) => String(error.stderr).includes('do not match actual projection evidence'));
   console.log(JSON.stringify({ status: 'native-holdout-collector-smoke-pass', cases: 24, syntheticFixture: true, providerWireCertified: false }));
 } finally {
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 }
