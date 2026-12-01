@@ -728,6 +728,11 @@ case "$1" in
     [[ "$2" == --install ]]
     release="$3"
     shift 3
+    if [[ "$release" == bifrost && -e "$ACE_LOCAL_TEST_ROOT/kubectl-set-image-field-owner" \
+      && " $* " != *' --force-conflicts '* ]]; then
+      printf '%s\n' 'Error: UPGRADE FAILED: conflict occurred while applying object ace-local/bifrost apps/v1, Kind=StatefulSet: conflict with "kubectl-set" using apps/v1: .spec.template.spec.containers[name="ace-context"].image' >&2
+      exit 1
+    fi
     # The standalone claim cannot bind until its consumer is deployed.
     if [[ "$release" == ace-local-state && " $* " == *' --wait '* ]]; then
       printf '%s\n' 'standalone PVC wait would deadlock before Bifrost' >&2
@@ -773,6 +778,13 @@ case "$*" in
       printf 'unexpected secret inspection: %s\n' "$*" >&2
       exit 2
     fi
+    ;;
+  *'set image statefulset/bifrost'*)
+    [[ -f "$ACE_LOCAL_HELM_TEST_RELEASE_DIR/bifrost" ]] || {
+      printf '%s\n' 'Bifrost must be installed before simulating kubectl-set field ownership' >&2
+      exit 3
+    }
+    touch "$ACE_LOCAL_TEST_ROOT/kubectl-set-image-field-owner"
     ;;
   *'create secret generic ace-bifrost-context'*) printf '%s\n' 'kind: Secret' ;;
   *'label --local -f - ace.local/managed-by=ace-local-environment -o yaml'*)
@@ -865,9 +877,17 @@ KUBECTL
   token_hash="$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')"
   [[ "$(stat -c '%a' "$home_path/.config/ace/local-bifrost-context-token")" == 600 ]] \
     || fail 'the internal RPC token is not mode 0600'
+  PATH="$test_root/bin:$PATH" ACE_LOCAL_TEST_ROOT="$test_root" \
+    ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
+    kubectl --kubeconfig "$test_root/kubeconfig" --namespace ace-local \
+      set image statefulset/bifrost bifrost=ace-local/test:external-field-manager
   run_local_helm install
   [[ "$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')" == "$token_hash" ]] \
     || fail 'repeated install rotated the internal RPC token'
+  [[ "$(grep -c '^helm .*upgrade --install bifrost .*--force-conflicts$' "$helm_log" || true)" -eq 2 ]] \
+    || fail 'Bifrost reconciliation did not explicitly recover kubectl-set field ownership'
+  ! grep -Eq '^helm .*upgrade --install (ace-local-state|falkordb) .*--force-conflicts$' "$helm_log" \
+    || fail 'force-conflicts escaped the ACE-owned Bifrost release'
 
   local token_path="$home_path/.config/ace/local-bifrost-context-token"
   local saved_token="$test_root/saved-context-token"
