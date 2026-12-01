@@ -212,7 +212,7 @@ def main():
         # per-session configuration and auth in an empty temporary profile.
         env = {"PATH": os.environ["PATH"], "HOME": str(Path.home()), "HERMES_HOME": home,
                "GIT_OPTIONAL_LOCKS": "0",
-               "HERMES_CODEX_BASE_URL": os.environ.get("HERMES_CODEX_BASE_URL", ""),
+               "HERMES_CODEX_BASE_URL": os.environ.get("ACE_AGENT_GATEWAY_BASE_URL", ""),
                "PYTHONDONTWRITEBYTECODE": "1",
                "ACE_HERMES_LOCAL_CHAIN": os.environ.get("ACE_HERMES_LOCAL_CHAIN", "")}
         version = output(launcher, "--version", env=env)

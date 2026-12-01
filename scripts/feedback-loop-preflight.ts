@@ -335,10 +335,10 @@ const harborJobIdentity = async (
 };
 
 const hermesBifrostEndpoint = (expectedSha256: string | undefined): PreflightCheck => {
-  const endpoint = process.env.HERMES_CODEX_BASE_URL?.trim();
+  const endpoint = process.env.ACE_AGENT_GATEWAY_BASE_URL?.trim();
   const normalized = endpoint?.replace(/\/+$/u, '');
   const endpointSha256 = normalized === undefined || normalized.length === 0 ? undefined : sha256(normalized);
-  const allowedHosts = (process.env.ACE_HERMES_ALLOWED_BIFROST_HOSTS ?? '')
+  const allowedHosts = (process.env.ACE_AGENT_GATEWAY_ALLOWED_HOSTS ?? '')
     .split(',').map((host) => host.trim()).filter((host) => host.length > 0);
   const readiness = inspectHermesBifrostEndpoint({
     endpoint, endpointSha256, expectedSha256, allowedHosts,

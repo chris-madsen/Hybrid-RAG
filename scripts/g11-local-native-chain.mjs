@@ -137,7 +137,7 @@ export async function runLocalNativeChain({ directory, endpoint, workspaceId, mo
     try {
       ({ stdout } = await exec('python', [join(import.meta.dirname, 'hermes-task-runtime-probe.py'),
         sha(base), model, 'high'], {
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, HERMES_CODEX_BASE_URL: base,
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, ACE_AGENT_GATEWAY_BASE_URL: base,
           ACE_HERMES_LOCAL_CHAIN: 'true' },
         timeout: 90000,
       }));

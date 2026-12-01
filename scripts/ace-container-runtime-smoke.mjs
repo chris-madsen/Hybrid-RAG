@@ -56,14 +56,14 @@ try {
   }
   if (!/^sha256:[a-f0-9]{64}$/u.test(pinned)) throw new Error('local pinned image identity unavailable');
   if (hermesEndpointSha256 !== undefined || hermesModel !== undefined || hermesReasoning !== undefined) {
-    if (!/^[a-f0-9]{64}$/u.test(hermesEndpointSha256 ?? '') || !hermesModel || !['low', 'medium', 'high', 'xhigh'].includes(hermesReasoning) || !process.env.HERMES_CODEX_BASE_URL) {
+    if (!/^[a-f0-9]{64}$/u.test(hermesEndpointSha256 ?? '') || !hermesModel || !['low', 'medium', 'high', 'xhigh'].includes(hermesReasoning) || !process.env.ACE_AGENT_GATEWAY_BASE_URL) {
       throw new Error('Hermes task probe requires model and pinned endpoint');
     }
     // Do not expose the source checkout, bundle or credentials to the agent
     // probe. Only its immutable source script is needed in this container.
     const observed = run('docker', ['run', '--rm', '--name', containerName, '--init', '--network', 'none', '--pull=never',
       '-v', `${root}/scripts/hermes-task-runtime-probe.py:/ace-probe.py:ro`,
-      '-e', 'HERMES_CODEX_BASE_URL', '--entrypoint', 'python3', pinned,
+      '-e', 'ACE_AGENT_GATEWAY_BASE_URL', '--entrypoint', 'python3', pinned,
       '/ace-probe.py', hermesEndpointSha256, hermesModel, hermesReasoning], 120_000);
     const receipt = JSON.parse(observed.trim().split(/\r?\n/u).at(-1) ?? '');
     if (receipt.status !== 'READY' || receipt.providerWireCertified !== false) throw new Error('Hermes local runtime probe did not pass');

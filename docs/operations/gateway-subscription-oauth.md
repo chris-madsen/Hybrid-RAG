@@ -25,7 +25,8 @@ Hermes (subscription bearer, model + native Responses body)
   <- Bifröst native provider response/stream returned to Hermes
 ```
 
-The local ACE endpoints do not accept `Authorization: Bearer <ChatGPT token>`; they use a different connector-only secret and never call the provider. Never set `HERMES_CODEX_BASE_URL` to an ACE localhost projection endpoint.
+The local ACE endpoints do not accept `Authorization: Bearer <ChatGPT token>`; they use a different connector-only secret and never call the provider. Never set `ACE_AGENT_GATEWAY_BASE_URL` to an ACE localhost projection endpoint.
+The Hermes adapter maps the stable `ACE_AGENT_GATEWAY_BASE_URL` setting to Hermes's provider-specific override inside the child process.
 
 ## Configuration — no second gateway
 
@@ -34,7 +35,7 @@ Set `ACE_CONTEXT_RPC_URL=http://127.0.0.1:8765/internal/ace-context/v3/project` 
 The internal `record-delivery` endpoint was removed from v3: final provider delivery and usage telemetry belong to Bifröst, not ACE.
 
 
-Set `HERMES_CODEX_BASE_URL` to the Bifröst **passthrough base**, with the trailing prefix:
+Set `ACE_AGENT_GATEWAY_BASE_URL` to the Bifröst **passthrough base**, with the trailing prefix:
 
 ```text
 http://127.0.0.1:<bifrost-port>/chatgpt_passthrough/backend-api/codex

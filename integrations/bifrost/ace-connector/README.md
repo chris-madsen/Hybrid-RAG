@@ -57,7 +57,7 @@ ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON='["https://chatgpt.com/backend-api/cod
 ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON='["private_source","private_conversation"]'
 ```
 
-These are ACE's **source/route policy settings**, not OAuth credentials and not a new proxy. The exact outbound URL is already produced by the pinned Bifröst ChatGPT passthrough, as verified in source; a real deployment still needs to demonstrate successful live provider egress. The default streaming allowlist is empty; nonempty `ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON` requires separate C06 proof. Configure Hermes's existing OAuth store and a compatible `HERMES_CODEX_BASE_URL` without copying tokens to ACE.
+These are ACE's **source/route policy settings**, not OAuth credentials and not a new proxy. The exact outbound URL is already produced by the pinned Bifröst ChatGPT passthrough, as verified in source; a real deployment still needs to demonstrate successful live provider egress. The default streaming allowlist is empty; nonempty `ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON` requires separate C06 proof. Configure the agent-neutral `ACE_AGENT_GATEWAY_BASE_URL` to the Bifröst passthrough base. Configure each agent's own authentication store separately; the pinned Hermes adapter maps the generic URL to Hermes's provider-specific override without copying tokens to ACE.
 
 ## Local deterministic verification
 
