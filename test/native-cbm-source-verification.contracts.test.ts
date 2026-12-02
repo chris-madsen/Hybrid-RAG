@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { Effect } from 'effect';
 import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
-import { makeCandidateId, makeCodeCandidate } from '../src/domain/retrieval.js';
+import { makeCandidateId, makeCodeCandidate, planNativeCbmSearchMode } from '../src/domain/retrieval.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
 import { err, ok, type Result } from '../src/domain/result.js';
 import { domainError } from '../src/domain/errors.js';
@@ -29,6 +29,23 @@ const mustOk = <T, E>(value: Result<T, E>): T => {
 };
 
 
+test('native CBM query planning uses semantic keywords for behavior and BM25 for explicit locators', () => {
+  assert.deepEqual(planNativeCbmSearchMode('retry database connection'), {
+    _tag: 'semantic', keywords: ['retry', 'database', 'connection'],
+  });
+  assert.deepEqual(
+    planNativeCbmSearchMode('same working tree observation: explain duplicate workspace registration'),
+    { _tag: 'semantic', keywords: ['same', 'working', 'tree', 'observation'] },
+  );
+  assert.deepEqual(planNativeCbmSearchMode('Why does observeWorkspace reject duplicate registration?'), {
+    _tag: 'bm25',
+  });
+  assert.deepEqual(planNativeCbmSearchMode('src/domain/workspace-manifest.ts'), { _tag: 'bm25' });
+  assert.deepEqual(planNativeCbmSearchMode('what and why?'), { _tag: 'bm25' });
+  const oversized = Array.from({ length: 33 }, (_, index) => 'domain' + index).join(' ');
+  assert.deepEqual(planNativeCbmSearchMode(oversized), { _tag: 'bm25' });
+});
+
 const workspaceId = mustOk(makeWorkspaceId('real-pipeline-fixture'));
 const source = Buffer.from('export function reconnect(): string { return "ok"; }\n');
 const digest = createHash('sha256').update(source).digest('hex');
@@ -50,8 +67,10 @@ test('AR06+AR07 CBM emits exact verified content without artifacts and truthful 
   const benchmark = createRetrievalBenchmarkTraceCollector('ar07-positive');
   let searches = 0;
   let definitions = 0;
+  let observedSearchMode: unknown;
   const codeGraph: CodeGraphCandidatePort = {
-    search: () => {
+    search: (input) => {
+      observedSearchMode = input.mode;
       searches += 1;
       return Effect.succeed(ok([{ candidate, score: 0.96, freshness: 'unknown' as const }]));
     },
@@ -104,6 +123,7 @@ test('AR06+AR07 CBM emits exact verified content without artifacts and truthful 
     workspaceId, query: 'retry database connection', includeDocs: false, includeMemory: false,
   })));
   assert.equal(searches, 1);
+  assert.deepEqual(observedSearchMode, { _tag: 'semantic', keywords: ['retry', 'database', 'connection'] });
   assert.equal(definitions, 1);
   assert.equal(context.complete, true);
   assert.equal(context.evidence[0]?.freshness, 'current');

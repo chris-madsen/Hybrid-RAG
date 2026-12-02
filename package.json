@@ -18,6 +18,7 @@
     "probe:vertex": "bash scripts/vertex-rag-readonly-probe.sh",
     "test:memory-process": "npm run build && node scripts/memory-process-e2e.mjs",
     "preflight:feedback-loop": "tsx scripts/feedback-loop-preflight.ts",
+    "preflight:paired-harbor": "tsx scripts/feedback-loop-preflight.ts --paired-harbor",
     "freeze:feedback-local": "tsx scripts/freeze-local-feedback-task.ts",
     "build:harbor-runtime": "node scripts/build-harbor-ace-runtime.mjs",
     "test:ace-container-runtime": "node scripts/ace-container-runtime-smoke.mjs",

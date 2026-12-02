@@ -147,7 +147,7 @@ reclaim_owned_builder_cache
 
 # Provision the same exact Harbor Runner image used by the independent Helm
 # acceptance; no Harbor installation is required on the local host.
-bash "$repository_root/scripts/install-harbor-kubernetes-candidate.sh" "$build_directory/harbor-source" --source-only
+bash "$repository_root/scripts/fetch-harbor-kubernetes-source.sh" "$build_directory/harbor-source"
 bash "$repository_root/scripts/build-harbor-runner-image.sh" "$build_directory/harbor-source" "$build_directory/harbor-oci"
 harbor_image="$(cat "$build_directory/harbor-oci/image.txt")"
 [[ "$harbor_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]

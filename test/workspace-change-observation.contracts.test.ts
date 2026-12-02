@@ -9,6 +9,8 @@ import test from 'node:test';
 import { Effect } from 'effect';
 import { makeHostWorkspacePort } from '../src/adapters/host-worktree-helper.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
+import { observeWorkspaceManifest } from '../src/application/workspace-sync.js';
+import { workspaceManifestFromSnapshot } from '../src/domain/workspace-manifest.js';
 import type { HostHelperTransport, HostWorktreeValue } from '../src/adapters/host-worktree-helper.js';
 import { ok } from '../src/domain/result.js';
 import { makeWorkspaceId, type RepoPath } from '../src/domain/workspace.js';
@@ -30,6 +32,221 @@ const createGitWorkspace = async (): Promise<string> => {
   await git(root, ['commit', '-qm', 'fixture']);
   return root;
 };
+
+test('NodeWorkspacePort excludes ephemeral cache directories from source snapshots', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const cache = join(root, '.cache', 'ace-live-probe');
+    await mkdir(cache, { recursive: true });
+    await writeFile(join(cache, 'run-live-probe-fixed.mjs'), Buffer.from([0xff, 0x00, 0x2f]));
+
+    // A persisted snapshot from before the exclusion can contain a committed
+    // cache member. A later Git diff can also report new untracked/staged cache
+    // paths even though the full filesystem walk intentionally omits them.
+    const oldPath = path('.cache/old.ts');
+    await writeFile(join(root, oldPath), 'export const oldCache = true;\n');
+    await git(root, ['add', oldPath]);
+    await git(root, ['commit', '-qm', 'previously admitted cache file']);
+    const oldPort = makeNodeWorkspacePort({ allowedRoots: [root], excludedDirectories: ['.git'] });
+    const old = await Effect.runPromise(oldPort.snapshot(root, 1));
+    assert.equal(old._tag, 'Ok');
+    const prior = workspaceManifestFromSnapshot(old.value, 'cache-scope');
+    assert.ok(prior.files.some((file) => file.repoPath === oldPath));
+
+    const stagedPath = path('.cache/staged.ts');
+    await writeFile(join(root, stagedPath), 'export const stagedCache = true;\n');
+    await git(root, ['add', stagedPath]);
+    const newPath = path('.cache/untracked.ts');
+    await writeFile(join(root, newPath), 'export const untrackedCache = true;\n');
+    await writeFile(join(root, 'src/changed.ts'), 'export const changed = true;\n');
+
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const snapshot = await Effect.runPromise(port.snapshot(root, 2));
+    assert.equal(snapshot._tag, 'Ok');
+    assert.equal(snapshot.value.files.some((file) => file.repoPath.startsWith('.cache/')), false);
+    assert.ok(snapshot.value.files.some((file) => file.repoPath === 'src/changed.ts'));
+    assert.equal(snapshot.value.stagedPaths?.some((file) => file.startsWith('.cache/')), false);
+    assert.equal(snapshot.value.untrackedPaths?.some((file) => file.startsWith('.cache/')), false);
+    const incremental = await Effect.runPromise(observeWorkspaceManifest(port, root, prior,
+      () => true, new Set([oldPath, stagedPath, newPath])));
+    assert.equal(incremental._tag, 'Ok');
+    assert.ok(incremental.value.delta?.deleted.includes(oldPath));
+    assert.equal(incremental.value.manifest?.files.some((file) => file.repoPath.startsWith('.cache/')), false);
+    assert.equal(incremental.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(snapshot.value, 'cache-scope').contentIdentity);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('NodeWorkspacePort keeps Git submodule contents outside the parent workspace snapshot', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const submodulePath = 'infra/upstream/bifrost';
+    const submoduleRoot = join(root, submodulePath);
+    await mkdir(join(submoduleRoot, 'src'), { recursive: true });
+    await git(submoduleRoot, ['init', '-q']);
+    await git(submoduleRoot, ['config', 'user.email', 'ace-submodule@example.invalid']);
+    await git(submoduleRoot, ['config', 'user.name', 'ACE Submodule']);
+    await writeFile(join(submoduleRoot, 'src', 'upstream.ts'), 'export const upstream = true;\n');
+    await git(submoduleRoot, ['add', '.']);
+    await git(submoduleRoot, ['commit', '-qm', 'submodule fixture']);
+    const submoduleHead = (await git(submoduleRoot, ['rev-parse', 'HEAD'])).stdout.trim();
+
+    await writeFile(join(root, '.gitmodules'),
+      `[submodule "bifrost"]\n\tpath = ${submodulePath}\n\turl = https://example.invalid/bifrost.git\n`);
+    await git(root, ['add', '.gitmodules']);
+    await git(root, ['update-index', '--add', '--cacheinfo', `160000,${submoduleHead},${submodulePath}`]);
+    await git(root, ['commit', '-qm', 'pin submodule fixture']);
+    await writeFile(join(root, 'src', 'untracked.ts'), 'export const untracked = true;\n');
+
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const snapshot = await Effect.runPromise(port.snapshot(root, 2));
+    assert.equal(snapshot._tag, 'Ok');
+    if (snapshot._tag === 'Err') return;
+
+    assert.equal(snapshot.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.equal(snapshot.value.files.find((file) => file.repoPath === 'src/untracked.ts')?.state, 'untracked');
+
+    const nestedFile = join(submoduleRoot, 'src', 'upstream.ts');
+    await writeFile(nestedFile, 'export const upstream = false;\n');
+    await git(submoduleRoot, ['add', '.']);
+    await git(submoduleRoot, ['commit', '-qm', 'advance submodule']);
+    const changes = await Effect.runPromise(port.observeChanges(root, snapshot.value.headRevision));
+    assert.equal(changes._tag, 'Ok');
+    if (changes._tag === 'Err') return;
+    const changedPaths = [
+      ...changes.value.changedPaths,
+      ...changes.value.addedPaths,
+      ...changes.value.deletedPaths,
+      ...changes.value.renamed.flatMap(({ from, to }) => [from, to]),
+      ...(changes.value.untrackedPaths ?? []),
+      ...(changes.value.stagedPaths ?? []),
+      ...(changes.value.unstagedPaths ?? []),
+    ];
+    assert.equal(changedPaths.some((repoPath) =>
+      repoPath === submodulePath || repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.ok(changes.value.untrackedPaths?.includes(path('src/untracked.ts')));
+
+    await git(root, ['update-index', '--force-remove', submodulePath]);
+    const stagedRemoval = await Effect.runPromise(port.snapshot(root, 3));
+    assert.equal(stagedRemoval._tag, 'Ok');
+    if (stagedRemoval._tag === 'Err') return;
+    assert.equal(stagedRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+
+    // Committing the removal loses the last HEAD gitlink, but Git still
+    // reports the retained independent checkout as an opaque directory.
+    await git(root, ['commit', '-qm', 'retire gitlink']);
+    assert.ok((await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .stdout.split('\0').includes(`${submodulePath}/`));
+    const afterRemoval = await Effect.runPromise(port.snapshot(root, 4));
+    assert.equal(afterRemoval._tag, 'Ok');
+    if (afterRemoval._tag === 'Err') return;
+    assert.equal(afterRemoval.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    assert.ok(afterRemoval.value.untrackedPaths?.includes(path('src/untracked.ts')));
+    const incremental = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(stagedRemoval.value, 'retired-gitlink')));
+    assert.equal(incremental._tag, 'Ok');
+    if (incremental._tag === 'Err') return;
+    assert.equal(incremental.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(afterRemoval.value, 'retired-gitlink').contentIdentity);
+    // Separate registration still sees the independent checkout's source.
+    const nestedSnapshot = await Effect.runPromise(port.snapshot(submoduleRoot, 5));
+    assert.equal(nestedSnapshot._tag, 'Ok');
+    if (nestedSnapshot._tag === 'Err') return;
+    assert.ok(nestedSnapshot.value.files.some((file) => file.repoPath === 'src/upstream.ts'));
+
+    // Git's standard ignore list hides the old checkout entirely. The full
+    // snapshot still observes ordinary in-scope ignored files, not nested
+    // repository members. Forcing a never-admitted source path cannot add it.
+    await writeFile(join(root, '.gitignore'), 'infra/\n');
+    await git(root, ['add', '.gitignore']);
+    await git(root, ['commit', '-qm', 'ignore retired checkout']);
+    assert.ok(!(await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']))
+      .stdout.split('\0').includes(`${submodulePath}/`));
+    const ignored = await Effect.runPromise(port.snapshot(root, 6));
+    assert.equal(ignored._tag, 'Ok');
+    if (ignored._tag === 'Err') return;
+    assert.equal(ignored.value.files.some((file) => file.repoPath.startsWith(`${submodulePath}/`)), false);
+    const forced = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(afterRemoval.value, 'retired-gitlink'),
+      () => true, new Set([path(`${submodulePath}/src/upstream.ts`)])));
+    assert.equal(forced._tag, 'Ok');
+    if (forced._tag === 'Err') return;
+    assert.equal(forced.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(ignored.value, 'retired-gitlink').contentIdentity);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Gitlink conversion retires previous source membership and staged parent files can re-enter it', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const boundary = 'vendor';
+    const oldPath = path('vendor/member.ts');
+    const nested = join(root, boundary);
+    await mkdir(nested);
+    await writeFile(join(root, oldPath), 'export const original = true;\n');
+    await git(root, ['add', boundary]);
+    await git(root, ['commit', '-qm', 'parent-owned directory']);
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const before = await Effect.runPromise(port.snapshot(root, 1));
+    assert.equal(before._tag, 'Ok');
+    const prior = workspaceManifestFromSnapshot(before.value, 'gitlink-boundary');
+    assert.ok(prior.files.some((file) => file.repoPath === oldPath));
+
+    // Turn the existing directory into a nested repository and stage its
+    // gitlink. Keep the same source name so an exact refresh could otherwise
+    // accidentally retain or reread it as parent-owned source.
+    await git(nested, ['init', '-q']);
+    await git(nested, ['-c', 'user.email=ace@example.invalid', '-c', 'user.name=ACE',
+      'add', '.']);
+    await git(nested, ['-c', 'user.email=ace@example.invalid', '-c', 'user.name=ACE',
+      'commit', '-qm', 'nested repository']);
+    const nestedHead = (await git(nested, ['rev-parse', 'HEAD'])).stdout.trim();
+    await git(root, ['rm', '--cached', '-r', boundary]);
+    await git(root, ['update-index', '--add', '--cacheinfo', `160000,${nestedHead},${boundary}`]);
+
+    const excluded = await Effect.runPromise(observeWorkspaceManifest(port, root, prior,
+      () => true, new Set([oldPath])));
+    assert.equal(excluded._tag, 'Ok');
+    assert.ok(excluded.value.manifest);
+    assert.ok(excluded.value.delta?.deleted.includes(oldPath));
+    assert.equal(excluded.value.manifest.files.some((file) => file.repoPath === oldPath), false);
+    const fullExcluded = await Effect.runPromise(port.snapshot(root, 2));
+    assert.equal(fullExcluded._tag, 'Ok');
+    assert.equal(excluded.value.manifest.contentIdentity,
+      workspaceManifestFromSnapshot(fullExcluded.value, 'gitlink-boundary').contentIdentity);
+
+    await git(root, ['commit', '-qm', 'nested gitlink']);
+    // Reconcile an old persisted membership even with no current Git diff.
+    const committed = await Effect.runPromise(port.snapshot(root, 3));
+    assert.equal(committed._tag, 'Ok');
+    const contaminated = { ...prior, headRevision: committed.value.headRevision };
+    const repaired = await Effect.runPromise(observeWorkspaceManifest(port, root, contaminated,
+      () => true, new Set([oldPath])));
+    assert.equal(repaired._tag, 'Ok');
+    assert.ok(repaired.value.delta?.deleted.includes(oldPath));
+
+    // The parent index now explicitly owns ordinary files under the former
+    // gitlink. Do not retain the old HEAD exclusion until commit.
+    await git(root, ['rm', '--cached', boundary]);
+    await rm(join(nested, '.git'), { recursive: true, force: true });
+    await writeFile(join(root, oldPath), 'export const ownedAgain = true;\n');
+    await git(root, ['add', boundary]);
+    const staged = await Effect.runPromise(port.snapshot(root, 4));
+    assert.equal(staged._tag, 'Ok');
+    assert.equal(staged.value.files.find((file) => file.repoPath === oldPath)?.state, 'tracked');
+    const reentered = await Effect.runPromise(observeWorkspaceManifest(port, root,
+      workspaceManifestFromSnapshot(committed.value, 'gitlink-boundary')));
+    assert.equal(reentered._tag, 'Ok');
+    assert.equal(reentered.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(staged.value, 'gitlink-boundary').contentIdentity);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('NodeWorkspacePort observes changed, added, deleted, and renamed paths without a full snapshot', async () => {
   const root = await createGitWorkspace();

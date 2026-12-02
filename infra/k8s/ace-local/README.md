@@ -3,8 +3,24 @@
 The Linux-only local stack runs the ACE context RPC process as a sidecar in the
 pinned upstream Bifrost pod. Both containers share a pod network namespace, so
 the context RPC listens only on loopback and has no Kubernetes Service. The ACE
-workspace is mounted read-only. Local state uses retained persistent volume
-claims.
+workspace is mounted read-only at `/workspace/Hybrid-RAG`, so the pinned
+Codebase Memory runtime receives a project-depth path. Before either application
+container starts, a bounded init container normalizes the retained `ace-local-state`
+PVC root to mode 0755 and prepares owner-private ACE directories. This is required
+because the local-path PVC root is world-writable, which Codebase Memory refuses
+as an ancestor of its private runtime data. The main ACE container remains non-root.
+Its private index cache lives on the PVC at `/var/lib/ace/cbm-cache`, with mode
+0700, so the full graph does not depend on the container's 64 MiB
+`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated by CBM itself
+at sidecar startup. The upstream daemon bootstrap creates and validates its
+own private `cbm-daemon-<uid>` directory under the configured runtime
+parent; ACE does not create an unused sibling. The persisted index can be
+reused and updated after a restart.
+
+The active registration uses the stable ID ace-local-workspace-v2; earlier
+deployments registered the project under /workspace. The old registration
+remains in the PVC, and the new ID avoids rewriting that persisted root.
+Local state uses retained persistent volume claims.
 
 The local image builder runs a disposable rootless BuildKit workload in k3s,
 builds ACE, the Bifröst subscriber, and the Harbor Runner from committed source,
@@ -46,6 +62,13 @@ PVC retention annotations protect ACE and FalkorDB data; Kubernetes retains the
 Bifrost StatefulSet claim when the StatefulSet is removed.
 
 The Bifrost service is ClusterIP only. No ingress or NodePort is created.
+The existing ACE state release installs an ingress-only NetworkPolicy selecting
+the pinned Bifrost server pod labels before the Bifrost release is installed.
+With k3s NetworkPolicy enforcement active and no additional allow policy, this
+denies direct pod-network ingress while retaining operator port-forward access.
+It is not application authentication: Kubernetes node traffic is exempt and
+other matching allow policies are additive. The local cluster and operator remain
+trusted; future in-cluster agent access needs an explicit separate decision.
 Forward it to localhost with:
 
 ~~~sh
@@ -61,6 +84,8 @@ subscription-only passthrough, disables content logging, and uses the same
 workspace ID on both sides of Context RPC. The sidecar probes authenticated
 loopback HTTP from inside the container (kubelet TCP probes use the pod IP).
 These probes establish RPC liveness only, not provider or task certification.
+The startup probe allows up to 10 minutes for the native CBM initial index to finish before liveness checks begin; otherwise Kubernetes can restart the sidecar while its RPC listener is still initializing.
+
 A retained workspace registry from another deployment must not silently be
 reassigned; investigate any identity mismatch before real acceptance.
 

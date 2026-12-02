@@ -104,6 +104,11 @@ class HermesCodexOAuth(Hermes):
             raise ValueError("Hermes Bifrost endpoint does not match the pinned experiment identity")
         return normalized
 
+    @staticmethod
+    def _hermes_provider_environment(gateway_endpoint: str) -> dict[str, str]:
+        """Map ACE's agent-neutral Gateway setting to the pinned Hermes provider override."""
+        return {"HERMES_CODEX_BASE_URL": gateway_endpoint}
+
     async def install(self, environment: BaseEnvironment) -> None:
         """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
 
@@ -143,12 +148,12 @@ class HermesCodexOAuth(Hermes):
     def preflight(cls, kwargs: dict[str, Any] | None = None, env: Mapping[str, str] | None = None) -> None:
         super().preflight(kwargs, env)
         options = kwargs or {}
-        bifrost_endpoint = (env or {}).get("HERMES_CODEX_BASE_URL") or os.environ.get("HERMES_CODEX_BASE_URL")
+        bifrost_endpoint = (env or {}).get("ACE_AGENT_GATEWAY_BASE_URL") or os.environ.get("ACE_AGENT_GATEWAY_BASE_URL")
         endpoint_sha256 = options.get("bifrost_endpoint_sha256")
         cls._validate_bifrost_endpoint(
             bifrost_endpoint, endpoint_sha256,
-            (env or {}).get("ACE_HERMES_ALLOWED_BIFROST_HOSTS")
-            or os.environ.get("ACE_HERMES_ALLOWED_BIFROST_HOSTS", ""),
+            (env or {}).get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS")
+            or os.environ.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
         )
         configured = (env or {}).get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
         auth_path = Path(configured).expanduser() if configured else cls._default_auth_path()
@@ -255,15 +260,15 @@ class HermesCodexOAuth(Hermes):
         if self.options.ace_context_enabled:
             raise ValueError("Native ACE ContextEngine injection is retired; route the agent through Bifrost")
         bifrost_endpoint = self._validate_bifrost_endpoint(
-            self._extra_env.get("HERMES_CODEX_BASE_URL") or os.environ.get("HERMES_CODEX_BASE_URL"),
+            self._extra_env.get("ACE_AGENT_GATEWAY_BASE_URL") or os.environ.get("ACE_AGENT_GATEWAY_BASE_URL"),
             self.options.bifrost_endpoint_sha256,
-            self._extra_env.get("ACE_HERMES_ALLOWED_BIFROST_HOSTS")
-            or os.environ.get("ACE_HERMES_ALLOWED_BIFROST_HOSTS", ""),
+            self._extra_env.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS")
+            or os.environ.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
         )
         await self._stage_hermes_auth(environment)
         env = {
             "HERMES_HOME": "/tmp/hermes",
-            "HERMES_CODEX_BASE_URL": bifrost_endpoint,
+            **self._hermes_provider_environment(bifrost_endpoint),
             "TERMINAL_ENV": "local",
             "HARBOR_INSTRUCTION": instruction,
         }

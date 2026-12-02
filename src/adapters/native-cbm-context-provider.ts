@@ -7,6 +7,7 @@ import {
   makeEvidenceId,
   makeRequestId,
   mergeEvidence,
+  planNativeCbmSearchMode,
   type ContextBundle,
   type IndexCoverageSummary,
   type RankedCandidate,
@@ -257,6 +258,7 @@ export const makeNativeCbmContextProvider = (config: NativeCbmContextConfig) => 
         deliveryTraceStartedAtMs = startedAt;
         const result = yield* activeConfig.codeGraph.search({
           query: input.query,
+          mode: planNativeCbmSearchMode(input.query),
           limit,
           requestId: requestId.value,
         });
