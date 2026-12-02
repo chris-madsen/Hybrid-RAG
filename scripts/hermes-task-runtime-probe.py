@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 HERMES_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
 HERMES_VERSION = "v0.22.3"
@@ -117,6 +118,51 @@ def read_install_provenance(root, expected_commit=HERMES_COMMIT):
     return {"source": "install-stamp", "commit": stamp["commit"], "installStamp": stamp}
 
 
+def require_bifrost_endpoint(environment, expected_sha256):
+    endpoint = environment.get("ACE_AGENT_GATEWAY_BASE_URL")
+    if not isinstance(endpoint, str) or not endpoint.strip():
+        raise RuntimeError("HERMES_GATEWAY_ENDPOINT_REQUIRED")
+    normalized = endpoint.strip().rstrip("/")
+    if not isinstance(expected_sha256, str) or re.fullmatch(r"[a-f0-9]{64}", expected_sha256) is None:
+        raise RuntimeError("HERMES_ENDPOINT_PIN_MISSING")
+    if re.fullmatch(r"https?://[^/?#\s\\]+/chatgpt_passthrough/backend-api/codex",
+                    normalized, re.IGNORECASE) is None:
+        raise RuntimeError("HERMES_GATEWAY_ENDPOINT_INVALID")
+    try:
+        parsed = urlsplit(normalized)
+        _ = parsed.port
+    except ValueError:
+        raise RuntimeError("HERMES_GATEWAY_ENDPOINT_INVALID") from None
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if (parsed.scheme not in ("http", "https") or not hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment
+            or parsed.path != "/chatgpt_passthrough/backend-api/codex"):
+        raise RuntimeError("HERMES_GATEWAY_ENDPOINT_INVALID")
+    if hostname in ("openai.com", "chatgpt.com") or hostname.endswith(".openai.com") or hostname.endswith(".chatgpt.com"):
+        raise RuntimeError("HERMES_DIRECT_PROVIDER_URL_FORBIDDEN")
+    local_hosts = {"localhost", "127.0.0.1", "::1", "host.docker.internal", "bifrost", "bifrost-gateway"}
+    extra_hosts = {item.strip().lower().rstrip(".") for item in
+                   environment.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", "").split(",") if item.strip()}
+    if hostname not in local_hosts and hostname not in extra_hosts:
+        raise RuntimeError("HERMES_GATEWAY_HOST_NOT_ALLOWED")
+    if sha(normalized.encode("utf-8")) != expected_sha256:
+        raise RuntimeError("HERMES_ENDPOINT_DIGEST_MISMATCH")
+    provider_override = environment.get("HERMES_CODEX_BASE_URL")
+    if isinstance(provider_override, str) and provider_override.strip().rstrip("/") != normalized:
+        raise RuntimeError("HERMES_PROVIDER_ENDPOINT_MISMATCH")
+    return normalized
+
+
+def hermes_gateway_environment(environment, expected_sha256):
+    endpoint = require_bifrost_endpoint(environment, expected_sha256)
+    return {
+        "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+        "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": environment.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
+        "HERMES_CODEX_BASE_URL": endpoint,
+    }
+
+
 def run_transport(root, endpoint_digest, model, effort):
     # Import the pinned Hermes implementation, not a substitute transport.
     sys.path.insert(0, str(root))
@@ -133,7 +179,10 @@ def run_transport(root, endpoint_digest, model, effort):
     check(Path(sys.modules[_codex_base_url.__module__].__file__).resolve()
           == root / "hermes_cli/auth_codex.py", "HERMES_AUTH_ROUTE_ORIGIN_MISMATCH")
     check(openai.__version__ == SDK_VERSION, "HERMES_SDK_VERSION_MISMATCH")
-    endpoint = _codex_base_url()
+    gateway_env = hermes_gateway_environment(os.environ, endpoint_digest)
+    endpoint = gateway_env["ACE_AGENT_GATEWAY_BASE_URL"]
+    os.environ.update(gateway_env)
+    check(_codex_base_url() == endpoint, "HERMES_PROVIDER_ENDPOINT_MISMATCH")
     # Actual Hermes credential-pool routing must honor the same override.
     # The canonical credential endpoint is a public constant, not a credential.
     api_mode, pooled_endpoint = _pool_entry_mode_and_url(
@@ -205,6 +254,8 @@ def main():
     check(effort in ("low", "medium", "high", "xhigh"), "HERMES_REASONING_INVALID")
     check(re.fullmatch(r"[a-f0-9]{64}", expected) is not None, "HERMES_ENDPOINT_PIN_MISSING")
     check(bool(model) and len(model) <= 256, "HERMES_MODEL_INVALID")
+    gateway_env = hermes_gateway_environment(os.environ, expected)
+    gateway_endpoint = gateway_env["ACE_AGENT_GATEWAY_BASE_URL"]
     launcher = shutil.which("hermes", path=str(Path.home() / ".local/bin") + os.pathsep + os.environ["PATH"])
     check(launcher is not None, "HERMES_EXECUTABLE_MISSING")
     with tempfile.TemporaryDirectory(prefix="ace-hermes-probe-") as home:
@@ -212,7 +263,7 @@ def main():
         # per-session configuration and auth in an empty temporary profile.
         env = {"PATH": os.environ["PATH"], "HOME": str(Path.home()), "HERMES_HOME": home,
                "GIT_OPTIONAL_LOCKS": "0",
-               "HERMES_CODEX_BASE_URL": os.environ.get("ACE_AGENT_GATEWAY_BASE_URL", ""),
+               **gateway_env,
                "PYTHONDONTWRITEBYTECODE": "1",
                "ACE_HERMES_LOCAL_CHAIN": os.environ.get("ACE_HERMES_LOCAL_CHAIN", "")}
         version = output(launcher, "--version", env=env)
