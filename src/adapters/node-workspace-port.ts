@@ -281,10 +281,20 @@ const isWithinExcludedRepository = (repoPath: string, gitlinkPaths: ReadonlySet<
   [...gitlinkPaths].some((gitlinkPath) =>
     repoPath === gitlinkPath || repoPath.startsWith(`${gitlinkPath}/`));
 
-const withoutExcludedRepositories = (
+// Git reports paths independently of the filesystem walk's basename exclusions.
+const isExcludedWorkspacePath = (
+  repoPath: string,
+  excluded: ReadonlySet<string>,
+  repositoryRoots: ReadonlySet<RepoPath>,
+): boolean => repoPath.split('/').some((segment) => excluded.has(segment))
+  || isWithinExcludedRepository(repoPath, repositoryRoots);
+
+const withoutExcludedWorkspacePaths = (
   paths: ReadonlySet<string>,
-  gitlinkPaths: ReadonlySet<RepoPath>,
-): ReadonlySet<string> => new Set([...paths].filter((repoPath) => !isWithinExcludedRepository(repoPath, gitlinkPaths)));
+  excluded: ReadonlySet<string>,
+  repositoryRoots: ReadonlySet<RepoPath>,
+): ReadonlySet<string> => new Set([...paths].filter((repoPath) =>
+  !isExcludedWorkspacePath(repoPath, excluded, repositoryRoots)));
 
 const gitPaths = (values: ReadonlySet<string> | undefined): Result<RepoPath[], ReturnType<typeof domainError>> => {
   if (values === undefined) return ok([]);
@@ -477,13 +487,12 @@ const observeGitChanges = async (
         if (!transitionMetadata.has(repoPath)) deleted.add(repoPath);
       }
     }
-    // A previous manifest may contain source from before a directory became
-    // a gitlink (or before this exclusion was introduced). Git only reports
-    // the link itself, not every former source member. Explicitly retire all
-    // excluded baseline members, including paths selected for exact refresh.
+    // Retire baseline members that are now excluded by the filesystem scope
+    // or an embedded-repository boundary, even without a Git diff and when
+    // the caller requested an exact refresh.
     if (typeof previous === 'object' && previous !== null) {
       for (const file of previous.files) {
-        if (isWithinExcludedRepository(file.repoPath, submodulePaths)) deleted.add(file.repoPath);
+        if (isExcludedWorkspacePath(file.repoPath, excluded, submodulePaths)) deleted.add(file.repoPath);
       }
     }
     for (const entry of parsed) {
@@ -492,8 +501,8 @@ const observeGitChanges = async (
         const to = ingestRepoPath(entry.to);
         if (from._tag === 'Err') return from;
         if (to._tag === 'Err') return to;
-        const fromExcluded = isWithinExcludedRepository(from.value, submodulePaths);
-        const toExcluded = isWithinExcludedRepository(to.value, submodulePaths);
+        const fromExcluded = isExcludedWorkspacePath(from.value, excluded, submodulePaths);
+        const toExcluded = isExcludedWorkspacePath(to.value, excluded, submodulePaths);
         if (fromExcluded || toExcluded) {
           if (!fromExcluded) deleted.add(from.value);
           if (!toExcluded) added.add(to.value);
@@ -504,19 +513,19 @@ const observeGitChanges = async (
       }
       const repoPath = ingestRepoPath(entry.path);
       if (repoPath._tag === 'Err') return repoPath;
-      if (isWithinExcludedRepository(repoPath.value, submodulePaths)) continue;
+      if (isExcludedWorkspacePath(repoPath.value, excluded, submodulePaths)) continue;
       if (entry.status === 'D') deleted.add(repoPath.value);
       else if (entry.status === 'A') added.add(repoPath.value);
       else changed.add(repoPath.value);
     }
-    for (const value of withoutExcludedRepositories(untracked, submodulePaths)) {
+    for (const value of withoutExcludedWorkspacePaths(untracked, excluded, submodulePaths)) {
       const repoPath = ingestRepoPath(value);
       if (repoPath._tag === 'Err') return repoPath;
       added.add(repoPath.value);
     }
-    const untrackedPaths = gitPaths(withoutExcludedRepositories(untracked, submodulePaths));
-    const stagedPaths = gitPaths(withoutExcludedRepositories(staged, submodulePaths));
-    const unstagedPaths = gitPaths(withoutExcludedRepositories(unstaged, submodulePaths));
+    const untrackedPaths = gitPaths(withoutExcludedWorkspacePaths(untracked, excluded, submodulePaths));
+    const stagedPaths = gitPaths(withoutExcludedWorkspacePaths(staged, excluded, submodulePaths));
+    const unstagedPaths = gitPaths(withoutExcludedWorkspacePaths(unstaged, excluded, submodulePaths));
     if (untrackedPaths._tag === 'Err') return untrackedPaths;
     if (stagedPaths._tag === 'Err') return stagedPaths;
     if (unstagedPaths._tag === 'Err') return unstagedPaths;
@@ -645,13 +654,13 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
             const files = await walkFiles(
               rootPath, rootPath, observedAtMs, excluded, trackedPaths, submodulePaths,
             );
-            const deletedValues = withoutExcludedRepositories(
-              new Set([...deletedWorktreePaths, ...deletedIndexPaths]), submodulePaths,
+            const deletedValues = withoutExcludedWorkspacePaths(
+              new Set([...deletedWorktreePaths, ...deletedIndexPaths]), excluded, submodulePaths,
             );
             const removedPaths = gitPaths(deletedValues);
-            const stagedPaths = gitPaths(withoutExcludedRepositories(stagedValues, submodulePaths));
-            const unstagedPaths = gitPaths(withoutExcludedRepositories(unstagedValues, submodulePaths));
-            const untrackedPaths = gitPaths(withoutExcludedRepositories(untrackedValues, submodulePaths));
+            const stagedPaths = gitPaths(withoutExcludedWorkspacePaths(stagedValues, excluded, submodulePaths));
+            const unstagedPaths = gitPaths(withoutExcludedWorkspacePaths(unstagedValues, excluded, submodulePaths));
+            const untrackedPaths = gitPaths(withoutExcludedWorkspacePaths(untrackedValues, excluded, submodulePaths));
             if (removedPaths._tag === 'Err') return removedPaths;
             if (stagedPaths._tag === 'Err') return stagedPaths;
             if (unstagedPaths._tag === 'Err') return unstagedPaths;

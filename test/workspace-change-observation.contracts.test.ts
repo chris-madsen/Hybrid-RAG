@@ -40,12 +40,40 @@ test('NodeWorkspacePort excludes ephemeral cache directories from source snapsho
     await mkdir(cache, { recursive: true });
     await writeFile(join(cache, 'run-live-probe-fixed.mjs'), Buffer.from([0xff, 0x00, 0x2f]));
 
+    // A persisted snapshot from before the exclusion can contain a committed
+    // cache member. A later Git diff can also report new untracked/staged cache
+    // paths even though the full filesystem walk intentionally omits them.
+    const oldPath = path('.cache/old.ts');
+    await writeFile(join(root, oldPath), 'export const oldCache = true;\n');
+    await git(root, ['add', oldPath]);
+    await git(root, ['commit', '-qm', 'previously admitted cache file']);
+    const oldPort = makeNodeWorkspacePort({ allowedRoots: [root], excludedDirectories: ['.git'] });
+    const old = await Effect.runPromise(oldPort.snapshot(root, 1));
+    assert.equal(old._tag, 'Ok');
+    const prior = workspaceManifestFromSnapshot(old.value, 'cache-scope');
+    assert.ok(prior.files.some((file) => file.repoPath === oldPath));
+
+    const stagedPath = path('.cache/staged.ts');
+    await writeFile(join(root, stagedPath), 'export const stagedCache = true;\n');
+    await git(root, ['add', stagedPath]);
+    const newPath = path('.cache/untracked.ts');
+    await writeFile(join(root, newPath), 'export const untrackedCache = true;\n');
+    await writeFile(join(root, 'src/changed.ts'), 'export const changed = true;\n');
+
     const port = makeNodeWorkspacePort({ allowedRoots: [root] });
-    const snapshot = await Effect.runPromise(port.snapshot(root, 1));
+    const snapshot = await Effect.runPromise(port.snapshot(root, 2));
     assert.equal(snapshot._tag, 'Ok');
-    if (snapshot._tag === 'Err') return;
     assert.equal(snapshot.value.files.some((file) => file.repoPath.startsWith('.cache/')), false);
     assert.ok(snapshot.value.files.some((file) => file.repoPath === 'src/changed.ts'));
+    assert.equal(snapshot.value.stagedPaths?.some((file) => file.startsWith('.cache/')), false);
+    assert.equal(snapshot.value.untrackedPaths?.some((file) => file.startsWith('.cache/')), false);
+    const incremental = await Effect.runPromise(observeWorkspaceManifest(port, root, prior,
+      () => true, new Set([oldPath, stagedPath, newPath])));
+    assert.equal(incremental._tag, 'Ok');
+    assert.ok(incremental.value.delta?.deleted.includes(oldPath));
+    assert.equal(incremental.value.manifest?.files.some((file) => file.repoPath.startsWith('.cache/')), false);
+    assert.equal(incremental.value.manifest?.contentIdentity,
+      workspaceManifestFromSnapshot(snapshot.value, 'cache-scope').contentIdentity);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
