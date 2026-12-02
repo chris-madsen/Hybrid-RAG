@@ -15,9 +15,9 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'src/adapters/codebase-memory-graph.ts'
-      - 'src/adapters/codebase-memory-stdio.ts'
-      - 'test/codebase-memory-stdio.contracts.test.ts'
-      - 'test/fixtures/cbm-stdio-fixture.mjs'
+      - 'src/adapters/codebase-memory-cli.ts'
+      - 'test/codebase-memory-cli.contracts.test.ts'
+      - 'test/fixtures/cbm-cli-fixture.mjs'
       - 'src/adapters/native-cbm-context-provider.ts'
       - 'src/application/ports.ts'
       - 'src/application/workspace-sync.ts'
@@ -80,7 +80,7 @@ jobs:
       - name: Native provider contract on actual ACE repository
         env:
           ACE_TEST_REAL_CBM: 'true'
-        run: npx tsx --test test/codebase-memory-stdio.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts
+        run: npx tsx --test test/codebase-memory-cli.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts
 
       - name: Native CBM-only compiled Context RPC projection
         env:
@@ -91,26 +91,15 @@ jobs:
           ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
           ACE_REAL_PROJECTION_NATIVE_MUTATIONS: 'true'
         run: node scripts/real-projection-e2e.mjs
-      - name: Native CBM unchanged-worktree recovery after stdio child loss
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-          ACE_REAL_PROJECTION_NATIVE_RECOVERY: 'true'
-        run: node scripts/real-projection-e2e.mjs
       - name: Native CBM Git worktree add, stage, unstage and branch transitions
         env:
           ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
           ACE_REAL_PROJECTION_NATIVE_WORKTREE: 'true'
         run: node scripts/real-projection-e2e.mjs
-      - name: Native CBM in-flight cancellation and new generation recovery
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-          ACE_REAL_PROJECTION_NATIVE_CANCELLATION: 'true'
-        run: node scripts/real-projection-e2e.mjs
-      - name: Native CBM deadline, runtime restart and non-Git worktree
+      - name: Native CBM runtime restart and non-Git worktree
         env:
           ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
         run: |
-          ACE_REAL_PROJECTION_NATIVE_DEADLINE=true node scripts/real-projection-e2e.mjs
           ACE_REAL_PROJECTION_NATIVE_RESTART=true node scripts/real-projection-e2e.mjs
           ACE_REAL_PROJECTION_NATIVE_NON_GIT=true node scripts/real-projection-e2e.mjs
       - name: Native CBM startup outage must block projection

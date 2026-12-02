@@ -1,12 +1,5 @@
 import { appendFileSync } from 'node:fs';
-import {
-  createMessageConnection, StreamMessageReader, StreamMessageWriter,
-} from 'vscode-jsonrpc/node';
-
-const connection = createMessageConnection(
-  new StreamMessageReader(process.stdin),
-  new StreamMessageWriter(process.stdout),
-);
+const commandArgs = process.argv.slice(2);
 
 const log = (value) => {
   if (process.env.ACE_CBM_TEST_LOG) {
@@ -14,42 +7,57 @@ const log = (value) => {
   }
 };
 
-connection.onRequest('initialize', (input) => {
-  log({ method: 'initialize' });
-  if (process.argv.includes('--hang-initialize')) return new Promise(() => undefined);
-  return {
-    protocolVersion: input.protocolVersion,
-    serverInfo: {
-      name: 'codebase-memory-mcp',
-      version: process.argv.includes('--wrong-version') ? '0.0.0' : '0.12.1',
-    },
-    capabilities: { tools: { listChanged: false } },
-  };
-});
+if (commandArgs.includes('--version')) {
+  process.stdout.write(`codebase-memory-mcp ${commandArgs.includes('--wrong-version') ? '0.0.0' : '0.12.1'}\n`);
+  process.exit(0);
+}
 
-connection.onRequest('tools/call', (input) => {
-  log({ method: 'tools/call', tool: input.name });
+const cliIndex = commandArgs.indexOf('cli');
+if (cliIndex < 0) {
+  process.stderr.write('CLI invocation required\n');
+  process.exit(64);
+}
+const tool = commandArgs[cliIndex + 1] === '--quiet'
+  ? commandArgs[cliIndex + 2] : commandArgs[cliIndex + 1];
+if (commandArgs.includes('--format')) {
+  process.stderr.write('CLI output format must be supplied in the JSON arguments\n');
+  process.exit(67);
+}
+let inputJson = '';
+for await (const chunk of process.stdin) inputJson += chunk;
+let argumentsValue;
+try {
+  argumentsValue = JSON.parse(inputJson);
+} catch {
+  process.stderr.write('JSON arguments on stdin required\n');
+  process.exit(65);
+}
+const input = { name: tool, arguments: argumentsValue };
+if ((tool === 'index_repository' && argumentsValue.format !== undefined)
+  || (tool !== 'index_repository' && argumentsValue.format !== 'json')) {
+  process.stderr.write('JSON arguments must use the pinned tool schema output format\n');
+  process.exit(68);
+}
+log({ method: 'cli', tool });
+if (commandArgs.includes(`--hang-tool=${tool}`)) {
+  if (commandArgs.includes('--ignore-termination')) process.on('SIGTERM', () => undefined);
+  setInterval(() => undefined, 1000);
+  await new Promise(() => undefined);
+}
+
+{
   if (input.name === 'search_graph'
     && (input.arguments?.query ?? input.arguments?.semantic_query?.[0]) === 'crash-provider') {
     process.exit(19);
   }
   if (input.name === 'search_graph'
-    && (input.arguments?.query ?? input.arguments?.semantic_query?.[0]) === 'close-input-provider') {
-    // Deliberately leave the child alive with its input closed; a subsequent
-    // parent write races JSON-RPC disposal rather than normal process exit.
-    process.stdin.once('close', () => log({ method: 'stdin-closed' }));
-    process.stdin.destroy();
-    setInterval(() => undefined, 1000);
-    return new Promise(() => undefined);
-  }
-  if (input.name === 'search_graph'
     && (input.arguments?.query ?? input.arguments?.semantic_query?.[0]) === 'hang-provider') {
     if (process.argv.includes('--ignore-termination')) {
       process.on('SIGTERM', () => undefined);
-      // Keep the process alive even when the cancelled parent closes stdin.
+      // Keep the process alive after SIGTERM to exercise bounded escalation.
       setInterval(() => undefined, 1000);
     }
-    return new Promise(() => undefined);
+    await new Promise(() => undefined);
   }
   let data;
   switch (input.name) {
@@ -109,12 +117,15 @@ connection.onRequest('tools/call', (input) => {
               semantic_total: 0, semantic_total_relation: 'eq', semantic_returned: 0,
               semantic_has_more: false };
           }
-        } else if (!['find exact evidence', 'duplicate lexical', 'unowned lexical',
+        } else if (!['find exact evidence', 'empty lexical', 'duplicate lexical', 'unowned lexical',
           'unmatched lexical', 'full lexical', 'Find exactEvidence and third', 'paged lexical',
           'short page lexical', 'malformed page lexical', 'bounded lexical', 'terminal truncated lexical',
           'budget no cursor lexical', 'contradictory page lexical', 'false terminal lexical',
           'changing total lexical', 'malformed lexical'].includes(query)) {
           data = { error: 'expected unchanged native BM25 query' };
+        } else if (query === 'empty lexical') {
+          data = { cols: ['qn', 'file', 'rank'], rows: [], has_more: false, truncated: false,
+            next_offset: 0, total: 0 };
         } else if (query === 'malformed lexical') {
           data = { cols: ['qn', 'file'], rows: [] };
         } else if (query === 'paged lexical') {
@@ -210,14 +221,8 @@ connection.onRequest('tools/call', (input) => {
     // Match the native v0.12.1 BM25 metadata emitter.
     data = { total_relation: 'eq', search_mode: 'bm25', returned: data.rows.length, count: data.rows.length, ...data };
   }
-  if (input.name === 'query_graph' && process.argv.includes('--tool-error')) {
-    return { isError: true, content: [{ type: 'text', text: 'query failed' }] };
+  if (input.name === 'query_graph' && commandArgs.includes('--tool-error')) {
+    data = { error: 'query failed' };
   }
-  return {
-    isError: false,
-    structuredContent: data,
-    content: [{ type: 'text', text: JSON.stringify(data) }],
-  };
-});
-
-connection.listen();
+  process.stdout.write(`${JSON.stringify(data)}\n`);
+}

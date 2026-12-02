@@ -69,7 +69,7 @@ test('free-text retrieval delegates unchanged query and ranking to native CBM BM
   graph = makeCodebaseMemoryGraph({
     rootPath: resolve(process.cwd()),
     command: process.execPath,
-    args: [resolve('test/fixtures/cbm-stdio-fixture.mjs'), '--native-bm25'],
+    args: [resolve('test/fixtures/cbm-cli-fixture.mjs'), '--native-bm25'],
     candidates: () => [semantic, exact, third, fourth],
     trace: { record: (event) => {
       // Queue notifications are not completed provider RPCs.

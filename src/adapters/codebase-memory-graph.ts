@@ -5,10 +5,10 @@ import { err, ok, type Result } from '../domain/result.js';
 import type { CodeCandidate, NativeCbmSearchMode, RankedCandidate } from '../domain/retrieval.js';
 import type { CodeGraphCandidatePort, ProviderTraceSink } from '../application/ports.js';
 import type { RepoPath } from '../domain/workspace.js';
-import { makeCodebaseMemoryStdio } from './codebase-memory-stdio.js';
+import { makeCodebaseMemoryCli } from './codebase-memory-cli.js';
 
 /**
- * Thin adapter for the upstream Codebase Memory stdio service, v0.12.1.
+ * Thin adapter for the upstream Codebase Memory CLI, v0.12.1.
  *
  * CBM, not ACE, owns parsing, indexing, semantic retrieval and graph edges.
  * ACE consumes only file/symbol names returned by CBM. The evidence bytes and
@@ -20,9 +20,10 @@ import { makeCodebaseMemoryStdio } from './codebase-memory-stdio.js';
 export interface CodebaseMemoryOptions {
   readonly rootPath: string;
   readonly command?: string;
-  /** Optional native-server arguments (for contract fixtures). */
+  /** Optional executable prefix arguments (for contract fixtures). */
   readonly args?: readonly string[];
   readonly timeoutMs?: number;
+  readonly indexTimeoutMs?: number;
   readonly trace?: ProviderTraceSink;
   /** Immutable, digest-verified ACE candidates from the last published index. */
   readonly candidates: () => readonly CodeCandidate[];
@@ -31,7 +32,7 @@ export interface CodebaseMemoryOptions {
 export interface CodebaseMemoryGraph extends CodeGraphCandidatePort {
   /** Must complete after source changes and before this graph can be exposed. */
   readonly reindex: () => Effect.Effect<Result<void, DomainError>>;
-  /** False after transport loss, during index mutation or after shutdown. */
+  /** False after CLI failure, during index mutation or after shutdown. */
   readonly isIndexed: () => boolean;
   /** Cancel native I/O; the caller owns the surrounding transaction fence. */
   readonly suspend: () => Promise<void>;
@@ -41,7 +42,7 @@ export interface CodebaseMemoryGraph extends CodeGraphCandidatePort {
   readonly trace: (qualifiedName: string) => Effect.Effect<Result<unknown, DomainError>>;
   readonly queryGraph: (cypher: string) => Effect.Effect<Result<unknown, DomainError>>;
   readonly detectChanges: (since?: string) => Effect.Effect<Result<unknown, DomainError>>;
-  /** Retire the internal provider session during Gateway shutdown. */
+  /** Stop active CLI operations during Gateway shutdown. */
   readonly close: () => Promise<void>;
 }
 
@@ -207,14 +208,15 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
   let closed = false;
   const invalidate = (): void => { project = undefined; generation += 1; };
   let reindexing: Promise<Result<void, DomainError>> | undefined;
-  const transport = makeCodebaseMemoryStdio({
+  const transport = makeCodebaseMemoryCli({
     rootPath: root,
     ...(options.command === undefined ? {} : { command: options.command }),
     ...(options.args === undefined ? {} : { args: options.args }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.indexTimeoutMs === undefined ? {} : { indexTimeoutMs: options.indexTimeoutMs }),
     ...(options.trace === undefined ? {} : { trace: options.trace }),
-    // A restarted transport must never serve graph hints from the prior
-    // provider generation. Explicit reindex is required after reconnection.
+    // A CLI failure must never serve graph hints from the prior generation.
+    // Explicit reindex is required before candidates can be reused.
     onLost: invalidate,
   });
   const invoke = transport.invoke;

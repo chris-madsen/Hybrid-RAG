@@ -1,8 +1,6 @@
 # Codebase Memory: native code intelligence for ACE
 
-**Implementation:** native engine selected in PR #316; CBM v0.12.1. The runtime now uses a single application-owned persistent stdio JSON-RPC session instead of a native CLI process for every operation. Native structural integration is
-tested in CI; a real Hermes/Bifröst task and token savings still require
-independent, provider-measured acceptance.
+**Implementation:** native engine selected in PR #316; CBM v0.12.1. ACE now invokes the pinned upstream `cli` mode as a one-shot local process for each operation. It sends JSON arguments to the CLI and parses its payload JSON; ACE does not open an MCP stdio session. Native structural integration is tested in CI; a real Hermes/Bifröst task and token savings still require independent, provider-measured acceptance.
 
 See [current runtime ownership and readiness](current-architecture.md). CBM is the default and sole local code retrieval engine in the native cutover. The historical alternate composition is retired; the code-only path does not require external LSP.
 
@@ -25,7 +23,7 @@ is no longer an ACTIVE runtime constraint, not proof of CBM correctness.
 
 ## Native data path
 
-1. ACE owns one long-lived native Codebase Memory stdio process, started lazily and retired during Gateway shutdown. The existing `vscode-jsonrpc` library handles Content-Length framing, request correlation and transport errors. ACE sends an upstream-compatible initialize handshake and only six explicitly allowed provider operations. The model never sees a tool list or controls their invocation. The native process may itself coordinate with upstream's local daemon; ACE does not reverse-engineer daemon IPC.
+1. ACE invokes the six allowlisted Codebase Memory operations through the pinned upstream CLI (`cli <operation>`), with a bounded child-process lifetime and a checked v0.12.1 executable. JSON arguments and payload JSON use the CLI's documented interface. No MCP handshake or MCP transport runs between ACE and CBM, and no CBM operation is exposed to Hermes. The CLI may coordinate with CBM's local daemon; ACE does not reverse-engineer daemon IPC.
 2. Before every initial or incremental source-build, ACE waits for CBM to index the local root (with `persistence: false`, meaning no optional portable artifact export). Index failure blocks publication; no secondary parser fallback exists. Transport loss invalidates the published graph identity; ACE must reindex explicitly before serving graph hints.
 3. CBM get_file_outline provides declaration names and inclusive line spans.
    ACE extracts exact UTF-8 line bytes ONLY from an independently verified
@@ -55,8 +53,7 @@ npm run gateway:http
 ~~~
 
 The native binary is an explicitly allowed third-party package under
-ACE's gateway-only audit. This **does not** restore any retired agent tool
-transport; Codebase Memory is an **internal application-controlled Model Context Protocol provider only**. No optional tools are registered with Hermes, and Bifröst remains the sole model-bound context delivery mechanism. The CI
+ACE's gateway-only audit. Codebase Memory is an internal application-controlled CLI provider; no MCP client or server is used on the ACE-to-CBM path. No optional tools are registered with Hermes, and Bifröst remains the sole model-bound context delivery mechanism. The CI
 installation is pinned to upstream v0.12.1 with the release archive
 verified by the upstream installer.
 
@@ -72,14 +69,14 @@ npm ci
 npm run check
 npm run lint
 npm run verify:pr
-npx tsx --test test/codebase-memory-stdio.contracts.test.ts
+node --import tsx --test test/codebase-memory-cli.contracts.test.ts
 ACE_TEST_REAL_CBM=true npx tsx --test \
   test/codebase-memory-graph.contracts.test.ts \
   test/codebase-memory-structural.contracts.test.ts \
   test/cbm-graph-delivery.contracts.test.ts
 ~~~
 
-The dedicated workflow runs the actual native binary and exercises deterministic stdio session-reuse/crash/timeout contracts first. It checks reindex, symbol outline, trace/Cypher/impact,
+The dedicated workflow runs the actual native binary and exercises deterministic CLI version, payload, process-failure, cancellation and timeout contracts first. It checks reindex, symbol outline, trace/Cypher/impact,
 local-code-index candidate production, and independently verified source
 delivery outside native top-K.
 
@@ -116,7 +113,7 @@ The native adapter supplements semantic search for bounded, explicitly named ide
 
 ## Native daemon boundary
 
-The [pinned upstream implementation](https://github.com/DeusData/codebase-memory-mcp/tree/v0.12.1) owns the SQLite cache, detached daemon and indexing workers. ACE supervises its stdio frontend, not the entire daemon. Use a dedicated service identity and a canonical cache root; do not assume frontend termination shuts down detached workers. Shared-cache ownership and cancellation must be validated rather than reimplemented or presumed safe.
+The [pinned upstream implementation](https://github.com/DeusData/codebase-memory-mcp/tree/v0.12.1) owns the SQLite cache, detached daemon and indexing workers. ACE supervises each CLI operation, not the entire daemon. Use a dedicated service identity and a canonical cache root; do not assume a one-shot CLI process exiting shuts down detached workers. Shared-cache ownership and cancellation must be validated rather than reimplemented or presumed safe.
 
 The isolated container E2E includes an actual upstream `daemon status` identity check, conflicting canonical-cache admission and fixture-owned daemon termination/recovery. The scenario does not kill a daemon outside its disposable fixture and does not establish cross-host, all worker-failure or shared-tenant acceptance. Run it through the dedicated workflow; its observed result, not the presence of the test, determines evidence status.
 

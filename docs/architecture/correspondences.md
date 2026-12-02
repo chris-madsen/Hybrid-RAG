@@ -18,7 +18,7 @@ Correspondences relate architecture-description elements and support consistency
 
 ## Recorded correspondences and evaluation
 
-The participating architecture description for each CO relation is ACE-AD-001 v1.2. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
+The participating architecture description for each CO relation is ACE-AD-001 v1.4. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
 
 | Correspondence | Participating AD elements | Method | Evaluated result and known gap |
 | --- | --- | --- | --- |

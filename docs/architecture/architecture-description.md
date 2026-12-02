@@ -8,9 +8,9 @@
 | Audience | See [stakeholders and concerns](concerns.md) |
 | Custodian | Repository maintainer; architecture decisions follow the explicit owner/ADR policy |
 | Baseline | Native-only cutover PR #378; local Nix, k3s, Bifrost, and Graphiti/FalkorDB deployment target described in PR #407 |
-| Status | Version 1.3, internally assessed architecture description; implementation and acceptance statuses are separate |
+| Status | Version 1.4, internally assessed architecture description; implementation and acceptance statuses are separate |
 | Issuing project | Adaptive Context Engine open-source repository, chris-madsen/Hybrid-RAG |
-| Issued / revised | 2026-11-24; v1.0 initial migration; v1.1 normative review and path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target |
+| Issued / revised | 2026-11-24; v1.0 initial migration; v1.1 normative review and path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI provider boundary |
 | Author / review | AI-assisted repository contribution; author-side review; maintainer approval remains the PR decision |
 | Configuration | Git-versioned Markdown; view, component and convention versions recorded in the architecture catalog |
 | Standard reference | [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html) |
