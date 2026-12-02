@@ -84,9 +84,21 @@ connection.onRequest('tools/call', (input) => {
                 : [];
             const hasMore = offset === 0 || offset === 20;
             data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },
-              semantic_total: offset === 0 ? 21 : 41, semantic_total_relation: 'gte',
+              semantic_total: offset === 0 ? 21 : 41, semantic_total_relation: hasMore ? 'gte' : 'eq',
               semantic_returned: rows.length, semantic_has_more: hasMore,
               ...(hasMore ? { semantic_next_offset: offset + rows.length } : {}) };
+          } else if (['shrinking', 'changingexact'].includes(keywords.join(' '))) {
+            const rows = offset === 0
+              ? Array.from({ length: 20 }, (_, index) =>
+                ['fixture.unowned.' + index, 'Function', 'src/unindexed.ts', 0.99 - index / 1000])
+              : keywords[0] === 'shrinking' ? [] : [['fixture.semantic', 'Function', 'src/semantic.ts', 0.75]];
+            const total = offset === 0 ? (keywords[0] === 'shrinking' ? 21 : 25)
+              : offset + rows.length;
+            data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },
+              semantic_total: total,
+              semantic_total_relation: offset === 0 && keywords[0] === 'shrinking' ? 'gte' : 'eq',
+              semantic_returned: rows.length, semantic_has_more: offset === 0,
+              ...(offset === 0 ? { semantic_next_offset: 20 } : {}) };
           } else if (keywords.join(' ') === 'malformed') {
             const rows = [['fixture.semantic', 'Function', 'src/semantic.ts', 0.75]];
             data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },

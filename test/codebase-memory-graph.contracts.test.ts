@@ -208,6 +208,19 @@ test('free-text retrieval delegates unchanged query and ranking to native CBM BM
       assert.deepEqual(operations.filter((operation) => operation === 'search_graph'), ['search_graph']);
     });
 
+    await t.test('semantic continuation cannot retract a lower bound or an exact total', async () => {
+      for (const keyword of ['shrinking', 'changingexact']) {
+        operations.length = 0;
+        const result = await Effect.runPromise(graph.search({
+          query: keyword, mode: { _tag: 'semantic', keywords: [keyword] }, limit: 1,
+        }));
+        assert.equal(result._tag, 'Err', keyword);
+        if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
+        assert.deepEqual(operations.filter((operation) => operation === 'search_graph'),
+          ['search_graph', 'search_graph']);
+      }
+    });
+
     const malformed = await searchBm25('malformed lexical', 2);
     assert.equal(malformed._tag, 'Err');
   } finally {

@@ -363,6 +363,12 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
             || typeof page.semantic_continuation_unavailable === 'boolean'));
       const stableTotal = previousTotal === undefined
         || (total === previousTotal && totalRelation === previousTotalRelation);
+      // v0.12.1 materializes semantic_offset + semantic_limit + 1
+      // ranked hits. A lower bound may grow or become exact; it cannot
+      // shrink, and an exact total must remain exact within this generation.
+      const consistentTotal = !semanticMode || previousTotalRelation === 'eq'
+        ? stableTotal
+        : previousTotal === undefined || (typeof total === 'number' && total >= previousTotal);
       const paginationFailure = (message: string) =>
         err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.search_graph', message));
       const semanticMetadataSummary = [
@@ -380,7 +386,7 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         || (totalRelation !== 'eq' && totalRelation !== 'gte')
         || typeof returned !== 'number' || !Number.isSafeInteger(returned) || returned !== rows.length
         || typeof pageHasMore !== 'boolean' || !saturationFieldsValid
-        || (!semanticMode && !stableTotal)) {
+        || !consistentTotal) {
         return paginationFailure(semanticMode
           ? 'native semantic pagination metadata is missing or contradictory (' + semanticMetadataSummary + ')'
           : 'native BM25 pagination metadata is missing or contradictory');
@@ -389,7 +395,7 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         if ((pageHasMore && total <= terminalOffset)
           || (totalRelation === 'eq' && pageHasMore !== (total > terminalOffset))
           || (!pageHasMore && total > terminalOffset && !saturated)
-          || (saturated && pageHasMore)) {
+          || (saturated && (pageHasMore || totalRelation !== 'gte'))) {
           return paginationFailure('native semantic pagination metadata is missing or contradictory ('
             + semanticMetadataSummary + ')');
         }
