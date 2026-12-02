@@ -421,6 +421,9 @@ test('local loop gates only its own runtime while paired Harbor gates frozen ben
   assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), []);
   checks.bifrostEndpoint = { status: 'not_ready' };
   assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostEndpoint']);
+  checks.bifrostEndpoint = { status: 'ready' };
+  checks.bifrostHealth = { status: 'not_required' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostHealth']);
 });
 
 test('local and paired preflights use k3s readiness without host Harbor or Docker', async () => {
@@ -440,9 +443,10 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     await writeFile(kubectl, '#!/bin/sh\nprintf "%s" \'{"status":{"phase":"Running","containerStatuses":[{"name":"bifrost","ready":true},{"name":"ace-context","ready":true}]}}\'\n');
     await chmod(kubectl, 0o755);
 
-    const invoke = (scope: 'local-agent-loop' | 'paired-harbor-benchmark', output: string) => spawnSync(process.execPath, [
+    const invoke = (scope: 'local-agent-loop' | 'paired-harbor-benchmark', output: string,
+      extra: readonly string[] = []) => spawnSync(process.execPath, [
       '--import', 'tsx', resolve('scripts/feedback-loop-preflight.ts'),
-      ...(scope === 'paired-harbor-benchmark' ? ['--paired-harbor'] : []), '--output', output,
+      ...(scope === 'paired-harbor-benchmark' ? ['--paired-harbor'] : []), '--output', output, ...extra,
     ], {
       cwd: process.cwd(),
       encoding: 'utf8',
@@ -499,6 +503,21 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     assert.equal(paired.summary.blocked.includes('nativeTaskProjection'), false);
     assert.equal(paired.summary.blocked.includes('agentRuntimeDigest'), false);
     assert.equal(paired.summary.blocked.includes('taskRuntimeProbe'), false);
+
+    const malformedJob = join(temporary, 'malformed.json');
+    await writeFile(malformedJob, '{ invalid json');
+    const invalidOutput = join(temporary, 'invalid-job-output');
+    const invalid = await readResult(invoke('paired-harbor-benchmark', invalidOutput,
+      ['--native-job', malformedJob, '--ace-job', malformedJob]), invalidOutput);
+    assert.equal(invalid.manifest.status, 'BLOCKED');
+    assert.equal(invalid.manifest.checks.harborJobs?.status, 'not_ready');
+    assert.equal(invalid.manifest.checks.taskVerifier?.status, 'not_ready');
+    assert.ok(invalid.summary.blocked.includes('taskVerifier'));
+
+    const wrongScope = invoke('local-agent-loop', join(temporary, 'wrong-scope-output'),
+      ['--native-job', malformedJob]);
+    assert.notEqual(wrongScope.status, 0);
+    assert.match(wrongScope.stderr, /Paired Harbor inputs require --paired-harbor/u);
     assert.equal(await readFile(callLog, 'utf8').catch(() => ''), '');
 
     const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { scripts: Record<string, string> };

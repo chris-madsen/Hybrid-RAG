@@ -98,15 +98,9 @@ const verifierTomlValue = (section: string, name: string): string | undefined =>
   return new RegExp(`^\\s*${escaped}\\s*=\\s*"([^"]*)"\\s*$`, 'mu').exec(section)?.[1];
 };
 
-const taskPathsFromJob = async (jobPath: string | undefined): Promise<readonly string[]> => {
-  if (jobPath === undefined) return [];
-  const value = JSON.parse(await readFile(jobPath, 'utf8')) as { readonly tasks?: readonly { readonly path?: unknown }[] };
-  return (value.tasks ?? []).map((task) => typeof task.path === 'string' ? resolve(task.path) : undefined)
-    .filter((path): path is string => path !== undefined);
-};
-
-const taskVerifier = async (nativeJobPath: string | undefined): Promise<PreflightCheck> => {
-  const taskPaths = await taskPathsFromJob(nativeJobPath);
+// Use the validated pair identity, not a second read of mutable or malformed
+// job JSON. No task verifier probe is admitted before the frozen inputs pass.
+const taskVerifier = async (taskPaths: readonly string[]): Promise<PreflightCheck> => {
   if (taskPaths.length === 0) return { status: 'not_ready', reason: 'task verifier probe requires generated task paths' };
   const identities: string[] = [];
   for (const taskPath of taskPaths) {
@@ -395,6 +389,11 @@ const parseArgs = (): {
     if (value === undefined || value.startsWith('--')) throw new Error(usage);
     handler.apply(value);
   }
+  if (scope === 'local-agent-loop'
+    && [taskManifestPath, nativeJobPath, aceJobPath, imageDigest, experimentManifestPath]
+      .some((value) => value !== undefined)) {
+    throw new Error('Paired Harbor inputs require --paired-harbor (npm run preflight:paired-harbor).');
+  }
   return {
     scope,
     outputDirectory: resolve(outputDirectory),
@@ -465,7 +464,6 @@ const main = async (): Promise<void> => {
     checks.harborJobs = harborJobs.check;
     checks.harborDatasetPinned = harborDatasetPinned(taskManifest, taskManifestSha256, taskManifestCheck, experimentManifest);
     checks.harborImageDigest = harborImageDigest(experimentManifest, args.imageDigest);
-    checks.taskVerifier = await taskVerifier(args.nativeJobPath);
     checks.experimentManifest = experimentCheck;
     if (experimentManifest === undefined) {
       checks.experimentBinding = { status: 'not_ready', reason: 'paired Harbor identity cannot be bound without a valid experiment manifest' };
@@ -492,6 +490,11 @@ const main = async (): Promise<void> => {
         ? { status: 'ready', reason: 'experiment identity matches source, paired jobs, Bifröst endpoint, OCI image pin and OAuth route' }
         : { status: 'not_ready', reason: `experiment identity mismatch: ${[...new Set(failures)].join(', ')}` };
     }
+    const verifierPrerequisites = ['harborJobs', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
+    checks.taskVerifier = harborJobs.identity !== undefined
+      && verifierPrerequisites.every((name) => checks[name]?.status === 'ready')
+      ? await taskVerifier(harborJobs.identity.taskPaths)
+      : { status: 'not_ready', reason: 'task verifier probe requires validated paired jobs and frozen experiment inputs' };
   }
   const requiredChecks = feedbackPreflightRequiredChecks(args.scope);
   const blocked = feedbackPreflightBlockedChecks(args.scope, checks);

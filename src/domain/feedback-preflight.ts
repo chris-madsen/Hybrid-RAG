@@ -23,7 +23,7 @@ export const feedbackPreflightBlockedChecks = (
   scope: FeedbackPreflightScope,
   checks: Readonly<Record<string, { readonly status: FeedbackPreflightCheckStatus }>>,
 ): readonly string[] => feedbackPreflightRequiredChecks(scope).filter((name) =>
-  !['ready', 'not_required'].includes(checks[name]?.status ?? 'not_ready'));
+  checks[name]?.status !== 'ready');
 
 export type FeedbackVerifierReadinessStatus =
   | 'ready'
