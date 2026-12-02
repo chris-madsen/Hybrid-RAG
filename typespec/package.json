@@ -31,6 +31,7 @@
     },
     "@hey-api/shared": {
       "cross-spawn": "7.1.0"
-    }
+    },
+    "tar": "7.5.21"
   }
 }
