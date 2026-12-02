@@ -58,6 +58,36 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(nativeCliAllowed.status, 0, nativeCliAllowed.stdout);
     assert.equal(JSON.parse(nativeCliAllowed.stdout).matchingFiles, 0);
 
+    const releaseAssetPath = join(root, 'src', 'cbm-runtime.nix');
+    writeFileSync(releaseAssetPath,
+      "asset = 'https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz';\n");
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+    const pinnedNativeReleaseAsset = exec(process.execPath, [script], root);
+    assert.equal(pinnedNativeReleaseAsset.status, 0, pinnedNativeReleaseAsset.stdout);
+    assert.equal(JSON.parse(pinnedNativeReleaseAsset.stdout).matchingFiles, 0);
+
+    const nativeRelease = 'https://github.com/DeusData/codebase-memory-' + retiredToken
+      + '/releases/download/v0.12.1/codebase-memory-' + retiredToken + '-linux-amd64-portable.tar.gz';
+    for (const invalidRelease of [
+      nativeRelease.replace('github.com/DeusData/', 'example.invalid/DeusData/'),
+      nativeRelease.replace('/v0.12.1/', '/v0.12.2/'),
+      nativeRelease + '.unexpected',
+    ]) {
+      writeFileSync(releaseAssetPath, "asset = '" + invalidRelease + "';\n");
+      const invalid = exec(process.execPath, [script], root);
+      assert.equal(invalid.status, 1, invalid.stdout);
+      assert.equal(JSON.parse(invalid.stdout).matches.some((entry) => entry.path === 'src/cbm-runtime.nix'), true);
+    }
+    writeFileSync(releaseAssetPath, "asset = '" + nativeRelease + "';\n");
+
+    writeFileSync(join(root, 'src', 'unapproved-cbm-artifact.nix'),
+      "asset = 'codebase-memory-" + retiredToken + "-linux-amd64-plugin.tar.gz';\n");
+    assert.equal(exec('git', ['add', '.'], root).status, 0);
+    const unapprovedNativeArtifact = exec(process.execPath, [script], root);
+    assert.equal(unapprovedNativeArtifact.status, 1, unapprovedNativeArtifact.stdout);
+    rmSync(join(root, 'src', 'unapproved-cbm-artifact.nix'));
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+
     writeFileSync(join(root, 'src', 'retired-provider.ts'),
       "export const obsoleteToolProtocol = '" + retiredToken + "';\n");
     assert.equal(exec('git', ['add', '.'], root).status, 0);

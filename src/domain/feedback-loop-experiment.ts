@@ -366,7 +366,7 @@ export const validateFeedbackExperimentManifest = (value: unknown): Result<Feedb
   const hasSingleImage = typeof imageDigest === 'string' && /^sha256:[a-f0-9]{64}$/u.test(imageDigest);
   if (hasSingleImage && taskImages.length > 0
     && (taskImages.length !== 1 || taskImages[0]?.digest !== imageDigest)) {
-    return invalid('experiment_manifest', 'single-image digest and task image provenance must describe the same Docker image');
+    return invalid('experiment_manifest', 'single-image digest and task image provenance must describe the same OCI image');
   }
   if (!hasSingleImage && taskImages.length === 0) {
     return invalid('experiment_manifest', 'experiment requires one image digest or task image provenance');

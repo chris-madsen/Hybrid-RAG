@@ -345,3 +345,37 @@ test('C07 preflight rejects altered, stale, or provider-certified local chain ev
     assert.equal(result.stages.c07TaskOutcome, 'not_run');
   }
 });
+
+test('standalone Hermes task probe blocks missing or direct provider endpoint before SDK routing', () => {
+  const script = resolve(import.meta.dirname, '../scripts/hermes-task-runtime-probe.py');
+  const python = [
+    'import hashlib, importlib.util, sys',
+    'spec = importlib.util.spec_from_file_location("hermes_probe", sys.argv[1])',
+    'module = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(module)',
+    'gateway = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"',
+    'pin = hashlib.sha256(gateway.encode()).hexdigest()',
+    'env = {"ACE_AGENT_GATEWAY_BASE_URL": gateway, "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1"}',
+    'child = module.hermes_gateway_environment(env, pin)',
+    'assert child["ACE_AGENT_GATEWAY_BASE_URL"] == gateway',
+    'assert child["HERMES_CODEX_BASE_URL"] == gateway',
+    'def blocked(env, digest):',
+    '    try:',
+    '        module.hermes_gateway_environment(env, digest)',
+    '    except RuntimeError:',
+    '        return',
+    '    raise AssertionError("an absent, direct, mismatched, or conflicting route was accepted")',
+    'blocked({}, pin)',
+    'direct = "https://chatgpt.com/chatgpt_passthrough/backend-api/codex"',
+    'blocked({"ACE_AGENT_GATEWAY_BASE_URL": direct}, hashlib.sha256(direct.encode()).hexdigest())',
+    'blocked({**env, "HERMES_CODEX_BASE_URL": "https://chatgpt.com/backend-api/codex"}, pin)',
+    'blocked(env, "f" * 64)',
+    'print("PASS")',
+  ].join('\n');
+  const result = spawnSync('python3', ['-c', python, script], {
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'PASS');
+});

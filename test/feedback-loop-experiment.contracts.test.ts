@@ -13,8 +13,8 @@ import {
   type FeedbackTaskManifest,
   type FeedbackTrialObservation,
 } from '../src/domain/feedback-loop-experiment.js';
+import { feedbackPreflightBlockedChecks, feedbackPreflightRequiredChecks } from '../src/domain/feedback-preflight.js';
 import {
-  dockerImageMatchesDigest,
   feedbackHermesAgentImportPath,
   feedbackHermesVersion,
   validateFeedbackHarborJob,
@@ -551,14 +551,20 @@ test('feedback Harbor identity rejects retired direct ACE injection and accepts 
   assert.equal(validateMatchingFeedbackHarborJobs(harborJob(), harborJob(true))._tag, 'Err');
 });
 
-test('preflight treats missing provider-native token telemetry as UNKNOWN, not an admission gate', async () => {
-  const source = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(source, /providerTokenWindow: \{[\s\S]*?status: 'unknown'/u);
-  const required = /const required = \[([\s\S]*?)\];/u.exec(source)?.[1];
-  assert.ok(required, 'preflight required-check declaration must exist');
-  assert.doesNotMatch(required!, /'providerTokenWindow'/u);
-  assert.match(required!, /'taskRuntimeProbe'/u,
-    'unknown telemetry must not silently certify the actual task integration');
+test('preflight keeps unknown token telemetry and post-run task evidence out of startup gates', () => {
+  const localRequired = feedbackPreflightRequiredChecks('local-agent-loop');
+  assert.equal(localRequired.includes('providerTokenWindow'), false);
+  assert.equal(localRequired.includes('taskRuntimeProbe'), false);
+  assert.equal(localRequired.includes('nativeTaskProjection'), false);
+  assert.equal(localRequired.includes('agentRuntimeDigest'), false);
+
+  const checks = Object.fromEntries(localRequired.map((name) => [name, { status: 'ready' as const }])) as
+    Record<string, { readonly status: 'ready' | 'not_ready' | 'unknown' | 'not_required' }>;
+  checks.providerTokenWindow = { status: 'unknown' };
+  checks.taskRuntimeProbe = { status: 'not_ready' };
+  assert.deepEqual(feedbackPreflightBlockedChecks('local-agent-loop', checks), []);
+  assert.ok(feedbackPreflightRequiredChecks('paired-harbor-benchmark').includes('harborJobs'));
+  assert.ok(feedbackPreflightRequiredChecks('paired-harbor-benchmark').includes('harborDatasetPinned'));
 });
 
 test('feedback Harbor identity rejects different frozen task sets between Hermes arms', () => {
@@ -599,14 +605,6 @@ test('feedback Harbor identity rejects agent/model/version drift and non-serial 
     } })] }),
     harborJob(),
   )._tag, 'Err');
-});
-
-test('Docker feedback image identity accepts a local image ID or matching repository digest only', () => {
-  const imageDigest = `sha256:${'a'.repeat(64)}`;
-  assert.equal(dockerImageMatchesDigest(imageDigest, { Id: imageDigest, RepoDigests: [] }), true);
-  assert.equal(dockerImageMatchesDigest(imageDigest, { Id: 'sha256:other', RepoDigests: [`registry.example/ace@${imageDigest}`] }), true);
-  assert.equal(dockerImageMatchesDigest(imageDigest, { Id: 'sha256:other', RepoDigests: [] }), false);
-  assert.equal(dockerImageMatchesDigest('not-a-digest', { Id: imageDigest }), false);
 });
 
 test('feedback experiment manifest rejects contradictory single-image and task-image digests', () => {

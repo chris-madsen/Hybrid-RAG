@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import {
   classifyFeedbackVerifierHttpStatus,
   hermesCodexAuthenticationRoute,
@@ -366,30 +369,6 @@ test('OAuth preflight inspects the dedicated Hermes auth store, not Codex CLI st
 });
 
 
-test('exact-current feedback preflight does not certify retired Hermes bridge digests', async () => {
-  const preflight = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(preflight, /status', '--porcelain=v1'/u);
-  assert.match(preflight, /verifyCompiledRuntimeProvenance/u);
-  assert.match(preflight, /experiment\.agentAdapterSha256/u, 'the current Harbor adapter bytes must match the frozen experiment');
-  assert.doesNotMatch(preflight, /aceContextBridgeSha256/u);
-  assert.match(preflight, /Gateway final-send evidence must be collected independently/u);
-  assert.doesNotMatch(preflight, /contextPluginSha256/u);
-  assert.match(preflight, /taskVerifier/u);
-  assert.match(preflight, /local-task-verifier/u);
-  assert.match(preflight, /AbortSignal\.timeout\(5_000\)/u);
-});
-
-test('local deterministic preflight makes external dataset registry access not required', async () => {
-  const preflight = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(preflight, /local deterministic dataset does not require Harbor registry access/u);
-  assert.match(preflight, /--fast-local/u);
-  assert.match(preflight, /verifyAceRuntimeBundle/u);
-  assert.doesNotMatch(preflight, /runtime\/native\/codebase-memory-mcp/u, 'host preflight must not execute a potentially untrusted bundle');
-  assert.doesNotMatch(preflight, /fastembed|onnxruntime|qdrantUrl|embeddingCache/u);
-  assert.match(preflight, /harborDataset\(datasetId\)/u);
-  assert.match(preflight, /\['ready', 'not_required'\]/u);
-});
-
 test('Hermes paired arms leave provider-owned context-window configuration untouched', async () => {
   const adapter = await readFile('scripts/harbor_hermes_codex_oauth.py', 'utf8');
   const beforeBranch = adapter.split('if ace_context_enabled:')[0];
@@ -415,11 +394,136 @@ test('task image receipt binds actual multiline smoke output to source, bundle a
   assert.equal(validateNativeTaskProjectionReceipt('not JSON', expected), false);
 });
 
-test('feedback preflight checks the ACE runtime entrypoint bound by runtime provenance', async () => {
-  const source = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(source, /resolve\(runtimeRoot, 'dist\/bin\/ace-runtime\.js'\)/u);
-  assert.doesNotMatch(source, /resolve\(runtimeRoot, 'dist\/bin\/ace-context-rpc\.js'\)/u);
-  const runtimeResolver = await readFile('scripts/real-provider-runtime.mjs', 'utf8');
-  assert.match(runtimeResolver, /dist\/bin\/ace-runtime\.js/u);
-  assert.doesNotMatch(runtimeResolver, /dist\/bin\/ace-context-rpc\.js/u);
+test('local loop gates only its own runtime while paired Harbor gates frozen benchmark inputs', () => {
+  const local = feedbackPreflight.feedbackPreflightRequiredChecks('local-agent-loop');
+  assert.deepEqual(local, [
+    'sourceCheckout', 'runtimeProvenance', 'node', 'npm', 'hermesCodexAuth', 'bifrostEndpoint', 'k3sGateway', 'bifrostHealth',
+  ]);
+  const paired = feedbackPreflight.feedbackPreflightRequiredChecks('paired-harbor-benchmark');
+  assert.ok(paired.includes('harborJobs'));
+  assert.ok(paired.includes('harborDatasetPinned'));
+  assert.ok(paired.includes('experimentBinding'));
+  assert.ok(paired.includes('taskVerifier'));
+  assert.ok(paired.includes('k3sGateway'));
+  assert.equal(paired.includes('docker'), false);
+  assert.equal(paired.includes('harbor'), false);
+  assert.equal(paired.includes('astGrep'), false);
+  assert.equal(paired.includes('typescriptLanguageServer'), false);
+  assert.equal(paired.includes('aceRuntimeBundle'), false);
+  assert.equal(paired.includes('nativeTaskProjection'), false);
+  assert.equal(paired.includes('agentRuntimeDigest'), false);
+  assert.equal(paired.includes('taskRuntimeProbe'), false);
+
+  const checks = Object.fromEntries(local.map((name) => [name, { status: 'ready' as const }])) as
+    Record<string, { readonly status: 'ready' | 'not_ready' | 'unknown' | 'not_required' }>;
+  checks.harbor = { status: 'not_ready' };
+  checks.docker = { status: 'not_ready' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), []);
+  checks.bifrostEndpoint = { status: 'not_ready' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostEndpoint']);
+  checks.bifrostEndpoint = { status: 'ready' };
+  checks.bifrostHealth = { status: 'not_required' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostHealth']);
+});
+
+test('local and paired preflights use k3s readiness without host Harbor or Docker', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'ace-feedback-preflight-'));
+  try {
+    const bin = join(temporary, 'bin');
+    const kubeconfig = join(temporary, 'kubeconfig');
+    const callLog = join(temporary, 'host-tool-calls.log');
+    await mkdir(bin);
+    await writeFile(kubeconfig, 'test-only placeholder\n');
+    for (const name of ['harbor', 'docker']) {
+      const shim = join(bin, name);
+      await writeFile(shim, '#!/bin/sh\nprintf "%s\\n" "$0" >> "$PREFLIGHT_CALL_LOG"\nexit 0\n');
+      await chmod(shim, 0o755);
+    }
+    const kubectl = join(bin, 'kubectl');
+    await writeFile(kubectl, '#!/bin/sh\nprintf "%s" \'{"status":{"phase":"Running","containerStatuses":[{"name":"bifrost","ready":true},{"name":"ace-context","ready":true}]}}\'\n');
+    await chmod(kubectl, 0o755);
+
+    const invoke = (scope: 'local-agent-loop' | 'paired-harbor-benchmark', output: string,
+      extra: readonly string[] = []) => spawnSync(process.execPath, [
+      '--import', 'tsx', resolve('scripts/feedback-loop-preflight.ts'),
+      ...(scope === 'paired-harbor-benchmark' ? ['--paired-harbor'] : []), '--output', output, ...extra,
+    ], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: [bin, dirname(process.execPath), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
+        PREFLIGHT_CALL_LOG: callLog,
+        ACE_LOCAL_KUBECONFIG: kubeconfig,
+        ACE_AGENT_GATEWAY_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
+        HERMES_CODEX_BASE_URL: 'https://chatgpt.com/backend-api/codex',
+        HERMES_HOME: temporary,
+        HOME: temporary,
+      },
+    });
+    const readResult = async (result: ReturnType<typeof invoke>, output: string) => {
+      assert.equal(result.status, 2, result.stderr);
+      return {
+        manifest: JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8')) as {
+          readonly scope: string;
+          readonly status: string;
+          readonly checks: Readonly<Record<string, { readonly status: string }>>;
+        },
+        summary: JSON.parse(result.stdout.trim().split(/\\r?\\n/u).at(-1) ?? '{}') as {
+          readonly blocked: readonly string[];
+        },
+      };
+    };
+
+    const localOutput = join(temporary, 'local-output');
+    const local = await readResult(invoke('local-agent-loop', localOutput), localOutput);
+    assert.equal(local.manifest.scope, 'local-agent-loop');
+    assert.equal(local.manifest.checks.k3sGateway?.status, 'ready');
+    assert.equal(local.manifest.checks.bifrostEndpoint?.status, 'not_ready');
+    assert.equal(local.manifest.checks.bifrostHealth?.status, 'not_required');
+    assert.equal(local.summary.blocked.includes('harbor'), false);
+    assert.equal(local.summary.blocked.includes('docker'), false);
+    assert.equal(local.summary.blocked.includes('harborJobs'), false);
+    assert.equal(local.summary.blocked.includes('harborDatasetPinned'), false);
+    assert.equal(local.summary.blocked.includes('taskVerifier'), false);
+    assert.equal(local.summary.blocked.includes('taskRuntimeProbe'), false);
+
+    const pairedOutput = join(temporary, 'paired-output');
+    const paired = await readResult(invoke('paired-harbor-benchmark', pairedOutput), pairedOutput);
+    assert.equal(paired.manifest.scope, 'paired-harbor-benchmark');
+    assert.ok(paired.summary.blocked.includes('harborJobs'));
+    assert.ok(paired.summary.blocked.includes('harborDatasetPinned'));
+    assert.ok(paired.summary.blocked.includes('experimentBinding'));
+    assert.equal(paired.summary.blocked.includes('harbor'), false);
+    assert.equal(paired.summary.blocked.includes('docker'), false);
+    assert.equal(paired.summary.blocked.includes('astGrep'), false);
+    assert.equal(paired.summary.blocked.includes('typescriptLanguageServer'), false);
+    assert.equal(paired.summary.blocked.includes('aceRuntimeBundle'), false);
+    assert.equal(paired.manifest.checks.aceRuntimeBundle, undefined);
+    assert.equal(paired.summary.blocked.includes('nativeTaskProjection'), false);
+    assert.equal(paired.summary.blocked.includes('agentRuntimeDigest'), false);
+    assert.equal(paired.summary.blocked.includes('taskRuntimeProbe'), false);
+
+    const malformedJob = join(temporary, 'malformed.json');
+    await writeFile(malformedJob, '{ invalid json');
+    const invalidOutput = join(temporary, 'invalid-job-output');
+    const invalid = await readResult(invoke('paired-harbor-benchmark', invalidOutput,
+      ['--native-job', malformedJob, '--ace-job', malformedJob]), invalidOutput);
+    assert.equal(invalid.manifest.status, 'BLOCKED');
+    assert.equal(invalid.manifest.checks.harborJobs?.status, 'not_ready');
+    assert.equal(invalid.manifest.checks.taskVerifier?.status, 'not_ready');
+    assert.ok(invalid.summary.blocked.includes('taskVerifier'));
+
+    const wrongScope = invoke('local-agent-loop', join(temporary, 'wrong-scope-output'),
+      ['--native-job', malformedJob]);
+    assert.notEqual(wrongScope.status, 0);
+    assert.match(wrongScope.stderr, /Paired Harbor inputs require --paired-harbor/u);
+    assert.equal(await readFile(callLog, 'utf8').catch(() => ''), '');
+
+    const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { scripts: Record<string, string> };
+    assert.equal(pkg.scripts['preflight:feedback-loop'], 'tsx scripts/feedback-loop-preflight.ts');
+    assert.equal(pkg.scripts['preflight:paired-harbor'], 'tsx scripts/feedback-loop-preflight.ts --paired-harbor');
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
 });

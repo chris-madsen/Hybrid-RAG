@@ -22,7 +22,7 @@ CBM CLI bottleneck was superseded by merged PR #321.
 - Do not configure API-key-based model routes or direct model-provider endpoints.
   Never default to Harbor's built-in `name: hermes` agent; select only the pinned
   custom OAuth adapter through `import_path`.
-- Set `HERMES_CODEX_BASE_URL` to the full Bifröst passthrough **base prefix**,
+- Set `ACE_AGENT_GATEWAY_BASE_URL` to the full Bifröst passthrough **base prefix**,
   for example `http://bifrost:8080/chatgpt_passthrough/backend-api/codex`, not the bare `/chatgpt_passthrough` prefix, `/v1`,
   `/v1/responses`, ACE's context projection endpoint, or a direct provider URL.
   The prefix must be reachable from the actual sandbox network; `localhost`
@@ -139,3 +139,5 @@ successfully built the UI and pinned Bifröst HTTP server at
 `6b946378c2df4d7b7216a9cc3146cf11e741d856e135466713363e1732104fd5`. This is
 build evidence only, not subscriber/provider-wire acceptance. C03–C05 physical
 send, C06–C08, Harbor task quality, and token/cost economics remain not run.
+
+Current ACE-facing configuration uses `ACE_AGENT_GATEWAY_BASE_URL`; the pinned Hermes adapter maps it to Hermes's internal Codex endpoint override.
