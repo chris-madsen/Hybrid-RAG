@@ -313,7 +313,8 @@ const validateTask = (value: unknown, path: string): Result<FeedbackTaskIdentity
   }
   const taskPath = task.taskPath;
   if (taskPath !== undefined && (typeof taskPath !== 'string' || taskPath.trim().length === 0
-    || taskPath.startsWith('/') || taskPath.split('/').some((part) => part === '..' || part.length === 0))) {
+    || taskPath.startsWith('/') || taskPath.includes('\\') || /^[A-Za-z]:/u.test(taskPath)
+    || taskPath.split('/').some((part) => part === '.' || part === '..' || part.length === 0))) {
     return invalid(`${path}.taskPath`, 'task path must be relative and contained');
   }
   return ok({
@@ -379,20 +380,27 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
     : validateTaskList(rawHoldout, 'task_manifest.holdout', holdoutCount, seen);
   if (holdout._tag === 'Err') return holdout;
   const repeatCoverage = (items: readonly FeedbackTaskIdentity[]): boolean => {
-    const groups = new Map<string, Set<number>>();
+    const groups = new Map<string, { first: FeedbackTaskIdentity; indexes: Set<number> }>();
+    const paths = new Set<string>();
     for (const task of items) {
       const baseTaskId = task.baseTaskId ?? task.id;
       const repetitionIndex = task.repetitionIndex ?? 1;
-      const indexes = groups.get(baseTaskId) ?? new Set<number>();
-      if (indexes.has(repetitionIndex)) return false;
-      indexes.add(repetitionIndex);
-      groups.set(baseTaskId, indexes);
+      const group = groups.get(baseTaskId) ?? { first: task, indexes: new Set<number>() };
+      if (group.indexes.has(repetitionIndex) || task.sourceRevision !== group.first.sourceRevision
+        || task.sourceDigest !== group.first.sourceDigest || task.taskDigest !== group.first.taskDigest) return false;
+      if (dataset.id === 'princeton-nlp/SWE-bench_Verified' && task.taskPath === undefined) return false;
+      if (task.taskPath !== undefined && repetitions > 1) {
+        if (paths.has(task.taskPath)) return false;
+        paths.add(task.taskPath);
+      }
+      group.indexes.add(repetitionIndex);
+      groups.set(baseTaskId, group);
     }
-    return groups.size > 0 && [...groups.values()].every((indexes) => indexes.size === repetitions
+    return groups.size > 0 && [...groups.values()].every(({ indexes }) => indexes.size === repetitions
       && Array.from({ length: repetitions }, (_, index) => indexes.has(index + 1)).every(Boolean));
   };
   if (!repeatCoverage(tasks.value) || holdoutCount > 0 && !repeatCoverage(holdout.value)) {
-    return invalid('task_manifest.repetitions', 'each frozen base task must contain exactly one identity for every repetition');
+    return invalid('task_manifest.repetitions', 'each frozen base task must contain one identity per repetition with identical source/task digests and distinct supplied paths');
   }
   const mainBaseIds = new Set(tasks.value.map((task) => task.baseTaskId ?? task.id));
   if (holdout.value.some((task) => mainBaseIds.has(task.baseTaskId ?? task.id))) {

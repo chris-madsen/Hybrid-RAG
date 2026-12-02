@@ -823,3 +823,20 @@ test('a repeated dataset with a missing frozen repeat is rejected before aggrega
   });
   assert.equal(result._tag, 'Err');
 });
+
+
+test('repetitions reject source drift and reused task paths before aggregation', () => {
+  const tasks = [1, 2, 3].map((repetitionIndex) => ({
+    id: `task-r${repetitionIndex}`, baseTaskId: 'task', repetitionIndex,
+    sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d'),
+    taskPath: `tasks/task/r${repetitionIndex}`,
+  }));
+  const frozen = { ...manifest, repetitions: 3, tasks };
+  assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
+  for (const change of [{ sourceDigest: digest('e') }, { taskDigest: digest('e') },
+    { sourceRevision: 'e'.repeat(40) }, { taskPath: tasks[0]!.taskPath }]) {
+    assert.equal(validateFeedbackTaskManifest({
+      ...frozen, tasks: [tasks[0], { ...tasks[1], ...change }, tasks[2]],
+    })._tag, 'Err');
+  }
+});

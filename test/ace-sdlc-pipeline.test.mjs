@@ -342,12 +342,15 @@ test('all declared OpenSpec executable phase files are present and pass exact cu
   const g11TasksPath = join(changesDir, g11, 'tasks.md');
   if (existsSync(g11TasksPath)) {
     const canonical = readFileSync(g11TasksPath, 'utf8');
-    const linked = [...canonical.matchAll(/\]\(phases\/[A-Z][A-Z0-9-]{1,31}\.md\)/gmu)];
+    const linked = [...new Set([...canonical.matchAll(/\]\(phases\/([A-Z][A-Z0-9-]{1,31})\.md\)/gmu)]
+      .map((match) => match[1]))].sort();
     assert.ok(linked.length > 0, 'active G11 task ledger has no linked executable plans');
     assert.ok(existsSync(join(changesDir, g11, 'phases')), 'G11 phase directory missing');
-    const actualPhaseCount = phaseInventory(repo, g11).length;
-    assert.equal(actualPhaseCount, linked.length, 'the active G11 inventory must equal canonical links');
-    assert.ok(inspected >= actualPhaseCount, 'not all linked G11 phase plans were inspected');
+    const actualPhases = phaseInventory(repo, g11);
+    // Prose may cross-reference a canonical phase; phaseInventory already
+    // rejects duplicate tracker entries and missing/orphan phase briefs.
+    assert.deepEqual(actualPhases, linked, 'the active G11 inventory must equal canonical links');
+    assert.ok(inspected >= actualPhases.length, 'not all linked G11 phase plans were inspected');
   }
 });
 

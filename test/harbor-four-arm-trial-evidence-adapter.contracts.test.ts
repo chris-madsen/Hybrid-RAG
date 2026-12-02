@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { readHarborFourArmLedgerArtifacts, readHarborFourArmTrialObservations } from '../src/adapters/harbor-four-arm-trial-evidence.js';
-import { readHarborFeedbackTrialObservations } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import { readHarborFeedbackTrialObservations, resolveHarborFeedbackTask } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import type { FeedbackTaskManifest } from '../src/domain/feedback-loop-experiment.js';
 import { evaluateNativeResponsesStreamEvidence } from '../src/domain/native-responses-stream-receipt.js';
 
 const withTrial = async (fn: (root: string, dir: string, aggregate: string) => Promise<void>): Promise<void> => {
@@ -209,4 +210,31 @@ test('AR10 rejects a symlink to a file outside the frozen workspace using the op
   } finally {
     await rm(external, { recursive: true, force: true });
   }
+});
+
+
+test('pinned SWE-bench repeats resolve by local task identity, not shared Harbor package name', () => {
+  const root = join(tmpdir(), 'ace-frozen-swebench');
+  const tasks = [1, 2, 3].map((repetitionIndex) => ({
+    id: `repo__project-123-r${repetitionIndex}`, baseTaskId: 'repo__project-123', repetitionIndex,
+    taskPath: `tasks/repo__project-123/r${repetitionIndex}`,
+    sourceRevision: 'a'.repeat(40), sourceDigest: 'b'.repeat(64), taskDigest: 'c'.repeat(64),
+  }));
+  const manifest: FeedbackTaskManifest = {
+    schemaVersion: 1, selection: 'smoke', repetitions: 3,
+    dataset: { id: 'princeton-nlp/SWE-bench_Verified', revision: 'd'.repeat(40), rawSha256: 'e'.repeat(64) },
+    tasks, holdout: [],
+  };
+  const name = 'swe-bench/swebench-verified__repo__project-123';
+  for (const task of tasks) {
+    assert.equal(resolveHarborFeedbackTask(manifest, root, name,
+      { task_id: { path: join(root, task.taskPath) } }).id, task.id);
+  }
+  for (const result of [{}, { task_id: { path: tasks[0]!.taskPath } },
+    { task_id: { path: join(root, 'different', tasks[0]!.taskPath) } },
+    { task_id: { path: join(root, tasks[0]!.taskPath), git_url: 'https://example.invalid' } }]) {
+    assert.throws(() => resolveHarborFeedbackTask(manifest, root, name, result), /BLOCKED/u);
+  }
+  assert.throws(() => resolveHarborFeedbackTask(manifest, root, 'wrong-name',
+    { task_id: { path: join(root, tasks[0]!.taskPath) } }), /BLOCKED/u);
 });

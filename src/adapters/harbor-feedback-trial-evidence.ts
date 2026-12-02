@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   readHarborFourArmTrialDirectories,
   readHarborFourArmTrialObservations,
 } from './harbor-four-arm-trial-evidence.js';
 import type { HarborFourArmTrialObservation } from '../domain/harbor-four-arm-evidence.js';
-import type { FeedbackQuality } from '../domain/feedback-loop-experiment.js';
+import type { FeedbackQuality, FeedbackTaskIdentity, FeedbackTaskManifest } from '../domain/feedback-loop-experiment.js';
 import {
   validateNativeResponsesStreamReceipt,
   type NativeResponsesStreamReceipt,
@@ -49,6 +49,36 @@ const readJsonl = async (path: string): Promise<readonly unknown[]> => {
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+/** Pinned Harbor TrialResult.task_id is a LocalTaskId with a path for local tasks.
+ * The official SWE-bench adapter uses the same [task].name in each byte-identical
+ * repeat; the absolute frozen task path, not this display name, identifies a repeat.
+ */
+export const resolveHarborFeedbackTask = (
+  manifest: FeedbackTaskManifest,
+  frozenRoot: string,
+  taskName: string,
+  rawResult: unknown,
+): FeedbackTaskIdentity => {
+  if (manifest.dataset.id !== 'princeton-nlp/SWE-bench_Verified') {
+    const task = manifest.tasks.find((candidate) => candidate.id === taskName);
+    if (task === undefined) throw new Error('BLOCKED: Harbor task is not present in the frozen manifest');
+    return task;
+  }
+  const taskId = object(object(rawResult)?.task_id);
+  const localPath = taskId?.path;
+  if (typeof localPath !== 'string' || !isAbsolute(localPath)
+    || taskId?.git_url !== undefined || taskId?.org !== undefined || taskId?.name !== undefined) {
+    throw new Error('BLOCKED: SWE-bench trial must retain its absolute local Harbor task_id.path');
+  }
+  const matches = manifest.tasks.filter((task) => task.taskPath !== undefined
+    && resolve(frozenRoot, task.taskPath) === resolve(localPath));
+  const task = matches.length === 1 ? matches[0] : undefined;
+  if (task === undefined || taskName !== `swe-bench/swebench-verified__${task.baseTaskId ?? task.id}`) {
+    throw new Error('BLOCKED: SWE-bench trial path and native package name do not identify one frozen task');
+  }
+  return task;
+};
 
 const qualityFor = (result: Readonly<Record<string, unknown>>, timedOut: boolean | null): FeedbackQuality => {
   const verifier = object(result.verifier_result);

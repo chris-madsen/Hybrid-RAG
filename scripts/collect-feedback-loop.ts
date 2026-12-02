@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { readHarborFeedbackTrialObservations } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import { readHarborFeedbackTrialObservations, resolveHarborFeedbackTask } from '../src/adapters/harbor-feedback-trial-evidence.js';
 import { readHermesContextEvidenceJsonl } from '../src/adapters/hermes-context-evidence.js';
 import { assessHarborAcceptance } from '../src/domain/harbor-evaluation-policy.js';
 import { evaluateNativeResponsesFinalWireEvidence } from '../src/domain/provider-trace-receipt.js';
@@ -13,7 +13,6 @@ import {
   type FeedbackArtifactHash,
   type FeedbackExperimentManifest,
   type FeedbackFinalWireAttemptBinding,
-  type FeedbackTaskIdentity,
   type FeedbackTaskManifest,
   type FeedbackTrialObservation,
 } from '../src/domain/feedback-loop-experiment.js';
@@ -350,12 +349,6 @@ const agentLoopEvidenceFor = async (
   };
 };
 
-const taskFor = (tasks: readonly FeedbackTaskIdentity[], taskName: string): FeedbackTaskIdentity => {
-  const task = tasks.find((candidate) => candidate.id === taskName);
-  if (task === undefined) throw new Error(`BLOCKED: Harbor task ${taskName} is not present in frozen task-manifest.json`);
-  return task;
-};
-
 const rawUsage = (result: JsonObject): {
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
@@ -384,6 +377,7 @@ const observationsFor = async (
   arm: 'native' | 'ace_optional',
   aggregatePath: string,
   taskManifest: FeedbackTaskManifest,
+  frozenRoot: string,
   outputRoot: string,
   verificationPublicKeyPem: string | undefined,
   experimentManifest: FeedbackExperimentManifest,
@@ -410,7 +404,8 @@ const observationsFor = async (
   for (const trial of parsed) {
     const directory = trialDirById.get(trial.trialId);
     if (directory === undefined) throw new Error(`BLOCKED: missing ${arm} trial directory for ${trial.trialId}`);
-    const task = taskFor(taskManifest.tasks, trial.taskName);
+    const result = await readJson(join(directory, 'result.json'));
+    const task = resolveHarborFeedbackTask(taskManifest, frozenRoot, trial.taskName, result);
     const sessionSummary = await hermesSessionSummaryFor(directory);
     agentSessionUsage.push({
       arm,
@@ -444,7 +439,6 @@ const observationsFor = async (
     const safeTaskDirectory = Buffer.from(task.id, 'utf8').toString('base64url');
     const destination = join(outputRoot, arm === 'native' ? 'raw-agent-native' : 'raw-agent-ace', safeTaskDirectory);
     const artifacts = await copyDirectory(directory, destination);
-    const result = await readJson(join(directory, 'result.json'));
     const contextEvidenceFiles = (await walkFiles(directory)).filter((path) => basename(path) === 'hermes-context-receipts.jsonl');
     const hermesContextEvidence = [];
     for (const evidenceFile of contextEvidenceFiles) {
@@ -527,8 +521,10 @@ const main = async (): Promise<void> => {
     if (actualTaskManifestSha256 !== experimentManifest.value.taskManifestSha256) throw new Error('BLOCKED: task manifest SHA-256 does not match experiment manifest');
     await mkdir(args.outputDirectory, { recursive: true });
     await writeFile(resolve(args.outputDirectory, 'task-manifest.json'), taskManifestBytes);
-    const native = await observationsFor('native', args.nativeResultPath, taskManifest.value, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
-    const ace = await observationsFor('ace_optional', args.aceResultPath, taskManifest.value, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
+    // The pinned SWE-bench freezer writes frozen/task-manifest.json beside tasks/.
+    const frozenRoot = dirname(dirname(args.taskManifestPath));
+    const native = await observationsFor('native', args.nativeResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
+    const ace = await observationsFor('ace_optional', args.aceResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
     const report = reconcileFeedbackTrials({ taskManifest: taskManifest.value, native: native.observations, ace: ace.observations });
     if (report._tag === 'Err') throw new Error(`BLOCKED: ${report.error.path}: ${report.error.message}`);
     const finalWireAttemptBindings = ace.observations.flatMap((observation) => observation.finalWireAttemptBindings ?? []);
