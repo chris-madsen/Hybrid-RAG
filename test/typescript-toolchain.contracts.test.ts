@@ -28,3 +28,18 @@ test('native compiler is distinct from the upstream JavaScript API and is used b
     assert.match(script ?? '', /node node_modules\/typescript-native\/bin\/tsc /u);
   }
 });
+
+
+test('TypeSpec lock pins the patched tar release and compiler compatibility command', () => {
+  const sdk = JSON.parse(readFileSync('typespec/package.json', 'utf8')) as {
+    readonly scripts: Record<string, string>;
+    readonly overrides?: { readonly tar?: string };
+  };
+  const lock = JSON.parse(readFileSync('typespec/package-lock.json', 'utf8')) as {
+    readonly packages: Readonly<Record<string, { readonly version?: string }>>;
+  };
+  assert.equal(sdk.overrides?.tar, '8.0.4');
+  assert.equal(lock.packages['node_modules/tar']?.version, '8.0.4');
+  assert.match(sdk.scripts['generate:tsp'] ?? '', /patch:tar/u);
+  assert.match(sdk.scripts['check:context-v3'] ?? '', /patch:tar/u);
+});

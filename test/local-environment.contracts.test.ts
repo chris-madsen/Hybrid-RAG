@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
@@ -17,6 +18,162 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
   assert.match(pyproject, /harbor==0\.24\.0/u);
   assert.match(lock, /name = "graphiti-core"[\s\S]*?version = "0\.32\.1"/u);
   assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
+});
+
+test('Harbor collision sentinel uses an existing namespace service account', () => {
+  const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  assert.match(script, /metadata:\{name:"foreign-sentinel"\},spec:\{serviceAccountName:"ace-harbor-task"/u);
+});
+
+test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
+  const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
+  assert.match(workflow, /mode: \[helm, helm-rootless-builder\]/u);
+  assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
+  assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
+  const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];
+  assert.ok(preloadStep, 'the Kubernetes task image must be preloaded directly through k3s containerd');
+  assert.match(preloadStep, /nix .*develop \.#harbor-kubernetes[\s\S]*--command bash -s[\s\S]*bash scripts\/resolve-harbor-kubernetes-task-image\.sh/u,
+    'the Kubernetes runner must resolve the image inside the pinned Nix devshell that provides skopeo');
+  const validationFragments = [...workflow.matchAll(/printf '([^']+)' "\$image" \| grep -Eq '([^']+)'/gu)];
+  assert.equal(validationFragments.length, 1);
+  for (const [, format, pattern] of validationFragments) {
+    const formatted = spawnSync('printf', [format, 'public.ecr.aws/docker/library/ubuntu@sha256:' + 'a'.repeat(64)], { encoding: 'utf8' });
+    assert.equal(formatted.status, 0, formatted.stderr || formatted.stdout);
+    const checked = spawnSync('grep', ['-Eq', pattern], { encoding: 'utf8', input: formatted.stdout });
+    assert.equal(checked.status, 0, 'workflow image validation rejected the ECR digest: ' + pattern);
+  }
+
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'ace-harbor-image-resolver-'));
+  const callLog = join(temporaryDirectory, 'skopeo-args');
+  const skopeo = join(temporaryDirectory, 'skopeo');
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const index = JSON.stringify({
+    schemaVersion: 2,
+    manifests: [
+      { digest: 'sha256:' + 'b'.repeat(64), platform: { os: 'linux', architecture: 'arm64' } },
+      { digest, platform: { os: 'linux', architecture: 'amd64' } },
+    ],
+  });
+  writeFileSync(skopeo, '#!/usr/bin/env bash\nset -euo pipefail\nprintf "%s\\n" "$*" >> "$ACE_TEST_SKOPEO_LOG"\nprintf "%s\\n" "$ACE_TEST_SKOPEO_INDEX"\n', { mode: 0o700 });
+  chmodSync(skopeo, 0o700);
+  const environment = {
+    PATH: temporaryDirectory + ':' + (process.env.PATH ?? ''),
+    ACE_TEST_SKOPEO_LOG: callLog,
+    ACE_TEST_SKOPEO_INDEX: index,
+  };
+
+  try {
+    const resolver = join(repositoryRoot, 'scripts', 'resolve-harbor-kubernetes-task-image.sh');
+    const result = spawnSync('bash', [resolver], { cwd: repositoryRoot, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(result.stdout.trim(), 'public.ecr.aws/docker/library/ubuntu@' + digest);
+    assert.equal(readFileSync(callLog, 'utf8').trim(),
+      'inspect --raw docker://public.ecr.aws/docker/library/ubuntu:24.04');
+
+    const invalid = spawnSync('bash', [resolver], {
+      cwd: repositoryRoot, encoding: 'utf8', env: {
+        ...environment,
+        ACE_TEST_SKOPEO_INDEX: JSON.stringify({ schemaVersion: 2, manifests: [] }),
+      },
+    });
+    assert.notEqual(invalid.status, 0, 'an index without one Linux amd64 manifest must fail closed');
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
+  const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  const fetcher = readFileSync(join(repositoryRoot, 'scripts', 'fetch-harbor-kubernetes-source.sh'), 'utf8');
+  assert.match(fetcher, /readonly revision='33e3a17b639bdb9b34a07f6418a9fe3d68fe7887'/u);
+  assert.doesNotMatch(fetcher, /uv sync|\.venv|harbor --version/u);
+  assert.match(script, /Usage: harbor-kubernetes-acceptance\.sh ADMIN_KUBECONFIG TASK_IMAGE_DIGEST NEW_OUTPUT_DIR RUNNER_IMAGE_DIGEST/u);
+  assert.match(script, /helm .* install harbor-runner/u);
+  for (const override of ['HELM_KUBEAPISERVER', 'HELM_KUBECAFILE', 'HELM_KUBECONTEXT',
+    'HELM_KUBEINSECURE_SKIP_TLS_VERIFY', 'HELM_KUBETLS_SERVER_NAME', 'HELM_KUBETOKEN',
+    'HELM_KUBEASUSER', 'HELM_KUBEASGROUPS']) {
+    assert.ok(script.split('\n').some((line) => line.startsWith('unset ') && line.split(' ').includes(override)),
+      'Helm must not override the admitted cluster/identity: ' + override);
+  }
+  assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
+});
+
+test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID limits before mutation', () => {
+  const script = join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh');
+  const root = mkdtempSync(join(tmpdir(), 'ace-harbor-admission-'));
+  const config = join(root, 'admin.json');
+  const log = join(root, 'calls');
+  const localConfig = {
+    clusters: [{ name: 'local', cluster: { server: 'https://127.0.0.1:6443', 'certificate-authority-data': 'Y2E=' } }],
+    contexts: [{ name: 'local', context: { cluster: 'local', user: 'operator' } }],
+    users: [{ name: 'operator', user: { 'client-certificate-data': 'Y2VydA=', 'client-key-data': 'a2V5' } }],
+    'current-context': 'local',
+  };
+  writeFileSync(join(root, 'helm'), '#!/usr/bin/env bash\nprintf "UNEXPECTED HELM\\n" >> "$ACE_TEST_CALLS"\nexit 99\n', { mode: 0o700 });
+  writeFileSync(join(root, 'kubectl'), [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'printf "%s\\n" "$*" >> "$ACE_TEST_CALLS"',
+    '[[ "$1" == --kubeconfig ]] || exit 91',
+    'config="$2"; shift 2',
+    'if [[ "$*" == "config view --raw --flatten --minify -o json" ]]; then',
+    '  [[ "$config" == "$ACE_TEST_CONFIG" ]] || exit 92',
+    '  cat "$config"; exit 0',
+    'fi',
+    '[[ "$config" != "$ACE_TEST_CONFIG" && -f "$config" ]] || exit 93',
+    '[[ "$(jq -r \'.clusters[0].cluster.server\' "$config")" == https://127.0.0.1:6443 ]] || exit 94',
+    '[[ "$1" == --request-timeout=30s ]] || exit 95',
+    'shift',
+    'case "$*" in',
+    '  "get nodes -o json")',
+    '    printf "%s\\n" "$ACE_TEST_NODES"',
+    '    printf "%s\\n" "replaced original config" > "$ACE_TEST_CONFIG";;',
+    '  "get --raw /api/v1/nodes/alpha/proxy/configz") printf \'{"kubeletconfig":{"podPidsLimit":256}}\\n\';;',
+    '  "get --raw /api/v1/nodes/beta/proxy/configz") printf "%s\\n" "$ACE_TEST_BETA";;',
+    '  "get validatingadmissionpolicy ace-harbor-candidate-pods") echo "policy check reached" >&2; exit 97;;',
+    '  *) echo "unexpected cluster operation: $*" >&2; exit 98;;',
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o700 });
+  const image = 'docker.io/library/ubuntu@sha256:' + 'a'.repeat(64);
+  const runner = 'docker.io/library/ace-harbor-runner@sha256:' + 'b'.repeat(64);
+  const nodes = { items: [{ metadata: { name: 'alpha' } }, { metadata: { name: 'beta' } }] };
+  const scenarios = [
+    { name: 'proxy', config: { ...localConfig, clusters: [{ name: 'local', cluster: {
+      ...localConfig.clusters[0]?.cluster, 'proxy-url': 'https://example.invalid:8443',
+    } }] }, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /without proxy or dynamic credential overrides/u, calls: 1 },
+    { name: 'token-file', config: { ...localConfig, users: [{ name: 'operator', user: {
+      tokenFile: '/tmp/rotating-token',
+    } }] }, nodes, beta: {}, expected: /without proxy or dynamic credential overrides/u, calls: 1 },
+    { name: 'no-nodes', config: localConfig, nodes: { items: [] }, beta: {}, expected: /no Kubernetes nodes/u, calls: 2 },
+    { name: 'unlimited', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: -1 } }, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
+    { name: 'unknown', config: localConfig, nodes, beta: {}, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
+    { name: 'admitted', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /policy check reached/u, calls: 5 },
+  ];
+  try {
+    for (const scenario of scenarios) {
+      writeFileSync(config, JSON.stringify(scenario.config));
+      writeFileSync(log, '');
+      const result = spawnSync('bash', [script, config, image, join(root, scenario.name), runner], {
+        cwd: repositoryRoot, encoding: 'utf8', env: {
+          ...process.env, PATH: root + ':' + (process.env.PATH ?? ''),
+          ACE_TEST_CONFIG: config, ACE_TEST_CALLS: log, ACE_TEST_NODES: JSON.stringify(scenario.nodes),
+          ACE_TEST_BETA: JSON.stringify(scenario.beta),
+        },
+      });
+      assert.notEqual(result.status, 0, scenario.name);
+      assert.match(result.stderr, scenario.expected, scenario.name);
+      const calls = readFileSync(log, 'utf8').trim().split('\n');
+      assert.equal(calls.length, scenario.calls, scenario.name + ': ' + calls.join('\n'));
+      assert.ok(calls.every((line) => !/UNEXPECTED HELM| create | delete | patch /u.test(line)), scenario.name);
+      if (scenario.name === 'admitted') {
+        assert.equal(result.status, 97, 'both nodes were admitted through the pinned config');
+        assert.equal(readFileSync(config, 'utf8').trim(), 'replaced original config');
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
@@ -38,6 +195,9 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
+  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?app\.kubernetes\.io\/name: bifrost[\s\S]*?app\.kubernetes\.io\/instance: bifrost[\s\S]*?app\.kubernetes\.io\/component: server[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules: \{\}/u);
+  assert.ok(installer.indexOf('upgrade --install ace-local-state') < installer.indexOf('upgrade --install bifrost'),
+    'the ingress policy must exist before the gateway is upgraded');
 });
 
 test('render the real pinned OCI chart and verify the actual storage and workload resources', {
@@ -53,10 +213,16 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
     return result.stdout.split(/^---\s*$/mu).filter((document) => /^kind: /mu.test(document));
   };
   const state = render('ace-local-state', 'ace-state-values.yaml');
-  assert.equal(state.length, 1, 'state release owns only its persistent claim');
-  assert.match(state[0]!, /^kind: PersistentVolumeClaim$/mu);
-  assert.match(state[0]!, /^  name: ace-local-state$/mu);
-  assert.match(state[0]!, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  assert.equal(state.length, 2, 'state release owns its retained claim and gateway ingress policy');
+  const stateClaim = state.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
+  const gatewayPolicy = state.find((document) => /^kind: NetworkPolicy$/mu.test(document));
+  assert.ok(stateClaim && gatewayPolicy);
+  assert.match(stateClaim, /^  name: ace-local-state$/mu);
+  assert.match(stateClaim, /helm\.sh\/resource-policy:\s*["']?keep/u);
+  assert.match(gatewayPolicy, /^  name: ace-local-bifrost-ingress$/mu);
+  assert.match(gatewayPolicy, /^  podSelector:\n    matchLabels:\n      app\.kubernetes\.io\/component: server\n      app\.kubernetes\.io\/instance: bifrost\n      app\.kubernetes\.io\/name: bifrost$/mu);
+  assert.match(gatewayPolicy, /^  policyTypes:\n {2,4}- Ingress$/mu);
+  assert.doesNotMatch(gatewayPolicy, /^  (ingress|egress):/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
   assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
@@ -130,6 +296,7 @@ test('generated k3s unit is pinned and has no Docker dependency', {
   assert.match(k3sUnit, /ExecStart=\/nix\/store\/[a-z0-9]{32}-[^\s]+\/bin\/k3s server/u);
   assert.match(k3sUnit, /--data-dir=\/var\/lib\/rancher\/k3s/u);
   assert.match(k3sUnit, /--write-kubeconfig=\/var\/lib\/rancher\/k3s\/ace-local\.yaml/u);
+  assert.match(k3sUnit, /--kubelet-arg=pod-max-pids=256/u);
   assert.match(k3sUnit, /Restart=always/u);
   assert.doesNotMatch(k3sUnit, /docker|podman/iu);
 
@@ -293,14 +460,25 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(bifrostValues, /secretKeyRef:/u);
   assert.match(bifrostValues, /name: BIFROST_REQUIRED_PHYSICAL_SEND_PLUGIN\s+value: ace-bifrost-context/u);
   assert.match(bifrostValues, /name: BIFROST_CHATGPT_PASSTHROUGH_SUBSCRIPTION_ONLY\s+value: "true"/u);
-  assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: ace-local/u);
-  assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: ace-local/u);
+  assert.match(bifrostValues, /^service:\n[ \t]+type: ClusterIP$/mu);
+  assert.match(
+    bifrostValues,
+    /enforceAuthOnInference:[ \t]*false/u,
+    'the in-cluster local gateway accepts Hermes subscription bearer without a separate Bifrost virtual key',
+  );
+  assert.match(
+    bifrostValues,
+    /^bifrost:\n(?:[ \t].*\n)*?^[ \t]{2}providers:\n^[ \t]{4}openai:\n^[ \t]{6}keys:\n^[ \t]{8}- name: ace-chatgpt-passthrough-placeholder\n^[ \t]{10}value: synthetic-unused\n^[ \t]{10}weight: 1\n^[ \t]{10}enabled: false\n^[ \t]{10}models: \[gpt-6-luna\][ \t]*$/mu,
+    'the subscription passthrough needs an OpenAI queue with a disabled, non-secret placeholder key',
+  );
+  assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
+  assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
   assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
   assert.match(bifrostValues, /placement: post_builtin/u);
   assert.match(bifrostValues, /enableLogging: false/u);
   assert.match(bifrostValues, /disableContentLogging: true/u);
   assert.doesNotMatch(bifrostValues, /tcpSocket:/u);
-  assert.equal((bifrostValues.match(/fetch\("http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/health"/gu) ?? []).length, 2);
+  assert.equal((bifrostValues.match(/fetch\("http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/health"/gu) ?? []).length, 3);
   assert.ok(localHelm.indexOf('ensure-local-bifrost-source.sh') < localHelm.indexOf('chart_files='),
     'initialize the reviewed gitlink before checking for its chart');
   assert.doesNotMatch(bifrostValues, /ACE_ENABLE_GRAPHITI/u);
@@ -321,6 +499,18 @@ test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
   assert.match(nixSource, /pkgs\.pkgsMusl\.stdenv\.cc/u);
   assert.match(nixSource, /inherit bifrostMuslCompiler/u);
   assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
+});
+
+test('ace-image Make target preserves the shell digest regex terminator', () => {
+  const result = spawnSync('make', [
+    '--dry-run',
+    'ace-image',
+    'ACE_IMAGE_TAG=docker.io/ace-local/ace:test',
+    'ACE_IMAGE_OUTPUT=/tmp/ace-image-dry-run',
+  ], { cwd: repositoryRoot, encoding: 'utf8' });
+
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'make ace-image dry run failed');
+  assert.match(result.stdout, /grep -Eq '\^\.\+@sha256:\[a-f0-9\]\{64\}\$'/u);
 });
 
 test('application packaging has no Docker fallback and uses the pinned trusted builder', () => {

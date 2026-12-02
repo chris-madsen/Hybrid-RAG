@@ -224,7 +224,7 @@ install_local_helm_environment() {
         <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   fi
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
-    --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m
+    --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts
   rm -- "$values_temporary"
   values_temporary=''
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" \

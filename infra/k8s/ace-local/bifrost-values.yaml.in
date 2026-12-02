@@ -10,10 +10,23 @@ bifrost:
   host: 0.0.0.0
   port: 8080
   sourceOfTruth: config.json
+  # Codex passthrough needs an OpenAI request queue, but may use only the caller's subscription bearer.
+  # The pinned passthrough handler skips key selection; this disabled placeholder cannot authenticate API calls.
+  providers:
+    openai:
+      keys:
+        - name: ace-chatgpt-passthrough-placeholder
+          value: synthetic-unused
+          weight: 1
+          enabled: false
+          models: [gpt-6-luna]
   client:
     enableLogging: false
     disableContentLogging: true
     retainContentInObjectStorage: false
+    # Local operator port-forward; the ACE state release denies pod-network ingress.
+    # Hermes subscription OAuth remains the upstream credential.
+    enforceAuthOnInference: false
   plugins:
     custom:
       - name: ace-bifrost-context
@@ -38,7 +51,7 @@ env:
   - name: ACE_BIFROST_TENANCY_MODE
     value: single-workspace
   - name: ACE_BIFROST_WORKSPACE_ID
-    value: ace-local
+    value: ace-local-workspace-v2
 storage:
   mode: sqlite
   persistence:
@@ -56,20 +69,73 @@ securityContext:
   readOnlyRootFilesystem: false
   runAsUser: 1000
   runAsNonRoot: true
+initContainers:
+  - name: ace-state-permissions
+    image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
+    imagePullPolicy: Never
+    command:
+      - /bin/sh
+      - -ec
+    args:
+      - |
+        set -eu
+        test ! -L /var/lib/ace
+        chmod 0755 /var/lib/ace
+        for directory in state artifacts cbm-cache native-home; do
+          path="/var/lib/ace/$directory"
+          test ! -L "$path"
+          mkdir -p -- "$path"
+          test -d "$path"
+        done
+        chown --no-dereference 1000:1000 /var/lib/ace/state /var/lib/ace/artifacts /var/lib/ace/cbm-cache /var/lib/ace/native-home
+        chmod 0750 /var/lib/ace/state /var/lib/ace/artifacts
+        chmod 0700 /var/lib/ace/cbm-cache /var/lib/ace/native-home
+    volumeMounts:
+      - name: ace-state
+        mountPath: /var/lib/ace
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+        add:
+          - CHOWN
+          - FOWNER
+      readOnlyRootFilesystem: true
+      runAsGroup: 0
+      runAsNonRoot: false
+      runAsUser: 0
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 100m
+        memory: 64Mi
 extraContainers:
   - name: ace-context
     image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
     imagePullPolicy: Never
     command:
-      - node
-      - /opt/ace/dist/bin/ace-context-rpc.js
+      - /bin/sh
+      - -ec
+    args:
+      - |
+        umask 077
+        mkdir -p /var/lib/ace/cbm-cache
+        chmod 700 /var/lib/ace/cbm-cache
+        exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT
-        value: /workspace
+        value: /workspace/Hybrid-RAG
       - name: ACE_WORKSPACE_ID
-        value: ace-local
+        value: ace-local-workspace-v2
       - name: ACE_ALLOWED_ROOTS
-        value: /workspace
+        value: /workspace/Hybrid-RAG
+      - name: CBM_CACHE_DIR
+        value: /var/lib/ace/cbm-cache
+      - name: CBM_RUNTIME_DIR
+        value: /dev/shm
       - name: ACE_CONTEXT_RPC_HOST
         value: 127.0.0.1
       - name: ACE_CONTEXT_RPC_PORT
@@ -81,7 +147,7 @@ extraContainers:
             key: token
     volumeMounts:
       - name: ace-workspace
-        mountPath: /workspace
+        mountPath: /workspace/Hybrid-RAG
         readOnly: true
       - name: ace-state
         mountPath: /var/lib/ace
@@ -102,6 +168,15 @@ extraContainers:
       limits:
         cpu: "2"
         memory: 4Gi
+    startupProbe:
+      exec:
+        command:
+          - node
+          - -e
+          - 'fetch("http://127.0.0.1:8765/internal/ace-context/v3/health",{headers:{Authorization:"Bearer "+process.env.ACE_CONTEXT_RPC_SHARED_SECRET},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1;return r.body?.cancel()}).catch(()=>{process.exitCode=1})'
+      timeoutSeconds: 3
+      periodSeconds: 5
+      failureThreshold: 120
     readinessProbe:
       exec:
         command:

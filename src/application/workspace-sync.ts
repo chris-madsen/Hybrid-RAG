@@ -132,7 +132,10 @@ export const observeWorkspaceManifest = (
     ...observation.value.changedPaths,
     ...observation.value.addedPaths,
     ...observation.value.renamed.map((entry) => entry.to),
-    ...forceExactPaths,
+    // Refresh is an exact reread of admitted membership, not another way
+    // to admit an unobserved path. New files are already supplied by the
+    // observation above; deleted or excluded files must stay retired.
+    ...[...forceExactPaths].filter((repoPath) => byPath.has(repoPath)),
   ]);
 
   for (const repoPath of [...toRead].sort()) {
