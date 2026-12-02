@@ -556,6 +556,7 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
   const excluded = new Set(options.excludedDirectories ?? [
     '.git',
     '.ace',
+    '.cache',
     '.venv',
     '.venv-system',
     'node_modules',

@@ -33,6 +33,24 @@ const createGitWorkspace = async (): Promise<string> => {
   return root;
 };
 
+test('NodeWorkspacePort excludes ephemeral cache directories from source snapshots', async () => {
+  const root = await createGitWorkspace();
+  try {
+    const cache = join(root, '.cache', 'ace-live-probe');
+    await mkdir(cache, { recursive: true });
+    await writeFile(join(cache, 'run-live-probe-fixed.mjs'), Buffer.from([0xff, 0x00, 0x2f]));
+
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const snapshot = await Effect.runPromise(port.snapshot(root, 1));
+    assert.equal(snapshot._tag, 'Ok');
+    if (snapshot._tag === 'Err') return;
+    assert.equal(snapshot.value.files.some((file) => file.repoPath.startsWith('.cache/')), false);
+    assert.ok(snapshot.value.files.some((file) => file.repoPath === 'src/changed.ts'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('NodeWorkspacePort keeps Git submodule contents outside the parent workspace snapshot', async () => {
   const root = await createGitWorkspace();
   try {
