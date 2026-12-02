@@ -3,6 +3,28 @@ import { sha256 } from './retrieval-benchmark.js';
 
 export const hermesCodexAuthenticationRoute = 'Hermes openai-codex uses a dedicated host ~/.hermes/auth.json and synchronizes refreshed OAuth state back after each serial Harbor trial; credentials are not retained in benchmark artifacts';
 
+export type FeedbackPreflightScope = 'local-agent-loop' | 'paired-harbor-benchmark';
+export type FeedbackPreflightCheckStatus = 'ready' | 'not_ready' | 'unknown' | 'not_required';
+
+/** Local loop readiness must not depend on a paired Harbor dataset or post-run evidence. */
+export const feedbackPreflightRequiredChecks = (scope: FeedbackPreflightScope): readonly string[] =>
+  scope === 'local-agent-loop'
+    ? [
+      'sourceCheckout', 'runtimeProvenance', 'node', 'npm', 'hermesCodexAuth',
+      'bifrostEndpoint', 'k3sGateway', 'bifrostHealth',
+    ]
+    : [
+      'sourceCheckout', 'runtimeProvenance', 'node', 'npm',
+      'hermesCodexAuth', 'bifrostEndpoint', 'k3sGateway', 'harborJobs', 'harborDatasetPinned',
+      'harborImageDigest', 'experimentBinding', 'taskVerifier',
+    ];
+
+export const feedbackPreflightBlockedChecks = (
+  scope: FeedbackPreflightScope,
+  checks: Readonly<Record<string, { readonly status: FeedbackPreflightCheckStatus }>>,
+): readonly string[] => feedbackPreflightRequiredChecks(scope).filter((name) =>
+  !['ready', 'not_required'].includes(checks[name]?.status ?? 'not_ready'));
+
 export type FeedbackVerifierReadinessStatus =
   | 'ready'
   | 'missing_configuration'
@@ -172,7 +194,7 @@ export const inspectHermesAuthJson = (authPath: string, contents: string): Herme
 
 export interface FeedbackPreflightBindingInput {
   readonly currentSourceCommit: string;
-  readonly actualHarborVersion: string;
+  readonly actualHarborVersion?: string;
   readonly expectedAuthenticationRoute: string;
   readonly jobAgent: 'hermes';
   readonly jobAgentVersion: string;
@@ -256,7 +278,7 @@ export const validateFeedbackPreflightBinding = (input: FeedbackPreflightBinding
   if (input.experiment.agentVersion !== input.jobAgentVersion) failures.push('agentVersion');
   if (input.experiment.model !== input.jobModel) failures.push('model');
   if (input.experiment.reasoningEffort !== input.jobReasoningEffort) failures.push('reasoningEffort');
-  if (input.experiment.harborVersion !== input.actualHarborVersion) failures.push('harborVersion');
+  if (input.actualHarborVersion !== undefined && input.experiment.harborVersion !== input.actualHarborVersion) failures.push('harborVersion');
   if (input.experiment.authenticationRoute !== input.expectedAuthenticationRoute) failures.push('authenticationRoute');
   if (input.actualBifrostEndpointSha256 === undefined
     || input.jobBifrostEndpointSha256 === undefined

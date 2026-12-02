@@ -4,7 +4,7 @@ ACE_IMAGE_TAG ?= ace:local
 ACE_NODE_IMAGE ?= node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 NIX ?= $(shell command -v nix 2>/dev/null || printf '/nix/var/nix/profiles/default/bin/nix')
 
-.PHONY: help install install-local uninstall-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
+.PHONY: help install install-local uninstall-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight paired-harbor-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -51,8 +51,11 @@ probe-providers: ## Run the read-only external capability probe
 report-harbor-retrieval: ## Render the production retrieval native-vs-ACE report
 	npm run report:harbor-retrieval
 
-feedback-preflight: ## Record real feedback-loop provider readiness and provenance
+feedback-preflight: ## Check local Hermes/Bifrost/k3s agent-loop readiness
 	npm run preflight:feedback-loop -- $(ARGS)
+
+paired-harbor-preflight: ## Check frozen inputs for the paired Harbor benchmark
+	npm run preflight:paired-harbor -- $(ARGS)
 
 
 acquire-repobench-r: ## Acquire and pin official RepoBench-R records and source identities

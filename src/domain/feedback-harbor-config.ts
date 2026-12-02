@@ -34,7 +34,7 @@ const invalid = (path: string, message: string): Result<never, DomainError> =>
 export const isFeedbackReasoningEffort = (value: unknown): value is FeedbackReasoningEffort =>
   value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh';
 
-export const dockerImageDigestPattern = /^sha256:[a-f0-9]{64}$/u;
+export const ociImageDigestPattern = /^sha256:[a-f0-9]{64}$/u;
 
 const validateContextEngine = (kwargs: JsonObject, path: string): Result<boolean, DomainError> => {
   const enabled = kwargs.ace_context_enabled;
@@ -135,14 +135,4 @@ export const validateMatchingFeedbackHarborJobs = (
     return invalid('harbor_jobs', 'Gateway-only feedback jobs must not enable a direct ACE ContextEngine');
   }
   return ok({ ...nativeIdentity.value, gatewayDelivery: 'bifrost-provider-endpoint' });
-};
-
-export const dockerImageMatchesDigest = (digest: string, inspection: unknown): boolean => {
-  if (!dockerImageDigestPattern.test(digest)) return false;
-  const image = object(inspection);
-  if (image === undefined) return false;
-  if (image.Id === digest) return true;
-  const repoDigests = image.RepoDigests;
-  return Array.isArray(repoDigests)
-    && repoDigests.some((value) => typeof value === 'string' && value.endsWith(`@${digest}`));
 };

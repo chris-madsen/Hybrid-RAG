@@ -4,9 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  dockerImageDigestPattern,
-  feedbackHermesProviderPrefix,
-  dockerImageMatchesDigest,
+  ociImageDigestPattern,
   validateMatchingFeedbackHarborJobs,
   type FeedbackHarborJobIdentity,
   type FeedbackHarborPairIdentity,
@@ -22,36 +20,36 @@ import {
   inspectHermesAuthJson,
   validateFeedbackImageOverride,
   validateFeedbackPreflightBinding,
-  validateNativeTaskProjectionReceipt,
+  feedbackPreflightBlockedChecks,
+  feedbackPreflightRequiredChecks,
+  type FeedbackPreflightScope,
+  type FeedbackPreflightCheckStatus,
 } from '../src/domain/feedback-preflight.js';
 import {
   validateFeedbackExperimentManifest,
   validateFeedbackTaskManifest,
   type FeedbackExperimentManifest,
+  type FeedbackTaskManifest,
 } from '../src/domain/feedback-loop-experiment.js';
 import { verifyCompiledRuntimeProvenance } from '../src/application/runtime-provenance.js';
-import { verifyAceRuntimeBundle } from '../src/application/ace-runtime-bundle.js';
-import { readLocalNativeChainEvidence } from './local-native-chain-evidence.js';
-import { assessTaskRuntimeProbe, readHermesTaskRuntimeReceipt, type HermesTaskRuntimeReceipt, type TaskRuntimeProbeStages } from '../src/domain/hermes-task-runtime-probe.js';
 
-type CheckStatus = 'ready' | 'not_ready' | 'unknown' | 'not_required';
+type CheckStatus = FeedbackPreflightCheckStatus;
 
 interface PreflightCheck {
   readonly status: CheckStatus;
   readonly reason: string;
   readonly identity?: string;
-  readonly hermesRuntimeReceipts?: readonly HermesTaskRuntimeReceipt[];
-  readonly agentAdapterSha256?: string;
-  readonly stages?: TaskRuntimeProbeStages;
 }
 
 interface PreflightManifest {
-  readonly schemaVersion: 2;
+  readonly schemaVersion: 3;
+  readonly scope: FeedbackPreflightScope;
   readonly status: 'READY' | 'BLOCKED';
   readonly generatedAt: string;
   readonly sourceCommit: string;
   readonly runtimeRoot: string;
   readonly authenticationRoute: typeof hermesCodexAuthenticationRoute;
+  readonly requiredChecks: readonly string[];
   readonly checks: Readonly<Record<string, PreflightCheck>>;
   readonly runtime?: {
     readonly agent: 'hermes';
@@ -69,59 +67,12 @@ interface PreflightManifest {
   };
 }
 
-const aceRuntimeBundle = async (
-  bundlePath: string | undefined,
-  expectedDigest: string | undefined,
-): Promise<PreflightCheck> => {
-  if (bundlePath === undefined) return { status: 'not_ready', reason: 'ACE runtime bundle is required for container preflight' };
-  return verifyAceRuntimeBundle(bundlePath, expectedDigest);
-};
-
-// Local no-egress evidence cannot certify the Hermes executable,
-// Bifröst post-auth hook or a physical provider send.
-const nativeTaskProjection = (
-  bundlePath: string | undefined,
-  expectedBundleDigest: string | undefined,
-  sourceCommit: string,
-  taskImages: readonly { readonly reference: string; readonly digest: string }[] | undefined,
-  prerequisites: readonly PreflightCheck[],
-): PreflightCheck => {
-  if (bundlePath === undefined || expectedBundleDigest === undefined || !taskImages?.length
-    || prerequisites.some((check) => check.status !== 'ready')) {
-    return { status: 'not_ready', reason: 'native task projection requires a clean checkout, verified bundle and pinned local task images' };
-  }
-  for (const image of taskImages) {
-    const result = spawnSync(process.execPath, [
-      resolve('scripts/ace-container-runtime-smoke.mjs'),
-      '--image', `${image.reference}@${image.digest}`,
-      '--bundle', bundlePath, '--bundle-sha256', expectedBundleDigest,
-    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 270_000 });
-    if (result.error !== undefined || result.status !== 0) {
-      return { status: 'not_ready', reason: 'native task-image zero-egress projection failed or timed out' };
-    }
-    if (!validateNativeTaskProjectionReceipt(result.stdout, {
-      sourceCommit, bundleSha256: expectedBundleDigest, reference: image.reference, digest: image.digest,
-    })) {
-      return { status: 'not_ready', reason: 'native task-image projection receipt does not match the frozen source, bundle and image' };
-    }
-  }
-  return {
-    status: 'ready',
-    reason: 'compiled native Context RPC projection and mutation passed in every pinned task image without network; provider wire remains uncertified',
-    identity: expectedBundleDigest,
-  };
-};
-
 const sha256 = (value: string | Uint8Array): string => {
   const hash = createHash('sha256');
   if (typeof value === 'string') hash.update(value, 'utf8');
   else hash.update(value);
   return hash.digest('hex');
 };
-
-const gitBytes = (root: string, args: readonly string[]): Buffer => execFileSync('git', ['-C', root, ...args]);
-const gitText = (root: string, args: readonly string[]): string => gitBytes(root, args).toString('utf8').trim();
-
 
 const command = (name: string, args: readonly string[], environment?: Readonly<Record<string, string>>): PreflightCheck => {
   const result = spawnSync(name, args, {
@@ -137,17 +88,6 @@ const command = (name: string, args: readonly string[], environment?: Readonly<R
     reason: identity === undefined || identity.length === 0 ? `${name} returned no identity` : 'provider executable responded',
     ...(identity === undefined || identity.length === 0 ? {} : { identity: identity.slice(0, 200) }),
   };
-};
-
-const harborDataset = (datasetId: string): PreflightCheck => {
-  if (datasetId === 'local/ace-suite') {
-    return { status: 'not_required', reason: 'local deterministic dataset does not require Harbor registry access', identity: datasetId };
-  }
-  const result = spawnSync('harbor', ['datasets', 'list', '--legacy'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  if (result.error !== undefined || result.status !== 0) return { status: 'not_ready', reason: 'Harbor dataset registry could not be queried' };
-  return result.stdout.includes('scale-ai/swe-atlas-qna')
-    ? { status: 'ready', reason: 'pinned SWE-Atlas dataset is listed by the registry', identity: 'scale-ai/swe-atlas-qna' }
-    : { status: 'not_ready', reason: 'pinned scale-ai/swe-atlas-qna is not listed by the Harbor registry' };
 };
 
 const verifierEnvSection = (taskToml: string): string =>
@@ -271,47 +211,6 @@ const compiledRuntime = async (): Promise<PreflightCheck> => {
     };
 };
 
-const agentRuntimeDigestCheck = async (
-  experiment: FeedbackExperimentManifest | undefined,
-  bundlePath: string | undefined,
-  sourceCommit: string,
-  images: readonly { readonly reference: string; readonly digest: string }[] | undefined,
-  prerequisites: readonly PreflightCheck[],
-): Promise<PreflightCheck> => {
-  if (experiment?.bifrostEndpointSha256 === undefined || experiment.aceRuntimeBundleSha256 === undefined
-    || bundlePath === undefined || !images?.length || prerequisites.some((check) => check.status !== 'ready')) {
-    return { status: 'not_ready', reason: 'Hermes runtime probe requires frozen source, image, bundle and endpoint identities' };
-  }
-  if (!experiment.model.startsWith(feedbackHermesProviderPrefix)) return { status: 'not_ready', reason: 'Hermes Codex model identity is invalid' };
-  const wireModel = experiment.model.slice(feedbackHermesProviderPrefix.length);
-  if (wireModel.length === 0 || experiment.agentVersion !== 'v0.22.3'
-    || sha256(await readFile('scripts/harbor_hermes_codex_oauth.py')) !== experiment.agentAdapterSha256) {
-    return { status: 'not_ready', reason: 'installed agent adapter or pinned Hermes version differs from experiment identity' };
-  }
-  const receipts: HermesTaskRuntimeReceipt[] = [];
-  for (const image of images) {
-    const result = spawnSync(process.execPath, [resolve('scripts/ace-container-runtime-smoke.mjs'),
-      '--image', `${image.reference}@${image.digest}`,
-      '--bundle', bundlePath, '--bundle-sha256', experiment.aceRuntimeBundleSha256,
-      '--hermes-endpoint-sha256', experiment.bifrostEndpointSha256, '--hermes-model', wireModel,
-      '--hermes-reasoning', experiment.reasoningEffort,
-    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 150_000 });
-    const receipt = result.error === undefined && result.status === 0
-      ? readHermesTaskRuntimeReceipt(result.stdout, {
-        sourceCommit, bundleSha256: experiment.aceRuntimeBundleSha256, reference: image.reference, digest: image.digest,
-        endpointSha256: experiment.bifrostEndpointSha256, modelSha256: sha256(wireModel), reasoningEffort: experiment.reasoningEffort,
-      }) : undefined;
-    if (receipt === undefined) {
-      return { status: 'not_ready', reason: 'pinned task image lacks verified installed Hermes native Responses runtime or endpoint parity',
-        hermesRuntimeReceipts: receipts, agentAdapterSha256: experiment.agentAdapterSha256 };
-    }
-    receipts.push(receipt);
-  }
-  return { status: 'ready', reason: 'actual pinned Hermes runtime and native SDK route observed in every task image without egress; Gateway final-send evidence must be collected independently',
-    identity: sha256(JSON.stringify({ agentAdapterSha256: experiment.agentAdapterSha256, receipts })),
-    hermesRuntimeReceipts: receipts, agentAdapterSha256: experiment.agentAdapterSha256 };
-};
-
 const harborJobIdentity = async (
   nativeJobPath: string | undefined,
   aceJobPath: string | undefined,
@@ -334,247 +233,289 @@ const harborJobIdentity = async (
   }
 };
 
-const hermesBifrostEndpoint = (expectedSha256: string | undefined): PreflightCheck => {
+const hermesBifrostEndpoint = (
+  scope: FeedbackPreflightScope,
+  expectedSha256: string | undefined,
+): PreflightCheck => {
   const endpoint = process.env.ACE_AGENT_GATEWAY_BASE_URL?.trim();
   const normalized = endpoint?.replace(/\/+$/u, '');
   const endpointSha256 = normalized === undefined || normalized.length === 0 ? undefined : sha256(normalized);
+  const providerOverride = process.env.HERMES_CODEX_BASE_URL;
+  if (providerOverride !== undefined
+    && (providerOverride.trim().length === 0 || providerOverride.trim().replace(/\/+$/u, '') !== normalized)) {
+    return { status: 'not_ready', reason: 'Hermes provider URL override must exactly match the validated ACE Bifröst endpoint' };
+  }
   const allowedHosts = (process.env.ACE_AGENT_GATEWAY_ALLOWED_HOSTS ?? '')
     .split(',').map((host) => host.trim()).filter((host) => host.length > 0);
+  const pin = scope === 'local-agent-loop'
+    ? process.env.ACE_AGENT_GATEWAY_BASE_URL_SHA256?.trim() || endpointSha256
+    : expectedSha256;
   const readiness = inspectHermesBifrostEndpoint({
-    endpoint, endpointSha256, expectedSha256, allowedHosts,
+    endpoint, endpointSha256, expectedSha256: pin, allowedHosts,
   });
   return readiness.status === 'ready'
     ? { status: 'ready', reason: readiness.reason, identity: readiness.identity }
     : { status: 'not_ready', reason: readiness.reason };
 };
 
-const inspectDockerImage = (target: string, digest: string): PreflightCheck => {
-  if (!dockerImageDigestPattern.test(digest)) return { status: 'not_ready', reason: `invalid Docker image digest for ${target}` };
-  const result = spawnSync('docker', ['image', 'inspect', '--format', '{{json .}}', target], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+const k3sGateway = (): PreflightCheck => {
+  const kubeconfig = process.env.ACE_LOCAL_KUBECONFIG?.trim()
+    || process.env.KUBECONFIG?.trim()
+    || resolve(process.env.HOME ?? '/', '.config/ace/local-kubeconfig');
+  if (!existsSync(kubeconfig)) return { status: 'not_ready', reason: 'ACE local k3s kubeconfig is unavailable' };
+  const result = spawnSync('kubectl', [
+    '--kubeconfig', kubeconfig, '--namespace', 'ace-local', 'get', 'pod', 'bifrost-0', '--output', 'json',
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000 });
   if (result.error !== undefined || result.status !== 0) {
-    return { status: 'not_ready', reason: `Docker image ${target} is not available for inspection at ${digest}` };
+    return { status: 'not_ready', reason: 'ACE Bifröst pod readiness could not be read from local k3s' };
   }
   try {
-    const inspection = JSON.parse(result.stdout.trim()) as unknown;
-    return dockerImageMatchesDigest(digest, inspection)
-      ? { status: 'ready', reason: 'Docker resolved the pinned image digest', identity: `${target}@${digest}` }
-      : { status: 'not_ready', reason: `Docker inspection for ${target} did not match image digest ${digest}` };
+    const pod = JSON.parse(result.stdout) as {
+      readonly metadata?: { readonly name?: unknown };
+      readonly status?: {
+        readonly phase?: unknown;
+        readonly containerStatuses?: readonly { readonly name?: unknown; readonly ready?: unknown }[];
+      };
+    };
+    const statuses = pod.status?.containerStatuses ?? [];
+    const ready = (name: string): boolean => statuses.some((status) => status.name === name && status.ready === true);
+    if (pod.status?.phase !== 'Running' || !ready('bifrost') || !ready('ace-context')) {
+      return { status: 'not_ready', reason: 'ACE Bifröst and context projection containers are not both Ready in k3s' };
+    }
+    return { status: 'ready', reason: 'Bifröst and ACE context projection containers are Ready in local k3s', identity: 'ace-local/bifrost-0' };
   } catch {
-    return { status: 'not_ready', reason: 'Docker image inspection returned malformed JSON' };
+    return { status: 'not_ready', reason: 'ACE Bifröst pod readiness response from k3s is malformed' };
   }
 };
 
-const dockerImages = (
-  imageDigest: string | undefined,
-  taskImages: readonly { readonly reference: string; readonly digest: string }[] | undefined,
+const bifrostHealth = async (
+  scope: FeedbackPreflightScope,
+  endpointStatus: PreflightCheck,
+): Promise<PreflightCheck> => {
+  if (scope !== 'local-agent-loop') {
+    return { status: 'not_required', reason: 'paired Harbor tasks use the in-cluster endpoint and k3s pod readiness' };
+  }
+  if (endpointStatus.status !== 'ready') {
+    return { status: 'not_required', reason: 'health probe skipped because the configured route did not pass Bifröst validation' };
+  }
+  try {
+    const endpoint = new URL(process.env.ACE_AGENT_GATEWAY_BASE_URL ?? '');
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname.toLowerCase())) {
+      return { status: 'not_ready', reason: 'local agent-loop preflight requires a loopback Bifröst endpoint; start make local-forward' };
+    }
+    endpoint.pathname = '/health';
+    endpoint.search = '';
+    endpoint.hash = '';
+    const response = await fetch(endpoint, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) return { status: 'not_ready', reason: 'local Bifröst /health did not return a successful response' };
+    return { status: 'ready', reason: 'local Bifröst /health responded successfully', identity: endpoint.origin };
+  } catch {
+    return { status: 'not_ready', reason: 'local Bifröst /health is unavailable; start make local-forward' };
+  }
+};
+
+const harborImageDigest = (
+  experiment: FeedbackExperimentManifest | undefined,
+  requestedDigest: string | undefined,
 ): PreflightCheck => {
-  const images = taskImages !== undefined && taskImages.length > 0
-    ? taskImages.map((image) => ({ target: image.reference, digest: image.digest }))
-    : imageDigest === undefined ? [] : [{ target: imageDigest, digest: imageDigest }];
-  if (images.length === 0) return { status: 'not_ready', reason: 'an explicit Docker image digest or task image manifest is required' };
-  const checks = images.map((image) => inspectDockerImage(image.target, image.digest));
-  const failed = checks.find((check) => check.status !== 'ready');
-  return failed ?? { status: 'ready', reason: 'Docker resolved every pinned task image', identity: images.map((image) => `${image.target}@${image.digest}`).join(',') };
+  if (experiment === undefined) return { status: 'not_ready', reason: 'paired Harbor image identity requires a frozen experiment manifest' };
+  const failures = validateFeedbackImageOverride(requestedDigest, experiment.imageDigest, experiment.taskImages);
+  if (failures.length > 0) return { status: 'not_ready', reason: `paired Harbor image identity mismatch: ${failures.join(', ')}` };
+  if (experiment.taskImages.length > 0) {
+    const valid = experiment.taskImages.every((image) => image.reference.trim().length > 0 && ociImageDigestPattern.test(image.digest));
+    if (!valid) return { status: 'not_ready', reason: 'every frozen Harbor task image must have a reference and immutable OCI digest' };
+    return {
+      status: 'ready',
+      reason: 'frozen Harbor task images carry immutable OCI digest references; resolution evidence is captured during k3s task execution',
+      identity: experiment.taskImages.map((image) => `${image.reference}@${image.digest}`).join(','),
+    };
+  }
+  if (experiment.imageDigest !== undefined && ociImageDigestPattern.test(experiment.imageDigest)) {
+    return { status: 'ready', reason: 'frozen Harbor runner image has an immutable OCI digest', identity: experiment.imageDigest };
+  }
+  return { status: 'not_ready', reason: 'paired Harbor experiment has no immutable OCI image digest' };
+};
+
+const harborDatasetPinned = (
+  taskManifest: FeedbackTaskManifest | undefined,
+  taskManifestSha256: string | undefined,
+  taskManifestCheck: PreflightCheck,
+  experiment: FeedbackExperimentManifest | undefined,
+): PreflightCheck => {
+  if (taskManifest === undefined || taskManifestSha256 === undefined) return taskManifestCheck;
+  if (experiment === undefined || experiment.taskManifestSha256 !== taskManifestSha256) {
+    return { status: 'not_ready', reason: 'paired Harbor experiment does not pin the exact task and dataset manifest bytes' };
+  }
+  return {
+    status: 'ready',
+    reason: 'dataset identity and raw source digest are frozen by the task manifest and experiment hash',
+    identity: `${taskManifest.dataset.id}@${taskManifest.dataset.revision}:${taskManifest.dataset.rawSha256}`,
+  };
 };
 
 const parseArgs = (): {
+  readonly scope: FeedbackPreflightScope;
   readonly outputDirectory: string;
   readonly taskManifestPath?: string;
   readonly nativeJobPath?: string;
   readonly aceJobPath?: string;
-  readonly aceRuntimeBundlePath?: string;
   readonly imageDigest?: string;
   readonly experimentManifestPath?: string;
-  readonly localNativeChainEvidencePath?: string;
-  readonly fastLocal: boolean;
 } => {
-  const args = process.argv.slice(2);
+  type ArgumentHandler =
+    | { readonly kind: 'flag'; readonly apply: () => void }
+    | { readonly kind: 'value'; readonly apply: (value: string) => void };
+  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--ace-job path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
+  let scope: FeedbackPreflightScope = 'local-agent-loop';
   let outputDirectory = process.env.ACE_FEEDBACK_OUTPUT?.trim() || 'artifacts/feedback/preflight';
   let taskManifestPath: string | undefined;
   let nativeJobPath: string | undefined;
   let aceJobPath: string | undefined;
-  let aceRuntimeBundlePath: string | undefined;
   let imageDigest: string | undefined;
   let experimentManifestPath: string | undefined;
-  let localNativeChainEvidencePath: string | undefined;
-  let fastLocal = false;
+  const handlers: Readonly<Record<string, ArgumentHandler>> = {
+    '--paired-harbor': { kind: 'flag', apply: () => { scope = 'paired-harbor-benchmark'; } },
+    '--output': { kind: 'value', apply: (value) => { outputDirectory = value; } },
+    '--task-manifest': { kind: 'value', apply: (value) => { taskManifestPath = resolve(value); } },
+    '--native-job': { kind: 'value', apply: (value) => { nativeJobPath = resolve(value); } },
+    '--ace-job': { kind: 'value', apply: (value) => { aceJobPath = resolve(value); } },
+    '--image-digest': { kind: 'value', apply: (value) => { imageDigest = value.trim(); } },
+    '--experiment-manifest': { kind: 'value', apply: (value) => { experimentManifestPath = resolve(value); } },
+  };
+  const args = process.argv.slice(2);
   while (args.length > 0) {
-    const current = args.shift();
-    if (current === '--fast-local') {
-      fastLocal = true;
+    const option = args.shift() ?? '';
+    const handler = handlers[option];
+    if (handler === undefined) throw new Error(usage);
+    if (handler.kind === 'flag') {
+      handler.apply();
       continue;
     }
     const value = args.shift();
-    if (current === '--output' && value !== undefined) outputDirectory = value;
-    else if (current === '--task-manifest' && value !== undefined) taskManifestPath = resolve(value);
-    else if (current === '--native-job' && value !== undefined) nativeJobPath = resolve(value);
-    else if (current === '--ace-job' && value !== undefined) aceJobPath = resolve(value);
-    else if (current === '--ace-runtime-bundle' && value !== undefined) aceRuntimeBundlePath = resolve(value);
-    else if (current === '--image-digest' && value !== undefined) imageDigest = value.trim();
-    else if (current === '--experiment-manifest' && value !== undefined) experimentManifestPath = resolve(value);
-    else if (current === '--local-native-chain-evidence' && value !== undefined) localNativeChainEvidencePath = resolve(value);
-    else throw new Error('Usage: tsx scripts/feedback-loop-preflight.ts [--fast-local] [--output dir] [--task-manifest path] [--native-job path] [--ace-job path] [--ace-runtime-bundle path] [--image-digest sha256:<64hex>] [--experiment-manifest path] [--local-native-chain-evidence path]');
+    if (value === undefined || value.startsWith('--')) throw new Error(usage);
+    handler.apply(value);
   }
   return {
+    scope,
     outputDirectory: resolve(outputDirectory),
     ...(taskManifestPath === undefined ? {} : { taskManifestPath }),
     ...(nativeJobPath === undefined ? {} : { nativeJobPath }),
     ...(aceJobPath === undefined ? {} : { aceJobPath }),
-    ...(aceRuntimeBundlePath === undefined ? {} : { aceRuntimeBundlePath }),
     ...(imageDigest === undefined ? {} : { imageDigest }),
     ...(experimentManifestPath === undefined ? {} : { experimentManifestPath }),
-    ...(localNativeChainEvidencePath === undefined ? {} : { localNativeChainEvidencePath }),
-    fastLocal,
   };
 };
 
-
 const main = async (): Promise<void> => {
   const args = parseArgs();
-  let datasetId = 'scale-ai/swe-atlas-qna';
-  if (args.taskManifestPath !== undefined) {
-    const taskManifest = validateFeedbackTaskManifest(JSON.parse(await readFile(args.taskManifestPath, 'utf8')) as unknown);
-    if (taskManifest._tag === 'Err') throw new Error(`BLOCKED: ${taskManifest.error.path}: ${taskManifest.error.message}`);
-    datasetId = taskManifest.value.dataset.id;
-  }
-  let experimentManifest: FeedbackExperimentManifest | undefined;
-  let manifestTaskImages: readonly { readonly reference: string; readonly digest: string }[] | undefined;
-  let manifestImageDigest: string | undefined;
-  if (args.experimentManifestPath !== undefined) {
-    const experiment = validateFeedbackExperimentManifest(JSON.parse(await readFile(args.experimentManifestPath, 'utf8')) as unknown);
-    if (experiment._tag === 'Err') throw new Error(`BLOCKED: ${experiment.error.path}: ${experiment.error.message}`);
-    experimentManifest = experiment.value;
-    manifestTaskImages = experiment.value.taskImages;
-    manifestImageDigest = experiment.value.imageDigest;
-  }
-  const effectiveImageDigest = args.imageDigest ?? manifestImageDigest;
-  const imageBindingFailures = validateFeedbackImageOverride(
-    args.imageDigest,
-    manifestImageDigest,
-    manifestTaskImages ?? [],
-  );
-  const harborJobs = await harborJobIdentity(args.nativeJobPath, args.aceJobPath);
+  const paired = args.scope === 'paired-harbor-benchmark';
   const source = sourceCheckout();
   const currentSourceCommit = source.commit;
+  const runtimeProvenance = await compiledRuntime();
+  const experimentBytes = paired && args.experimentManifestPath !== undefined
+    ? await readFile(args.experimentManifestPath).catch(() => undefined) : undefined;
+  let experimentManifest: FeedbackExperimentManifest | undefined;
+  let experimentCheck: PreflightCheck = { status: 'not_ready', reason: 'paired Harbor benchmark requires an experiment manifest' };
+  if (experimentBytes !== undefined) {
+    try {
+      const checked = validateFeedbackExperimentManifest(JSON.parse(experimentBytes.toString('utf8')) as unknown);
+      experimentCheck = checked._tag === 'Err'
+        ? { status: 'not_ready', reason: checked.error.message }
+        : { status: 'ready', reason: 'paired Harbor experiment manifest is valid', identity: checked.value.runId };
+      if (checked._tag === 'Ok') experimentManifest = checked.value;
+    } catch {
+      experimentCheck = { status: 'not_ready', reason: 'paired Harbor experiment manifest is malformed or unreadable' };
+    }
+  }
+  let taskManifest: FeedbackTaskManifest | undefined;
+  let taskManifestSha256: string | undefined;
+  let taskManifestCheck: PreflightCheck = { status: 'not_ready', reason: 'paired Harbor benchmark requires a frozen task manifest' };
+  if (paired && args.taskManifestPath !== undefined) {
+    const bytes = await readFile(args.taskManifestPath).catch(() => undefined);
+    if (bytes !== undefined) {
+      taskManifestSha256 = sha256(bytes);
+      try {
+        const checked = validateFeedbackTaskManifest(JSON.parse(bytes.toString('utf8')) as unknown);
+        taskManifestCheck = checked._tag === 'Err'
+          ? { status: 'not_ready', reason: checked.error.message }
+          : { status: 'ready', reason: 'frozen task and dataset manifest is valid', identity: taskManifestSha256 };
+        if (checked._tag === 'Ok') taskManifest = checked.value;
+      } catch {
+        taskManifestCheck = { status: 'not_ready', reason: 'frozen task manifest is malformed or unreadable' };
+      }
+    }
+  }
+  const endpoint = hermesBifrostEndpoint(args.scope, experimentManifest?.bifrostEndpointSha256);
   const checks: Record<string, PreflightCheck> = {
     sourceCheckout: source.check,
-    runtimeProvenance: await compiledRuntime(),
+    runtimeProvenance,
     node: command('node', ['--version']),
     npm: command('npm', ['--version']),
-    astGrep: command('./node_modules/.bin/ast-grep', ['--version']),
-    typescriptLanguageServer: command('./node_modules/.bin/typescript-language-server', ['--version']),
-    harbor: command('harbor', ['--version']),
-    harborRun: command('harbor', ['run', '--help']),
-    harborDatasets: command('harbor', ['datasets', 'list']),
-    harborDatasetPinned: harborDataset(datasetId),
     hermesCodexAuth: await hermesCodexAuth(),
-    bifrostEndpoint: hermesBifrostEndpoint(experimentManifest?.bifrostEndpointSha256),
+    bifrostEndpoint: endpoint,
+    k3sGateway: k3sGateway(),
+    bifrostHealth: await bifrostHealth(args.scope, endpoint),
     providerTokenWindow: {
-      // Unknown provider-native telemetry is NOT a route or model admission
-      // failure. Full task-economics acceptance must still report UNKNOWN.
       status: 'unknown',
-      reason: 'provider-native counter and context window have no independently certified values; economics remain UNKNOWN',
+      reason: 'provider-native token counter and context window remain UNKNOWN; they do not gate loop startup',
     },
-    docker: command('docker', ['--version']),
-    harborJobs: harborJobs.check,
-    taskVerifier: await taskVerifier(args.nativeJobPath),
-    harborImageDigest: dockerImages(effectiveImageDigest, manifestTaskImages),
-    aceRuntimeBundle: await aceRuntimeBundle(args.aceRuntimeBundlePath, experimentManifest?.aceRuntimeBundleSha256),
   };
-  const localChainEvidence = await readLocalNativeChainEvidence(args.localNativeChainEvidencePath, resolve('.'));
-  const harborVersion = checks.harbor.identity;
-  if (experimentManifest === undefined) {
-    checks.experimentBinding = { status: 'not_ready', reason: 'experiment manifest is required for exact-current feedback preflight' };
-  } else if (harborJobs.identity === undefined || harborVersion === undefined) {
-    checks.experimentBinding = { status: 'not_ready', reason: 'experiment identity cannot be bound until Harbor jobs/version are ready' };
-  } else {
-    const failures = [
-      ...validateFeedbackPreflightBinding({
-        currentSourceCommit,
-        actualHarborVersion: harborVersion,
-        expectedAuthenticationRoute: hermesCodexAuthenticationRoute,
-        jobAgent: harborJobs.identity.agent,
-        jobAgentVersion: harborJobs.identity.agentVersion,
-        jobModel: harborJobs.identity.model,
-        jobReasoningEffort: harborJobs.identity.reasoningEffort,
-        actualBifrostEndpointSha256: checks.bifrostEndpoint.identity,
-        jobBifrostEndpointSha256: harborJobs.identity.bifrostEndpointSha256,
-        experiment: experimentManifest,
-      }),
-      ...imageBindingFailures,
-    ];
-    checks.experimentBinding = failures.length === 0
-      ? { status: 'ready', reason: 'experiment identity matches checkout, Harbor jobs/version, Bifröst endpoint, image provenance and OAuth route' }
-      : { status: 'not_ready', reason: `experiment identity mismatch: ${[...new Set(failures)].join(', ')}` };
+  if (paired) {
+    const harborJobs = await harborJobIdentity(args.nativeJobPath, args.aceJobPath);
+    checks.harborJobs = harborJobs.check;
+    checks.harborDatasetPinned = harborDatasetPinned(taskManifest, taskManifestSha256, taskManifestCheck, experimentManifest);
+    checks.harborImageDigest = harborImageDigest(experimentManifest, args.imageDigest);
+    checks.taskVerifier = await taskVerifier(args.nativeJobPath);
+    checks.experimentManifest = experimentCheck;
+    if (experimentManifest === undefined) {
+      checks.experimentBinding = { status: 'not_ready', reason: 'paired Harbor identity cannot be bound without a valid experiment manifest' };
+    } else if (harborJobs.identity === undefined) {
+      checks.experimentBinding = { status: 'not_ready', reason: 'paired Harbor identity cannot be bound until both frozen job manifests are valid' };
+    } else {
+      const failures = [
+        ...validateFeedbackPreflightBinding({
+          currentSourceCommit,
+          ...(process.env.ACE_HARBOR_RUNTIME_VERSION?.trim()
+            ? { actualHarborVersion: process.env.ACE_HARBOR_RUNTIME_VERSION.trim() } : {}),
+          expectedAuthenticationRoute: hermesCodexAuthenticationRoute,
+          jobAgent: harborJobs.identity.agent,
+          jobAgentVersion: harborJobs.identity.agentVersion,
+          jobModel: harborJobs.identity.model,
+          jobReasoningEffort: harborJobs.identity.reasoningEffort,
+          actualBifrostEndpointSha256: endpoint.identity,
+          jobBifrostEndpointSha256: harborJobs.identity.bifrostEndpointSha256,
+          experiment: experimentManifest,
+        }),
+        ...validateFeedbackImageOverride(args.imageDigest, experimentManifest.imageDigest, experimentManifest.taskImages),
+      ];
+      checks.experimentBinding = failures.length === 0
+        ? { status: 'ready', reason: 'experiment identity matches source, paired jobs, Bifröst endpoint, OCI image pin and OAuth route' }
+        : { status: 'not_ready', reason: `experiment identity mismatch: ${[...new Set(failures)].join(', ')}` };
+    }
   }
-  // Resolve single-image legacy experiments through the verified bundle's
-  // explicit image reference; never invent a tag from a content digest.
-  let probeImages = manifestTaskImages;
-  if (probeImages?.length === 0 && effectiveImageDigest !== undefined
-    && args.aceRuntimeBundlePath !== undefined && checks.aceRuntimeBundle.status === 'ready') {
-    const manifest = JSON.parse(await readFile(resolve(args.aceRuntimeBundlePath, 'runtime-manifest.json'), 'utf8')) as {
-      readonly taskImages: readonly { readonly reference: string; readonly digest: string }[];
-    };
-    probeImages = manifest.taskImages.length === 1 && manifest.taskImages[0]?.digest === effectiveImageDigest
-      ? manifest.taskImages : [];
-  }
-  checks.nativeTaskProjection = nativeTaskProjection(
-    args.aceRuntimeBundlePath, experimentManifest?.aceRuntimeBundleSha256, currentSourceCommit, probeImages,
-    [checks.sourceCheckout, checks.runtimeProvenance, checks.aceRuntimeBundle, checks.harborImageDigest, checks.experimentBinding],
-  );
-  checks.agentRuntimeDigest = await agentRuntimeDigestCheck(
-    experimentManifest, args.aceRuntimeBundlePath, currentSourceCommit, probeImages,
-    [checks.sourceCheckout, checks.runtimeProvenance, checks.aceRuntimeBundle, checks.harborImageDigest, checks.experimentBinding, checks.bifrostEndpoint],
-  );
-  checks.taskRuntimeProbe = assessTaskRuntimeProbe({
-    sourceCommit: currentSourceCommit,
-    bundleSha256: experimentManifest?.aceRuntimeBundleSha256,
-    endpointSha256: experimentManifest?.bifrostEndpointSha256,
-    modelSha256: experimentManifest?.model.startsWith(feedbackHermesProviderPrefix)
-      ? sha256(experimentManifest.model.slice(feedbackHermesProviderPrefix.length)) : undefined,
-    reasoningEffort: experimentManifest?.reasoningEffort,
-    taskImages: probeImages,
-    taskImageStatus: checks.harborImageDigest.status,
-    aceBundleStatus: checks.aceRuntimeBundle.status,
-    nativeProjectionStatus: checks.nativeTaskProjection.status,
-    hermesRuntimeStatus: checks.agentRuntimeDigest.status,
-    hermesRuntimeReceipts: checks.agentRuntimeDigest.hermesRuntimeReceipts ?? [],
-    localChainEvidenceStatus: localChainEvidence.status,
-    localChainEvidence: localChainEvidence.evidence,
-    expectedRuntimeSha256: checks.runtimeProvenance.status === 'ready'
-      && checks.runtimeProvenance.identity?.startsWith(`${currentSourceCommit}:`) === true
-      ? checks.runtimeProvenance.identity.slice(currentSourceCommit.length + 1) : undefined,
-  });
-  const required = [
-    'sourceCheckout', 'runtimeProvenance', 'node', 'npm', 'astGrep', 'typescriptLanguageServer',
-    'harbor', 'harborRun', 'harborDatasetPinned',
-    'hermesCodexAuth', 'bifrostEndpoint', 'docker', 'harborJobs', 'harborImageDigest', 'agentRuntimeDigest', 'aceRuntimeBundle', 'nativeTaskProjection', 'taskRuntimeProbe', 'experimentBinding',
-    'taskVerifier',
-  ];
-  const blocked = required.filter((name) => !['ready', 'not_required'].includes(checks[name]?.status ?? 'not_ready'));
+  const requiredChecks = feedbackPreflightRequiredChecks(args.scope);
+  const blocked = feedbackPreflightBlockedChecks(args.scope, checks);
   const manifest: PreflightManifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
+    scope: args.scope,
     status: blocked.length === 0 ? 'READY' : 'BLOCKED',
     generatedAt: new Date().toISOString(),
     sourceCommit: currentSourceCommit,
     runtimeRoot: resolve('.'),
     authenticationRoute: hermesCodexAuthenticationRoute,
+    requiredChecks,
     checks,
-    ...(blocked.length === 0 && harborJobs.identity !== undefined && (effectiveImageDigest !== undefined || manifestTaskImages !== undefined)
+    ...(paired && blocked.length === 0 && experimentManifest !== undefined && checks.harborJobs?.status === 'ready'
       ? {
         runtime: {
-          agent: harborJobs.identity.agent,
-          agentVersion: harborJobs.identity.agentVersion,
-          model: harborJobs.identity.model,
-          reasoningEffort: harborJobs.identity.reasoningEffort,
-          ...(harborJobs.identity.bifrostEndpointSha256 === undefined
-            ? {} : { bifrostEndpointSha256: harborJobs.identity.bifrostEndpointSha256 }),
-          harborVersion: checks.harbor.identity ?? 'unknown',
-          ...(effectiveImageDigest === undefined ? {} : { imageDigest: effectiveImageDigest }),
-          ...(manifestTaskImages === undefined ? {} : { taskImages: manifestTaskImages }),
+          agent: 'hermes' as const,
+          agentVersion: experimentManifest.agentVersion,
+          model: experimentManifest.model,
+          reasoningEffort: experimentManifest.reasoningEffort,
+          ...(endpoint.identity === undefined ? {} : { bifrostEndpointSha256: endpoint.identity }),
+          harborVersion: experimentManifest.harborVersion,
+          ...(experimentManifest.imageDigest === undefined ? {} : { imageDigest: experimentManifest.imageDigest }),
+          ...(experimentManifest.taskImages.length === 0 ? {} : { taskImages: experimentManifest.taskImages }),
           mode: 'cold' as const,
           nConcurrentTrials: 1 as const,
           nAttempts: 1 as const,
@@ -586,6 +527,7 @@ const main = async (): Promise<void> => {
   await mkdir(args.outputDirectory, { recursive: true });
   await writeFile(resolve(args.outputDirectory, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   process.stdout.write(`${JSON.stringify({
+    scope: manifest.scope,
     status: manifest.status,
     blocked,
     output: resolve(args.outputDirectory, 'manifest.json'),
