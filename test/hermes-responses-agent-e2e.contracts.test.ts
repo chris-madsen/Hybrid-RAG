@@ -91,7 +91,11 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   const adapter = await readFile('scripts/harbor_hermes_codex_oauth.py', 'utf8');
   const preflight = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
   const readiness = await readFile('docs/operations/ace-configuration-and-readiness-matrix.md', 'utf8');
-  assert.match(adapter, /HERMES_CODEX_BASE_URL/u);
+  assert.match(adapter, /ACE_AGENT_GATEWAY_BASE_URL/u);
+  assert.match(adapter, /ACE_AGENT_GATEWAY_ALLOWED_HOSTS/u);
+  assert.match(adapter, /_hermes_provider_environment/u);
+  assert.match(adapter, /"HERMES_CODEX_BASE_URL": gateway_endpoint/u);
+  assert.doesNotMatch(adapter, /\(env or \{\}\)\.get\("HERMES_CODEX_BASE_URL"\)/u);
   assert.match(adapter, /bifrost_endpoint_sha256/u);
   assert.match(adapter, /_validate_bifrost_endpoint/u);
   assert.match(preflight, /bifrostEndpoint/u);
@@ -105,6 +109,8 @@ test('Harbor adapter endpoint guard executes locally without contacting a provid
   const script = String.raw`
 import hashlib
 import importlib.util
+import json
+import tempfile
 import sys
 import types
 import typing
@@ -179,6 +185,28 @@ validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 pin = hashlib.sha256(endpoint.encode()).hexdigest()
 assert validate(endpoint, pin) == endpoint
+with tempfile.TemporaryDirectory() as auth_dir:
+    auth_path = str(__import__("pathlib").Path(auth_dir) / "auth.json")
+    with open(auth_path, "w", encoding="utf-8") as auth_file:
+        json.dump({"credential_pool": {"openai-codex": [{
+            "auth_type": "oauth", "access_token": "fixture-access", "refresh_token": "fixture-refresh"
+        }]}}, auth_file)
+    env = {
+        "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+        "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1",
+        "HERMES_AUTH_JSON_PATH": auth_path,
+    }
+    module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, env)
+    assert module.HermesCodexOAuth._hermes_provider_environment(endpoint) == {
+        "HERMES_CODEX_BASE_URL": endpoint
+    }
+    legacy_env = {"HERMES_CODEX_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path}
+    try:
+        module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, legacy_env)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("provider-specific Hermes env was accepted as the ACE gateway input")
 for bad_endpoint, bad_pin in (
     ("https://chatgpt.com/chatgpt_passthrough/backend-api/codex", hashlib.sha256(b"https://chatgpt.com/chatgpt_passthrough/backend-api/codex").hexdigest()),
     ("https://api.anthropic.com/v1", hashlib.sha256(b"https://api.anthropic.com/v1").hexdigest()),

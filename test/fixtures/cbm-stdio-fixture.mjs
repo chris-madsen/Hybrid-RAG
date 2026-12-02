@@ -68,8 +68,48 @@ connection.onRequest('tools/call', (input) => {
     case 'search_graph':
       if (process.argv.includes('--native-bm25')) {
         const query = input.arguments.query;
-        // An unexpected search mode or rewritten input fails the contract.
-        if (input.arguments.semantic_query || !['find exact evidence', 'duplicate lexical', 'unowned lexical',
+        if (input.arguments.semantic_query !== undefined) {
+          const keywords = input.arguments.semantic_query;
+          const offset = input.arguments.semantic_offset ?? 0;
+          if (input.arguments.query !== undefined || !Array.isArray(keywords)
+            || keywords.some((keyword) => typeof keyword !== 'string')
+            || input.arguments.semantic_limit !== 20) {
+            data = { error: 'expected a keyword-only native semantic request with bounded paging' };
+          } else if (keywords.join(' ') === 'retry database connection') {
+            const rows = offset === 0 || offset === 20
+              ? Array.from({ length: 20 }, (_, index) =>
+                ['fixture.unowned.' + (offset + index), 'Function', 'src/unindexed.ts', 0.99 - index / 1000])
+              : offset === 40
+                ? [['fixture.semantic', 'Function', 'src/semantic.ts', 0.75]]
+                : [];
+            const hasMore = offset === 0 || offset === 20;
+            data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },
+              semantic_total: offset === 0 ? 21 : 41, semantic_total_relation: hasMore ? 'gte' : 'eq',
+              semantic_returned: rows.length, semantic_has_more: hasMore,
+              ...(hasMore ? { semantic_next_offset: offset + rows.length } : {}) };
+          } else if (['shrinking', 'changingexact'].includes(keywords.join(' '))) {
+            const rows = offset === 0
+              ? Array.from({ length: 20 }, (_, index) =>
+                ['fixture.unowned.' + index, 'Function', 'src/unindexed.ts', 0.99 - index / 1000])
+              : keywords[0] === 'shrinking' ? [] : [['fixture.semantic', 'Function', 'src/semantic.ts', 0.75]];
+            const total = offset === 0 ? (keywords[0] === 'shrinking' ? 21 : 25)
+              : offset + rows.length;
+            data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },
+              semantic_total: total,
+              semantic_total_relation: offset === 0 && keywords[0] === 'shrinking' ? 'gte' : 'eq',
+              semantic_returned: rows.length, semantic_has_more: offset === 0,
+              ...(offset === 0 ? { semantic_next_offset: 20 } : {}) };
+          } else if (keywords.join(' ') === 'malformed') {
+            const rows = [['fixture.semantic', 'Function', 'src/semantic.ts', 0.75]];
+            data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows },
+              semantic_total: 2, semantic_total_relation: 'eq', semantic_returned: rows.length,
+              semantic_has_more: true };
+          } else {
+            data = { semantic: { cols: ['qn', 'label', 'file', 'score'], rows: [] },
+              semantic_total: 0, semantic_total_relation: 'eq', semantic_returned: 0,
+              semantic_has_more: false };
+          }
+        } else if (!['find exact evidence', 'duplicate lexical', 'unowned lexical',
           'unmatched lexical', 'full lexical', 'Find exactEvidence and third', 'paged lexical',
           'short page lexical', 'malformed page lexical', 'bounded lexical', 'terminal truncated lexical',
           'budget no cursor lexical', 'contradictory page lexical', 'false terminal lexical',

@@ -34,7 +34,7 @@ import {
   makeWorkspaceSync,
   type WorkspaceSyncState,
 } from '../application/workspace-sync.js';
-import { verifyCompiledRuntimeProvenance } from '../application/runtime-provenance.js';
+import { isSourceAceRuntimeEntrypoint, verifyCompiledRuntimeProvenance } from '../application/runtime-provenance.js';
 import { makeContextTransformService } from '../application/context-transform-service.js';
 import { makeContextAssembler } from '../application/context-assembler.js';
 import { makeGatewayAttemptAuthorizationService } from '../application/gateway-attempt-authorization-service.js';
@@ -152,10 +152,11 @@ const main = async (): Promise<void> => {
   if (process.env.ACE_ENABLE_GRAPHITI === 'true') {
     throw new Error('Legacy Graphiti tool-server adapter has been retired; Gateway-native memory provider is not configured');
   }
-  const sourceRuntime = /[\\/]src[\\/]/u.test(fileURLToPath(import.meta.url));
+  const executablePath = fileURLToPath(import.meta.url);
   const runtimeRoot = resolve(
-    process.env.ACE_RUNTIME_ROOT?.trim() || resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
+    process.env.ACE_RUNTIME_ROOT?.trim() || resolve(dirname(executablePath), '../..'),
   );
+  const sourceRuntime = isSourceAceRuntimeEntrypoint(runtimeRoot, executablePath);
   let verifiedRuntimeCommit: string | undefined;
   if (sourceRuntime) {
     if (process.env.ACE_ALLOW_SOURCE_RUNTIME !== 'true') {
@@ -163,7 +164,7 @@ const main = async (): Promise<void> => {
     }
     process.stderr.write('ace-runtime source runtime explicitly allowed for development/test; compiled provenance was not used\n');
   } else {
-    const provenance = await verifyCompiledRuntimeProvenance(runtimeRoot, fileURLToPath(import.meta.url));
+    const provenance = await verifyCompiledRuntimeProvenance(runtimeRoot, executablePath);
     if (provenance._tag === 'Err') throw new Error(`${provenance.error.code}: ${provenance.error.message}`);
     verifiedRuntimeCommit = provenance.value.sourceCommit;
     process.stderr.write(`ace-runtime runtime provenance runtime_id=${provenance.value.runtimeId} source_commit=${provenance.value.sourceCommit} source_manifest_sha256=${provenance.value.sourceManifestSha256} executable_sha256=${provenance.value.executableSha256} runtime_root=${runtimeRoot} node=${process.version} build_node=${provenance.value.buildRuntime.node}\n`);

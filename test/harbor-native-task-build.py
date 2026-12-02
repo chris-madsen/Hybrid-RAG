@@ -21,7 +21,7 @@ from harbor.models.trial.paths import TrialPaths
 async def main() -> None:
     output = Path(sys.argv[1])
     base = sys.argv[2]
-    assert re.fullmatch(r"docker\.io/library/ubuntu@sha256:[0-9a-f]{64}", base)
+    assert re.fullmatch(r"(?:docker\.io/library/ubuntu|public\.ecr\.aws/docker/library/ubuntu)@sha256:[0-9a-f]{64}", base)
     address = os.environ["BUILDKIT_HOST"]
     registry = os.environ["HARBOR_TEST_REGISTRY"]
     assert address.startswith("unix:///") and registry == "127.0.0.1:5000/ace-ci"

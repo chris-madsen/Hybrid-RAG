@@ -59,7 +59,7 @@ test('native stdio session reuses one process across indexing, outlines and grap
     assert.equal(queried._tag, 'Ok', JSON.stringify(queried));
     const changed = await Effect.runPromise(graph.detectChanges());
     assert.equal(changed._tag, 'Ok', JSON.stringify(changed));
-    const searched = await Effect.runPromise(graph.search({ query: 'private test needle', limit: 2, requestId: 'request-cbm-test' }));
+    const searched = await Effect.runPromise(graph.search({ query: 'private test needle', mode: { _tag: 'bm25' }, limit: 2, requestId: 'request-cbm-test' }));
     assert.equal(searched._tag, 'Ok', JSON.stringify(searched));
     assert.ok(traces.some((event) => event.provider === 'codebase_memory'
       && event.providerVersion === 'codebase-memory-mcp/0.12.1'
@@ -122,7 +122,7 @@ test('a dead native provider invalidates the published graph until explicit rein
     assert.equal(graph.isIndexed(), false);
     assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
     assert.equal(graph.isIndexed(), true);
-    const crashed = await Effect.runPromise(graph.search({ query: 'crash-provider', limit: 2 }));
+    const crashed = await Effect.runPromise(graph.search({ query: 'crash-provider', mode: { _tag: 'bm25' }, limit: 2 }));
     assert.equal(crashed._tag, 'Err');
     assert.equal(graph.isIndexed(), false);
     assert.equal((await Effect.runPromise(graph.outline('src/app.ts' as never)))._tag, 'Err',

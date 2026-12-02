@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { domainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
 import {
@@ -11,6 +11,9 @@ import {
   type RuntimeProvenanceObservation,
   type RuntimeSourceManifestEntry,
 } from '../domain/runtime-provenance.js';
+
+export const isSourceAceRuntimeEntrypoint = (runtimeRootInput: string, executablePath: string): boolean =>
+  relative(resolve(runtimeRootInput), resolve(executablePath)) === join('src', 'bin', 'ace-runtime.ts');
 
 const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const sourceManifestDigest = (entries: readonly RuntimeSourceManifestEntry[]): string =>

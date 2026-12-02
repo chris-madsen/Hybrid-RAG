@@ -1,5 +1,5 @@
 # Values for the pinned upstream app-template 4.5.0. No local chart.
-# This release owns only the retained claim; the Bifrost pod consumes it.
+# This release owns the retained claim and the local gateway ingress boundary.
 controllers: {}
 persistence:
   state:
@@ -9,3 +9,20 @@ persistence:
     storageClass: local-path
     size: 8Gi
     retain: true
+
+# The gateway accepts subscription bearer passthrough without a separate
+# inference credential. A ClusterIP alone does not isolate it from other pods.
+# Retain the documented operator kubectl port-forward path; do not allow
+# direct pod-network ingress. Node traffic and other additive policies are
+# outside this policy's authentication boundary.
+networkpolicies:
+  bifrost-ingress:
+    forceRename: ace-local-bifrost-ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: bifrost
+        app.kubernetes.io/instance: bifrost
+        app.kubernetes.io/component: server
+    policyTypes:
+      - Ingress
+    rules: {}

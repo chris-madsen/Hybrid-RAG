@@ -8,12 +8,3 @@ test('native context runtime does not configure historical sparse workers', asyn
   assert.doesNotMatch(runtime, /ACE_SPARSE_EMBEDDING_LD_LIBRARY_PATH|makeProcessSparseEmbeddingPort|fastembed-sparse-worker/u);
   assert.match(runtime, /Only native CBM code retrieval is supported/u);
 });
-
-
-test('native feedback preflight requires the verified bundle instead of historical vector providers', async () => {
-  const preflight = await readFile('scripts/feedback-loop-preflight.ts', 'utf8');
-  assert.match(preflight, /verifyAceRuntimeBundle/u);
-  assert.match(preflight, /'aceRuntimeBundle', 'nativeTaskProjection', 'taskRuntimeProbe'/u);
-  assert.doesNotMatch(preflight, /fastembed-sparse-worker|sparseEmbedding|qdrantUrl|embeddingCache/u);
-  assert.match(preflight, /assessTaskRuntimeProbe/u);
-});

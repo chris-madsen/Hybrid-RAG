@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { verifyCompiledRuntimeProvenance } from '../src/application/runtime-provenance.js';
+import { isSourceAceRuntimeEntrypoint, verifyCompiledRuntimeProvenance } from '../src/application/runtime-provenance.js';
 import {
   runtimeRelevantPath,
   sourceManifestBytes,
@@ -48,6 +48,15 @@ const observed: RuntimeProvenanceObservation = {
   sourceManifestSha256: base.sourceManifestSha256,
   runtime,
 };
+
+test('compiled runtime under a checkout path containing src is not a source runtime', () => {
+  assert.equal(
+    isSourceAceRuntimeEntrypoint('/home/rdpadminuser/src/Hybrid-RAG', '/home/rdpadminuser/src/Hybrid-RAG/dist/bin/ace-runtime.js'),
+    false,
+  );
+  assert.equal(isSourceAceRuntimeEntrypoint('/repo', '/repo/src/bin/ace-runtime.ts'), true);
+  assert.equal(isSourceAceRuntimeEntrypoint('/repo', '/repo/src/other.ts'), false);
+});
 
 test('runtime provenance accepts a clean source and matching executable', () => {
   assert.deepEqual(validateRuntimeProvenance(base, observed, sourceManifestSha256), []);
