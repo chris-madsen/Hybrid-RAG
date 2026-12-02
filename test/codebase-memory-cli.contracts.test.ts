@@ -39,7 +39,7 @@ test('upstream npm launcher resolves directly to the native executable, never it
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('ACE graph operations use pinned CBM CLI commands without an MCP session', async () => {
+test('ACE graph operations use pinned CBM CLI commands without an agent-tool session', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-'));
   const log = join(dir, 'calls.jsonl');
   const traces: ProviderTraceEvent[] = [];

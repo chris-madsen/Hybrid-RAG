@@ -10,7 +10,7 @@ import type { ProviderTraceSink } from '../application/ports.js';
  *
  * ACE chooses and invokes every operation locally. The CLI receives one JSON
  * argument document on stdin and returns payload JSON; it does not open an
- * MCP stdio session or expose tools to Hermes, Bifröst, or a model.
+ * long-lived stdio session or expose commands as tools to Hermes, Bifröst, or a model.
  *
  * Upstream: DeusData/codebase-memory-mcp v0.12.1, documented `cli` mode.
  */
@@ -47,7 +47,7 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined;
 
-/** CLI `--format json` returns the tool payload directly, without an MCP envelope. */
+/** CLI `--format json` returns the tool payload directly, without a transport envelope. */
 export const parseCodebaseMemoryCliResult = (value: unknown): Result<unknown, DomainError> => {
   const output = object(value);
   if (output === undefined || output.error !== undefined || output.isError === true) {

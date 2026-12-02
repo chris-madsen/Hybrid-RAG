@@ -44,7 +44,7 @@ This sequence describes the accepted integration and source-level behavior. Actu
 
 ## Native retrieval lifecycle
 
-Native code retrieval uses WorkspaceSync and the pinned CBM CLI. ACE invokes each allowlisted operation as a bounded one-shot process with JSON arguments and machine-readable payload output; it does not use MCP between ACE and CBM. CLI failure, cancellation and failed rebuilds invalidate ACE publication; final source observation fences delivery. The upstream daemon may outlive each CLI process. Its lifecycle and shared-cache ownership, ABA-free observations and external provider-wire cancellation remain separate acceptance obligations.
+Native code retrieval uses WorkspaceSync and the pinned CBM CLI. ACE invokes each allowlisted operation as a bounded one-shot process with JSON arguments and machine-readable payload output; it does not open a session-based protocol between ACE and CBM. CLI failure, cancellation and failed rebuilds invalidate ACE publication; final source observation fences delivery. The upstream daemon may outlive each CLI process. Its lifecycle and shared-cache ownership, ABA-free observations and external provider-wire cancellation remain separate acceptance obligations.
 
 ~~~mermaid
 sequenceDiagram

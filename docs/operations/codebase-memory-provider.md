@@ -1,6 +1,6 @@
 # Codebase Memory: native code intelligence for ACE
 
-**Implementation:** native engine selected in PR #316; CBM v0.12.1. ACE now invokes the pinned upstream `cli` mode as a one-shot local process for each operation. It sends JSON arguments to the CLI and parses its payload JSON; ACE does not open an MCP stdio session. Native structural integration is tested in CI; a real Hermes/Bifröst task and token savings still require independent, provider-measured acceptance.
+**Implementation:** native engine selected in PR #316; CBM v0.12.1. ACE now invokes the pinned upstream `cli` mode as a one-shot local process for each operation. It sends JSON arguments to the CLI and parses its payload JSON; ACE does not start a tool server. Native structural integration is tested in CI; a real Hermes/Bifröst task and token savings still require independent, provider-measured acceptance.
 
 See [current runtime ownership and readiness](current-architecture.md). CBM is the default and sole local code retrieval engine in the native cutover. The historical alternate composition is retired; the code-only path does not require external LSP.
 
@@ -23,7 +23,7 @@ is no longer an ACTIVE runtime constraint, not proof of CBM correctness.
 
 ## Native data path
 
-1. ACE invokes the six allowlisted Codebase Memory operations through the pinned upstream CLI (`cli <operation>`), with a bounded child-process lifetime and a checked v0.12.1 executable. JSON arguments and payload JSON use the CLI's documented interface. No MCP handshake or MCP transport runs between ACE and CBM, and no CBM operation is exposed to Hermes. The CLI may coordinate with CBM's local daemon; ACE does not reverse-engineer daemon IPC.
+1. ACE invokes the six allowlisted Codebase Memory operations through the pinned upstream CLI (`cli <operation>`), with a bounded child-process lifetime and a checked v0.12.1 executable. JSON arguments and payload JSON use the CLI's documented interface. ACE opens no session-based transport to CBM and exposes no CBM operation to Hermes. The CLI may coordinate with CBM's local daemon; ACE does not reverse-engineer daemon IPC.
 2. Before every initial or incremental source-build, ACE waits for CBM to index the local root (with `persistence: false`, meaning no optional portable artifact export). Index failure blocks publication; no secondary parser fallback exists. Transport loss invalidates the published graph identity; ACE must reindex explicitly before serving graph hints.
 3. CBM get_file_outline provides declaration names and inclusive line spans.
    ACE extracts exact UTF-8 line bytes ONLY from an independently verified
@@ -53,7 +53,7 @@ npm run gateway:http
 ~~~
 
 The native binary is an explicitly allowed third-party package under
-ACE's gateway-only audit. Codebase Memory is an internal application-controlled CLI provider; no MCP client or server is used on the ACE-to-CBM path. No optional tools are registered with Hermes, and Bifröst remains the sole model-bound context delivery mechanism. The CI
+ACE's gateway-only audit. Codebase Memory is an internal application-controlled CLI provider; the ACE-to-CBM path has no agent-facing tool endpoint. No optional tools are registered with Hermes, and Bifröst remains the sole model-bound context delivery mechanism. The CI
 installation is pinned to upstream v0.12.1 with the release archive
 verified by the upstream installer.
 
