@@ -130,6 +130,18 @@ const providerTraceRequestIds = async (trialDirectory: string): Promise<readonly
   return [...ids].sort();
 };
 
+const hermesSessionSummaryFor = async (
+  trialDirectory: string,
+): Promise<ReturnType<typeof summarizeHermesSessionExport> | undefined> => {
+  const matches = (await walkFiles(trialDirectory)).filter((path) => basename(path) === 'hermes-session.jsonl');
+  if (matches.length !== 1) return undefined;
+  try {
+    return summarizeHermesSessionExport(await readFile(matches[0]!));
+  } catch {
+    return undefined;
+  }
+};
+
 const finalWireAttemptBindingsFor = (
   evidence: Readonly<Record<string, unknown>> | undefined,
 ): readonly FeedbackFinalWireAttemptBinding[] => {
@@ -379,6 +391,7 @@ const observationsFor = async (
   readonly observations: readonly FeedbackTrialObservation[];
   readonly providerTraceLines: readonly string[];
   readonly agentLoopEvidence: readonly Readonly<Record<string, unknown>>[];
+  readonly agentSessionUsage: readonly Readonly<Record<string, unknown>>[];
 }> => {
   const parsed = await readHarborFeedbackTrialObservations(arm, aggregatePath);
   const directories = await trialDirectories(aggregatePath);
@@ -393,10 +406,22 @@ const observationsFor = async (
   const observations: FeedbackTrialObservation[] = [];
   const providerTraceLines: string[] = [];
   const agentLoopEvidence: Readonly<Record<string, unknown>>[] = [];
+  const agentSessionUsage: Readonly<Record<string, unknown>>[] = [];
   for (const trial of parsed) {
     const directory = trialDirById.get(trial.trialId);
     if (directory === undefined) throw new Error(`BLOCKED: missing ${arm} trial directory for ${trial.trialId}`);
     const task = taskFor(taskManifest.tasks, trial.taskName);
+    const sessionSummary = await hermesSessionSummaryFor(directory);
+    agentSessionUsage.push({
+      arm,
+      taskId: task.id,
+      trialId: trial.trialId,
+      toolCallCount: sessionSummary?.toolCallCount ?? null,
+      toolResultCount: sessionSummary?.toolResultCount ?? null,
+      toolLoopStatus: sessionSummary?.toolLoopStatus ?? 'unknown',
+      rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
+      sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
+    });
     const trialAgentLoopEvidence = arm === 'ace_optional'
       ? await agentLoopEvidenceFor(
         directory,
@@ -436,8 +461,12 @@ const observationsFor = async (
       sourceRevision: task.sourceRevision,
       sourceDigest: task.sourceDigest,
       taskDigest: task.taskDigest,
-      quality: trial.success ? 'pass' : 'fail',
+      quality: trial.quality,
       usage: rawUsage(result),
+      ...(sessionSummary === undefined ? {} : {
+        agentToolCalls: sessionSummary.toolCallCount,
+        agentToolResults: sessionSummary.toolResultCount,
+      }),
       ...(trial.latencyMs === null ? {} : { durationMs: trial.latencyMs }),
       ...(trial.nativeFileReads === null ? {} : { nativeFileReads: trial.nativeFileReads }),
       observedAceCalls: arm === 'native' ? 0 : trial.observedAceCalls + contextTransformRequestIds.length,
@@ -452,7 +481,7 @@ const observationsFor = async (
       rawArtifactHashes: artifacts,
     });
   }
-  return { observations, providerTraceLines, agentLoopEvidence };
+  return { observations, providerTraceLines, agentLoopEvidence, agentSessionUsage };
 };
 
 const parseArgs = (): {
@@ -551,6 +580,14 @@ const main = async (): Promise<void> => {
       ? 'BLOCKED'
       : agentLoopStatuses.some((status) => status === 'CANDIDATE') ? 'CANDIDATE'
         : agentLoopStatuses.every((status) => status === 'NOT_RUN') ? 'NOT_RUN' : 'BLOCKED';
+    const agentSessionUsage = {
+      schemaVersion: 1,
+      status: 'redacted-session-usage',
+      trials: [...native.agentSessionUsage, ...ace.agentSessionUsage],
+      rawSessionExportsCopied: false,
+    };
+    const agentSessionUsageBytes = Buffer.from(`${JSON.stringify(agentSessionUsage, null, 2)}\n`, 'utf8');
+    await writeFile(resolve(args.outputDirectory, 'hermes-session-usage.json'), agentSessionUsageBytes);
     const agentLoopEvidence = {
       schemaVersion: 1,
       status: agentLoopStatus,
@@ -618,8 +655,14 @@ const main = async (): Promise<void> => {
         sha256: sha256(agentLoopBytes),
         status: agentLoopStatus,
       },
+      agentSessionUsage: {
+        path: 'hermes-session-usage.json',
+        sha256: sha256(agentSessionUsageBytes),
+        trialCount: agentSessionUsage.trials.length,
+      },
       rawArtifactHashes: [
         { arm: 'evidence', path: 'agent-loop-evidence.json', sha256: sha256(agentLoopBytes) },
+        { arm: 'evidence', path: 'hermes-session-usage.json', sha256: sha256(agentSessionUsageBytes) },
         ...native.observations.flatMap((observation) => observation.rawArtifactHashes.map((artifact) => ({
           arm: 'native',
           path: `raw-agent-native/${Buffer.from(observation.taskId, 'utf8').toString('base64url')}/${artifact.path}`,

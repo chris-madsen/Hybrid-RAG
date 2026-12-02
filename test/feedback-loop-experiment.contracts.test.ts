@@ -433,6 +433,43 @@ test('freeze CLI creates a provenance-bound holdout-only manifest', async () => 
   assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
 });
 
+test('freeze CLI expands the pinned five-question dataset into complete repetitions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-feedback-cbm-repeats-'));
+  const tasksPath = join(root, 'task-identities.jsonl');
+  const output = join(root, 'frozen');
+  const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].map((id) => ({
+    id,
+    sourceRevision: revision,
+    sourceDigest: digest('c'),
+    taskDigest: digest('d'),
+    taskPath: `tasks/${id}`,
+  }));
+  await writeFile(tasksPath, `${tasks.map((task) => JSON.stringify(task)).join('\n')}\n`);
+  const args = tasks.flatMap((task) => ['--holdout-only-id', task.id]);
+  const run = spawnSync(resolve('node_modules/.bin/tsx'), [
+    'scripts/freeze-feedback-task-manifest.ts',
+    '--tasks', tasksPath,
+    '--dataset-id', 'upstream/codebase-memory-typescript',
+    '--dataset-revision', revision,
+    '--dataset-sha256', digest('b'),
+    '--repetitions', '3',
+    '--output', output,
+    ...args,
+  ], { cwd: resolve('.'), encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const frozen = JSON.parse(await readFile(join(output, 'task-manifest.json'), 'utf8')) as FeedbackTaskManifest;
+  assert.equal(frozen.selection, 'holdout');
+  assert.equal(frozen.repetitions, 3);
+  assert.equal(frozen.tasks.length, 15);
+  assert.deepEqual(
+    frozen.tasks.filter((task) => task.baseTaskId === 'D1').map((task) => task.repetitionIndex),
+    [1, 2, 3],
+  );
+  assert.equal(frozen.tasks.find((task) => task.id === 'D1-r2')?.taskPath, 'tasks/D1/r2');
+  assert.deepEqual(frozen.holdout, []);
+  assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
+});
+
 test('holdout mutation and duplicate IDs are rejected before trials are reconciled', () => {
   const mainTasks = Array.from({ length: 10 }, (_, index) => ({
     ...manifest.tasks[0],
@@ -678,4 +715,111 @@ test('feedback experiment manifest accepts pinned per-task Docker images for mul
     nAttempts: 1,
     authenticationRoute: 'Hermes openai-codex OAuth',
   })._tag, 'Err');
+});
+
+
+test('three frozen repeats retain paired rows and all Hermes tool calls while token deltas stay observational', () => {
+  const identities = ['D1', 'D2', 'D3', 'D4', 'D5'].flatMap((baseTaskId) =>
+    [1, 2, 3].map((repetitionIndex) => ({
+      id: `typescript-${baseTaskId}-r${repetitionIndex}`,
+      baseTaskId,
+      repetitionIndex,
+      taskPath: `typescript/${baseTaskId}/r${repetitionIndex}`,
+      sourceRevision: revision,
+      sourceDigest: digest('c'),
+      taskDigest: digest('d'),
+    })));
+  const repeatedManifest = {
+    schemaVersion: 1,
+    selection: 'holdout',
+    dataset: {
+      id: 'upstream/codebase-memory-typescript',
+      revision,
+      rawSha256: digest('b'),
+    },
+    repetitions: 3,
+    tasks: identities,
+    holdout: [],
+  } as FeedbackTaskManifest;
+  const native = identities.map((task) => observation('native', {
+    taskId: task.id,
+    trialId: `native-${task.id}`,
+    sourceRevision: task.sourceRevision,
+    sourceDigest: task.sourceDigest,
+    taskDigest: task.taskDigest,
+    usage: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 20 },
+    agentToolCalls: 6,
+    agentToolResults: 6,
+    rawArtifactHashes: [{ path: `native/${task.id}/result.json`, sha256: digest('e') }],
+  }));
+  const ace = identities.map((task, index) => {
+    const requestId = `ace-${index.toString(16).padStart(32, '0')}`;
+    return observation('ace_optional', {
+      taskId: task.id,
+      trialId: `ace-${task.id}`,
+      sourceRevision: task.sourceRevision,
+      sourceDigest: task.sourceDigest,
+      taskDigest: task.taskDigest,
+      usage: { inputTokens: 40, cachedInputTokens: 10, outputTokens: 10 },
+      observedAceCalls: 0,
+      observedAceRequestIds: [],
+      gatewayProjectionRequestIds: [requestId],
+      providerTraceRequestIds: [requestId],
+      agentToolCalls: 3,
+      agentToolResults: 3,
+      durationMs: 200,
+      rawArtifactHashes: [{ path: `ace/${task.id}/result.json`, sha256: digest('f') }],
+    });
+  });
+  const result = reconcileFeedbackTrials({ taskManifest: repeatedManifest, native, ace });
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  assert.equal(result.value.rows.length, 15);
+  assert.deepEqual(
+    [result.value.rows[0]?.baseTaskId, result.value.rows[0]?.repetitionIndex],
+    ['D1', 1],
+  );
+  assert.equal(result.value.nativeToolCalls, 90);
+  assert.equal(result.value.aceToolCalls, 45);
+  assert.equal(result.value.nativeTotalTokens, 1800);
+  assert.equal(result.value.aceTotalTokens, 750);
+  assert.equal(result.value.observedTokenRatio, 2.4);
+  assert.equal(result.value.tokenRatio, null, 'observed savings are not causal without accepted final-wire evidence');
+  assert.equal(result.value.status, 'UNKNOWN');
+});
+
+test('the upstream partial-quality grade is a regression when the matched baseline passes', () => {
+  const result = reconcile(undefined, observation('ace_optional', {
+    quality: 'partial',
+    usage: { inputTokens: 20, outputTokens: 10 },
+  }));
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  assert.equal(result.value.qualityGate, 'regression');
+  assert.deepEqual(result.value.qualityRegressionTaskIds, ['task-1']);
+  assert.equal(result.value.rows[0]?.aceQuality, 'partial');
+  assert.equal(result.value.rows[0]?.observedTokenRatio, 4);
+  assert.equal(result.value.rows[0]?.tokenRatio, null);
+});
+
+test('a repeated dataset with a missing frozen repeat is rejected before aggregation', () => {
+  const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].flatMap((baseTaskId) =>
+    [1, 2, 3].map((repetitionIndex) => ({
+      id: `typescript-${baseTaskId}-r${repetitionIndex}`,
+      baseTaskId,
+      repetitionIndex,
+      sourceRevision: revision,
+      sourceDigest: digest('c'),
+      taskDigest: digest('d'),
+    })));
+  tasks.pop();
+  const result = validateFeedbackTaskManifest({
+    schemaVersion: 1,
+    selection: 'holdout',
+    dataset: { id: 'upstream/codebase-memory-typescript', revision, rawSha256: digest('b') },
+    repetitions: 3,
+    tasks,
+    holdout: [],
+  });
+  assert.equal(result._tag, 'Err');
 });

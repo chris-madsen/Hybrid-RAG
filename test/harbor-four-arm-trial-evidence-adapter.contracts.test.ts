@@ -137,6 +137,32 @@ test('feedback adapter binds unsigned stream summaries to the exact Gateway proj
 });
 
 
+test('feedback adapter maps upstream reward values and retains timeout failures', async () => {
+  await withTrial(async (_, dir, aggregate) => {
+    const resultPath = join(dir, 'result.json');
+    const writeReward = async (reward: number | null, timedOut = false): Promise<void> => {
+      await writeFile(resultPath, JSON.stringify({
+        trial_id: 't1',
+        task_name: 'task-1',
+        started_at: '2026-11-14T10:00:00Z',
+        finished_at: '2026-11-14T10:01:00Z',
+        verifier_result: reward === null ? null : { rewards: { reward } },
+        exception_info: timedOut ? { type: 'VerifierTimeoutError' } : null,
+        timed_out: timedOut,
+        agent_result: { n_input_tokens: 120, n_output_tokens: 15 },
+      }));
+    };
+    await writeReward(1);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'pass');
+    await writeReward(0.5);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'partial');
+    await writeReward(0);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
+    await writeReward(null, true);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
+  });
+});
+
 test('AR10 parses and hashes a same-byte versioned usage event from a real evidence file', async () => {
   await withTrial(async (root, dir) => {
     const data = {

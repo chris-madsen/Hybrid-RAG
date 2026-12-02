@@ -5,6 +5,7 @@ import {
   readHarborFourArmTrialObservations,
 } from './harbor-four-arm-trial-evidence.js';
 import type { HarborFourArmTrialObservation } from '../domain/harbor-four-arm-evidence.js';
+import type { FeedbackQuality } from '../domain/feedback-loop-experiment.js';
 import {
   validateNativeResponsesStreamReceipt,
   type NativeResponsesStreamReceipt,
@@ -22,6 +23,7 @@ export interface HarborFeedbackTrialObservation extends Omit<HarborFourArmTrialO
   readonly observedAceContextCalls: number;
   /** Provider-confirmed applied calls; this adapter leaves them zero until final-wire proof is accepted. */
   readonly successfulAceCalls: number;
+  readonly quality: FeedbackQuality;
   readonly nativeResponsesStreamReceipts: readonly NativeResponsesStreamReceipt[];
 }
 
@@ -43,6 +45,23 @@ const readJsonl = async (path: string): Promise<readonly unknown[]> => {
     }
   }
   return values;
+};
+
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+const qualityFor = (result: Readonly<Record<string, unknown>>, timedOut: boolean | null): FeedbackQuality => {
+  const verifier = object(result.verifier_result);
+  const rewards = object(verifier?.rewards);
+  const reward = rewards?.reward;
+  if (typeof reward === 'number' && Number.isFinite(reward)) {
+    if (reward === 1) return 'pass';
+    if (reward === 0) return 'fail';
+    if (reward > 0 && reward < 1) return 'partial';
+    throw new Error('BLOCKED: Harbor verifier reward must be within [0, 1]');
+  }
+  if (timedOut === true || result.exception_info !== undefined && result.exception_info !== null) return 'fail';
+  return 'unknown';
 };
 
 const readStreamReceipts = async (path: string): Promise<readonly NativeResponsesStreamReceipt[]> => {
@@ -88,6 +107,7 @@ export const readHarborFeedbackTrialObservations = async (
     return {
       ...observation,
       arm,
+      quality: qualityFor(result, observation.timedOut),
       observedAceContextCalls: 0,
       observedAceCalls: observation.observedAceToolCalls ?? 0,
       successfulAceCalls: observation.successfulAceToolCalls ?? observation.successfulAceCalls,

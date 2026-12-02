@@ -4,6 +4,10 @@
 >
 > **Historical record below:** phase implementation references from 2026-11-17…20 are not evidence of current live route readiness. The active phase checkbox tracker remains authoritative for **acceptance**, not implementation progress.
 
+## Owner-directed C08 evaluation amendment (2026-12-02)
+
+C08 now adapts the upstream Codebase Memory v0.12.1 TypeScript D1-D5 questions for pinned `trpc/trpc` and compares them, plus 10 deterministically selected real SWE-bench Verified Harbor tasks, across matched native Hermes/Bifrost and ACE+CBM CLI/Bifrost arms. Use three frozen paired repetitions per question/task and retain full-session usage, all agent tool calls, quality, latency, failures, raw evidence hashes, and unknowns. ACE remains automatic through Bifrost; CBM operations use the supported one-shot CLI and are not agent tools. Named benchmark egress is owner-authorized only after the existing C03-C06 route gates; no direct provider path or production-readiness claim follows. See the current executable requirements in [C08](phases/C08.md).
+
 ## Dependency DAG and LOC budget
 
 Eight automatically chosen vertical implementation chunks, estimated **handwritten changed LOC = added + removed** including tests and reviewed config/docs. Numbers are forecasts, not measured implementation, permissions or context-window guarantees. Source / tests / other exclude vendored/generated bulk from the handwritten arithmetic but do not exempt them from drift and compatibility review.
@@ -17,7 +21,7 @@ Eight automatically chosen vertical implementation chunks, estimated **handwritt
 | C05 — Real final-wire route certification | C04 | G11-001, G11-002, G11-003 | 280 / 330 / 160 = **770** | A selected native non-streaming Responses route is certified only after controlled after-hook capture and explicitly authorized real provider acknowledgement on exactly the final outbound bytes. |
 | C06 — Native stream completion and cancellation | none | G11-005, G11-006, G11-007, G11-008 | 410 / 430 / 110 = **950** | Native Responses SSE retains function-call/result chunks, reasoning, terminal completed/failed/incomplete events and correct usage, while disconnect/abort prevents unauthorized later sends and records partial outcomes. |
 | C07 — Real Hermes long agent loop | C05, C06 | RESP-007, G11-013, G11-014, G11-015, G11-016 | 350 / 450 / 140 = **940** | A real Hermes coding session performs a multi-turn Responses reasoning/function-call/tool-result loop through pinned Bifröst and ACE with true source evidence and independently checked task outcome; bypass and hidden state are ineligible. |
-| C08 — Paired Harbor quality, cost and owner release | C07 | RESP-008, G11-017, G11-018, G11-019, G11-020 | 320 / 430 / 140 = **890** | Harbor can compare real native Responses Hermes baseline/ACE arms with identical model/effort/tools, exact usage provenance, full failure denominator and independent correctness; no unproved 5x or release claim. |
+| C08 — Paired Codebase Memory and Harbor quality/economics | C07 | RESP-008, G11-017, G11-018, G11-019, G11-020 | 450 / 560 / 190 = **1200** | Compare upstream CBM D1-D5 questions and 10 real SWE-bench Verified tasks in matched native Hermes/Bifrost and ACE+CBM CLI/Bifrost arms, 3 paired repeats, full-session usage, tool-call counts, quality, latency and failures; no unsupported 5x or release claim. |
 
 **Documentation reconciliation (2026-11-21):** The phase checkboxes below track accepted verification, not merely code present in main. The source contains native Responses implementation candidates through C07, while real C05 final-wire acknowledgement, C06 stream wire, C07 live Hermes and C08 Harbor/5× economic proof remain unverified. Do not mark them `[x]` from an offline test or documentation edit. [Current runtime map](../../../docs/operations/current-architecture.md).
 

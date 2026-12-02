@@ -8,14 +8,16 @@ import {
 } from './native-responses-stream-receipt.js';
 
 export type FeedbackArm = 'native' | 'ace_optional';
-export type FeedbackQuality = 'pass' | 'fail' | 'unknown';
+export type FeedbackQuality = 'pass' | 'partial' | 'fail' | 'unknown';
 export type FeedbackStatus = 'PASS' | 'UNKNOWN' | 'BLOCKED' | 'QUALITY_REGRESSION' | 'ACE_NOT_USED';
 export type FeedbackMode = 'cold' | 'warm';
 export type FeedbackSelection = 'smoke' | 'main' | 'holdout';
-export type FeedbackDatasetId = 'scale-ai/swe-atlas-qna' | 'local/ace-suite';
+export type FeedbackDatasetId = 'scale-ai/swe-atlas-qna' | 'local/ace-suite' | 'upstream/codebase-memory-typescript' | 'princeton-nlp/SWE-bench_Verified';
 
 export interface FeedbackTaskIdentity {
   readonly id: string;
+  readonly baseTaskId?: string;
+  readonly repetitionIndex?: number;
   readonly sourceRevision: string;
   readonly sourceDigest: string;
   readonly taskDigest: string;
@@ -25,6 +27,8 @@ export interface FeedbackTaskIdentity {
 export interface FeedbackTaskManifest {
   readonly schemaVersion: 1;
   readonly selection: FeedbackSelection;
+  /** Independent paired copies per frozen question/task; omitted legacy manifests mean one. */
+  readonly repetitions?: number;
   readonly dataset: {
     readonly id: FeedbackDatasetId;
     readonly revision: string;
@@ -95,6 +99,10 @@ export interface FeedbackTrialObservation {
   readonly quality: FeedbackQuality;
   readonly usage: FeedbackUsage;
   readonly durationMs?: number;
+  /** Direct full-session Hermes client tool invocation count, including errors and retries. */
+  readonly agentToolCalls?: number;
+  /** Direct full-session Hermes tool-result message count. */
+  readonly agentToolResults?: number;
   readonly nativeFileReads?: number;
   /** Total ACE interactions observed in the trial; not proof of model-bound delivery. */
   readonly observedAceCalls: number;
@@ -119,6 +127,12 @@ export interface FeedbackTrialObservation {
 
 export interface FeedbackTaskRow {
   readonly taskId: string;
+  readonly baseTaskId?: string;
+  readonly repetitionIndex?: number;
+  readonly nativeToolCalls?: number | null;
+  readonly aceToolCalls?: number | null;
+  readonly nativeToolResults?: number | null;
+  readonly aceToolResults?: number | null;
   readonly nativeQuality: FeedbackQuality;
   readonly aceQuality: FeedbackQuality;
   readonly aceCalled: boolean | null;
@@ -136,6 +150,8 @@ export interface FeedbackTaskRow {
   readonly nativeCostUsd: number | null;
   readonly aceCostUsd: number | null;
   readonly qualityDelta: 'no_regression' | 'regression' | 'unknown';
+  /** Observed ratio; this is not causal ACE attribution without accepted final-wire evidence. */
+  readonly observedTokenRatio?: number | null;
   readonly tokenRatio: number | null;
   readonly durationNativeMs: number | null;
   readonly durationAceMs: number | null;
@@ -159,6 +175,12 @@ export interface FeedbackReport {
   readonly aceReasoningOutputTokens?: number | null;
   readonly nativeTotalTokens: number | null;
   readonly aceTotalTokens: number | null;
+  /** Raw token ratio even when final-wire attribution remains unknown. */
+  readonly observedTokenRatio?: number | null;
+  readonly nativeToolCalls?: number | null;
+  readonly aceToolCalls?: number | null;
+  readonly nativeToolResults?: number | null;
+  readonly aceToolResults?: number | null;
   readonly tokenRatio: number | null;
   readonly nativeCostUsd: number | null;
   readonly aceCostUsd: number | null;
@@ -196,7 +218,10 @@ export const validateFeedbackArtifactHashes = (value: unknown, path = 'rawArtifa
 
 const feedbackStatus = (value: unknown): value is FeedbackStatus =>
   value === 'PASS' || value === 'UNKNOWN' || value === 'BLOCKED' || value === 'QUALITY_REGRESSION' || value === 'ACE_NOT_USED';
-const feedbackQuality = (value: unknown): value is FeedbackQuality => value === 'pass' || value === 'fail' || value === 'unknown';
+const feedbackQuality = (value: unknown): value is FeedbackQuality => value === 'pass' || value === 'partial' || value === 'fail' || value === 'unknown';
+const feedbackDatasetId = (value: unknown): value is FeedbackDatasetId => value === 'scale-ai/swe-atlas-qna'
+  || value === 'local/ace-suite' || value === 'upstream/codebase-memory-typescript'
+  || value === 'princeton-nlp/SWE-bench_Verified';
 const nullablePositiveInteger = (value: unknown): value is number | null => value === null || positiveInteger(value);
 const nullableNonNegativeInteger = (value: unknown): value is number | null => value === null || nonNegativeInteger(value);
 const nullableNonNegativeNumber = (value: unknown): value is number | null => value === null || nonNegativeNumber(value);
@@ -219,6 +244,11 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
     || report.aceReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(report.aceReasoningOutputTokens)
     || !nullablePositiveInteger(report.nativeTotalTokens) || !nullablePositiveInteger(report.aceTotalTokens)
     || !(report.tokenRatio === null || typeof report.tokenRatio === 'number' && Number.isFinite(report.tokenRatio) && report.tokenRatio > 0)
+    || report.observedTokenRatio !== undefined && !(report.observedTokenRatio === null || typeof report.observedTokenRatio === 'number' && Number.isFinite(report.observedTokenRatio) && report.observedTokenRatio > 0)
+    || report.nativeToolCalls !== undefined && !nullableNonNegativeInteger(report.nativeToolCalls)
+    || report.aceToolCalls !== undefined && !nullableNonNegativeInteger(report.aceToolCalls)
+    || report.nativeToolResults !== undefined && !nullableNonNegativeInteger(report.nativeToolResults)
+    || report.aceToolResults !== undefined && !nullableNonNegativeInteger(report.aceToolResults)
     || !nullableNonNegativeNumber(report.nativeCostUsd) || !nullableNonNegativeNumber(report.aceCostUsd)
     || !nonNegativeInteger(report.aceObservedCalls) || !nonNegativeInteger(report.aceCorrelatedCalls)
     || (report.aceCorrelatedCalls as number) > (report.aceObservedCalls as number) || typeof report.aceNotUsed !== 'boolean') {
@@ -235,7 +265,13 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
   for (const [index, valueAt] of report.rows.entries()) {
     if (typeof valueAt !== 'object' || valueAt === null || Array.isArray(valueAt)) return invalid(`${path}.rows[${index}]`, 'task row must be an object');
     const row = valueAt as Record<string, unknown>;
-    if (!nonEmpty(row.taskId) || !feedbackQuality(row.nativeQuality) || !feedbackQuality(row.aceQuality)
+    if (!nonEmpty(row.taskId) || row.baseTaskId !== undefined && !nonEmpty(row.baseTaskId)
+      || row.repetitionIndex !== undefined && !positiveInteger(row.repetitionIndex)
+      || !feedbackQuality(row.nativeQuality) || !feedbackQuality(row.aceQuality)
+      || row.nativeToolCalls !== undefined && !nullableNonNegativeInteger(row.nativeToolCalls)
+      || row.aceToolCalls !== undefined && !nullableNonNegativeInteger(row.aceToolCalls)
+      || row.nativeToolResults !== undefined && !nullableNonNegativeInteger(row.nativeToolResults)
+      || row.aceToolResults !== undefined && !nullableNonNegativeInteger(row.aceToolResults)
       || !(row.aceCalled === null || typeof row.aceCalled === 'boolean')
       || !['correlated', 'ACE_NOT_USED', 'UNKNOWN'].includes(String(row.aceCorrelation))
       || !nullablePositiveInteger(row.nativeInputTokens) || !nullableNonNegativeInteger(row.nativeCachedInputTokens)
@@ -249,6 +285,7 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
       || !nullableNonNegativeNumber(row.nativeCostUsd) || !nullableNonNegativeNumber(row.aceCostUsd)
       || !['no_regression', 'regression', 'unknown'].includes(String(row.qualityDelta))
       || !(row.tokenRatio === null || typeof row.tokenRatio === 'number' && Number.isFinite(row.tokenRatio) && row.tokenRatio > 0)
+      || row.observedTokenRatio !== undefined && !(row.observedTokenRatio === null || typeof row.observedTokenRatio === 'number' && Number.isFinite(row.observedTokenRatio) && row.observedTokenRatio > 0)
       || !nullableNonNegativeNumber(row.durationNativeMs) || !nullableNonNegativeNumber(row.durationAceMs)
       || !nullableNonNegativeInteger(row.nativeFileReads) || !feedbackStatus(row.status)) {
       return invalid(`${path}.rows[${index}]`, 'task row fields are malformed');
@@ -268,8 +305,11 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
 const validateTask = (value: unknown, path: string): Result<FeedbackTaskIdentity, DomainError> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return invalid(path, 'task identity must be an object');
   const task = value as Record<string, unknown>;
-  if (!nonEmpty(task.id) || !revision(task.sourceRevision) || !sha256Hex(task.sourceDigest) || !sha256Hex(task.taskDigest)) {
-    return invalid(path, 'task identity requires id, source revision and source/task SHA-256 digests');
+  const baseTaskId = task.baseTaskId ?? task.id;
+  const repetitionIndex = task.repetitionIndex ?? 1;
+  if (!nonEmpty(task.id) || !nonEmpty(baseTaskId) || !positiveInteger(repetitionIndex)
+    || !revision(task.sourceRevision) || !sha256Hex(task.sourceDigest) || !sha256Hex(task.taskDigest)) {
+    return invalid(path, 'task identity requires id, base task/repetition identity, source revision and source/task SHA-256 digests');
   }
   const taskPath = task.taskPath;
   if (taskPath !== undefined && (typeof taskPath !== 'string' || taskPath.trim().length === 0
@@ -278,6 +318,8 @@ const validateTask = (value: unknown, path: string): Result<FeedbackTaskIdentity
   }
   return ok({
     id: task.id,
+    baseTaskId,
+    repetitionIndex,
     sourceRevision: task.sourceRevision,
     sourceDigest: task.sourceDigest,
     taskDigest: task.taskDigest,
@@ -314,23 +356,52 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
     ? root.dataset as Record<string, unknown>
     : undefined;
   const selection = root.selection;
+  const repetitions = root.repetitions ?? 1;
   if (root.schemaVersion !== 1 || (selection !== 'smoke' && selection !== 'main' && selection !== 'holdout')
-    || (dataset?.id !== 'scale-ai/swe-atlas-qna' && dataset?.id !== 'local/ace-suite')
-    || !revision(dataset.revision) || !sha256Hex(dataset.rawSha256)) {
-    return invalid('task_manifest', 'dataset identity and selection are not pinned');
+    || !feedbackDatasetId(dataset?.id) || !revision(dataset.revision) || !sha256Hex(dataset.rawSha256)
+    || !positiveInteger(repetitions) || repetitions > 10) {
+    return invalid('task_manifest', 'dataset identity, repetitions and selection must be pinned');
   }
+  const baseTaskCount = dataset.id === 'upstream/codebase-memory-typescript' ? 5 : 10;
+  const expectedBaseTaskCount = selection === 'smoke' ? 1 : baseTaskCount;
+  const expectedTasks = expectedBaseTaskCount * repetitions;
   const seen = new Set<string>();
-  const expectedMain = selection === 'smoke' ? 1 : 10;
-  const tasks = validateTaskList(root.tasks, 'task_manifest.tasks', expectedMain, seen);
+  const tasks = validateTaskList(root.tasks, 'task_manifest.tasks', expectedTasks, seen);
   if (tasks._tag === 'Err') return tasks;
-  const holdout = (selection === 'smoke' || selection === 'holdout')
-    && (root.holdout === undefined || Array.isArray(root.holdout) && root.holdout.length === 0)
+  const holdoutCount = selection === 'main' ? baseTaskCount * repetitions : 0;
+  const rawHoldout = root.holdout;
+  if (holdoutCount === 0 && rawHoldout !== undefined
+    && (!Array.isArray(rawHoldout) || rawHoldout.length !== 0)) {
+    return invalid('task_manifest.holdout', 'smoke and holdout-only manifests must not contain a second task set');
+  }
+  const holdout = holdoutCount === 0
     ? ok([] as readonly FeedbackTaskIdentity[])
-    : validateTaskList(root.holdout, 'task_manifest.holdout', 10, seen);
+    : validateTaskList(rawHoldout, 'task_manifest.holdout', holdoutCount, seen);
   if (holdout._tag === 'Err') return holdout;
+  const repeatCoverage = (items: readonly FeedbackTaskIdentity[]): boolean => {
+    const groups = new Map<string, Set<number>>();
+    for (const task of items) {
+      const baseTaskId = task.baseTaskId ?? task.id;
+      const repetitionIndex = task.repetitionIndex ?? 1;
+      const indexes = groups.get(baseTaskId) ?? new Set<number>();
+      if (indexes.has(repetitionIndex)) return false;
+      indexes.add(repetitionIndex);
+      groups.set(baseTaskId, indexes);
+    }
+    return groups.size > 0 && [...groups.values()].every((indexes) => indexes.size === repetitions
+      && Array.from({ length: repetitions }, (_, index) => indexes.has(index + 1)).every(Boolean));
+  };
+  if (!repeatCoverage(tasks.value) || holdoutCount > 0 && !repeatCoverage(holdout.value)) {
+    return invalid('task_manifest.repetitions', 'each frozen base task must contain exactly one identity for every repetition');
+  }
+  const mainBaseIds = new Set(tasks.value.map((task) => task.baseTaskId ?? task.id));
+  if (holdout.value.some((task) => mainBaseIds.has(task.baseTaskId ?? task.id))) {
+    return invalid('task_manifest.holdout', 'main and holdout base task identities must not overlap');
+  }
   return ok({
     schemaVersion: 1,
     selection,
+    repetitions,
     dataset: { id: dataset.id, revision: dataset.revision, rawSha256: dataset.rawSha256 },
     tasks: tasks.value,
     holdout: holdout.value,
@@ -444,10 +515,16 @@ const validateUsage = (usage: FeedbackUsage, path: string): Result<void, DomainE
 const validateObservation = (observation: FeedbackTrialObservation, path: string): Result<void, DomainError> => {
   if ((observation.arm !== 'native' && observation.arm !== 'ace_optional') || !nonEmpty(observation.taskId)
     || !nonEmpty(observation.trialId) || !revision(observation.sourceRevision) || !sha256Hex(observation.sourceDigest)
-    || !sha256Hex(observation.taskDigest) || !['pass', 'fail', 'unknown'].includes(observation.quality)
+    || !sha256Hex(observation.taskDigest) || !feedbackQuality(observation.quality)
     || !nonNegativeInteger(observation.observedAceCalls) || !uniqueStrings(observation.observedAceRequestIds)
     || !uniqueStrings(observation.providerTraceRequestIds)) {
     return invalid(path, 'trial observation identity, usage, ACE request IDs and raw artifact hashes are malformed');
+  }
+  if (observation.agentToolCalls !== undefined && !nonNegativeInteger(observation.agentToolCalls)) {
+    return invalid(`${path}.agentToolCalls`, 'full-session tool-call count must be a non-negative integer');
+  }
+  if (observation.agentToolResults !== undefined && !nonNegativeInteger(observation.agentToolResults)) {
+    return invalid(`${path}.agentToolResults`, 'full-session tool-result count must be a non-negative integer');
   }
   const usage = validateUsage(observation.usage, `${path}.usage`);
   if (usage._tag === 'Err') return usage;
@@ -592,19 +669,29 @@ const rowStatus = (native: FeedbackTrialObservation, ace: FeedbackTrialObservati
   return 'PASS';
 };
 
-const rowFor = (taskId: string, native: FeedbackTrialObservation, ace: FeedbackTrialObservation): FeedbackTaskRow => {
+const qualityScore = (quality: FeedbackQuality): number | null => quality === 'pass' ? 1
+  : quality === 'partial' ? 0.5 : quality === 'fail' ? 0 : null;
+
+const rowFor = (task: FeedbackTaskIdentity, native: FeedbackTrialObservation, ace: FeedbackTrialObservation): FeedbackTaskRow => {
   const correlation = correlationFor(ace);
-  const qualityDelta: FeedbackTaskRow['qualityDelta'] = native.quality === 'pass' && ace.quality === 'fail'
-    ? 'regression'
-    : native.quality === 'unknown' || ace.quality === 'unknown' ? 'unknown' : 'no_regression';
+  const nativeScore = qualityScore(native.quality);
+  const aceScore = qualityScore(ace.quality);
+  const qualityDelta: FeedbackTaskRow['qualityDelta'] = nativeScore === null || aceScore === null
+    ? 'unknown' : nativeScore > aceScore ? 'regression' : 'no_regression';
   const nativeTotal = totalTokens(native.usage);
   const aceTotal = totalTokens(ace.usage);
+  const observedTokenRatio = nativeTotal !== null && aceTotal !== null && nativeTotal > 0 && aceTotal > 0
+    ? nativeTotal / aceTotal : null;
   const tokenRatio = qualityDelta === 'no_regression' && native.quality === 'pass' && ace.quality === 'pass'
-    && nativeTotal !== null && aceTotal !== null && nativeTotal > 0 && aceTotal > 0 && correlation === 'correlated'
-    ? nativeTotal / aceTotal
-    : null;
+    && observedTokenRatio !== null && correlation === 'correlated' ? observedTokenRatio : null;
   return {
-    taskId,
+    taskId: task.id,
+    baseTaskId: task.baseTaskId ?? task.id,
+    repetitionIndex: task.repetitionIndex ?? 1,
+    nativeToolCalls: native.agentToolCalls ?? null,
+    aceToolCalls: ace.agentToolCalls ?? null,
+    nativeToolResults: native.agentToolResults ?? null,
+    aceToolResults: ace.agentToolResults ?? null,
     nativeQuality: native.quality,
     aceQuality: ace.quality,
     aceCalled: ace.observedAceCalls > 0 || (ace.contextTransformRequestIds?.length ?? 0) > 0
@@ -623,6 +710,7 @@ const rowFor = (taskId: string, native: FeedbackTrialObservation, ace: FeedbackT
     nativeCostUsd: native.usage.costUsd ?? null,
     aceCostUsd: ace.usage.costUsd ?? null,
     qualityDelta,
+    observedTokenRatio,
     tokenRatio,
     durationNativeMs: native.durationMs ?? null,
     durationAceMs: ace.durationMs ?? null,
@@ -679,13 +767,14 @@ export const reconcileFeedbackTrials = (input: {
     if (observations.some((item) => item.sourceRevision !== task.sourceRevision || item.sourceDigest !== task.sourceDigest || item.taskDigest !== task.taskDigest)) {
       return err(domainError('DIGEST_MISMATCH', `tasks.${task.id}`, 'trial source/task digest does not match the frozen task manifest'));
     }
-    rows.push(rowFor(task.id, nativeTrial, aceTrial));
+    rows.push(rowFor(task, nativeTrial, aceTrial));
   }
   if (native.value.size !== manifest.value.tasks.length || ace.value.size !== manifest.value.tasks.length) {
     return invalid('trials', 'observations for unknown tasks are not allowed');
   }
   const regressionIds = rows.filter((row) => row.qualityDelta === 'regression').map((row) => row.taskId);
-  const unknownQuality = rows.some((row) => row.qualityDelta === 'unknown');
+  const unknownQuality = rows.some((row) => row.qualityDelta === 'unknown'
+    || row.nativeQuality === 'partial' || row.aceQuality === 'partial');
   const qualityGate = regressionIds.length > 0 ? 'regression' : unknownQuality ? 'unknown' : 'pass';
   const allCorrelated = rows.every((row) => row.aceCorrelation === 'correlated');
   const aceNotUsed = rows.every((row) => row.aceCorrelation === 'ACE_NOT_USED');
@@ -694,10 +783,9 @@ export const reconcileFeedbackTrials = (input: {
   const nonAcceptedPairs = rows.some((row) => row.nativeQuality !== 'pass' || row.aceQuality !== 'pass');
   const nativeTotal = sumKnown(rows.map((row) => row.nativeTotalTokens));
   const aceTotal = sumKnown(rows.map((row) => row.aceTotalTokens));
+  const observedTokenRatio = feedbackTokenRatio(nativeTotal, aceTotal);
   const tokenRatio = qualityGate === 'pass' && !nonAcceptedPairs && allCorrelated
-    && nativeTotal !== null && aceTotal !== null && nativeTotal > 0 && aceTotal > 0
-    ? nativeTotal / aceTotal
-    : null;
+    ? observedTokenRatio : null;
   const status: FeedbackStatus = regressionIds.length > 0
     ? 'QUALITY_REGRESSION'
     : aceNotUsed ? 'ACE_NOT_USED'
@@ -718,6 +806,11 @@ export const reconcileFeedbackTrials = (input: {
     aceReasoningOutputTokens: sumKnown(rows.map((row) => row.aceReasoningOutputTokens ?? null)),
     nativeTotalTokens: nativeTotal,
     aceTotalTokens: aceTotal,
+    observedTokenRatio,
+    nativeToolCalls: sumOptional(rows.map((row) => row.nativeToolCalls ?? undefined)),
+    aceToolCalls: sumOptional(rows.map((row) => row.aceToolCalls ?? undefined)),
+    nativeToolResults: sumOptional(rows.map((row) => row.nativeToolResults ?? undefined)),
+    aceToolResults: sumOptional(rows.map((row) => row.aceToolResults ?? undefined)),
     tokenRatio,
     nativeCostUsd: sumOptional(input.native.map((item) => item.usage.costUsd)),
     aceCostUsd: sumOptional(input.ace.map((item) => item.usage.costUsd)),
