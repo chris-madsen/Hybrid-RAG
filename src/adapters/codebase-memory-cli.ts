@@ -108,16 +108,22 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
   const active = new Map<ChildProcessWithoutNullStreams, Promise<void>>();
   let closed = false;
   let suspended = false;
+  let epoch = 0;
   let versionCheck: Promise<Result<void, DomainError>> | undefined;
 
   const stop = async (
     child: ChildProcessWithoutNullStreams,
     exited: Promise<void>,
   ): Promise<boolean> => {
-    if (child.exitCode !== null || child.signalCode !== null) return true;
-    try { child.kill('SIGTERM'); } catch { /* confirm exit below */ }
+    // An exit code is not proof of a closed process/pipe boundary. Wait
+    // for close even if a descendant still holds an inherited descriptor.
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGTERM'); } catch { /* confirm close below */ }
+    }
     if (await waitFor(exited, 750)) return true;
-    try { child.kill('SIGKILL'); } catch { /* confirm exit below */ }
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL'); } catch { /* confirm close below */ }
+    }
     return waitFor(exited, 1_000);
   };
 
@@ -145,7 +151,10 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     }
 
     const exited = new Promise<void>((resolveExit) => {
-      child.once('close', resolveExit);
+      child.once('close', () => {
+        active.delete(child);
+        resolveExit();
+      });
     });
     active.set(child, exited);
     child.stderr.resume();
@@ -163,7 +172,8 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
-        active.delete(child);
+        // Unconfirmed processes remain owned until their actual close event.
+        if (!terminated) suspended = true;
         resolveResult({
           stdout: Buffer.concat(chunks).toString('utf8'),
           exitCode,
@@ -176,6 +186,7 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       };
       child.once('error', () => { spawnFailed = true; });
       child.stdout.on('data', (chunk: Buffer) => {
+        if (outputExceeded || settled) return;
         outputBytes += chunk.byteLength;
         if (outputBytes > maxOutputBytes) {
           outputExceeded = true;
@@ -218,7 +229,9 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       return ok(undefined);
     })();
     versionCheck = attempt;
-    void attempt.then((result) => { if (result._tag === 'Err') versionCheck = undefined; });
+    void attempt.then((result) => {
+      if (result._tag === 'Err' && versionCheck === attempt) versionCheck = undefined;
+    });
     return attempt;
   };
 
@@ -230,6 +243,9 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     if (args.format !== undefined && args.format !== 'json') {
       return err(domainError('INVALID_INPUT', 'codebase_memory.format', 'ACE requires machine-readable CLI payloads'));
     }
+    const invocationEpoch = epoch;
+    const cancelled = (): boolean => closed || invocationEpoch !== epoch;
+    const cancellationError = () => err(domainError('NOT_READY', 'codebase_memory', 'native CLI invocation was cancelled'));
     const startedAtMs = Date.now();
     const trace = (status: 'success' | 'failure', errorCode?: string, operation = tool): void => {
       try {
@@ -247,6 +263,7 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     };
 
     const version = await validateVersion();
+    if (cancelled()) return cancellationError();
     if (version._tag === 'Err') {
       options.onLost?.();
       trace('failure', version.error.code);
@@ -257,12 +274,17 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       // Dispatch observation only; the terminal trace below owns result status.
       trace('success', undefined, `${tool}_request_queued`);
     }
+    if (cancelled()) return cancellationError();
     const toolArguments = tool === 'index_repository' ? args : { ...args, format: 'json' };
     const result = await run(
       ['cli', '--quiet', tool],
       JSON.stringify(toolArguments),
       tool === 'index_repository' ? indexTimeoutMs : timeoutMs,
     );
+    if (cancelled()) {
+      trace('failure', 'NOT_READY');
+      return cancellationError();
+    }
     if (result.exitCode !== 0 || result.timedOut || result.outputExceeded || result.spawnFailed || !result.terminated) {
       options.onLost?.();
       trace('failure', result.timedOut ? 'TIMEOUT' : 'NOT_READY');
@@ -284,6 +306,8 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
 
   const suspend = async (): Promise<void> => {
     suspended = true;
+    epoch += 1;
+    versionCheck = undefined;
     const results = await Promise.all([...active.entries()].map(([child, exited]) => stop(child, exited)));
     if (results.some((stopped) => !stopped)) {
       throw new Error('Codebase Memory CLI did not exit after cancellation');
@@ -295,5 +319,11 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     await suspend();
   };
 
-  return { invoke, suspend, resume: () => { if (!closed) suspended = false; }, close };
+  const resume = (): void => {
+    if (closed) return;
+    if (suspended && active.size > 0) throw new Error('Codebase Memory CLI still owns an unclosed process');
+    suspended = false;
+  };
+
+  return { invoke, suspend, resume, close };
 };

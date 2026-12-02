@@ -81,6 +81,8 @@ export const resolveHarborFeedbackTask = (
 };
 
 const qualityFor = (result: Readonly<Record<string, unknown>>, timedOut: boolean | null): FeedbackQuality => {
+  // A stale reward cannot turn a failed or timed-out trial into acceptance.
+  if (timedOut === true || result.exception_info !== undefined && result.exception_info !== null) return 'fail';
   const verifier = object(result.verifier_result);
   const rewards = object(verifier?.rewards);
   const reward = rewards?.reward;
@@ -90,7 +92,6 @@ const qualityFor = (result: Readonly<Record<string, unknown>>, timedOut: boolean
     if (reward > 0 && reward < 1) return 'partial';
     throw new Error('BLOCKED: Harbor verifier reward must be within [0, 1]');
   }
-  if (timedOut === true || result.exception_info !== undefined && result.exception_info !== null) return 'fail';
   return 'unknown';
 };
 

@@ -161,6 +161,9 @@ test('feedback adapter maps upstream reward values and retains timeout failures'
     assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
     await writeReward(null, true);
     assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
+    await writeReward(1, true);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail',
+      'a stale positive reward must not make a timed-out trial pass');
   });
 });
 

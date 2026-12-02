@@ -177,3 +177,39 @@ test('suspend waits for an in-flight CLI process to exit before allowing replace
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('a suspend/resume between admission and dispatch cannot resurrect an old CLI invocation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-epoch-'));
+  const log = join(dir, 'calls.jsonl');
+  process.env.ACE_CBM_TEST_LOG = log;
+  let cancellation: Promise<void> | undefined;
+  let lost = 0;
+  let client: ReturnType<typeof makeCodebaseMemoryCli>;
+  client = makeCodebaseMemoryCli({
+    rootPath: root, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
+    onLost: () => { lost += 1; },
+    trace: { record: (event) => {
+      if (event.operation === 'search_graph_request_queued' && event.requestId === 'old-request') {
+        cancellation = client.suspend();
+        client.resume();
+      }
+    } },
+  });
+  try {
+    assert.equal((await client.invoke('index_repository', { repo_path: root }))._tag, 'Ok');
+    const old = await client.invoke('search_graph', { query: 'empty lexical' }, 'old-request');
+    assert.equal(old._tag, 'Err');
+    assert.ok(cancellation);
+    await cancellation;
+    assert.equal(readLog(log).filter((entry) => entry.tool === 'search_graph').length, 0,
+      'a cancelled request must not spawn in a replacement epoch');
+    assert.equal(lost, 0, 'old cancellation cannot invalidate the replacement generation');
+    assert.equal((await client.invoke('search_graph', { query: 'empty lexical' }, 'new-request'))._tag, 'Ok');
+    assert.equal(readLog(log).filter((entry) => entry.tool === 'search_graph').length, 1);
+  } finally {
+    await client.close();
+    delete process.env.ACE_CBM_TEST_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
