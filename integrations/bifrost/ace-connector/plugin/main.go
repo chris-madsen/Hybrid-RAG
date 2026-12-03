@@ -43,46 +43,7 @@ var workspaceRoutingKey []byte
 const workspaceSelectorHeader = "x-bf-ace-workspace"
 const workspaceProofHeader = "x-bf-ace-workspace-proof"
 
-var hermesWorkspaceSelector = regexp.MustCompile(`^hermes-worktree:\.worktrees/subagent-[A-Za-z0-9_-]+(/\.worktrees/subagent-[A-Za-z0-9_-]+)*//go:build bifrost_plugin
-
-package main
-
-import (
-	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"net/http"
-	"os"
-	"regexp"
-	"strconv"
-	"strings"
-	"time"
-
-	"github.com/chris-madsen/Mult-agent-AI-Orchestration/integrations/bifrost/ace-connector"
-	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
-	"github.com/maximhq/bifrost/core/schemas"
-)
-
-const (
-	workspaceKey               schemas.BifrostContextKey = "ace.workspace_id"
-	physicalRequestIDKey       schemas.BifrostContextKey = "ace.projection.physical_request_id"
-	sessionCorrelationKey      schemas.BifrostContextKey = "ace.projection.session_correlation"
-	physicalSendMaxHeaderBytes                           = 64 * 1024
-	// Bifröst already owns this native subscription route and its OAuth bearer.
-	// ACE extends the same provider pipeline; this is NOT a second LLM Gateway.
-	chatGPTResponsesIngress = "/chatgpt_passthrough/backend-api/codex/responses"
-	chatGPTModelsIngress    = "/chatgpt_passthrough/backend-api/codex/models"
-	chatGPTResponsesPath    = "/backend-api/codex/responses"
-	chatGPTProviderOrigin   = "https://chatgpt.com"
-)
-
-var projectionClient connector.Client
-)
+var hermesWorkspaceSelector = regexp.MustCompile(`^hermes-worktree:\.worktrees/subagent-[A-Za-z0-9_-]+(/\.worktrees/subagent-[A-Za-z0-9_-]+)*$`)
 
 type projectionBindingKey struct{}
 
