@@ -14,7 +14,8 @@ if [[ "${1:-}" == --scoped ]]; then
   first_status=0; second_status=0
   wait "$first" || first_status=$?
   wait "$second" || second_status=$?
-  test "$first_status" = 0 && test "$second_status" = 0
+  test "$first_status" = 0
+  test "$second_status" = 0
   before_nested="$(git worktree list --porcelain)"
   nested_ok=true
   if ! (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD); then
