@@ -161,11 +161,18 @@ jobs:
         run: |
           set -euo pipefail
           log_opts="${PR_BASE_SHA}..${PR_HEAD_SHA} -- . ':(exclude).github/fixtures/security/fake-secret.txt'"
-          betterleaks \
+          report="${RUNNER_TEMP}/ace-secret-scan.json"
+          if ! betterleaks \
             git . \
             --log-opts="${log_opts}" \
             --redact \
-            --no-banner
+            --report-format json --report-path "${report}" \
+            --no-banner; then
+            if [[ -s "${report}" ]]; then
+              jq -c '.[] | {RuleID, File, StartLine, Commit, Fingerprint}' "${report}"
+            fi
+            exit 1
+          fi
 
   workflow-security:
     if: github.event_name == 'pull_request'

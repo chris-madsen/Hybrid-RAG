@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const DefaultMaxBodyBytes int64 = 4 * 1024 * 1024
@@ -50,10 +51,11 @@ func requiredAttestationBinding(attestation map[string]json.RawMessage) (string,
 }
 
 type Client struct {
-	Endpoint     string
-	AuthToken    string
-	HTTPClient   *http.Client
-	MaxBodyBytes int64
+	Endpoint          string
+	AuthToken         string
+	HTTPClient        *http.Client
+	MaxBodyBytes      int64
+	ProjectionTimeout time.Duration
 }
 
 func validateLoopbackEndpoint(endpoint string) error {

@@ -11,6 +11,8 @@ readonly source_commit
 readonly image_tag="${source_commit:0:12}"
 readonly ace_image="ace-local/ace:$image_tag"
 readonly bifrost_image="ace-local/bifrost-subscriber:$image_tag"
+readonly with_harbor="${ACE_LOCAL_WITH_HARBOR:-0}"
+[[ "$with_harbor" == '0' || "$with_harbor" == '1' ]] || { printf '%s\n' 'ACE_LOCAL_WITH_HARBOR must be 0 or 1.' >&2; exit 2; }
 k3s_binary="$(command -v k3s 2>/dev/null || true)"
 readonly k3s_binary
 umask 077
@@ -145,19 +147,22 @@ import_verified "$build_directory/bifrost.oci.tar" "$bifrost_image" "$digest"
 rm -- "$build_directory/bifrost.oci.tar"
 reclaim_owned_builder_cache
 
-# Provision the same exact Harbor Runner image used by the independent Helm
-# acceptance; no Harbor installation is required on the local host.
-bash "$repository_root/scripts/fetch-harbor-kubernetes-source.sh" "$build_directory/harbor-source"
-bash "$repository_root/scripts/build-harbor-runner-image.sh" "$build_directory/harbor-source" "$build_directory/harbor-oci"
-harbor_image="$(cat "$build_directory/harbor-oci/image.txt")"
-[[ "$harbor_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
-sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$build_directory/harbor-oci/runner.oci.tar"
-if ! sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls -q | grep -Fxq "$harbor_image"; then
-  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images tag docker.io/library/ace-harbor-runner:33e3a17 "$harbor_image"
+# Harbor acceptance is explicit and independent of the ACE local install.
+if [[ "$with_harbor" == '1' ]]; then
+  # Provision the same exact Harbor Runner image used by the independent Helm
+  # acceptance; no Harbor installation is required on the local host.
+  bash "$repository_root/scripts/fetch-harbor-kubernetes-source.sh" "$build_directory/harbor-source"
+  bash "$repository_root/scripts/build-harbor-runner-image.sh" "$build_directory/harbor-source" "$build_directory/harbor-oci"
+  harbor_image="$(cat "$build_directory/harbor-oci/image.txt")"
+  [[ "$harbor_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$build_directory/harbor-oci/runner.oci.tar"
+  if ! sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls -q | grep -Fxq "$harbor_image"; then
+    sudo -n -- "$k3s_binary" ctr --namespace k8s.io images tag docker.io/library/ace-harbor-runner:33e3a17 "$harbor_image"
+  fi
+  sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
+    awk -v ref="$harbor_image" -v digest="${harbor_image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+  printf 'Harbor Runner: %s\n' "$harbor_image"
 fi
-sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
-  awk -v ref="$harbor_image" -v digest="${harbor_image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
-printf 'Harbor Runner: %s\n' "$harbor_image"
 
 printf 'ACE image: %s\nBifrost image: %s\nACE source: %s\nBifrost source: %s\n' \
   "$ace_image" "$bifrost_image" "$source_commit" "$bifrost_commit"

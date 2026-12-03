@@ -9,3 +9,5 @@ artifacts/
 docs/conversations/
 .cache/
 .superpowers/
+__pycache__/
+*.py[cod]

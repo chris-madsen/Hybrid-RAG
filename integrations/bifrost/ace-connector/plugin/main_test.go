@@ -6,9 +6,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -53,6 +56,27 @@ func TestSessionCorrelationFromRequestMatchesBifrostHeaderPrecedence(t *testing.
 	got, ok = sessionCorrelationFromRequest(req)
 	if !ok || got != "codex-session" {
 		t.Fatalf("invalid harness candidate should allow the next supported harness header: got %q ok=%v", got, ok)
+	}
+}
+
+// Pinned Hermes Codex transport emits the physical child session_id header.
+func TestHermesDelegatedSessionsRemainDistinctCorrelationOnly(t *testing.T) {
+	body := []byte(`{"model":"test-model","input":"find handler","store":false}`)
+	ids := map[string]bool{}
+	for _, session := range []string{"hermes-parent", "hermes-child-one", "hermes-child-two"} {
+		req := &schemas.HTTPRequest{Headers: map[string]string{
+			"session_id": session,
+			"x-parent-session-id": "hermes-parent",
+		}, Body: body}
+		id, actual, _, _, raw, err := requestBoundIdentityForProvider(req, body, "test-model", schemas.OpenAI)
+		if err != nil || actual != session || ids[id] {
+			t.Fatalf("isolated request/session binding: session=%q actual=%q id=%q err=%v", session, actual, id, err)
+		}
+		ids[id] = true
+		var attestation map[string]any
+		if err := json.Unmarshal(raw, &attestation); err != nil || attestation["sessionId"] != session || attestation["hostTranscriptAttested"] != false {
+			t.Fatalf("must retain distinct, unattested session correlation: %#v %v", attestation, err)
+		}
 	}
 }
 
@@ -530,6 +554,50 @@ func TestSingleWorkspaceRejectsCallerWorkspaceSelection(t *testing.T) {
 	}
 	if singleWorkspaceAllowed(nil) {
 		t.Fatal("missing ingress must not select a workspace")
+	}
+}
+
+func TestSignedHermesWorkspaceSelectionDoesNotFallBack(t *testing.T) {
+	oldWorkspace, oldKey := defaultWorkspaceID, workspaceRoutingKey
+	defaultWorkspaceID, workspaceRoutingKey = "primary-workspace", []byte(strings.Repeat("x", 32))
+	t.Cleanup(func() { defaultWorkspaceID, workspaceRoutingKey = oldWorkspace, oldKey })
+	now := time.Unix(1_800_000_000, 0)
+	expiry := strconv.FormatInt(now.Add(time.Minute).Unix(), 10)
+	session := "hermes-session-1"
+	makeRequest := func(selector string, signedSelector string, signedExpiry string) *schemas.HTTPRequest {
+		mac := hmac.New(sha256.New, workspaceRoutingKey)
+		_, _ = mac.Write([]byte("ace-hermes-worktree-v1\n" + signedSelector + "\n" + session + "\n" + signedExpiry))
+		return &schemas.HTTPRequest{Headers: map[string]string{
+			workspaceSelectorHeader: selector, "x-bf-session-id": session,
+			workspaceProofHeader: "v1:" + signedExpiry + ":" + hex.EncodeToString(mac.Sum(nil)),
+		}}
+	}
+	for _, selector := range []string{"root", "hermes-worktree:.worktrees/subagent-one", "hermes-worktree:.worktrees/subagent-two"} {
+		req := makeRequest(selector, selector, expiry)
+		want := selector
+		if selector == "root" {
+			want = defaultWorkspaceID
+		}
+		got, ok := workspaceForRequest(req, now)
+		if !ok || got != want || req.CaseInsensitiveHeaderLookup(workspaceProofHeader) != "" ||
+			req.CaseInsensitiveHeaderLookup(workspaceSelectorHeader) != "" {
+			t.Fatalf("signed workspace %q did not bind or strip gateway headers", selector)
+		}
+	}
+	for _, req := range []*schemas.HTTPRequest{
+		{Headers: map[string]string{"x-bf-session-id": session}},
+		makeRequest("root", "hermes-worktree:.worktrees/subagent-one", expiry),
+		makeRequest("hermes-worktree:../outside", "hermes-worktree:../outside", expiry),
+		makeRequest("root", "root", strconv.FormatInt(now.Add(-time.Second).Unix(), 10)),
+	} {
+		if _, ok := workspaceForRequest(req, now); ok {
+			t.Fatal("untrusted workspace selection was accepted")
+		}
+	}
+	req := makeRequest("root", "root", expiry)
+	req.Headers["X-Bf-Session-Id"] = "other"
+	if _, ok := workspaceForRequest(req, now); ok {
+		t.Fatal("ambiguous correlation header was accepted")
 	}
 }
 

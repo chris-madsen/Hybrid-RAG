@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
 import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
@@ -39,6 +42,45 @@ test('native CBM BM25 rows use documented columns without inventing a search ran
   }), [{ qn: 'ace.makeNativeCbmContextProvider', file: 'adapters/native-cbm-context-provider.ts', score: 7.5 }]);
 });
 
+test('native outline and graph operations reject results invalidated by a concurrent reindex', async () => {
+  let graph: ReturnType<typeof makeCodebaseMemoryGraph>;
+  let invalidateOn: string | undefined;
+  let reindexDuringOperation: Promise<{ readonly _tag: string }> | undefined;
+  graph = makeCodebaseMemoryGraph({
+    rootPath: resolve(process.cwd()),
+    command: process.execPath,
+    args: [resolve('test/fixtures/cbm-cli-fixture.mjs')],
+    candidates: () => [],
+    trace: { record: (event) => {
+      if (event.operation === invalidateOn) {
+        invalidateOn = undefined;
+        reindexDuringOperation = Effect.runPromise(graph.reindex());
+      }
+    } },
+  });
+  try {
+    assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
+    const operations = [
+      { tool: 'get_file_outline', run: () => Effect.runPromise(graph.outline('src/handler.ts' as never)) },
+      { tool: 'trace_path', run: () => Effect.runPromise(graph.trace('app.handler')) },
+      { tool: 'query_graph', run: () => Effect.runPromise(graph.queryGraph('MATCH (n) RETURN n')) },
+      { tool: 'detect_changes', run: () => Effect.runPromise(graph.detectChanges('main')) },
+    ] as const;
+    for (const operation of operations) {
+      reindexDuringOperation = undefined;
+      invalidateOn = operation.tool;
+      const result = await operation.run();
+      assert.equal(result._tag, 'Err', operation.tool);
+      if (result._tag === 'Err') assert.equal(result.error.code, 'NOT_READY');
+      assert.ok(reindexDuringOperation, operation.tool + ' must trigger reindex');
+      assert.equal((await reindexDuringOperation)._tag, 'Ok');
+      assert.equal((await operation.run())._tag, 'Ok', operation.tool + ' must recover');
+    }
+  } finally {
+    await graph.close();
+  }
+});
+
 test('free-text retrieval delegates unchanged query and ranking to native CBM BM25', async (t) => {
   const workspaceId = 'cbm-partial-search-workspace' as CodeCandidate['workspaceId'];
   const candidate = (id: string, repoPath: string, symbolName: string): CodeCandidate => ({
@@ -69,7 +111,7 @@ test('free-text retrieval delegates unchanged query and ranking to native CBM BM
   graph = makeCodebaseMemoryGraph({
     rootPath: resolve(process.cwd()),
     command: process.execPath,
-    args: [resolve('test/fixtures/cbm-stdio-fixture.mjs'), '--native-bm25'],
+    args: [resolve('test/fixtures/cbm-cli-fixture.mjs'), '--native-bm25'],
     candidates: () => [semantic, exact, third, fourth],
     trace: { record: (event) => {
       // Queue notifications are not completed provider RPCs.
@@ -310,9 +352,10 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     indexedAtMs: Date.now(),
     invalidated: false,
   };
+  let candidateInventory: readonly CodeCandidate[] = [candidate, semanticCandidate];
   const provider = makeCodebaseMemoryGraph({
     rootPath: root,
-    candidates: () => [candidate, semanticCandidate],
+    candidates: () => candidateInventory,
     timeoutMs: 165_000,
   });
   try {
@@ -370,7 +413,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     assert.ok(exactGraphSymbol, 'real CBM must return the declaration qualified name');
     const trace = await Effect.runPromise(provider.trace(exactGraphSymbol!));
     assert.equal(trace._tag, 'Ok', JSON.stringify(trace));
-    const impact = await Effect.runPromise(provider.detectChanges('HEAD~1'));
+    const impact = await Effect.runPromise(provider.detectChanges('HEAD'));
     assert.equal(impact._tag, 'Ok', JSON.stringify(impact));
     // Actual ACE checkout: native CBM -> source-checked symbol spans ->
     // native candidate inventory; no secondary code vector index.
@@ -427,19 +470,16 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     ));
     assert.equal(built._tag, 'Ok', JSON.stringify(built._tag === 'Err' ? built.error : 'ok'));
     if (built._tag === 'Ok') {
-      // Full candidate inventory in the selected subset: native search must
-      // find the declaration even when unrelated candidates exist.
-      const actual = makeCodebaseMemoryGraph({ rootPath: root, candidates: () => built.value.index.candidates, timeoutMs: 165_000 });
-      try {
-        assert.equal((await Effect.runPromise(actual.reindex()))._tag, 'Ok');
-        const named = await Effect.runPromise(actual.search({
-          query: 'Find makeNativeCbmContextProvider in adapters/native-cbm-context-provider.ts.',
-          mode: { _tag: 'bm25' }, limit: 6,
-        }));
-        assert.equal(named._tag, 'Ok');
-        if (named._tag === 'Ok') assert.ok(named.value.some((item) => item.candidate.repoPath === path
-          && item.candidate.symbolName === 'makeNativeCbmContextProvider'));
-      } finally { await actual.close(); }
+      // Reuse the same graph and CLI lifetime as the ACE runtime while
+      // replacing only its source-bound candidate inventory.
+      candidateInventory = built.value.index.candidates;
+      const named = await Effect.runPromise(provider.search({
+        query: 'Find makeNativeCbmContextProvider in adapters/native-cbm-context-provider.ts.',
+        mode: { _tag: 'bm25' }, limit: 6,
+      }));
+      assert.equal(named._tag, 'Ok');
+      if (named._tag === 'Ok') assert.ok(named.value.some((item) => item.candidate.repoPath === path
+        && item.candidate.symbolName === 'makeNativeCbmContextProvider'));
       assert.ok(built.value.index.candidates.length > 30,
         'native CBM must supply useful real ACE code candidates');
       assert.ok(built.value.index.candidates.some((item) =>
@@ -447,5 +487,49 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     }
   } finally {
     await provider.close();
+  }
+});
+
+
+test('installed CBM isolates simultaneous linked Git worktrees and survives another client closing', {
+  skip: process.env.ACE_TEST_REAL_CBM !== 'true',
+  timeout: 180_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ace-cbm-worktrees-'));
+  const parent = join(temp, 'parent');
+  const child = join(temp, 'child');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await mkdir(parent);
+  await writeFile(join(parent, 'service.ts'), 'export function parentOnlyFixture() { return 11; }\n');
+  git(parent, 'init', '--quiet');
+  git(parent, 'add', 'service.ts');
+  git(parent, '-c', 'user.name=ACE Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture');
+  git(parent, 'worktree', 'add', '-b', 'agent-child', child);
+  await writeFile(join(child, 'service.ts'), 'export function childOnlyFixture() { return 22; }\n');
+
+  const a = makeCodebaseMemoryGraph({ rootPath: parent, candidates: () => [] });
+  const b = makeCodebaseMemoryGraph({ rootPath: child, candidates: () => [] });
+  try {
+    const indexed = await Promise.all([Effect.runPromise(a.reindex()), Effect.runPromise(b.reindex())]);
+    assert.ok(indexed.every((result) => result._tag === 'Ok'), JSON.stringify(indexed));
+    const [parentOutline, childOutline] = await Promise.all([
+      Effect.runPromise(a.outline('service.ts' as never)), Effect.runPromise(b.outline('service.ts' as never)),
+    ]);
+    assert.equal(parentOutline._tag, 'Ok', JSON.stringify(parentOutline));
+    assert.equal(childOutline._tag, 'Ok', JSON.stringify(childOutline));
+    assert.ok(parentOutline.value.some((entry) => entry.name === 'parentOnlyFixture'));
+    assert.ok(parentOutline.value.every((entry) => entry.name !== 'childOnlyFixture'));
+    assert.ok(childOutline.value.some((entry) => entry.name === 'childOnlyFixture'));
+    assert.ok(childOutline.value.every((entry) => entry.name !== 'parentOnlyFixture'));
+    await a.close();
+    const stillActive = await Effect.runPromise(b.outline('service.ts' as never));
+    assert.equal(stillActive._tag, 'Ok', JSON.stringify(stillActive));
+    assert.ok(stillActive.value.some((entry) => entry.name === 'childOnlyFixture'));
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    await rm(temp, { recursive: true, force: true });
   }
 });

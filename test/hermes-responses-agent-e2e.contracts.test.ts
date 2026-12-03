@@ -120,6 +120,8 @@ typing.override = lambda function: function
 # This is an offline import/endpoint-guard test: stub only optional Harbor
 # adapter dependencies so the PR-focused Node CI needs no Python packages.
 yaml = types.ModuleType("yaml")
+yaml.safe_load = json.loads
+yaml.dump = lambda value, **kwargs: json.dumps(value)
 sys.modules["yaml"] = yaml
 pydantic = types.ModuleType("pydantic")
 pydantic.Field = lambda default=None, **kwargs: default
@@ -182,6 +184,17 @@ spec = importlib.util.spec_from_file_location("c07_harbor_adapter", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 validate = module.HermesCodexOAuth._validate_bifrost_endpoint
+configure = module.HermesCodexOAuth._provider_config
+for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
+    result = json.loads(configure(json.dumps({"delegation": delegation}), "high", False))
+    assert result["delegation"] == delegation
+for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
+    try:
+        configure(json.dumps({"delegation": delegation}), "high", False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unsupported delegation workspace configuration was accepted")
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 pin = hashlib.sha256(endpoint.encode()).hexdigest()
 assert validate(endpoint, pin) == endpoint

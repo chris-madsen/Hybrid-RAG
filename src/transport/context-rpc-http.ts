@@ -201,23 +201,88 @@ export const createContextRpcServer = (
   });
 };
 
-export const runContextRpcHttp = async (
+/** Listening RPC plus lifecycle signals, split so provider initialization can run after bind. */
+export interface ContextRpcHttpServerHandle {
+  readonly closed: Promise<void>;
+  readonly failure: Promise<never>;
+  readonly close: () => Promise<void>;
+}
+
+export const startContextRpcHttpServer = async (
   service: ContextRpcHttpService,
   options: ContextRpcHttpOptions = {},
-): Promise<void> => {
+): Promise<ContextRpcHttpServerHandle> => {
   const host = options.host ?? process.env.ACE_CONTEXT_RPC_HOST ?? '127.0.0.1';
   if (!isLoopbackContextRpcHost(host)) throw new Error('ACE context RPC host must be a loopback address');
   const server = createContextRpcServer(service, options);
   const port = options.port ?? Number(process.env.ACE_CONTEXT_RPC_PORT ?? '8765');
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, () => {
-      process.stderr.write(`ace-context-rpc listening host=${host} port=${port} schema=${schemaVersion}\n`);
+
+  let listening = false;
+  let resolveClosed: () => void = () => undefined;
+  let rejectFailure: (cause: Error) => void = () => undefined;
+  let closePromise: Promise<void> | undefined;
+  const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
+  const failure = new Promise<never>((_resolve, reject) => { rejectFailure = reject; });
+  void failure.catch(() => undefined);
+
+  const close = (): Promise<void> => {
+    if (closePromise !== undefined) return closePromise;
+    if (!server.listening) {
+      resolveClosed();
+      closePromise = Promise.resolve();
+      return closePromise;
+    }
+    closePromise = new Promise<void>((resolve, reject) => {
+      server.close((cause) => {
+        if (cause !== undefined) reject(cause);
+        else resolve();
+      });
+    }).then(() => { resolveClosed(); });
+    return closePromise;
+  };
+  const shutdown = (): void => {
+    void close().catch((cause) => {
+      process.stderr.write('ace-context-rpc shutdown failed\n');
+      process.exitCode = 1;
+      rejectFailure(cause instanceof Error ? cause : new Error('ACE context RPC shutdown failed'));
     });
-    const shutdown = (): void => {
-      server.close(() => resolve());
-    };
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
+  };
+  server.once('close', () => {
+    listening = false;
+    process.off('SIGINT', shutdown);
+    process.off('SIGTERM', shutdown);
+    resolveClosed();
   });
+  server.on('error', (cause) => {
+    rejectFailure(cause);
+    if (listening) void close().catch(() => undefined);
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (cause: Error): void => reject(cause);
+      server.once('error', onError);
+      server.listen(port, host, () => {
+        server.off('error', onError);
+        listening = true;
+        process.stderr.write(`ace-context-rpc listening host=${host} port=${port} schema=${schemaVersion}\n`);
+        resolve();
+      });
+    });
+  } catch (cause) {
+    await close().catch(() => undefined);
+    throw cause;
+  }
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  return { closed, failure, close };
+};
+
+export const runContextRpcHttp = async (
+  service: ContextRpcHttpService,
+  options: ContextRpcHttpOptions = {},
+): Promise<void> => {
+  const server = await startContextRpcHttpServer(service, options);
+  await Promise.race([server.closed, server.failure]);
 };

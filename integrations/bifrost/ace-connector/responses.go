@@ -345,7 +345,11 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 	if int64(len(wire)) > maxEnvelopeBytes(maxBody) {
 		return invalid, nil, errors.New("native projection envelope exceeds bound")
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	projectionTimeout := c.ProjectionTimeout
+	if projectionTimeout <= 0 || projectionTimeout > 180*time.Second {
+		projectionTimeout = 30 * time.Second
+	}
+	deadline := time.Now().Add(projectionTimeout)
 	if d := time.UnixMilli(req.DeadlineEpochMs); d.Before(deadline) {
 		deadline = d
 	}

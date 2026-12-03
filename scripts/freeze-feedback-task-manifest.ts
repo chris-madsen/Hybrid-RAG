@@ -11,15 +11,23 @@ const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes)
 
 const usage = (): never => {
   throw new Error(
-    'Usage: tsx scripts/freeze-feedback-task-manifest.ts --tasks <tasks.json|tasks.jsonl> --dataset-revision <40+hex> --dataset-sha256 <sha256> --output <external-dir> (--smoke-id <id> | --main-id <id> x10 --holdout-id <id> x10 | --holdout-only-id <id> x10)',
+    'Usage: tsx scripts/freeze-feedback-task-manifest.ts --tasks <tasks.json|tasks.jsonl> --dataset-revision <40+hex> --dataset-sha256 <sha256> --output <external-dir> [--repetitions N] (--smoke-id <id> | --main-id <id> xN --holdout-id <id> xN | --holdout-only-id <id> xN)',
   );
 };
+
+const datasetTaskCounts = {
+  'scale-ai/swe-atlas-qna': 10,
+  'local/ace-suite': 10,
+  'upstream/codebase-memory-typescript': 5,
+  'princeton-nlp/SWE-bench_Verified': 10,
+} as const;
 
 const parseArgs = (): {
   readonly tasksPath: string;
   readonly datasetRevision: string;
   readonly datasetSha256: string;
-  readonly datasetId: string;
+  readonly datasetId: keyof typeof datasetTaskCounts;
+  readonly repetitions: number;
   readonly outputDirectory: string;
   readonly smokeId?: string;
   readonly mainIds: readonly string[];
@@ -30,35 +38,43 @@ const parseArgs = (): {
   let tasksPath: string | undefined;
   let datasetRevision: string | undefined;
   let datasetSha256: string | undefined;
-  let datasetId = 'scale-ai/swe-atlas-qna';
+  let datasetId: string = 'scale-ai/swe-atlas-qna';
+  let repetitions = 1;
   let outputDirectory: string | undefined;
   let smokeId: string | undefined;
   const mainIds: string[] = [];
   const holdoutIds: string[] = [];
   const holdoutOnlyIds: string[] = [];
+  const handlers: Readonly<Record<string, (value: string) => void>> = {
+    '--tasks': (value) => { tasksPath = value; },
+    '--dataset-revision': (value) => { datasetRevision = value; },
+    '--dataset-sha256': (value) => { datasetSha256 = value; },
+    '--dataset-id': (value) => { datasetId = value; },
+    '--repetitions': (value) => { repetitions = Number(value); },
+    '--output': (value) => { outputDirectory = value; },
+    '--smoke-id': (value) => { smokeId = value; },
+    '--main-id': (value) => { mainIds.push(value); },
+    '--holdout-id': (value) => { holdoutIds.push(value); },
+    '--holdout-only-id': (value) => { holdoutOnlyIds.push(value); },
+  };
   while (args.length > 0) {
     const name = args.shift();
     const value = args.shift();
-    if (name === '--tasks') tasksPath = value;
-    else if (name === '--dataset-revision') datasetRevision = value;
-    else if (name === '--dataset-sha256') datasetSha256 = value;
-    else if (name === '--dataset-id') datasetId = value ?? datasetId;
-    else if (name === '--output') outputDirectory = value;
-    else if (name === '--smoke-id') smokeId = value;
-    else if (name === '--main-id' && value !== undefined) mainIds.push(value);
-    else if (name === '--holdout-id' && value !== undefined) holdoutIds.push(value);
-    else if (name === '--holdout-only-id' && value !== undefined) holdoutOnlyIds.push(value);
-    else return usage();
+    const handler = name === undefined ? undefined : handlers[name];
+    if (handler === undefined || value === undefined) return usage();
+    handler(value);
   }
+  const baseTaskCount = Object.hasOwn(datasetTaskCounts, datasetId)
+    ? datasetTaskCounts[datasetId as keyof typeof datasetTaskCounts] : undefined;
   const smokeSelection = smokeId !== undefined
     && mainIds.length === 0 && holdoutIds.length === 0 && holdoutOnlyIds.length === 0;
-  const mainSelection = smokeId === undefined
-    && mainIds.length === 10 && holdoutIds.length === 10 && holdoutOnlyIds.length === 0;
-  const holdoutSelection = smokeId === undefined
-    && mainIds.length === 0 && holdoutIds.length === 0 && holdoutOnlyIds.length === 10;
+  const mainSelection = smokeId === undefined && baseTaskCount !== undefined
+    && mainIds.length === baseTaskCount && holdoutIds.length === baseTaskCount && holdoutOnlyIds.length === 0;
+  const holdoutSelection = smokeId === undefined && baseTaskCount !== undefined
+    && mainIds.length === 0 && holdoutIds.length === 0 && holdoutOnlyIds.length === baseTaskCount;
   if (tasksPath === undefined || datasetRevision === undefined || datasetSha256 === undefined || outputDirectory === undefined
-    || [smokeSelection, mainSelection, holdoutSelection].filter(Boolean).length !== 1
-    || (datasetId !== 'scale-ai/swe-atlas-qna' && datasetId !== 'local/ace-suite')) return usage();
+    || !Number.isSafeInteger(repetitions) || repetitions < 1 || repetitions > 10
+    || [smokeSelection, mainSelection, holdoutSelection].filter(Boolean).length !== 1) return usage();
   const selectedIds = smokeSelection ? [smokeId!] : mainSelection ? [...mainIds, ...holdoutIds] : holdoutOnlyIds;
   if (!revisionPattern.test(datasetRevision) || !digestPattern.test(datasetSha256)
     || new Set(selectedIds).size !== selectedIds.length || selectedIds.some((id) => !nonEmpty(id))) return usage();
@@ -66,7 +82,8 @@ const parseArgs = (): {
     tasksPath: resolve(tasksPath),
     datasetRevision,
     datasetSha256,
-    datasetId,
+    datasetId: datasetId as keyof typeof datasetTaskCounts,
+    repetitions,
     outputDirectory: resolve(outputDirectory),
     ...(smokeId === undefined ? {} : { smokeId }),
     mainIds,
@@ -118,24 +135,39 @@ const main = async (): Promise<void> => {
     if (existsSync(resolve(args.outputDirectory, 'task-manifest.json'))) throw new Error('BLOCKED: frozen task manifest already exists and cannot be overwritten');
     const tasks = await readTasks(args.tasksPath);
     const byId = new Map(tasks.map((task) => [task.id, task] as const));
-    const select = (ids: readonly string[], name: string): readonly FeedbackTaskIdentity[] => ids.map((id) => {
+    const expand = (ids: readonly string[], name: string): readonly FeedbackTaskIdentity[] => ids.flatMap((id) => {
       const task = byId.get(id);
       if (task === undefined) throw new Error(`BLOCKED: ${name} task ${id} is missing from the pinned dataset export`);
-      return task;
+      return Array.from({ length: args.repetitions }, (_, offset) => {
+        const repetitionIndex = offset + 1;
+        const repeated = args.repetitions === 1 ? task : {
+          ...task,
+          id: `${task.id}-r${repetitionIndex}`,
+          baseTaskId: task.id,
+          repetitionIndex,
+          ...(task.taskPath === undefined ? {} : { taskPath: `${task.taskPath}/r${repetitionIndex}` }),
+        };
+        return {
+          ...repeated,
+          baseTaskId: repeated.baseTaskId ?? task.id,
+          repetitionIndex: repeated.repetitionIndex ?? repetitionIndex,
+        };
+      });
     });
-    const smoke = args.smokeId === undefined ? undefined : select([args.smokeId], 'smoke')[0];
-    if (args.smokeId !== undefined && smoke === undefined) throw new Error('BLOCKED: smoke task selection is empty');
+    const smokeTasks = args.smokeId === undefined ? [] : expand([args.smokeId], 'smoke');
+    if (args.smokeId !== undefined && smokeTasks.length === 0) throw new Error('BLOCKED: smoke task selection is empty');
     const manifest = {
       schemaVersion: 1 as const,
       selection: args.smokeId !== undefined ? 'smoke' as const : args.holdoutOnlyIds.length > 0 ? 'holdout' as const : 'main' as const,
+      repetitions: args.repetitions,
       dataset: {
         id: args.datasetId,
         revision: args.datasetRevision,
         rawSha256: args.datasetSha256,
       },
-      tasks: args.smokeId !== undefined ? [smoke] : args.holdoutOnlyIds.length > 0
-        ? select(args.holdoutOnlyIds, 'holdout-only') : select(args.mainIds, 'main'),
-      holdout: args.smokeId !== undefined || args.holdoutOnlyIds.length > 0 ? [] : select(args.holdoutIds, 'holdout'),
+      tasks: args.smokeId !== undefined ? smokeTasks : args.holdoutOnlyIds.length > 0
+        ? expand(args.holdoutOnlyIds, 'holdout-only') : expand(args.mainIds, 'main'),
+      holdout: args.smokeId !== undefined || args.holdoutOnlyIds.length > 0 ? [] : expand(args.holdoutIds, 'holdout'),
     };
     const validated = validateFeedbackTaskManifest(manifest);
     if (validated._tag === 'Err') throw new Error(`BLOCKED: ${validated.error.path}: ${validated.error.message}`);

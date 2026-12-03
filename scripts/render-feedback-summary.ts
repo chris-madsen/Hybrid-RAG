@@ -24,6 +24,16 @@ const markdownCell = (value: unknown): string => {
   const text = value === null || value === undefined ? 'UNKNOWN' : String(value);
   return text.replaceAll('|', '\\|').replaceAll('\n', ' ');
 };
+const percentile = (values: readonly number[], quantile: number): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(values.length * quantile) - 1)] ?? null;
+};
+const latencyLabel = (values: readonly (number | null)[]): string => {
+  const known = values.filter((value): value is number => value !== null);
+  return known.length === 0 ? 'UNKNOWN'
+    : `n=${known.length}/${values.length}, p50=${percentile(known, 0.5)}ms, p95=${percentile(known, 0.95)}ms`;
+};
 
 const usage = (): never => {
   throw new Error('Usage: tsx scripts/render-feedback-summary.ts <feedback-run-directory> <benchmarks/reports/output.md>');
@@ -114,6 +124,13 @@ const main = async (): Promise<void> => {
   const costTelemetry = object(manifest.costTelemetry);
   const nonModelCosts = object(costTelemetry?.nonModelExternalAndInfrastructure);
   const totalExternalCosts = object(costTelemetry?.totalExternal);
+  const nativeDurations = report.value.rows.map((row) => row.durationNativeMs);
+  const aceDurations = report.value.rows.map((row) => row.durationAceMs);
+  const trialCount = report.value.rows.length;
+  const nativeFailures = report.value.rows.filter((row) => row.nativeQuality === 'fail').length;
+  const aceFailures = report.value.rows.filter((row) => row.aceQuality === 'fail').length;
+  const nativePartials = report.value.rows.filter((row) => row.nativeQuality === 'partial').length;
+  const acePartials = report.value.rows.filter((row) => row.aceQuality === 'partial').length;
   const lines = [
     '# ACE Harbor feedback summary',
     '',
@@ -127,32 +144,42 @@ const main = async (): Promise<void> => {
     `- Harbor agent-reported model-cost fields (not total external cost): native=${report.value.nativeCostUsd ?? 'UNKNOWN'} USD; ACE=${report.value.aceCostUsd ?? 'UNKNOWN'} USD`,
     `- Non-model external/infrastructure cost: ${costLabel(nonModelCosts)}`,
     `- Total external cost: ${costLabel(totalExternalCosts)}`,
+    `- Paired trial denominator: ${trialCount}`,
+    `- Failed trials: native=${nativeFailures}; ACE=${aceFailures}`,
+    `- Partial-quality trials: native=${nativePartials}; ACE=${acePartials}`,
+    `- Full-session Hermes tool calls: native=${report.value.nativeToolCalls ?? 'UNKNOWN'}; ACE=${report.value.aceToolCalls ?? 'UNKNOWN'}`,
+    `- Full-session Hermes tool results: native=${report.value.nativeToolResults ?? 'UNKNOWN'}; ACE=${report.value.aceToolResults ?? 'UNKNOWN'}`,
+    `- Native cached-input subset: ${report.value.nativeCachedInputTokens ?? 'UNKNOWN'}; ACE cached-input subset: ${report.value.aceCachedInputTokens ?? 'UNKNOWN'}`,
+    `- Native reasoning subset: ${report.value.nativeReasoningOutputTokens ?? 'UNKNOWN'}; ACE reasoning subset: ${report.value.aceReasoningOutputTokens ?? 'UNKNOWN'}`,
+    `- Latency: native ${latencyLabel(nativeDurations)}; ACE ${latencyLabel(aceDurations)}`,
+    `- Observed token ratio: ${report.value.observedTokenRatio ?? 'UNKNOWN'} (not causal ACE attribution without accepted final-wire evidence)` ,
     `- Completed evidence stages: ${completedEvidenceStages.length === 0 ? 'NONE' : completedEvidenceStages.join(', ')}`,
     `- Raw manifest SHA-256: ${sha256(manifestBytes)}`,
     `- Metrics SHA-256: ${sha256(metricsBytes)}`,
     `- Task manifest SHA-256: ${sha256(taskManifestBytes)}`,
     `- Raw artifact count: ${artifacts.value.length}`,
     '',
-    '| Task ID | Gold found@k | LSP proof | ACE called | Native total | Native cached subset | Native reasoning subset | ACE total | ACE cached subset | ACE reasoning subset | Quality Δ | Observed ratio | Status |',
-    '|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|',
+    '| Task ID | Repeat | Native quality | ACE quality | Native tool calls | ACE tool calls | Native tokens | ACE tokens | Native latency ms | ACE latency ms | Quality Δ | Observed ratio | Causal ratio | Status |',
+    '|---|---:|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|',
     ...report.value.rows.map((row) => [
-      row.taskId,
-      'UNKNOWN',
-      'UNKNOWN',
-      row.aceCalled === null ? 'UNKNOWN' : row.aceCalled ? '1' : '0',
+      row.baseTaskId ?? row.taskId,
+      row.repetitionIndex ?? 1,
+      row.nativeQuality,
+      row.aceQuality,
+      row.nativeToolCalls,
+      row.aceToolCalls,
       row.nativeTotalTokens,
-      row.nativeCachedInputTokens,
-      row.nativeReasoningOutputTokens,
       row.aceTotalTokens,
-      row.aceCachedInputTokens,
-      row.aceReasoningOutputTokens,
+      row.durationNativeMs,
+      row.durationAceMs,
       row.qualityDelta,
+      row.observedTokenRatio,
       row.tokenRatio,
       row.status,
     ].map(markdownCell).join(' | ')),
     '',
     'Token totals are provider input plus output; cached input and reasoning output are subsets and are not added again.',
-    'Observed ratios are not causal savings unless DBC-12 acceptance is measured-not-necessarily-5x. The retrieval columns remain UNKNOWN; RepoBench retrieval evidence is reported separately.',
+    'Observed token ratios describe the paired sessions even when final-wire attribution is unknown. The causal ratio remains UNKNOWN until the route-specific evidence gate passes. Cached and reasoning counts are subsets, not extra tokens.',
   ];
   await writeFile(outputPath, `${lines.join('\n')}\n`, 'utf8');
   process.stdout.write(`${JSON.stringify({ output: outputPath, status: report.value.status, rawArtifacts: artifacts.value.length })}\n`);

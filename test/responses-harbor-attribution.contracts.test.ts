@@ -70,6 +70,20 @@ const writeTrial = (
   return directory;
 };
 
+const writeHermesSession = (trialDirectory: string, toolCalls: number): void => {
+  const calls = Array.from({ length: toolCalls }, (_, index) => ({ id: `call-${index + 1}` }));
+  const messages = [
+    { role: 'user', content: 'complete the frozen task' },
+    { role: 'assistant', content: null, tool_calls: calls },
+    ...calls.map((call) => ({ role: 'tool', tool_call_id: call.id, content: 'tool result' })),
+    { role: 'assistant', content: 'task completed' },
+  ];
+  writeFileSync(join(trialDirectory, 'agent', 'hermes-session.jsonl'), `${JSON.stringify({
+    id: `session-${toolCalls}`,
+    messages,
+  })}\n`);
+};
+
 test('C08 feedback collector and renderer keep unsigned delivery, missing costs, and ratios diagnostic', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-c08-harbor-attribution-'));
   try {
@@ -83,21 +97,23 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     const aceRoot = join(root, 'ace');
     mkdirSync(nativeRoot);
     mkdirSync(aceRoot);
-    writeTrial(nativeRoot, 'native-trial', {
+    const nativeTrialDirectory = writeTrial(nativeRoot, 'native-trial', {
       n_input_tokens: 100,
       n_cache_tokens: 20,
       n_output_tokens: 30,
       n_reasoning_tokens: 7,
       cost_usd: 0.01,
     });
+    writeHermesSession(nativeTrialDirectory, 2);
     const projectionRequestId = `ace-${'8'.repeat(32)}`;
-    writeTrial(aceRoot, 'ace-trial', {
+    const aceTrialDirectory = writeTrial(aceRoot, 'ace-trial', {
       n_input_tokens: 40,
       n_cache_tokens: 10,
       n_output_tokens: 15,
       n_reasoning_tokens: 5,
       cost_usd: 0.005,
     }, projectionRequestId);
+    writeHermesSession(aceTrialDirectory, 4);
     const nativeAggregate = join(nativeRoot, 'aggregate.json');
     const aceAggregate = join(aceRoot, 'aggregate.json');
     writeFileSync(nativeAggregate, JSON.stringify({ n_total_trials: 1 }));
@@ -125,6 +141,16 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     assert.equal(metrics.aceCachedInputTokens, 10);
     assert.equal(metrics.nativeReasoningOutputTokens, 7);
     assert.equal(metrics.aceReasoningOutputTokens, 5);
+    assert.equal(metrics.nativeToolCalls, 2);
+    assert.equal(metrics.aceToolCalls, 4);
+    assert.equal(metrics.nativeToolResults, 2);
+    assert.equal(metrics.aceToolResults, 4);
+    assert.equal(metrics.observedTokenRatio, 130 / 55);
+    const sessionUsage = JSON.parse(readFileSync(join(runDirectory, 'hermes-session-usage.json'), 'utf8')) as {
+      readonly trials: readonly { readonly toolCallCount: number | null; readonly toolResultCount: number | null; readonly toolLoopStatus: string }[];
+    };
+    assert.deepEqual(sessionUsage.trials.map((trial) => [trial.toolCallCount, trial.toolResultCount]), [[2, 2], [4, 4]]);
+    assert.ok(sessionUsage.trials.every((trial) => trial.toolLoopStatus === 'complete'));
     assert.equal(metrics.tokenRatio, null, 'projection and retrieval traces cannot attribute model-bound savings');
     assert.equal(metrics.aceCorrelatedCalls, 0);
 
@@ -160,6 +186,8 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     assert.match(summary, /Fivefold claim: NOT_ALLOWED/u);
     assert.match(summary, /Final-wire evidence: NOT_RUN/u);
     assert.match(summary, /Non-model external\/infrastructure cost: UNKNOWN/u);
+    assert.match(summary, /Full-session Hermes tool calls: native=2; ACE=4/u);
+    assert.match(summary, /Observed token ratio: 2\.3636363636363638/u);
     assert.match(summary, /Token totals are provider input plus output/u);
     assert.match(summary, /Native reasoning subset/u);
 

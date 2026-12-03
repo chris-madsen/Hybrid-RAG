@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { readHarborFourArmLedgerArtifacts, readHarborFourArmTrialObservations } from '../src/adapters/harbor-four-arm-trial-evidence.js';
-import { readHarborFeedbackTrialObservations } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import { readHarborFeedbackTrialObservations, resolveHarborFeedbackTask } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import type { FeedbackTaskManifest } from '../src/domain/feedback-loop-experiment.js';
 import { evaluateNativeResponsesStreamEvidence } from '../src/domain/native-responses-stream-receipt.js';
 
 const withTrial = async (fn: (root: string, dir: string, aggregate: string) => Promise<void>): Promise<void> => {
@@ -137,6 +138,35 @@ test('feedback adapter binds unsigned stream summaries to the exact Gateway proj
 });
 
 
+test('feedback adapter maps upstream reward values and retains timeout failures', async () => {
+  await withTrial(async (_, dir, aggregate) => {
+    const resultPath = join(dir, 'result.json');
+    const writeReward = async (reward: number | null, timedOut = false): Promise<void> => {
+      await writeFile(resultPath, JSON.stringify({
+        trial_id: 't1',
+        task_name: 'task-1',
+        started_at: '2026-11-14T10:00:00Z',
+        finished_at: '2026-11-14T10:01:00Z',
+        verifier_result: reward === null ? null : { rewards: { reward } },
+        exception_info: timedOut ? { type: 'VerifierTimeoutError' } : null,
+        timed_out: timedOut,
+        agent_result: { n_input_tokens: 120, n_output_tokens: 15 },
+      }));
+    };
+    await writeReward(1);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'pass');
+    await writeReward(0.5);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'partial');
+    await writeReward(0);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
+    await writeReward(null, true);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail');
+    await writeReward(1, true);
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'fail',
+      'a stale positive reward must not make a timed-out trial pass');
+  });
+});
+
 test('AR10 parses and hashes a same-byte versioned usage event from a real evidence file', async () => {
   await withTrial(async (root, dir) => {
     const data = {
@@ -183,4 +213,31 @@ test('AR10 rejects a symlink to a file outside the frozen workspace using the op
   } finally {
     await rm(external, { recursive: true, force: true });
   }
+});
+
+
+test('pinned SWE-bench repeats resolve by local task identity, not shared Harbor package name', () => {
+  const root = join(tmpdir(), 'ace-frozen-swebench');
+  const tasks = [1, 2, 3].map((repetitionIndex) => ({
+    id: `repo__project-123-r${repetitionIndex}`, baseTaskId: 'repo__project-123', repetitionIndex,
+    taskPath: `tasks/repo__project-123/r${repetitionIndex}`,
+    sourceRevision: 'a'.repeat(40), sourceDigest: 'b'.repeat(64), taskDigest: 'c'.repeat(64),
+  }));
+  const manifest: FeedbackTaskManifest = {
+    schemaVersion: 1, selection: 'smoke', repetitions: 3,
+    dataset: { id: 'princeton-nlp/SWE-bench_Verified', revision: 'd'.repeat(40), rawSha256: 'e'.repeat(64) },
+    tasks, holdout: [],
+  };
+  const name = 'swe-bench/swebench-verified__repo__project-123';
+  for (const task of tasks) {
+    assert.equal(resolveHarborFeedbackTask(manifest, root, name,
+      { task_id: { path: join(root, task.taskPath) } }).id, task.id);
+  }
+  for (const result of [{}, { task_id: { path: tasks[0]!.taskPath } },
+    { task_id: { path: join(root, 'different', tasks[0]!.taskPath) } },
+    { task_id: { path: join(root, tasks[0]!.taskPath), git_url: 'https://example.invalid' } }]) {
+    assert.throws(() => resolveHarborFeedbackTask(manifest, root, name, result), /BLOCKED/u);
+  }
+  assert.throws(() => resolveHarborFeedbackTask(manifest, root, 'wrong-name',
+    { task_id: { path: join(root, tasks[0]!.taskPath) } }), /BLOCKED/u);
 });

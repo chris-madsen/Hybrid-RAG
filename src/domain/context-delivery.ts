@@ -104,8 +104,8 @@ const structuralOutline = (item: RetrievalEvidence): string | undefined => {
  */
 const bundleIdentity = (bundle: ContextBundle, receiptScope: string | undefined): BundleId =>
   sha256('ace-bundle-v2\0' + JSON.stringify({
-    // Whole-bundle reuse is strictly workspace scoped. An equal-looking
-    // citation in another workspace is not evidence already seen by this one.
+    // Whole-bundle reuse is strictly caller scoped. An equal-looking
+    // citation in another workspace/session is not proof of prior delivery.
     receiptScope: receiptScope?.trim() ?? null,
     query: bundle.query,
     evidence: bundle.evidence.map((item) => [
@@ -137,7 +137,7 @@ export interface ContextReceiptInput {
   readonly knownBundleId?: string;
   /** Exact visible text in this native request, never inferred host history. */
   readonly visibleNativeInputText?: readonly string[];
-  /** Internal workspace scope; never serialized into the Gateway response. */
+  /** Internal caller scope (workspace and session for transforms); never serialized into the Gateway response. */
   readonly receiptScope?: string;
 }
 

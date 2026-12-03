@@ -194,7 +194,11 @@ export const makeContextTransformService = (ports: ContextTransformPorts): Conte
         ...(request.knownEvidenceIds === undefined ? {} : { knownEvidenceIds: request.knownEvidenceIds }),
         ...(request.visibleNativeInputText === undefined ? {}
           : { visibleNativeInputText: request.visibleNativeInputText }),
-        receiptScope: String(workspaceId.value),
+        // A shared source index is not evidence that another agent has seen
+        // this source. Receipt identities belong to the requesting session.
+        // The native Gateway sends no known receipts, only this request's
+        // visible input; no conversational state is retained by ACE.
+        receiptScope: JSON.stringify([workspaceId.value, sessionId.value]),
       },
     );
     // A completed, unambiguous search with zero relevant evidence is not a

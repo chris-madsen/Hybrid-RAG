@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdtemp, mkdir, open, readdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, tmpdir, totalmem } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -56,18 +56,6 @@ const assertNoExternalRetrievalProcesses = (rootPid) => {
   assert.deepEqual(forbidden, [], 'native CBM mode must not start legacy vector, embedding, reranker or external LSP processes');
   return [...new Set(descendants.map((entry) => basename(entry.command.trim().split(/\s+/u)[0] ?? 'unknown')))].sort();
 };
-const actualNativeChild = async (rootPid) => {
-  const matches = [];
-  for (const entry of processDescendants(rootPid)) {
-    try {
-      const executable = basename(await readlink(`/proc/${entry.pid}/exe`));
-      if (executable === 'codebase-memory-mcp') matches.push(entry);
-    } catch { /* process exited between observations */ }
-  }
-  assert.equal(matches.length, 1, 'exactly one actual native CBM executable must be running');
-  assert.equal(matches[0].parentPid, rootPid, 'ACE must own the native child directly, not an npm shim');
-  return matches[0];
-};
 const readProviderTrace = async (path) => {
   try {
     const content = (await readFile(path, 'utf8')).trim();
@@ -97,6 +85,9 @@ const code = [
 const native = true;
 assert.notEqual(process.env.ACE_REAL_PROJECTION_NATIVE_CBM, 'false', 'historical vector projection is retired');
 const scale = process.env.ACE_REAL_PROJECTION_NATIVE_SCALE === 'true';
+let corpusTree;
+let corpusFiles;
+let corpusBytes;
 // Frozen development corpus: actual source from the exact built ACE commit,
 // not generated filler or a release-grade external holdout.
 const scaleCases = [
@@ -108,12 +99,9 @@ const scaleCases = [
 const initialQuery = scale ? scaleCases[0].query : 'Find retryAfterTransientFailure and its definition.';
 const chainModel = 'gpt-5.6-sol';
 const chainTracePath = join(directory, 'chain-retrieval-trace.jsonl');
-let corpusTree;
-let corpusFiles;
-let corpusBytes;
 const restart = process.env.ACE_REAL_PROJECTION_NATIVE_RESTART === 'true';
-const deadline = process.env.ACE_REAL_PROJECTION_NATIVE_DEADLINE === 'true';
 const nonGit = process.env.ACE_REAL_PROJECTION_NATIVE_NON_GIT === 'true';
+const hermesWorktrees = process.env.ACE_REAL_PROJECTION_NATIVE_HERMES_WORKTREES === 'true';
 const filler = Array.from({ length: 8 }, (_, i) => 'export const filler_' + i + ' = ' + i + ';').join('\n');
 const codePath = join(workspace, 'service.ts');
 if (scale) {
@@ -133,31 +121,25 @@ if (native && !nonGit) {
   git('add', '.');
   git('-c', 'user.name=ACE Test', '-c', 'user.email=ace@example.invalid', 'commit', '--quiet', '-m', 'native fixture');
 }
+const childNames = ['subagent-one', 'subagent-two'];
+if (hermesWorktrees) {
+  assert.ok(!nonGit && !scale && !localChain);
+  for (const name of childNames) {
+    const childRoot = join(workspace, '.worktrees', name);
+    git('worktree', 'add', '--quiet', '--detach', childRoot, 'HEAD');
+    await writeFile(join(childRoot, 'service.ts'), code.replace('return value;', "return value + '" + name + "';") + filler + '\n');
+  }
+}
 const outage = process.env.ACE_REAL_PROJECTION_OUTAGE === 'true' || process.env.ACE_REAL_PROJECTION_HARD_OUTAGE === 'true';
-const race = process.env.ACE_REAL_PROJECTION_RACE === 'true';
 const mutations = process.env.ACE_REAL_PROJECTION_NATIVE_MUTATIONS === 'true';
-const recovery = process.env.ACE_REAL_PROJECTION_NATIVE_RECOVERY === 'true';
 const worktree = process.env.ACE_REAL_PROJECTION_NATIVE_WORKTREE === 'true';
-const cancellation = process.env.ACE_REAL_PROJECTION_NATIVE_CANCELLATION === 'true';
-const daemonRecovery = process.env.ACE_REAL_PROJECTION_NATIVE_DAEMON_RECOVERY === 'true';
-const sharedCache = process.env.ACE_REAL_PROJECTION_NATIVE_SHARED_CACHE === 'true';
-assert.ok(!sharedCache || (process.env.ACE_REAL_PROJECTION_ISOLATED_CONTAINER === 'true'
-  && process.platform === 'linux' && !outage && !race && !mutations && !recovery && !worktree
-  && !cancellation && !restart && !deadline && !nonGit && !scale && !daemonRecovery), 'shared-cache fault injection requires an isolated Linux container');
-assert.ok(!daemonRecovery || (process.env.ACE_REAL_PROJECTION_ISOLATED_CONTAINER === 'true'
-  && process.platform === 'linux' && !outage && !race && !mutations && !recovery && !worktree
-  && !cancellation && !restart && !deadline && !nonGit && !scale), 'daemon fault injection is restricted to the isolated container fixture');
-assert.ok(!cancellation || (native && !outage && !race && !mutations && !recovery && !worktree), 'native cancellation requires a healthy standalone fixture');
-assert.ok(!worktree || (native && !outage && !race && !mutations && !recovery), 'native worktree evidence requires a healthy standalone fixture');
-assert.ok(!recovery || (native && !outage && !race && !mutations), 'native recovery requires a healthy standalone native fixture');
-assert.ok(!mutations || (native && !outage && !race), 'native mutation test requires a healthy native-only fixture');
-assert.ok(!(restart || deadline || nonGit) || (native && !outage && !race && !mutations && !recovery && !worktree && !cancellation), 'new native scenarios require standalone healthy fixture');
-assert.ok([restart, deadline, nonGit, scale].filter(Boolean).length <= 1);
-assert.ok(!scale || (native && !outage && !race && !mutations && !recovery && !worktree && !cancellation));
-assert.ok(!(native && race), 'historical embedding delay is not a native CBM race oracle');
+assert.ok(!worktree || (native && !outage && !mutations), 'native worktree evidence requires a healthy standalone fixture');
+assert.ok(!mutations || (native && !outage), 'native mutation test requires a healthy native-only fixture');
+assert.ok(!(restart || nonGit) || (native && !outage && !mutations && !worktree), 'native restart/non-Git scenarios require a standalone healthy fixture');
+assert.ok([restart, nonGit, scale].filter(Boolean).length <= 1);
+assert.ok(!scale || (native && !outage && !mutations && !worktree));
 if (localChain) {
-  assert.ok(!outage && !race && !mutations && !recovery && !worktree && !cancellation
-    && !daemonRecovery && !sharedCache && !restart && !deadline && !nonGit && !scale);
+  assert.ok(!outage && !mutations && !worktree && !restart && !nonGit && !scale);
   assertLoopbackOnlyNetworkNamespace();
 }
 const maxWait = Number(process.env.ACE_REAL_PROJECTION_TIMEOUT_MS || '180000');
@@ -188,6 +170,7 @@ const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPa
     ...nativeEnvironment,
     ACE_RUNTIME_ROOT: runtime.runtimeRoot,
     ACE_WORKSPACE_ROOT: workspace,
+    ACE_HERMES_WORKTREE_ROOT: hermesWorktrees ? workspace : '',
     ACE_ALLOWED_ROOTS: directory,
     ACE_STATE_DIR: join(directory, 'state'),
     ACE_ARTIFACT_DIR: join(directory, 'artifacts'),
@@ -219,8 +202,8 @@ const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPa
 });
 // The upstream daemon detaches from the frontend process group via setsid().
 // Use the pinned native command and fixture-scoped rendezvous to retire it.
-const { resolveCodebaseMemoryCommand } = await import(join(runtime.runtimeRoot, 'dist/adapters/codebase-memory-stdio.js'));
-const nativeCommand = resolveCodebaseMemoryCommand(nativeEnvironment.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp');
+const { resolveCodebaseMemoryCliCommand } = await import(join(runtime.runtimeRoot, 'dist/adapters/codebase-memory-cli.js'));
+const nativeCommand = resolveCodebaseMemoryCliCommand(nativeEnvironment.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp');
 const daemonControl = (subcommand) => execFileAsync(nativeCommand, ['daemon', subcommand], {
   env: nativeEnvironment, encoding: 'utf8', timeout: 15_000,
 });
@@ -251,7 +234,7 @@ const ownedDaemon = async () => {
     stdout = error.stdout;
     muted = true;
   }
-  if (!muted) assert.match(stdout, /^daemon: active \(session-managed\)$/mu);
+  if (!muted) assert.match(stdout, /^daemon: active \((?:session-managed|permanent)\)$/mu);
   const match = muted ? /^daemon: not responding \(endpoint held by pid (\d+)\)$/mu.exec(stdout) : /^\s*pid: (\d+)\s*$/mu.exec(stdout);
   assert.ok(match, 'fixture daemon must expose its PID');
   const pid = Number(match[1]);
@@ -281,37 +264,113 @@ const waitForDaemonExit = async (identity) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };
-const startupAt = performance.now();
-let child = spawnRuntime();
+let startupAt;
+let child;
+let ownsDaemonFixture = false;
 let startupLog = '';
 const endpoint = `http://127.0.0.1:${gatewayPort}/internal/ace-context/v3`;
 const timeout = (ms) => AbortSignal.timeout(ms);
-const waitForStartup = async (target = child) => {
+const waitForStartup = async (target = child, targetStartedAt = startupAt) => {
   let log = '';
   if (target === child) startupLog = '';
   await new Promise((resolve, reject) => {
     let done = false;
+    let timer;
     const settle = (error) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      target.stderr.off('data', onData);
+      target.off('exit', onExit);
+      target.off('error', onError);
       error ? reject(error) : resolve();
     };
-    const timer = setTimeout(() => settle(new Error('Gateway startup timed out: ' + log.slice(-3000))), maxWait);
-    target.stderr.on('data', (chunk) => {
+    const onData = (chunk) => {
       log += chunk.toString('utf8');
       if (target === child) startupLog = log;
       if (log.includes('ace-context-rpc listening')) settle();
-    });
-    target.once('exit', (code) => settle(new Error('Gateway exited before listening: ' + code + ': ' + log.slice(-3000))));
-    target.once('error', settle);
+    };
+    const onExit = (code) => settle(new Error('Gateway exited before listening: ' + code + ': ' + log.slice(-3000)));
+    const onError = (error) => settle(error);
+    timer = setTimeout(() => settle(new Error('Gateway startup timed out: ' + log.slice(-3000))),
+      Math.max(0, targetStartedAt + maxWait - performance.now()));
+    target.stderr.on('data', onData);
+    target.once('exit', onExit);
+    target.once('error', onError);
+  });
+};
+const waitForNativeStartup = async (target = child, targetStartedAt = startupAt) => {
+  const outcome = () => {
+    if (startupLog.includes('native CBM code retrieval initialized')) return 'ready';
+    if (startupLog.includes('native CBM index failed')) return 'failed';
+    return undefined;
+  };
+  const existing = outcome();
+  if (existing !== undefined) return existing;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let timer;
+    const settle = (error, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      target.stderr.off('data', onData);
+      target.off('exit', onExit);
+      target.off('error', onError);
+      error ? reject(error) : resolve(value);
+    };
+    const onData = (chunk) => {
+      if (target === child) startupLog += chunk.toString('utf8');
+      check();
+    };
+    const check = () => {
+      const current = outcome();
+      if (current !== undefined) settle(undefined, current);
+    };
+    const onExit = (code) => settle(new Error('Gateway exited before native CBM initialization: ' + code + ': ' + startupLog.slice(-3000)));
+    const onError = (error) => settle(error);
+    timer = setTimeout(() => settle(new Error('Native CBM startup timed out: ' + startupLog.slice(-3000)), undefined),
+      Math.max(0, targetStartedAt + maxWait - performance.now()));
+    target.stderr.on('data', onData);
+    target.once('exit', onExit);
+    target.once('error', onError);
+    check();
   });
 };
 try {
+  // Warm only the disposable fixture's own daemon. The runtime client never
+  // starts/stops an account-wide permanent daemon, including on cancellation.
+  if (!outage) {
+    assert.equal(await ownedDaemon(), undefined, 'fixture requires its own native daemon boundary');
+    ownsDaemonFixture = true;
+    await daemonControl('start');
+    assert.ok(await ownedDaemon(), 'fixture daemon must be owned before starting ACE');
+  }
+  startupAt = performance.now();
+  child = spawnRuntime();
   await waitForStartup();
   const startupReadyMs = performance.now() - startupAt;
-  if (!outage) assert.match(startupLog, /native CBM code retrieval initialized/u);
-  if (outage) assert.match(startupLog, /native CBM index failed/u);
+  const startupOutcome = await waitForNativeStartup();
+  const nativeStartupOutcomeMs = Math.round(performance.now() - startupAt);
+  const expectedStartupOutcome = outage ? 'failed' : 'ready';
+  let startupDiagnostics = '';
+  if (startupOutcome !== expectedStartupOutcome) {
+    const recentProviderEvents = (await readProviderTrace(providerTracePath)).slice(-20).map((event) => ({
+      provider: event.provider, operation: event.operation, status: event.status,
+      durationMs: event.durationMs, errorCode: event.errorCode,
+    }));
+    let daemonLogTail = [];
+    try {
+      daemonLogTail = (await readFile(join(nativeCache, 'logs', 'cbm-daemon.log'), 'utf8'))
+        .split('\n')
+        .filter((line) => /daemon\.(?:start|stop|runtime)|index\.|get_file_outline.*status=error|error/u.test(line))
+        .slice(-30);
+    } catch { /* the provider trace remains available if the daemon never started */ }
+    startupDiagnostics = JSON.stringify({ providerEvents: recentProviderEvents, daemonLogTail });
+  }
+  assert.equal(startupOutcome, outage ? 'failed' : 'ready',
+    'native context must reach its expected terminal state before a retrieval trial: '
+      + startupLog.slice(-3000) + (startupDiagnostics ? '\n' + startupDiagnostics : ''));
   let nativeProcessNames = [];
   if (native) {
     assert.match(startupLog, /provider identities codebase_memory=codebase-memory-mcp\/0\.12\.1/u);
@@ -319,7 +378,12 @@ try {
     assert.doesNotMatch(startupLog, /embedding=fastembed\/onnx|qdrant=qdrant\/|lsp=typescript-language-server/u,
       'runtime provenance must list only providers active in native mode');
     nativeProcessNames = assertNoExternalRetrievalProcesses(child.pid);
-    if (!outage) await actualNativeChild(child.pid);
+    if (!outage) {
+      const startupTrace = await readProviderTrace(providerTracePath);
+      assert.ok(startupTrace.some((event) => event.provider === 'codebase_memory'
+        && event.operation === 'index_repository' && event.status === 'success'),
+      'native context publication must follow a completed CBM index operation');
+    }
   }
   const health = await fetch(endpoint + '/health', {
     headers: { authorization: 'Bearer real-provider-fixture-secret' }, signal: timeout(10000),
@@ -334,7 +398,7 @@ try {
       directory, endpoint, workspaceId, model: chainModel, port, runtime,
       tracePath: chainTracePath, providerTracePath, core: child, stopRealProviderProcess,
     });
-    console.log(JSON.stringify(observation));
+    console.log(JSON.stringify({ ...observation, rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs }));
   } else {
   const body = {
     model: 'test-model', store: false,
@@ -392,7 +456,10 @@ try {
       assert.equal(decision.projectionReceipt, undefined);
       assert.equal(decision.bodyBase64, undefined);
     }
-    console.log(JSON.stringify({ status: 'projection-honest-block', outage, reason: decision.reasonCode }));
+    console.log(JSON.stringify({
+      status: 'projection-honest-block', outage, reason: decision.reasonCode,
+      rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
+    }));
   } else {
     if (!scale || decision.kind === 'PREPARED') {
     assert.equal(decision.kind, 'PREPARED', JSON.stringify(decision));
@@ -461,13 +528,69 @@ try {
       retrieval: 'native_cbm',
       ...(native ? { nativeProcessNames, nativeOperationCounts } : {}),
       elapsedMs: initialProjectionElapsedMs, decisionKind: decision.kind,
+      rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
       reasonCode: decision.reasonCode,
       source: scale ? 'frozen ACE source subtree' : nonGit ? 'non-Git native CBM fixture' : 'Git-backed native CBM fixture',
       projectedBodySha256: decision.projectedBodySha256,
       providerWireCertified: false,
     }));
     }
-    if (mutations || recovery || worktree || cancellation || restart || deadline || nonGit || scale || daemonRecovery || sharedCache) {
+  if (hermesWorktrees) {
+    const targets = [workspaceId, ...childNames.map((name) => 'hermes-worktree:.worktrees/' + name)];
+    const requestFor = (id) => {
+      const session = 'hermes-fixture-' + randomUUID();
+      const request = 'ace-' + randomUUID().replaceAll('-', '');
+      return { ...payload, workspaceId: id, agentSessionId: session, requestId: request,
+        attemptGroupId: request, attestation: { ...payload.attestation, sessionId: session },
+        deadlineEpochMs: Date.now() + maxWait };
+    };
+    const project = async (input) => {
+      const result = await fetch(endpoint + '/project', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer real-provider-fixture-secret' },
+        body: JSON.stringify(input), signal: timeout(maxWait),
+      });
+      const outcome = await result.json();
+      assert.equal(result.status, 200, JSON.stringify(outcome));
+      return outcome;
+    };
+    const requests = targets.map(requestFor);
+    const outcomes = await Promise.all(requests.map(project));
+    for (const [i, outcome] of outcomes.entries()) {
+      assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
+      const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
+      const evidence = projected.input.find((entry) => entry.role === 'developer' && String(entry.content).includes('[ACE verified context]'));
+      assert.ok(evidence, 'each workspace must receive verified evidence');
+      assert.match(evidence.content, /retryAfterTransientFailure/u);
+      for (const [j, name] of childNames.entries()) {
+        assert.equal(evidence.content.includes("return value + '" + name + "';"), i === j + 1,
+          'workspace evidence must not include a sibling or child source');
+      }
+    }
+    const foreign = outcomes[1];
+    const foreignRequest = requests[1];
+    const attempt = {
+      schemaVersion: payload.schemaVersion, requestId: foreignRequest.requestId,
+      attemptGroupId: foreignRequest.attemptGroupId, agentSessionId: foreignRequest.agentSessionId,
+      workspaceId: targets[2], dataClass: payload.dataClass, provider: payload.provider, model: payload.model,
+      attemptId: 'bf-attempt-' + randomUUID().replaceAll('-', ''), method: 'POST',
+      destination: 'https://chatgpt.com/backend-api/codex/responses',
+      bodyBase64: foreign.bodyBase64, bodySha256: foreign.projectedBodySha256,
+      preparedBodySha256: foreign.projectedBodySha256, projectionReceipt: foreign.projectionReceipt,
+      deadlineEpochMs: foreignRequest.deadlineEpochMs,
+    };
+    const rejected = await fetch(endpoint + '/authorize-attempt', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer real-provider-fixture-secret' },
+      body: JSON.stringify(attempt), signal: timeout(maxWait),
+    });
+    assert.equal(rejected.status, 200);
+    assert.equal((await rejected.json()).reasonCode, 'PROJECTION_RECEIPT_INVALID');
+    git('worktree', 'remove', '--force', join(workspace, '.worktrees', childNames[0]));
+    assert.equal((await project(requestFor(targets[1]))).kind, 'BLOCK');
+    assert.equal((await project(requestFor(targets[2]))).kind, 'PREPARED');
+    assert.equal((await project(requestFor('hermes-worktree:../outside'))).kind, 'BLOCK');
+    console.log(JSON.stringify({ status: 'native-hermes-worktree-isolation-pass', workspaces: 3, providerWireCertified: false }));
+  }
+  if (mutations || worktree || restart || nonGit || scale) {
       const projectAgain = async (query = payload.query, signal = timeout(maxWait), deadlineMs = maxWait, targetEndpoint = endpoint, targetWorkspaceId = workspaceId) => {
         const nextBytes = Buffer.from(JSON.stringify({ ...body, input: query }), 'utf8');
         const next = {
@@ -477,7 +600,7 @@ try {
         };
         const result = await fetch(targetEndpoint + '/project', {
           method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer real-provider-fixture-secret',
-            ...((daemonRecovery || sharedCache) ? { connection: 'close' } : {}) },
+            connection: 'close' },
           body: JSON.stringify(next), signal,
         });
         const outcome = await result.json();
@@ -543,7 +666,8 @@ try {
           status: 'native-scale-observed', scope: 'development-source-corpus-not-release-holdout',
           sourceCommit: runtime.sourceCommit, corpusTree, corpusFiles, corpusArchiveBytes: corpusBytes,
           node: process.version, provider: 'codebase-memory-mcp/0.12.1', availableParallelism: availableParallelism(), hostMemoryBytes: totalmem(),
-          startupReadyMs: Math.round(startupReadyMs), coldIndexMs: indexEvents[0].durationMs, initial,
+          startupReadyMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
+          coldIndexMs: indexEvents[0].durationMs, initial,
           warmSamples: measurements, warmP50Ms: percentile(0.5), warmP95Ms: percentile(0.95), refreshMs, refreshHit,
           refreshCallableHit,
           standaloneVariableFreeTextStatus: refreshHit ? 'hit' : 'miss',
@@ -565,292 +689,31 @@ try {
           - (refreshCallableHit ? 0 : 1) + (refreshHit ? 0 : 1));
         if (!refreshHit) console.log('Native standalone-variable free-text probe: MISS; original development quality remains unaccepted.');
       }
-      if (daemonRecovery) {
-        // Reuse the pinned upstream daemon control interface. Never search for
-        // or kill a process by name: verify fixture-owned cache and home first.
-        const frontend = await actualNativeChild(child.pid);
-        const command = await readlink('/proc/' + frontend.pid + '/exe');
-        const daemonPid = async () => {
-          const { stdout: status } = await execFileAsync(command, ['daemon', 'status'], {
-            env: nativeEnvironment, encoding: 'utf8', timeout: 10000,
-          });
-          assert.match(status, /daemon: active \(session-managed\)/u);
-          const match = /^\s*pid: (\d+)\s*$/mu.exec(status);
-          assert.ok(match, 'upstream daemon status must identify its actual PID');
-          return Number(match[1]);
-        };
-        const oldDaemon = await daemonPid();
-        assert.ok(oldDaemon > 1 && oldDaemon !== child.pid && oldDaemon !== frontend.pid);
-        assert.equal(await readlink('/proc/' + oldDaemon + '/exe'), command);
-        const daemonEnv = (await readFile('/proc/' + oldDaemon + '/environ', 'utf8')).split('\0');
-        assert.ok(daemonEnv.includes('HOME=' + nativeHome) && daemonEnv.includes('CBM_CACHE_DIR=' + nativeCache),
-          'refuse fault injection unless daemon is bound to the disposable fixture');
-        // Do not block the HTTP client's event loop while the upstream CLI
-        // waits for cache admission. A stale idle socket is not daemon evidence.
-        await assert.rejects(execFileAsync(command, ['cli', 'list_projects', '--format', 'json'], {
-          env: { ...nativeEnvironment, CBM_CACHE_DIR: join(nativeHome, 'conflicting-cache') },
-          encoding: 'utf8', timeout: 15000,
-        }), (error) => typeof error?.code === 'number' && error.code !== 0
-          && error.signal === null && !error.killed,
-        'a conflicting cache must be explicitly refused, not timed out');
-        assert.equal(await daemonPid(), oldDaemon, 'conflicting cache must not replace the active daemon');
-        const indexCount = async () => (await readProviderTrace(providerTracePath)).filter((event) =>
-          event.provider === 'codebase_memory' && event.operation === 'index_repository' && event.status === 'success').length;
-        const indexesBeforeLoss = await indexCount();
-        assert.ok(indexesBeforeLoss > 0);
-        process.kill(oldDaemon, 'SIGKILL');
-        // Health checks only the existing ACE transport, never the daemon.
-        // Explicitly use a fresh socket to distinguish provider loss from an
-        // idle fixture connection closed while the CLI was waiting.
-        const alive = await fetch(endpoint + '/health', {
-          headers: { authorization: 'Bearer real-provider-fixture-secret', connection: 'close' },
-          signal: timeout(10000),
-        });
-        assert.equal(alive.status, 200);
-        await alive.json();
-        // A request racing the loss may be explicitly unavailable. Never credit
-        // an unverified response, and require actual recovery on unchanged source.
-        let recovered;
-        for (let attempt = 0; attempt < 5; attempt += 1) {
-          const result = await projectAgain();
-          if (result.kind === 'PREPARED') { recovered = result; break; }
-          assert.equal(result.kind, 'BLOCK');
-          assert.equal(result.reasonCode, 'NOT_READY');
-          assert.equal(result.projectionReceipt, undefined);
-          await new Promise((resolve) => setTimeout(resolve, 200));
-        }
-        assert.ok(recovered, 'actual daemon loss must recover without source edits');
-        const projected = JSON.parse(Buffer.from(recovered.bodyBase64, 'base64').toString('utf8'));
-        const context = projected.input.find((item) => item.role === 'developer'
-          && String(item.content).includes('[ACE verified context]'));
-        assert.ok(context);
-        assert.match(context.content, /retryAfterTransientFailure/u);
-        assert.match(context.content, /service\.ts:/u);
-        assert.equal(await readFile(codePath, 'utf8'), code + filler + '\n');
-        assert.notEqual(await daemonPid(), oldDaemon, 'recovery must use a new upstream daemon');
-        assert.ok(await indexCount() > indexesBeforeLoss, 'unchanged source must be indexed by the recovered session');
-        console.log(JSON.stringify({ status: 'native-daemon-recovery-pass', cacheConflictRejected: true, providerWireCertified: false }));
-      }
-      if (recovery) {
-        // Kill the actual stdio child, not the ACE runtime or a fake provider.
-        // Observe its disappearance before requesting unchanged source again.
-        const nativeChild = await actualNativeChild(child.pid);
-        assert.ok(nativeChild, 'actual native stdio child must be present');
-        const traceBefore = await readProviderTrace(providerTracePath);
-        const indexesBefore = traceBefore.filter((event) => event.provider === 'codebase_memory'
-          && event.operation === 'index_repository' && event.status === 'success').length;
-        process.kill(nativeChild.pid, 'SIGKILL');
-        const until = Date.now() + 10000;
-        while (processDescendants(child.pid).some((entry) => entry.pid === nativeChild.pid)) {
-          assert.ok(Date.now() < until, 'native stdio child did not exit');
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        const recovered = await Promise.all([projectAgain(), projectAgain()]);
-        for (const outcome of recovered) {
-          assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
-          const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-          const context = projected.input.find((item) => item.role === 'developer'
-            && String(item.content).includes('[ACE verified context]'));
-          assert.ok(context);
-          assert.match(context.content, /retryAfterTransientFailure/u);
-          assert.match(context.content, /service\.ts:/u);
-        }
-        assert.equal(await readFile(codePath, 'utf8'), code + filler + '\n', 'no artificial source mutation may trigger recovery');
-        const traceAfter = await readProviderTrace(providerTracePath);
-        const indexesAfter = traceAfter.filter((event) => event.provider === 'codebase_memory'
-          && event.operation === 'index_repository' && event.status === 'success').length;
-        assert.equal(indexesAfter, indexesBefore + 1, 'parallel requests must share exactly one recovered publication');
-        assertNoExternalRetrievalProcesses(child.pid);
-        console.log(JSON.stringify({ status: 'native-recovery-pass', providerWireCertified: false }));
-      }
-      if (sharedCache) {
-        const nativeChild = await actualNativeChild(child.pid);
-        const command = await readlink('/proc/' + nativeChild.pid + '/exe');
-        const daemonPid = async () => {
-          const status = await execFileAsync(command, ['daemon', 'status'], {
-            env: nativeEnvironment, encoding: 'utf8', timeout: 10000,
-          });
-          assert.match(status.stdout, /daemon: active \(session-managed\)/u);
-          const match = /^\s*pid: (\d+)\s*$/mu.exec(status.stdout);
-          assert.ok(match, 'session-managed native daemon must be visible');
-          return Number(match[1]);
-        };
-        const daemon = await daemonPid();
-        const otherPort = await port();
-        const otherEndpoint = 'http://127.0.0.1:' + otherPort + '/internal/ace-context/v3';
-        const otherTrace = join(directory, 'provider-trace-other.jsonl');
-        const otherOverrides = {
-          ACE_CONTEXT_RPC_PORT: String(otherPort),
-          ACE_STATE_DIR: join(directory, 'state-other'),
-          ACE_ARTIFACT_DIR: join(directory, 'artifacts-other'),
-          ACE_PROVIDER_TRACE_FILE: otherTrace,
-        };
-        let other = spawnRuntime(otherOverrides);
-        let inFlight;
-        let paused = false;
-        const context = (outcome) => {
-          assert.equal(outcome.kind, 'PREPARED');
-          const body = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-          return body.input.find((entry) => entry.role === 'developer' && String(entry.content).includes('[ACE verified context]')).content;
-        };
-        const before = await readFile(codePath, 'utf8');
-        const sourceHandle = await open(codePath, 'r+');
-        const metadata = await sourceHandle.stat();
-        const writeSource = async (value) => {
-          const bytes = Buffer.from(value, 'utf8');
-          await sourceHandle.truncate(0);
-          const written = await sourceHandle.write(bytes, 0, bytes.length, 0);
-          assert.equal(written.bytesWritten, bytes.length);
-        };
-        const changed = (marker) => before.replace('return value;', "return value + '" + marker + "';");
-        const assertCurrent = (outcome, marker) => {
-          const delivered = context(outcome);
-          assert.ok(delivered.includes(marker), 'native context must contain the current exact marker');
-          assert.ok(!delivered.includes('older-generation'), 'stale writer must not deliver older source');
-        };
-        try {
-          await waitForStartup(other);
-          assert.notEqual((await actualNativeChild(other.pid)).pid, nativeChild.pid);
-          assert.equal(await daemonPid(), daemon, 'both runtimes must use one session-managed native daemon');
-          assert.ok(context(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint)).includes('retryAfterTransientFailure'));
-          const count = async () => (await readProviderTrace(providerTracePath)).filter((event) =>
-            event.operation === 'index_repository_request_queued').length;
-          const queued = await count();
-          await writeSource(changed('older-generation'));
-          process.kill(nativeChild.pid, 'SIGSTOP');
-          paused = true;
-          inFlight = projectAgain();
-          // Observe rejection immediately even if the other runtime fails.
-          void inFlight.catch(() => {});
-          const until = Date.now() + 10000;
-          while (await count() <= queued) {
-            assert.ok(Date.now() < until, 'first runtime must queue a native index request before source advances');
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-          const newer = changed('newer-generation');
-          assert.equal(Buffer.byteLength(newer), Buffer.byteLength(changed('older-generation')));
-          await writeSource(newer);
-          await sourceHandle.utimes(metadata.atime, metadata.mtime);
-          assertCurrent(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint), 'newer-generation');
-          process.kill(nativeChild.pid, 'SIGCONT');
-          paused = false;
-          const staleAttempt = await inFlight;
-          if (staleAttempt.kind === 'PREPARED') assertCurrent(staleAttempt, 'newer-generation');
-          else {
-            assert.equal(staleAttempt.kind, 'BLOCK');
-            assert.equal(staleAttempt.projectionReceipt, undefined);
-            assert.equal(staleAttempt.bodyBase64, undefined);
-          }
-          assertCurrent(await projectAgain(), 'newer-generation');
-          assertCurrent(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint), 'newer-generation');
-          // ABA: first runtime observes A and queues a real search while its
-          // frontend is stopped. Another runtime publishes B; restore A with
-          // the same size and mtime before the first search resumes. This
-          // exercises stale shared graph hints, not merely two source scans.
-          const searchCount = async () => (await readProviderTrace(providerTracePath)).filter((event) =>
-            event.operation === 'search_graph_request_queued').length;
-          const searchQueued = await searchCount();
-          process.kill(nativeChild.pid, 'SIGSTOP');
-          paused = true;
-          inFlight = projectAgain();
-          void inFlight.catch(() => {});
-          const searchUntil = Date.now() + 10000;
-          while (await searchCount() <= searchQueued) {
-            assert.ok(Date.now() < searchUntil, 'first runtime must queue a native search before ABA mutation');
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-          const intermediate = changed('other-generation');
-          assert.equal(Buffer.byteLength(intermediate), Buffer.byteLength(newer));
-          await writeSource(intermediate);
-          await sourceHandle.utimes(metadata.atime, metadata.mtime);
-          assertCurrent(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint), 'other-generation');
-          await writeSource(newer);
-          await sourceHandle.utimes(metadata.atime, metadata.mtime);
-          process.kill(nativeChild.pid, 'SIGCONT');
-          paused = false;
-          const abaAttempt = await inFlight;
-          if (abaAttempt.kind === 'PREPARED') {
-            assertCurrent(abaAttempt, 'newer-generation');
-            assert.ok(!context(abaAttempt).includes('other-generation'), 'intermediate ABA source must never be delivered');
-          } else {
-            assert.equal(abaAttempt.kind, 'BLOCK');
-            assert.equal(abaAttempt.projectionReceipt, undefined);
-            assert.equal(abaAttempt.bodyBase64, undefined);
-          }
-          assertCurrent(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint), 'newer-generation');
-          assertCurrent(await projectAgain(), 'newer-generation');
-          // Reuse the daemon/cache from a different registered root. A common
-          // symbol and relative path must never substitute a foreign source.
-          await stopRealProviderProcess(other);
-          const foreign = join(directory, 'foreign-workspace');
-          await mkdir(foreign);
-          await writeFile(join(foreign, 'service.ts'), changed('foreign-generation'));
-          const foreignId = randomUUID();
-          other = spawnRuntime({
-            ...otherOverrides,
-            ACE_WORKSPACE_ROOT: foreign,
-            CBM_ALLOWED_ROOT: foreign,
-            ACE_WORKSPACE_ID: foreignId,
-            ACE_STATE_DIR: join(directory, 'state-foreign'),
-            ACE_ARTIFACT_DIR: join(directory, 'artifacts-foreign'),
-            ACE_PROVIDER_TRACE_FILE: join(directory, 'provider-trace-foreign.jsonl'),
-          });
-          await waitForStartup(other);
-          assert.equal(await daemonPid(), daemon);
-          const foreignContext = context(await projectAgain(payload.query, timeout(maxWait), maxWait, otherEndpoint, foreignId));
-          assert.ok(foreignContext.includes('foreign-generation'));
-          assert.ok(!foreignContext.includes('newer-generation'));
-          const local = context(await projectAgain());
-          assert.ok(local.includes('newer-generation') && !local.includes('foreign-generation'));
-        } finally {
-          if (paused) { try { process.kill(nativeChild.pid, 'SIGCONT'); } catch {} }
-          if (inFlight) await inFlight.catch(() => {});
-          await sourceHandle.close();
-          await stopRealProviderProcess(other);
-        }
-        // All frontends are now closed before reopening the same cache. The
-        // portable export flag is false, but the local SQLite index persists.
-        await stopRealProviderProcess(child);
-        const sqliteFiles = [];
-        const visit = async (path) => {
-          for (const entry of await readdir(path, { withFileTypes: true })) {
-            const full = join(path, entry.name);
-            if (entry.isDirectory()) await visit(full);
-            else if (entry.isFile() && /\.db$|\.sqlite3?$/u.test(entry.name)) {
-              const file = await open(full, 'r');
-              try {
-                const magic = Buffer.alloc(16);
-                const read = await file.read(magic, 0, magic.length, 0);
-                if (read.bytesRead === 16 && magic.toString('utf8') === 'SQLite format 3\0') sqliteFiles.push(full);
-              } finally { await file.close(); }
-            }
-          }
-        };
-        await visit(nativeCache);
-        assert.ok(sqliteFiles.length > 0, 'actual native SQLite cache must remain after runtime stop');
-        child = spawnRuntime();
-        await waitForStartup();
-        assertCurrent(await projectAgain(), 'newer-generation');
-        console.log(JSON.stringify({ status: 'native-shared-cache-pass', retainedSqliteFiles: sqliteFiles.length,
-          portableExport: false, providerWireCertified: false }));
-      }
       if (restart) {
-        const oldPid = (await actualNativeChild(child.pid)).pid;
+        const previousRuntimePid = child.pid;
         await stopRealProviderProcess(child);
-        assert.throws(() => process.kill(oldPid, 0), { code: 'ESRCH' }, 'old native child must exit with runtime');
-        // Reopen the same workspace identity, ACE state and isolated native
-        // home. Current upstream invocation is persistence:false: this tests
-        // cold recovery, not a claimed persisted native index cache hit.
+        assert.deepEqual(processDescendants(previousRuntimePid).filter((entry) =>
+          basename(entry.command.trim().split(/\s+/u)[0] ?? 'unknown') === 'codebase-memory-mcp'), [],
+        'no one-shot CBM CLI process may outlive the ACE runtime');
+        // Reopen the same workspace identity and ACE state. The upstream CLI
+        // owns its local index lifecycle; this checks reindex after runtime
+        // restart, not a claimed cache hit.
         await writeFile(codePath, code.replace('return value;', "return value + '-after-restart';") + filler + '\n');
+        const restartStartedAt = performance.now();
         child = spawnRuntime();
-        await waitForStartup();
+        await waitForStartup(child, restartStartedAt);
+        const restartOutcome = await waitForNativeStartup(child, restartStartedAt);
+        assert.equal(restartOutcome, 'ready', 'restarted runtime must finish CBM initialization before retrieval');
+        const restartNativeStartupOutcomeMs = Math.round(performance.now() - restartStartedAt);
         const outcome = await projectAgain();
         assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
         const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
         assert.match(projected.input[0].content, /-after-restart/u);
-        assert.notEqual((await actualNativeChild(child.pid)).pid, oldPid);
         assertNoExternalRetrievalProcesses(child.pid);
-        console.log(JSON.stringify({ status: 'native-restart-pass', persistence: false, providerWireCertified: false }));
+        console.log(JSON.stringify({
+          status: 'native-restart-pass', persistence: false, providerWireCertified: false,
+          nativeStartupOutcomeMs: restartNativeStartupOutcomeMs,
+        }));
       }
       if (nonGit) {
         const changed = code.replace('return value;', "return value + '-non-git';") + filler + '\n';
@@ -864,86 +727,6 @@ try {
         assert.equal(removed.kind, 'BLOCK');
         assert.equal(removed.projectionReceipt, undefined);
         console.log(JSON.stringify({ status: 'native-non-git-pass', providerWireCertified: false }));
-      }
-      if (deadline) {
-        const old = await actualNativeChild(child.pid);
-        const count = (events) => events.filter((event) => event.operation === 'index_repository_request_queued').length;
-        const before = count(await readProviderTrace(providerTracePath));
-        await writeFile(codePath, code.replace('return value;', "return value + '-expired';") + filler + '\n');
-        process.kill(old.pid, 'SIGSTOP');
-        const started = Date.now();
-        const request = projectAgain(payload.query, timeout(15000), 3000);
-        try {
-          const until = Date.now() + 2500;
-          while (count(await readProviderTrace(providerTracePath)) === before) {
-            assert.ok(Date.now() < until, 'real reindex must be dispatched before deadline');
-            await new Promise((resolve) => setTimeout(resolve, 20));
-          }
-          const expired = await request;
-          assert.equal(expired.kind, 'BLOCK');
-          assert.equal(expired.reasonCode, 'DEADLINE_EXCEEDED');
-          assert.equal(expired.projectionReceipt, undefined);
-          assert.ok(Date.now() - started < 10000, 'deadline must not wait for provider timeout');
-          assert.throws(() => process.kill(old.pid, 0), { code: 'ESRCH' });
-          await writeFile(codePath, code.replace('return value;', "return value + '-after-deadline';") + filler + '\n');
-          const outcome = await projectAgain();
-          assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
-          const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-          assert.match(projected.input[0].content, /-after-deadline/u);
-          assert.doesNotMatch(projected.input[0].content, /-expired/u);
-          await actualNativeChild(child.pid);
-          console.log(JSON.stringify({ status: 'native-deadline-pass', elapsedMs: Date.now() - started, providerWireCertified: false }));
-        } finally {
-          if (processDescendants(child.pid).some((entry) => entry.pid === old.pid)) {
-            try { process.kill(old.pid, 'SIGCONT'); } catch { /* retired */ }
-          }
-          await request;
-        }
-      }
-      if (cancellation) {
-        const nativeChild = await actualNativeChild(child.pid);
-        assert.ok(nativeChild);
-        const indexQueued = (events) => events.filter((event) => event.provider === 'codebase_memory'
-          && event.operation === 'index_repository_request_queued').length;
-        const queuedBefore = indexQueued(await readProviderTrace(providerTracePath));
-        const changed = code.replace('return value;', "return value + '-cancelled-generation';") + filler + '\n';
-        await writeFile(codePath, changed);
-        const controller = new AbortController();
-        // SIGSTOP is a deterministic barrier: the actual native child cannot
-        // complete indexing until it is resumed or retired. Observe queued I/O
-        // before aborting the HTTP caller, not a guessed delay.
-        process.kill(nativeChild.pid, 'SIGSTOP');
-        const inFlight = projectAgain(payload.query, controller.signal);
-        const aborted = assert.rejects(inFlight, { name: 'AbortError' });
-        try {
-          const until = Date.now() + 10000;
-          while (indexQueued(await readProviderTrace(providerTracePath)) === queuedBefore) {
-            assert.ok(Date.now() < until, 'reindex was not queued to the real stopped child');
-            await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
-          }
-          const cancelledAt = Date.now();
-          controller.abort();
-          await aborted;
-          const newest = code.replace('return value;', "return value + '-after-cancellation';") + filler + '\n';
-          await writeFile(codePath, newest);
-          const outcome = await projectAgain(payload.query, timeout(15000));
-          assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
-          const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-          const context = projected.input.find((item) => item.role === 'developer'
-            && String(item.content).includes('[ACE verified context]'));
-          assert.ok(context);
-          assert.match(context.content, /-after-cancellation/u);
-          assert.doesNotMatch(context.content, /-cancelled-generation/u);
-          assert.ok(!processDescendants(child.pid).some((entry) => entry.pid === nativeChild.pid));
-          assertNoExternalRetrievalProcesses(child.pid);
-          console.log(JSON.stringify({ status: 'native-cancellation-pass', recoveryMs: Date.now() - cancelledAt, providerWireCertified: false }));
-        } finally {
-          controller.abort();
-          if (processDescendants(child.pid).some((entry) => entry.pid === nativeChild.pid)) {
-            try { process.kill(nativeChild.pid, 'SIGCONT'); } catch { /* child already retired */ }
-          }
-          await aborted;
-        }
       }
       if (worktree) {
         const initialBranch = git('branch', '--show-current').trim();
@@ -1014,23 +797,15 @@ try {
   }
   }
 } catch (error) {
-  if (daemonRecovery) {
-    // Fixed diagnostic categories only: do not expose native stderr, source
-    // paths, private payloads or credentials in the test log.
-    console.error(JSON.stringify({ status: 'native-daemon-recovery-failed',
-      runtimeExitCode: child.exitCode, runtimeSignal: child.signalCode,
-      brokenPipeObserved: /EPIPE|ERR_STREAM_DESTROYED/u.test(startupLog),
-      unhandledErrorObserved: /Unhandled|uncaughtException/u.test(startupLog) }));
-  }
   throw error;
 } finally {
   let before;
   try {
-    if (!outage) before = await ownedDaemon();
+    if (ownsDaemonFixture) before = await ownedDaemon();
   } finally {
-    await stopRealProviderProcess(child);
+    if (child !== undefined) await stopRealProviderProcess(child);
   }
-  if (!outage) {
+  if (ownsDaemonFixture) {
     const after = await ownedDaemon();
     if (after !== undefined) {
       if (before !== undefined) assert.ok(after.pid === before.pid && after.start === before.start, 'unexpected daemon replacement during teardown');

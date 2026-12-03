@@ -36,4 +36,5 @@ test('rejects default or non-loopback routes even when loopback is present', () 
 
   assert.equal(evidence.isolated, false);
   assert.deepEqual(evidence.routeDevices, ['eth0']);
+  assert.equal(evidence.hasDefaultRoute, true);
 });

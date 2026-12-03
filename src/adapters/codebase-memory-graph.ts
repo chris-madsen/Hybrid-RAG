@@ -5,10 +5,10 @@ import { err, ok, type Result } from '../domain/result.js';
 import type { CodeCandidate, NativeCbmSearchMode, RankedCandidate } from '../domain/retrieval.js';
 import type { CodeGraphCandidatePort, ProviderTraceSink } from '../application/ports.js';
 import type { RepoPath } from '../domain/workspace.js';
-import { makeCodebaseMemoryStdio } from './codebase-memory-stdio.js';
+import { makeCodebaseMemoryCli } from './codebase-memory-cli.js';
 
 /**
- * Thin adapter for the upstream Codebase Memory stdio service, v0.12.1.
+ * Thin adapter for the upstream Codebase Memory CLI, v0.12.1.
  *
  * CBM, not ACE, owns parsing, indexing, semantic retrieval and graph edges.
  * ACE consumes only file/symbol names returned by CBM. The evidence bytes and
@@ -20,9 +20,10 @@ import { makeCodebaseMemoryStdio } from './codebase-memory-stdio.js';
 export interface CodebaseMemoryOptions {
   readonly rootPath: string;
   readonly command?: string;
-  /** Optional native-server arguments (for contract fixtures). */
+  /** Optional executable prefix arguments (for contract fixtures). */
   readonly args?: readonly string[];
   readonly timeoutMs?: number;
+  readonly indexTimeoutMs?: number;
   readonly trace?: ProviderTraceSink;
   /** Immutable, digest-verified ACE candidates from the last published index. */
   readonly candidates: () => readonly CodeCandidate[];
@@ -31,7 +32,7 @@ export interface CodebaseMemoryOptions {
 export interface CodebaseMemoryGraph extends CodeGraphCandidatePort {
   /** Must complete after source changes and before this graph can be exposed. */
   readonly reindex: () => Effect.Effect<Result<void, DomainError>>;
-  /** False after transport loss, during index mutation or after shutdown. */
+  /** False after CLI failure, during index mutation or after shutdown. */
   readonly isIndexed: () => boolean;
   /** Cancel native I/O; the caller owns the surrounding transaction fence. */
   readonly suspend: () => Promise<void>;
@@ -40,8 +41,8 @@ export interface CodebaseMemoryGraph extends CodeGraphCandidatePort {
   readonly outline: (filePath: RepoPath) => Effect.Effect<Result<readonly NativeOutlineRow[], DomainError>>;
   readonly trace: (qualifiedName: string) => Effect.Effect<Result<unknown, DomainError>>;
   readonly queryGraph: (cypher: string) => Effect.Effect<Result<unknown, DomainError>>;
-  readonly detectChanges: (since?: string) => Effect.Effect<Result<unknown, DomainError>>;
-  /** Retire the internal provider session during Gateway shutdown. */
+  readonly detectChanges: (baseBranch?: string) => Effect.Effect<Result<unknown, DomainError>>;
+  /** Stop active CLI operations during Gateway shutdown. */
   readonly close: () => Promise<void>;
 }
 
@@ -207,14 +208,15 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
   let closed = false;
   const invalidate = (): void => { project = undefined; generation += 1; };
   let reindexing: Promise<Result<void, DomainError>> | undefined;
-  const transport = makeCodebaseMemoryStdio({
+  const transport = makeCodebaseMemoryCli({
     rootPath: root,
     ...(options.command === undefined ? {} : { command: options.command }),
     ...(options.args === undefined ? {} : { args: options.args }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.indexTimeoutMs === undefined ? {} : { indexTimeoutMs: options.indexTimeoutMs }),
     ...(options.trace === undefined ? {} : { trace: options.trace }),
-    // A restarted transport must never serve graph hints from the prior
-    // provider generation. Explicit reindex is required after reconnection.
+    // A CLI failure must never serve graph hints from the prior generation.
+    // Explicit reindex is required before candidates can be reused.
     onLost: invalidate,
   });
   const invoke = transport.invoke;
@@ -251,19 +253,28 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
     }
   });
 
+  const published = (expectedGeneration: number): boolean =>
+    !closed && project !== undefined && reindexing === undefined && generation === expectedGeneration;
+  const invalidatedPublication = () =>
+    err(domainError('NOT_READY', 'codebase_memory', 'native graph invalidated during retrieval'));
+
   const outline = (filePath: RepoPath): Effect.Effect<Result<readonly NativeOutlineRow[], DomainError>> =>
     Effect.promise(async () => {
-      if (project === undefined || reindexing !== undefined) {
+      const indexedProject = project;
+      const expectedGeneration = generation;
+      if (indexedProject === undefined || !published(expectedGeneration)) {
         return err(domainError('NOT_READY', 'codebase_memory', 'native graph must be indexed before extracting symbols'));
       }
       const rows: NativeOutlineRow[] = [];
       // Native API has stable pagination; no truncated file can silently be
       // considered fully indexed. The cap is an explicit coverage failure.
       for (let offset = 0; offset < 4000; offset += 200) {
+        if (!published(expectedGeneration)) return invalidatedPublication();
         const output = await invoke('get_file_outline', {
-          project, file_path: filePath, limit: 200, offset, format: 'json',
+          project: indexedProject, file_path: filePath, limit: 200, offset, format: 'json',
         });
         if (output._tag === 'Err') return output;
+        if (!published(expectedGeneration)) return invalidatedPublication();
         const o = object(output.value);
         if (o === undefined || o.file_path !== filePath || !Array.isArray(o.cols)
           || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean') {
@@ -278,21 +289,23 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
       }
       return err(domainError('NOT_READY', 'codebase_memory.outline', 'native file outline exceeded bounded pagination'));
     });
-  const trace: CodebaseMemoryGraph['trace'] = (qualifiedName) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.trace', 'no published graph'))
-      : invoke('trace_path', { project, function_name: qualifiedName, direction: 'both',
-        depth: 2, limit: 24, format: 'json', max_output_tokens: 4096 }));
-  const queryGraph: CodebaseMemoryGraph['queryGraph'] = (cypher) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.graph', 'no published graph'))
-      : invoke('query_graph', { project, query: cypher, max_rows: 50,
-        format: 'json', max_output_tokens: 6000 }));
-  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (since) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.impact', 'no published graph'))
-      : invoke('detect_changes', { project, ...(since ? { since } : {}), scope: 'impact',
-        direction: 'both', depth: 2, format: 'json' }));
+  const invokeGraph = (tool: 'trace_path' | 'query_graph' | 'detect_changes', args: Readonly<Record<string, unknown>>) =>
+    Effect.promise(async () => {
+      const indexedProject = project;
+      const expectedGeneration = generation;
+      if (indexedProject === undefined || !published(expectedGeneration)) return invalidatedPublication();
+      const result = await invoke(tool, { ...args, project: indexedProject });
+      if (result._tag === 'Err') return result;
+      return published(expectedGeneration) ? result : invalidatedPublication();
+    });
+  const trace: CodebaseMemoryGraph['trace'] = (qualifiedName) =>
+    invokeGraph('trace_path', { function_name: qualifiedName, direction: 'both',
+      depth: 2, limit: 24, format: 'json', max_output_tokens: 4096 });
+  const queryGraph: CodebaseMemoryGraph['queryGraph'] = (cypher) =>
+    invokeGraph('query_graph', { query: cypher, max_rows: 50, format: 'json', max_output_tokens: 6000 });
+  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (baseBranch) =>
+    invokeGraph('detect_changes', { ...(baseBranch ? { base_branch: baseBranch } : {}), scope: 'impact',
+      direction: 'both', depth: 2, format: 'json' });
 
   const isNativeCbmSearchMode = (mode: unknown): mode is NativeCbmSearchMode => {
     const value = object(mode);

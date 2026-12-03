@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'scripts/hermes-task-runtime-probe.py'
+      - 'scripts/install-hermes-worktree-routing.py'
+      - 'integrations/hermes/**'
+      - 'test/hermes_worktree_routing_test.py'
+      - 'test/hermes_worktree_plugin_probe.py'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'
@@ -41,3 +45,12 @@ jobs:
           sudo unshare --net -- runuser -u "$(id -un)" -- env \
             PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" ACE_AGENT_GATEWAY_BASE_URL="$endpoint" \
             "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/scripts/hermes-task-runtime-probe.py" "$endpoint_digest" gpt-5.6-sol high
+      - name: Verify native Hermes worktree binding against pinned source
+        run: |
+          python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
+          python test/hermes_worktree_routing_test.py
+      - name: Install and load ACE plugin with actual pinned Hermes profile
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_worktree_plugin_probe.py" "$PWD/.cache/hermes-probe"

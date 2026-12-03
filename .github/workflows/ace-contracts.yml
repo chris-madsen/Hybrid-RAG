@@ -195,7 +195,7 @@ jobs:
         env:
           ACE_TEST_REAL_CBM: 'true'
         run: |
-          npx --no-install tsx --test test/codebase-memory-stdio.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts
+          npm run test:cbm-native-contracts
           npm run test:real-same-name
       - name: Set up Python for changed dependency environments
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'

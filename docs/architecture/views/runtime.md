@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-04 · **Model kinds:** MK-05, MK-03 · **Concerns:** C-01, C-02, C-03, C-04, C-05, C-06.
 
-**Identity/version:** V-04 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-04, AS-05. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-04 v1.3; ACE-AD-001 v1.4; 2026-12-02. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-04, AS-05. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Native subscription request sequence
 
@@ -44,7 +44,24 @@ This sequence describes the accepted integration and source-level behavior. Actu
 
 ## Native retrieval lifecycle
 
-Native code retrieval uses WorkspaceSync and the CBM stdio frontend. Provider loss, cancelled/expired requests and failed rebuilds invalidate ACE publication; final source observation fences delivery. The upstream daemon may outlive the frontend. Its lifecycle and shared-cache ownership, ABA-free observations and external provider-wire cancellation remain separate acceptance obligations.
+Native code retrieval uses WorkspaceSync and the pinned CBM CLI. ACE invokes each allowlisted operation as a bounded one-shot process with JSON arguments and machine-readable payload output; it does not open a session-based protocol between ACE and CBM. CLI failure, cancellation and failed rebuilds invalidate ACE publication; final source observation fences delivery. The upstream daemon may outlive each CLI process. Its lifecycle and shared-cache ownership, ABA-free observations and external provider-wire cancellation remain separate acceptance obligations.
+
+~~~mermaid
+sequenceDiagram
+    participant B as Bifröst
+    participant A as ACE context RPC
+    participant G as ACE CBM adapter
+    participant C as pinned CBM CLI 0.12.1
+    participant D as CBM local index/daemon
+    B->>A: Authenticated projection request
+    A->>G: Authorized retrieval plan
+    G->>C: cli operation + JSON arguments
+    C->>D: Native index/graph operation
+    D-->>C: Native result
+    C-->>G: Payload JSON or process failure
+    G-->>A: Typed result; verify exact source bytes
+    A-->>B: Additive context and bound receipt, or typed failure
+~~~
 
 ## Supporting sources and evaluation references
 
@@ -58,6 +75,7 @@ Native code retrieval uses WorkspaceSync and the CBM stdio frontend. Provider lo
 | --- | --- | --- |
 | VC-04A v1.2 | Native subscription sequence | MK-05 |
 | VC-04B v1.2 | Preparation, denial and attempt lifecycle | MK-03 |
+| VC-04C v1.0 | One-shot native CBM CLI retrieval lifecycle | MK-03 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-01, CR-02, CR-03, CR-05.
 

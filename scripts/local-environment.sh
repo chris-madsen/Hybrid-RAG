@@ -131,6 +131,13 @@ install_local_environment() {
   if [[ "$test_mode" != '1' || "${ACE_LOCAL_TEST_HELM:-0}" == '1' ]]; then
     run_helm_environment install
   fi
+  if [[ "$test_mode" != '1' ]]; then
+    if command -v hermes >/dev/null 2>&1; then
+      python3 "$repository_root/scripts/install-hermes-worktree-routing.py"
+    else
+      printf '%s\n' 'Hermes is not installed; install the pinned Hermes release and run make enable-hermes-workspaces before sending requests.'
+    fi
+  fi
 }
 
 uninstall_local_environment() {

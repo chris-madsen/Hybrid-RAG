@@ -19,6 +19,10 @@ install-local: ## Install local Python tools, k3s, FalkorDB and the ACE/Bifrost 
 uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and local PVC data
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
 
+.PHONY: enable-hermes-workspaces
+enable-hermes-workspaces: ## Enable native Hermes worktree routing in the installed pinned Hermes profile
+	python3 scripts/install-hermes-worktree-routing.py
+
 local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
 	$(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$(HOME)/.config/ace/local-kubeconfig" --namespace ace-local port-forward service/bifrost 8080:8080
 
