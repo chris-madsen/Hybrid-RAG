@@ -253,8 +253,9 @@ const waitForDaemonExit = async (identity) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };
-const startupAt = performance.now();
-let child = spawnRuntime();
+let startupAt;
+let child;
+let ownsDaemonFixture = false;
 let startupLog = '';
 const endpoint = `http://127.0.0.1:${gatewayPort}/internal/ace-context/v3`;
 const timeout = (ms) => AbortSignal.timeout(ms);
@@ -326,6 +327,16 @@ const waitForNativeStartup = async (target = child, targetStartedAt = startupAt)
   });
 };
 try {
+  // Warm only the disposable fixture's own daemon. The runtime client never
+  // starts/stops an account-wide permanent daemon, including on cancellation.
+  if (!outage) {
+    assert.equal(await ownedDaemon(), undefined, 'fixture requires its own native daemon boundary');
+    ownsDaemonFixture = true;
+    await daemonControl('start');
+    assert.ok(await ownedDaemon(), 'fixture daemon must be owned before starting ACE');
+  }
+  startupAt = performance.now();
+  child = spawnRuntime();
   await waitForStartup();
   const startupReadyMs = performance.now() - startupAt;
   const startupOutcome = await waitForNativeStartup();
@@ -724,11 +735,11 @@ try {
 } finally {
   let before;
   try {
-    if (!outage) before = await ownedDaemon();
+    if (ownsDaemonFixture) before = await ownedDaemon();
   } finally {
-    await stopRealProviderProcess(child);
+    if (child !== undefined) await stopRealProviderProcess(child);
   }
-  if (!outage) {
+  if (ownsDaemonFixture) {
     const after = await ownedDaemon();
     if (after !== undefined) {
       if (before !== undefined) assert.ok(after.pid === before.pid && after.start === before.start, 'unexpected daemon replacement during teardown');

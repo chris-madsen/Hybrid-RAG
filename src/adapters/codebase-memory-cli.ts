@@ -110,11 +110,14 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
   let suspended = false;
   let epoch = 0;
   let versionCheck: Promise<Result<void, DomainError>> | undefined;
-  let daemonStartAttempted = false;
-  let daemonStarted = false;
-  let daemonStartCheck: Promise<Result<void, DomainError>> | undefined;
   let closeCheck: Promise<void> | undefined;
-  const daemonTimeoutMs = Math.max(timeoutMs, 30_000);
+  // Freeze the client's native scope. The account-wide daemon is upstream
+  // infrastructure, not a resource owned by this workspace's CLI client.
+  const env: NodeJS.ProcessEnv = { ...process.env, CBM_ALLOWED_ROOT: root };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_INDEX_FILE;
 
   const stop = async (
     child: ChildProcessWithoutNullStreams,
@@ -136,14 +139,10 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     args: readonly string[],
     input: string | undefined,
     deadlineMs: number,
-    allowSuspended = false,
   ): Promise<ProcessResult> => {
-    if (closed || suspended && !allowSuspended) {
+    if (closed || suspended) {
       return { stdout: '', exitCode: null, signal: null, timedOut: false, outputExceeded: false, spawnFailed: true, terminated: true };
     }
-    const env: NodeJS.ProcessEnv = { ...process.env, CBM_ALLOWED_ROOT: root };
-    delete env.GIT_DIR;
-    delete env.GIT_WORK_TREE;
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(command, [...commandPrefix, ...args], {
@@ -224,42 +223,6 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     return result;
   };
 
-  const processSucceeded = (result: ProcessResult): boolean =>
-    result.exitCode === 0 && result.signal === null && !result.timedOut
-      && !result.outputExceeded && !result.spawnFailed && result.terminated;
-
-  const daemonIsActiveForPinnedVersion = (output: string): boolean =>
-    /^\s*daemon:\s+active\b/mu.test(output)
-    && /^\s*build:\s+0\.12\.1(?:\s|\()/mu.test(output);
-
-  const daemonIsInactive = (output: string): boolean =>
-    /^\s*daemon:\s+(?:inactive|stopped|not running)\b/mu.test(output);
-
-  const ensureDaemon = (): Promise<Result<void, DomainError>> => {
-    if (daemonStarted) return Promise.resolve(ok(undefined));
-    if (daemonStartCheck !== undefined) return daemonStartCheck;
-    const attempt = (async (): Promise<Result<void, DomainError>> => {
-      daemonStartAttempted = true;
-      const started = await run(['daemon', 'start'], undefined, daemonTimeoutMs);
-      if (!processSucceeded(started)) {
-        return err(domainError('NOT_READY', 'codebase_memory.daemon',
-          'pinned coordination daemon failed to start'));
-      }
-      const status = await run(['daemon', 'status'], undefined, daemonTimeoutMs);
-      if (!processSucceeded(status) || !daemonIsActiveForPinnedVersion(status.stdout)) {
-        return err(domainError('NOT_READY', 'codebase_memory.daemon',
-          'pinned coordination daemon readiness was not confirmed'));
-      }
-      daemonStarted = true;
-      return ok(undefined);
-    })();
-    daemonStartCheck = attempt;
-    void attempt.then((result) => {
-      if (result._tag === 'Err' && daemonStartCheck === attempt) daemonStartCheck = undefined;
-    });
-    return attempt;
-  };
-
   const validateVersion = (): Promise<Result<void, DomainError>> => {
     if (versionCheck !== undefined) return versionCheck;
     const attempt = (async (): Promise<Result<void, DomainError>> => {
@@ -312,14 +275,6 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       return version;
     }
 
-    const daemon = await ensureDaemon();
-    if (cancelled()) return cancellationError();
-    if (daemon._tag === 'Err') {
-      options.onLost?.();
-      trace('failure', daemon.error.code, 'daemon_start');
-      return daemon;
-    }
-
     if (tool === 'index_repository' || tool === 'search_graph') {
       // Dispatch observation only; the terminal trace below owns result status.
       trace('success', undefined, `${tool}_request_queued`);
@@ -366,42 +321,10 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
 
   const close: CodebaseMemoryCli['close'] = () => {
     if (closeCheck !== undefined) return closeCheck;
-    closeCheck = (async () => {
-      if (closed) return;
-      try {
-        await suspend();
-        if (daemonStartAttempted) {
-          const pendingStart = daemonStartCheck;
-          if (pendingStart !== undefined) {
-            try { await pendingStart; } catch { /* status below owns cleanup evidence */ }
-          }
-          const status = await run(['daemon', 'status'], undefined, daemonTimeoutMs, true);
-          const inactiveDaemonConfirmed = status.exitCode === 1
-            && status.signal === null && !status.timedOut && !status.outputExceeded
-            && !status.spawnFailed && status.terminated && daemonIsInactive(status.stdout);
-          if (inactiveDaemonConfirmed) {
-            daemonStarted = false;
-            return;
-          }
-          if (!processSucceeded(status)) {
-            throw new Error('Codebase Memory daemon status could not be confirmed during shutdown');
-          }
-          if (daemonIsActiveForPinnedVersion(status.stdout)) {
-            const stopped = await run(['daemon', 'stop'], undefined, daemonTimeoutMs, true);
-            if (!processSucceeded(stopped)) {
-              throw new Error('Codebase Memory daemon did not confirm shutdown');
-            }
-            daemonStarted = false;
-          } else if (daemonIsInactive(status.stdout)) {
-            daemonStarted = false;
-          } else {
-            throw new Error('Codebase Memory daemon status was unrecognized during shutdown');
-          }
-        }
-      } finally {
-        closed = true;
-      }
-    })();
+    // Close only this client's own processes. Native CLI leases are released
+    // by upstream; never issue account-wide daemon start/stop from a client.
+    closed = true;
+    closeCheck = suspend();
     return closeCheck;
   };
 

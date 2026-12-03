@@ -47,7 +47,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
   const traces: ProviderTraceEvent[] = [];
   process.env.ACE_CBM_TEST_LOG = log;
   const graph = makeCodebaseMemoryGraph({
-    rootPath: root, command: process.execPath, args: [fixture, '--native-bm25', '--daemon-status-indented'], timeoutMs: 5_000,
+    rootPath: root, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
     trace: { record: (event) => traces.push(event) }, candidates: () => [],
   });
   try {
@@ -77,7 +77,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     assert.equal(changeDetection?.baseBranch, 'HEAD');
     assert.equal(changeDetection?.since, undefined, 'the pinned CLI uses base_branch, not the retired since field');
     assert.deepEqual(entries.filter((item) => item.method === 'daemon').map((item) => item.action),
-      ['start', 'status', 'status', 'stop'], 'the CBM coordination daemon is held for one ACE graph lifetime');
+      [], 'a workspace client must not manage the account-wide daemon');
     assert.ok(cliEntries.every((item) => item.method === 'cli'));
     assert.ok(new Set(cliEntries.map((item) => item.pid)).size > 1, 'retrieval commands remain one-shot CLI processes');
   } finally {
@@ -87,48 +87,45 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
   }
 });
 
-test('daemon startup failure blocks CBM retrieval and remains a typed not-ready result', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-daemon-failure-'));
+test('closing one concurrent workspace client never stops or suspends another client', {
+  timeout: 15_000, skip: process.platform === 'win32',
+}, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-independent-'));
   const log = join(dir, 'calls.jsonl');
   process.env.ACE_CBM_TEST_LOG = log;
-  const client = makeCodebaseMemoryCli({
-    rootPath: root, command: process.execPath, args: [fixture, '--daemon-start-fail'], timeoutMs: 5_000,
+  const firstRoot = join(dir, 'agent-a');
+  const secondRoot = join(dir, 'agent-b');
+  mkdirSync(firstRoot);
+  mkdirSync(secondRoot);
+  const first = makeCodebaseMemoryCli({
+    rootPath: firstRoot, command: process.execPath, args: [fixture, '--ignore-termination'], timeoutMs: 5_000,
+  });
+  const second = makeCodebaseMemoryCli({
+    rootPath: secondRoot, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
   });
   try {
-    const result = await client.invoke('index_repository', { repo_path: root });
-    assert.equal(result._tag, 'Err');
-    if (result._tag === 'Err') assert.equal(result.error.code, 'NOT_READY');
-    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'cli' && entry.tool === 'index_repository'), []);
-    await client.close();
-    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'daemon').map((entry) => entry.action),
-      ['start', 'status']);
-  } finally {
-    await client.close();
-    delete process.env.ACE_CBM_TEST_LOG;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('shutdown accepts an explicit inactive daemon status after another ACE client stopped it', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-shared-daemon-'));
-  const log = join(dir, 'calls.jsonl');
-  process.env.ACE_CBM_TEST_LOG = log;
-  const makeClient = () => makeCodebaseMemoryCli({
-    rootPath: root, command: process.execPath,
-    args: [fixture, '--daemon-status-inactive-after-stop'], timeoutMs: 5_000,
-  });
-  const first = makeClient();
-  const second = makeClient();
-  try {
-    assert.equal((await first.invoke('index_repository', { repo_path: root }))._tag, 'Ok');
-    assert.equal((await second.invoke('index_repository', { repo_path: root }))._tag, 'Ok');
-    await second.close();
-    await assert.doesNotReject(() => first.close());
-    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'daemon').map((entry) => entry.action), [
-      'start', 'status', 'start', 'status', 'status', 'stop', 'status',
+    const indexed = await Promise.all([
+      first.invoke('index_repository', { repo_path: firstRoot }),
+      second.invoke('index_repository', { repo_path: secondRoot }),
     ]);
+    assert.ok(indexed.every((result) => result._tag === 'Ok'));
+    const pending = first.invoke('search_graph', { query: 'hang-provider' });
+    const deadline = Date.now() + 3_000;
+    while (!readLog(log).some((entry) => entry.tool === 'search_graph')) {
+      assert.ok(Date.now() < deadline, 'first workspace did not dispatch');
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+    }
+    const [closed, other] = await Promise.all([
+      first.close(),
+      second.invoke('search_graph', { query: 'empty lexical' }),
+    ]);
+    assert.equal(closed, undefined);
+    assert.equal((await pending)._tag, 'Err');
+    assert.equal(other._tag, 'Ok');
+    assert.equal((await second.invoke('search_graph', { query: 'empty lexical' }))._tag, 'Ok');
+    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'daemon'), []);
   } finally {
-    await Promise.all([first.close().catch(() => undefined), second.close().catch(() => undefined)]);
+    await Promise.all([first.close(), second.close()]);
     delete process.env.ACE_CBM_TEST_LOG;
     rmSync(dir, { recursive: true, force: true });
   }

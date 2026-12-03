@@ -46,7 +46,9 @@ RUN apt-get update \
   && chown node:node /var/lib/ace/native-home
 ENV HOME=/var/lib/ace/native-home
 USER node
-CMD ["node", "/opt/ace/dist/bin/ace-runtime.js"]
+# Warm the upstream coordination daemon at the dedicated container boundary,
+# never in a workspace CLI client. Container teardown owns the process tree.
+CMD ["sh", "-ec", "codebase-memory-mcp daemon start; exec node /opt/ace/dist/bin/ace-runtime.js"]
 
 
 # Test-only image: reuse the existing netlink namespace oracle for private holdouts.

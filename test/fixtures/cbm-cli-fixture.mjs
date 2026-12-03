@@ -16,42 +16,8 @@ const daemonIndex = commandArgs.indexOf('daemon');
 if (daemonIndex >= 0) {
   const action = commandArgs[daemonIndex + 1];
   log({ method: 'daemon', action });
-  let daemonExitCode = 0;
-  if (action === 'start') {
-    if (commandArgs.includes('--daemon-start-fail')) {
-      process.stderr.write('daemon startup failed\n');
-      process.exit(69);
-    }
-    process.stdout.write('daemon started\n');
-  } else if (action === 'status') {
-    let anotherClientStoppedDaemon = false;
-    const logPath = process.env.ACE_CBM_TEST_LOG;
-    if (commandArgs.includes('--daemon-status-inactive-after-stop') && logPath && existsSync(logPath)) {
-      anotherClientStoppedDaemon = readFileSync(logPath, 'utf8').split('\n').filter(Boolean)
-        .some((line) => {
-          try {
-            const entry = JSON.parse(line);
-            return entry.method === 'daemon' && entry.action === 'stop';
-          } catch { return false; }
-        });
-    }
-    if (anotherClientStoppedDaemon) {
-      process.stdout.write('daemon: not running\n');
-      daemonExitCode = 1;
-    } else {
-      process.stdout.write(commandArgs.includes('--daemon-start-fail')
-        ? 'daemon: inactive\n'
-        : commandArgs.includes('--daemon-status-indented')
-          ? 'daemon: active (permanent)\n  pid: 42\n  build: 0.12.1 (fixture)\n  committed clients: 0\n'
-          : 'daemon: active (persistent)\npid: 42\nbuild: 0.12.1 (fixture)\ncommitted clients: 0\n');
-    }
-  } else if (action === 'stop') {
-    process.stdout.write('daemon stopped\n');
-  } else {
-    process.stderr.write('unsupported daemon action\n');
-    process.exit(64);
-  }
-  process.exit(daemonExitCode);
+  process.stderr.write('account-wide daemon control is not a workspace-client operation\n');
+  process.exit(64);
 }
 
 const cliIndex = commandArgs.indexOf('cli');

@@ -124,6 +124,9 @@ extraContainers:
         umask 077
         mkdir -p /var/lib/ace/cbm-cache
         chmod 700 /var/lib/ace/cbm-cache
+        # The dedicated ACE container owns the native daemon lifetime.
+        # Workspace clients only use upstream one-shot leases.
+        codebase-memory-mcp daemon start
         exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT
