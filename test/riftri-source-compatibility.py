@@ -32,6 +32,19 @@ print("Candidate fixture:", scratch, flush=True)
 if True:
     root = Path(scratch) / "source"
     root.mkdir()
+    # Do not inherit the hosted runner's system/global trust policy. Hermes
+    # faithfully replays that policy, including wildcards, which this candidate
+    # deliberately rejects. Test the positive case against explicit trust and
+    # the negative wildcard case separately.
+    global_config = Path(scratch) / "fixture.gitconfig"
+    global_config.touch()
+    os.environ["GIT_CONFIG_GLOBAL"] = str(global_config)
+    os.environ["GIT_CONFIG_SYSTEM"] = os.devnull
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+    for key in list(os.environ):
+        if key == "GIT_CONFIG_COUNT" or key == "GIT_CONFIG_PARAMETERS" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            del os.environ[key]
+    git(root, "config", "--global", "--add", "safe.directory", str(root))
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "user.name", "ACE fixture")
     git(root, "config", "user.email", "ace@example.invalid")
@@ -55,6 +68,9 @@ if True:
     git(root, "config", "filter.ace-probe.required", "true")
     env = compat.noninteractive_repo_git_env(root)
     assert env is not None
+    trusted = [env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))
+               if env[f"GIT_CONFIG_KEY_{i}"] == "safe.directory"]
+    assert trusted == [str(root)], trusted
     run(root, "riftri", "enable")
     # Explicitly verify that wildcard trust injection is still refused.
     bad = dict(env)
