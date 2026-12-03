@@ -229,11 +229,11 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       && !result.outputExceeded && !result.spawnFailed && result.terminated;
 
   const daemonIsActiveForPinnedVersion = (output: string): boolean =>
-    /^daemon:\s+active\b/mu.test(output)
-    && /^build:\s+0\.12\.1(?:\s|\()/mu.test(output);
+    /^\s*daemon:\s+active\b/mu.test(output)
+    && /^\s*build:\s+0\.12\.1(?:\s|\()/mu.test(output);
 
   const daemonIsInactive = (output: string): boolean =>
-    /^daemon:\s+(?:inactive|stopped|not running)\b/mu.test(output);
+    /^\s*daemon:\s+(?:inactive|stopped|not running)\b/mu.test(output);
 
   const ensureDaemon = (): Promise<Result<void, DomainError>> => {
     if (daemonStarted) return Promise.resolve(ok(undefined));

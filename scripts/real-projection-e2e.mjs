@@ -223,7 +223,7 @@ const ownedDaemon = async () => {
     stdout = error.stdout;
     muted = true;
   }
-  if (!muted) assert.match(stdout, /^daemon: active \(session-managed\)$/mu);
+  if (!muted) assert.match(stdout, /^daemon: active \((?:session-managed|permanent)\)$/mu);
   const match = muted ? /^daemon: not responding \(endpoint held by pid (\d+)\)$/mu.exec(stdout) : /^\s*pid: (\d+)\s*$/mu.exec(stdout);
   assert.ok(match, 'fixture daemon must expose its PID');
   const pid = Number(match[1]);
@@ -258,32 +258,97 @@ let child = spawnRuntime();
 let startupLog = '';
 const endpoint = `http://127.0.0.1:${gatewayPort}/internal/ace-context/v3`;
 const timeout = (ms) => AbortSignal.timeout(ms);
-const waitForStartup = async (target = child) => {
+const waitForStartup = async (target = child, targetStartedAt = startupAt) => {
   let log = '';
   if (target === child) startupLog = '';
   await new Promise((resolve, reject) => {
     let done = false;
+    let timer;
     const settle = (error) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      target.stderr.off('data', onData);
+      target.off('exit', onExit);
+      target.off('error', onError);
       error ? reject(error) : resolve();
     };
-    const timer = setTimeout(() => settle(new Error('Gateway startup timed out: ' + log.slice(-3000))), maxWait);
-    target.stderr.on('data', (chunk) => {
+    const onData = (chunk) => {
       log += chunk.toString('utf8');
       if (target === child) startupLog = log;
       if (log.includes('ace-context-rpc listening')) settle();
-    });
-    target.once('exit', (code) => settle(new Error('Gateway exited before listening: ' + code + ': ' + log.slice(-3000))));
-    target.once('error', settle);
+    };
+    const onExit = (code) => settle(new Error('Gateway exited before listening: ' + code + ': ' + log.slice(-3000)));
+    const onError = (error) => settle(error);
+    timer = setTimeout(() => settle(new Error('Gateway startup timed out: ' + log.slice(-3000))),
+      Math.max(0, targetStartedAt + maxWait - performance.now()));
+    target.stderr.on('data', onData);
+    target.once('exit', onExit);
+    target.once('error', onError);
+  });
+};
+const waitForNativeStartup = async (target = child, targetStartedAt = startupAt) => {
+  const outcome = () => {
+    if (startupLog.includes('native CBM code retrieval initialized')) return 'ready';
+    if (startupLog.includes('native CBM index failed')) return 'failed';
+    return undefined;
+  };
+  const existing = outcome();
+  if (existing !== undefined) return existing;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let timer;
+    const settle = (error, value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      target.stderr.off('data', onData);
+      target.off('exit', onExit);
+      target.off('error', onError);
+      error ? reject(error) : resolve(value);
+    };
+    const onData = (chunk) => {
+      if (target === child) startupLog += chunk.toString('utf8');
+      check();
+    };
+    const check = () => {
+      const current = outcome();
+      if (current !== undefined) settle(undefined, current);
+    };
+    const onExit = (code) => settle(new Error('Gateway exited before native CBM initialization: ' + code + ': ' + startupLog.slice(-3000)));
+    const onError = (error) => settle(error);
+    timer = setTimeout(() => settle(new Error('Native CBM startup timed out: ' + startupLog.slice(-3000)), undefined),
+      Math.max(0, targetStartedAt + maxWait - performance.now()));
+    target.stderr.on('data', onData);
+    target.once('exit', onExit);
+    target.once('error', onError);
+    check();
   });
 };
 try {
   await waitForStartup();
   const startupReadyMs = performance.now() - startupAt;
-  if (!outage) assert.match(startupLog, /native CBM code retrieval initialized/u);
-  if (outage) assert.match(startupLog, /native CBM index failed/u);
+  const startupOutcome = await waitForNativeStartup();
+  const nativeStartupOutcomeMs = Math.round(performance.now() - startupAt);
+  const expectedStartupOutcome = outage ? 'failed' : 'ready';
+  let startupDiagnostics = '';
+  if (startupOutcome !== expectedStartupOutcome) {
+    const recentProviderEvents = (await readProviderTrace(providerTracePath)).slice(-20).map((event) => ({
+      provider: event.provider, operation: event.operation, status: event.status,
+      durationMs: event.durationMs, errorCode: event.errorCode,
+    }));
+    let daemonLogTail = [];
+    try {
+      daemonLogTail = (await readFile(join(nativeCache, 'logs', 'cbm-daemon.log'), 'utf8'))
+        .split('\n')
+        .filter((line) => /daemon\.(?:start|stop|runtime)|index\.|get_file_outline.*status=error|error/u.test(line))
+        .slice(-30);
+    } catch { /* the provider trace remains available if the daemon never started */ }
+    startupDiagnostics = JSON.stringify({ providerEvents: recentProviderEvents, daemonLogTail });
+  }
+  assert.equal(startupOutcome, outage ? 'failed' : 'ready',
+    'native context must reach its expected terminal state before a retrieval trial: '
+      + startupLog.slice(-3000) + (startupDiagnostics ? '\n' + startupDiagnostics : ''));
   let nativeProcessNames = [];
   if (native) {
     assert.match(startupLog, /provider identities codebase_memory=codebase-memory-mcp\/0\.12\.1/u);
@@ -295,7 +360,7 @@ try {
       const startupTrace = await readProviderTrace(providerTracePath);
       assert.ok(startupTrace.some((event) => event.provider === 'codebase_memory'
         && event.operation === 'index_repository' && event.status === 'success'),
-      'RPC readiness must follow a completed native CBM CLI index operation');
+      'native context publication must follow a completed CBM index operation');
     }
   }
   const health = await fetch(endpoint + '/health', {
@@ -311,7 +376,7 @@ try {
       directory, endpoint, workspaceId, model: chainModel, port, runtime,
       tracePath: chainTracePath, providerTracePath, core: child, stopRealProviderProcess,
     });
-    console.log(JSON.stringify(observation));
+    console.log(JSON.stringify({ ...observation, rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs }));
   } else {
   const body = {
     model: 'test-model', store: false,
@@ -369,7 +434,10 @@ try {
       assert.equal(decision.projectionReceipt, undefined);
       assert.equal(decision.bodyBase64, undefined);
     }
-    console.log(JSON.stringify({ status: 'projection-honest-block', outage, reason: decision.reasonCode }));
+    console.log(JSON.stringify({
+      status: 'projection-honest-block', outage, reason: decision.reasonCode,
+      rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
+    }));
   } else {
     if (!scale || decision.kind === 'PREPARED') {
     assert.equal(decision.kind, 'PREPARED', JSON.stringify(decision));
@@ -438,6 +506,7 @@ try {
       retrieval: 'native_cbm',
       ...(native ? { nativeProcessNames, nativeOperationCounts } : {}),
       elapsedMs: initialProjectionElapsedMs, decisionKind: decision.kind,
+      rpcListenMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
       reasonCode: decision.reasonCode,
       source: scale ? 'frozen ACE source subtree' : nonGit ? 'non-Git native CBM fixture' : 'Git-backed native CBM fixture',
       projectedBodySha256: decision.projectedBodySha256,
@@ -520,7 +589,8 @@ try {
           status: 'native-scale-observed', scope: 'development-source-corpus-not-release-holdout',
           sourceCommit: runtime.sourceCommit, corpusTree, corpusFiles, corpusArchiveBytes: corpusBytes,
           node: process.version, provider: 'codebase-memory-mcp/0.12.1', availableParallelism: availableParallelism(), hostMemoryBytes: totalmem(),
-          startupReadyMs: Math.round(startupReadyMs), coldIndexMs: indexEvents[0].durationMs, initial,
+          startupReadyMs: Math.round(startupReadyMs), nativeStartupOutcomeMs,
+          coldIndexMs: indexEvents[0].durationMs, initial,
           warmSamples: measurements, warmP50Ms: percentile(0.5), warmP95Ms: percentile(0.95), refreshMs, refreshHit,
           refreshCallableHit,
           standaloneVariableFreeTextStatus: refreshHit ? 'hit' : 'miss',
@@ -552,14 +622,21 @@ try {
         // owns its local index lifecycle; this checks reindex after runtime
         // restart, not a claimed cache hit.
         await writeFile(codePath, code.replace('return value;', "return value + '-after-restart';") + filler + '\n');
+        const restartStartedAt = performance.now();
         child = spawnRuntime();
-        await waitForStartup();
+        await waitForStartup(child, restartStartedAt);
+        const restartOutcome = await waitForNativeStartup(child, restartStartedAt);
+        assert.equal(restartOutcome, 'ready', 'restarted runtime must finish CBM initialization before retrieval');
+        const restartNativeStartupOutcomeMs = Math.round(performance.now() - restartStartedAt);
         const outcome = await projectAgain();
         assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
         const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
         assert.match(projected.input[0].content, /-after-restart/u);
         assertNoExternalRetrievalProcesses(child.pid);
-        console.log(JSON.stringify({ status: 'native-restart-pass', persistence: false, providerWireCertified: false }));
+        console.log(JSON.stringify({
+          status: 'native-restart-pass', persistence: false, providerWireCertified: false,
+          nativeStartupOutcomeMs: restartNativeStartupOutcomeMs,
+        }));
       }
       if (nonGit) {
         const changed = code.replace('return value;', "return value + '-non-git';") + filler + '\n';

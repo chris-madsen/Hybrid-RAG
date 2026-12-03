@@ -45,7 +45,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
   const traces: ProviderTraceEvent[] = [];
   process.env.ACE_CBM_TEST_LOG = log;
   const graph = makeCodebaseMemoryGraph({
-    rootPath: root, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
+    rootPath: root, command: process.execPath, args: [fixture, '--native-bm25', '--daemon-status-indented'], timeoutMs: 5_000,
     trace: { record: (event) => traces.push(event) }, candidates: () => [],
   });
   try {

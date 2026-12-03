@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import test from 'node:test';
 import { containsLikelySecret } from '../src/domain/sensitive-text.js';
 
@@ -162,7 +162,7 @@ test('the Gateway stays reachable and blocks while the initial CBM index is held
   const indexRelease = join(root, 'cbm-index-release');
   const providerTrace = join(root, 'provider-trace.jsonl');
   const cbmCommand = join(root, 'cbm-cli-fixture');
-  const fixture = resolve('test/fixtures/cbm-cli-fixture.mjs');
+  const fixture = resolvePath('test/fixtures/cbm-cli-fixture.mjs');
   await writeFile(cbmCommand,
     '#!/bin/sh\nexec ' + process.execPath + ' ' + fixture + ' --native-bm25 "$@"\n',
     { mode: 0o700 });

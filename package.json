@@ -98,7 +98,7 @@
     "test:ace-plan-refinement": "node --test test/ace-plan-refinement.test.mjs"
   },
   "dependencies": {
-    "effect": "4.1.6",
+    "effect": "4.1.7",
     "typescript": "6.0.3",
     "typescript-language-server": "6.1.0",
     "vscode-jsonrpc": "10.0.2",
@@ -110,10 +110,10 @@
     "@types/node": "22.20.7",
     "@typescript-eslint/eslint-plugin": "8.74.0",
     "@typescript-eslint/parser": "8.74.0",
-    "eslint": "10.15.0",
+    "eslint": "10.16.0",
     "eslint-import-resolver-typescript": "4.4.5",
     "eslint-plugin-import-x": "4.18.1",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "tsx": "4.23.15",
     "typescript-native": "npm:typescript@7.0.2"
   },

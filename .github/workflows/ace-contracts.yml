@@ -168,10 +168,19 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --offline --no-audit --no-fund
           git diff --exit-code -- package.json package-lock.json
+      - name: Bootstrap pinned Nix for native CBM
+        run: bash scripts/bootstrap-local-nix.sh
       - name: Install pinned native Codebase Memory code-intelligence provider
-        run: | # zizmor: ignore[adhoc-packages] exact upstream v0.12.1 verifies its binary archive
-          npm install --global codebase-memory-mcp@0.12.1
-          codebase-memory-mcp --version
+        run: |
+          set -euo pipefail
+          nix_bin="$(command -v nix || printf '%s' /nix/var/nix/profiles/default/bin/nix)"
+          "$nix_bin" --extra-experimental-features 'nix-command flakes' build \
+            .#ace-codebase-memory-cli --no-write-lock-file --out-link "$RUNNER_TEMP/ace-cbm"
+          native="$(realpath "$RUNNER_TEMP/ace-cbm/bin/codebase-memory-mcp")"
+          test -x "$native"
+          "$native" --version | grep -F '0.12.1'
+          dirname "$native" >> "$GITHUB_PATH"
+          printf 'ACE_CBM_COMMAND=%s\n' "$native" >> "$GITHUB_ENV"
       - name: Focused PR typecheck, affected tests, lint and architecture
         if: github.event_name == 'pull_request'
         env:

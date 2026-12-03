@@ -25,7 +25,9 @@ if (daemonIndex >= 0) {
   } else if (action === 'status') {
     process.stdout.write(commandArgs.includes('--daemon-start-fail')
       ? 'daemon: inactive\n'
-      : 'daemon: active (persistent)\npid: 42\nbuild: 0.12.1 (fixture)\ncommitted clients: 0\n');
+      : commandArgs.includes('--daemon-status-indented')
+        ? 'daemon: active (permanent)\n  pid: 42\n  build: 0.12.1 (fixture)\n  committed clients: 0\n'
+        : 'daemon: active (persistent)\npid: 42\nbuild: 0.12.1 (fixture)\ncommitted clients: 0\n');
   } else if (action === 'stop') {
     process.stdout.write('daemon stopped\n');
   } else {
