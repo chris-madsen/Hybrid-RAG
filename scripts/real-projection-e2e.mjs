@@ -101,6 +101,7 @@ const chainModel = 'gpt-5.6-sol';
 const chainTracePath = join(directory, 'chain-retrieval-trace.jsonl');
 const restart = process.env.ACE_REAL_PROJECTION_NATIVE_RESTART === 'true';
 const nonGit = process.env.ACE_REAL_PROJECTION_NATIVE_NON_GIT === 'true';
+const hermesWorktrees = process.env.ACE_REAL_PROJECTION_NATIVE_HERMES_WORKTREES === 'true';
 const filler = Array.from({ length: 8 }, (_, i) => 'export const filler_' + i + ' = ' + i + ';').join('\n');
 const codePath = join(workspace, 'service.ts');
 if (scale) {
@@ -119,6 +120,15 @@ if (native && !nonGit) {
   git('init', '--quiet');
   git('add', '.');
   git('-c', 'user.name=ACE Test', '-c', 'user.email=ace@example.invalid', 'commit', '--quiet', '-m', 'native fixture');
+}
+const childNames = ['subagent-one', 'subagent-two'];
+if (hermesWorktrees) {
+  assert.ok(!nonGit && !scale && !localChain);
+  for (const name of childNames) {
+    const childRoot = join(workspace, '.worktrees', name);
+    git('worktree', 'add', '--quiet', '--detach', childRoot, 'HEAD');
+    await writeFile(join(childRoot, 'service.ts'), code.replace('return value;', "return value + '" + name + "';") + filler + '\n');
+  }
 }
 const outage = process.env.ACE_REAL_PROJECTION_OUTAGE === 'true' || process.env.ACE_REAL_PROJECTION_HARD_OUTAGE === 'true';
 const mutations = process.env.ACE_REAL_PROJECTION_NATIVE_MUTATIONS === 'true';
@@ -160,6 +170,7 @@ const spawnRuntime = (overrides = {}) => spawnRealProviderProcess(process.execPa
     ...nativeEnvironment,
     ACE_RUNTIME_ROOT: runtime.runtimeRoot,
     ACE_WORKSPACE_ROOT: workspace,
+    ACE_HERMES_WORKTREE_ROOT: hermesWorktrees ? workspace : '',
     ACE_ALLOWED_ROOTS: directory,
     ACE_STATE_DIR: join(directory, 'state'),
     ACE_ARTIFACT_DIR: join(directory, 'artifacts'),
@@ -524,6 +535,61 @@ try {
       providerWireCertified: false,
     }));
     }
+  if (hermesWorktrees) {
+    const targets = [workspaceId, ...childNames.map((name) => 'hermes-worktree:.worktrees/' + name)];
+    const requestFor = (id) => {
+      const session = 'hermes-fixture-' + randomUUID();
+      const request = 'ace-' + randomUUID().replaceAll('-', '');
+      return { ...payload, workspaceId: id, agentSessionId: session, requestId: request,
+        attemptGroupId: request, attestation: { ...payload.attestation, sessionId: session },
+        deadlineEpochMs: Date.now() + maxWait };
+    };
+    const project = async (input) => {
+      const result = await fetch(endpoint + '/project', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer real-provider-fixture-secret' },
+        body: JSON.stringify(input), signal: timeout(maxWait),
+      });
+      const outcome = await result.json();
+      assert.equal(result.status, 200, JSON.stringify(outcome));
+      return outcome;
+    };
+    const requests = targets.map(requestFor);
+    const outcomes = await Promise.all(requests.map(project));
+    for (const [i, outcome] of outcomes.entries()) {
+      assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
+      const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
+      const evidence = projected.input.find((entry) => entry.role === 'developer' && String(entry.content).includes('[ACE verified context]'));
+      assert.ok(evidence, 'each workspace must receive verified evidence');
+      assert.match(evidence.content, /retryAfterTransientFailure/u);
+      for (const [j, name] of childNames.entries()) {
+        assert.equal(evidence.content.includes("return value + '" + name + "';"), i === j + 1,
+          'workspace evidence must not include a sibling or child source');
+      }
+    }
+    const foreign = outcomes[1];
+    const foreignRequest = requests[1];
+    const attempt = {
+      schemaVersion: payload.schemaVersion, requestId: foreignRequest.requestId,
+      attemptGroupId: foreignRequest.attemptGroupId, agentSessionId: foreignRequest.agentSessionId,
+      workspaceId: targets[2], dataClass: payload.dataClass, provider: payload.provider, model: payload.model,
+      attemptId: 'bf-attempt-' + randomUUID().replaceAll('-', ''), method: 'POST',
+      destination: 'https://chatgpt.com/backend-api/codex/responses',
+      bodyBase64: foreign.bodyBase64, bodySha256: foreign.projectedBodySha256,
+      preparedBodySha256: foreign.projectedBodySha256, projectionReceipt: foreign.projectionReceipt,
+      deadlineEpochMs: foreignRequest.deadlineEpochMs,
+    };
+    const rejected = await fetch(endpoint + '/authorize-attempt', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer real-provider-fixture-secret' },
+      body: JSON.stringify(attempt), signal: timeout(maxWait),
+    });
+    assert.equal(rejected.status, 200);
+    assert.equal((await rejected.json()).reasonCode, 'PROJECTION_RECEIPT_INVALID');
+    git('worktree', 'remove', '--force', join(workspace, '.worktrees', childNames[0]));
+    assert.equal((await project(requestFor(targets[1]))).kind, 'BLOCK');
+    assert.equal((await project(requestFor(targets[2]))).kind, 'PREPARED');
+    assert.equal((await project(requestFor('hermes-worktree:../outside'))).kind, 'BLOCK');
+    console.log(JSON.stringify({ status: 'native-hermes-worktree-isolation-pass', workspaces: 3, providerWireCertified: false }));
+  }
   if (mutations || worktree || restart || nonGit || scale) {
       const projectAgain = async (query = payload.query, signal = timeout(maxWait), deadlineMs = maxWait, targetEndpoint = endpoint, targetWorkspaceId = workspaceId) => {
         const nextBytes = Buffer.from(JSON.stringify({ ...body, input: query }), 'utf8');

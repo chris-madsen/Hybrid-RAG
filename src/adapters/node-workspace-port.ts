@@ -564,6 +564,7 @@ const resolveSafePath = async (rootPath: string, repoPath: RepoPath): Promise<Re
 export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): WorkspaceFilePort => {
   const excluded = new Set(options.excludedDirectories ?? [
     '.git',
+    '.worktrees',
     '.ace',
     '.cache',
     '.venv',

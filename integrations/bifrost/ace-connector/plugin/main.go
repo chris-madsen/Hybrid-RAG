@@ -396,8 +396,14 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 		}
 	}
 	var requestCtx context.Context = ctx
-	deadline := time.Now().Add(30 * time.Second).UnixMilli()
-	decision, projected, err := projectionClient.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
+	client := projectionClient
+	projectionTimeout := 30 * time.Second
+	if strings.HasPrefix(workspaceID, "hermes-worktree:") {
+		projectionTimeout = 180 * time.Second
+		client.ProjectionTimeout = projectionTimeout
+	}
+	deadline := time.Now().Add(projectionTimeout).UnixMilli()
+	decision, projected, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
 		RequestID: requestID, AttemptGroupID: requestID, AgentSessionID: session,
 		WorkspaceID: workspaceID, DataClass: "private",
 		Provider: provider, Model: normalizedModel, Query: query, DeadlineEpochMs: deadline,
