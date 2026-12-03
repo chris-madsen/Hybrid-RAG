@@ -134,7 +134,11 @@ def install_execution_binding(root, endpoint, key):
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
-    if getattr(conversation_loop.run_conversation, "_ace_workspace_binding", False):
+    binding_id = (str(root), endpoint, hashlib.sha256(key).digest())
+    existing = getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
+    if existing is not None:
+        if existing == binding_id:
+            return
         raise RuntimeError("ACE_HERMES_BINDING_ALREADY_INSTALLED")
     if conversation_loop.perform_api_call is not turn_api_call.perform_api_call:
         raise RuntimeError("ACE_HERMES_EXECUTION_SEAM_CHANGED")
@@ -183,7 +187,7 @@ def install_execution_binding(root, endpoint, key):
         finally:
             _SCOPE.reset(token)
 
-    turn._ace_workspace_binding = True
+    turn._ace_workspace_binding = binding_id
     native_call = turn_api_call.perform_api_call
 
     @functools.wraps(native_call)

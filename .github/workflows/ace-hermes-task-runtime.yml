@@ -48,3 +48,8 @@ jobs:
         run: |
           python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
           python test/hermes_worktree_routing_test.py
+      - name: Install and load ACE plugin with actual pinned Hermes profile
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_worktree_plugin_probe.py" "$PWD/.cache/hermes-probe"
