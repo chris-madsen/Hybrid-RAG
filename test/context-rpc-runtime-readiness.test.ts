@@ -161,7 +161,7 @@ test('the Gateway stays reachable and blocks while the initial CBM index is held
   const indexStarted = join(root, 'cbm-index-started');
   const indexRelease = join(root, 'cbm-index-release');
   const providerTrace = join(root, 'provider-trace.jsonl');
-  const cbmCommand = join(root, 'codebase-memory-mcp-fixture');
+  const cbmCommand = join(root, 'cbm-cli-fixture');
   const fixture = resolve('test/fixtures/cbm-cli-fixture.mjs');
   await writeFile(cbmCommand,
     '#!/bin/sh\nexec ' + process.execPath + ' ' + fixture + ' --native-bm25 "$@"\n',
