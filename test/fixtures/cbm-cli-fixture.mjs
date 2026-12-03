@@ -75,6 +75,11 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
   let data;
   switch (input.name) {
     case 'index_repository': {
+      const notReadyOncePath = process.env.ACE_CBM_TEST_INDEX_NOT_READY_ONCE_FILE;
+      if (notReadyOncePath !== undefined && !existsSync(notReadyOncePath)) {
+        writeFileSync(notReadyOncePath, 'transient-not-ready\n');
+        process.exit(19);
+      }
       const startedPath = process.env.ACE_CBM_TEST_INDEX_STARTED_FILE;
       const releasePath = process.env.ACE_CBM_TEST_INDEX_RELEASE_FILE;
       if (startedPath !== undefined && releasePath !== undefined) {
