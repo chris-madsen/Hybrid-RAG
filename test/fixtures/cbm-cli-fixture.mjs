@@ -12,6 +12,29 @@ if (commandArgs.includes('--version')) {
   process.exit(0);
 }
 
+const daemonIndex = commandArgs.indexOf('daemon');
+if (daemonIndex >= 0) {
+  const action = commandArgs[daemonIndex + 1];
+  log({ method: 'daemon', action });
+  if (action === 'start') {
+    if (commandArgs.includes('--daemon-start-fail')) {
+      process.stderr.write('daemon startup failed\n');
+      process.exit(69);
+    }
+    process.stdout.write('daemon started\n');
+  } else if (action === 'status') {
+    process.stdout.write(commandArgs.includes('--daemon-start-fail')
+      ? 'daemon: inactive\n'
+      : 'daemon: active (persistent)\npid: 42\nbuild: 0.12.1 (fixture)\ncommitted clients: 0\n');
+  } else if (action === 'stop') {
+    process.stdout.write('daemon stopped\n');
+  } else {
+    process.stderr.write('unsupported daemon action\n');
+    process.exit(64);
+  }
+  process.exit(0);
+}
+
 const cliIndex = commandArgs.indexOf('cli');
 if (cliIndex < 0) {
   process.stderr.write('CLI invocation required\n');

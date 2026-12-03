@@ -14,10 +14,10 @@ import type { ProviderTraceEvent } from '../src/domain/provider-trace.js';
 
 const fixture = resolve('test/fixtures/cbm-cli-fixture.mjs');
 const root = resolve(process.cwd());
-const readLog = (path: string): { pid: number; method: string; tool?: string }[] => {
+const readLog = (path: string): { pid: number; method: string; tool?: string; action?: string }[] => {
   try {
     return readFileSync(path, 'utf8').trim().split('\n')
-      .filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string; tool?: string });
+      .filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string; tool?: string; action?: string });
   } catch { return []; }
 };
 
@@ -58,6 +58,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
       query: 'empty lexical', mode: { _tag: 'bm25' }, limit: 2, requestId: 'request-cbm-cli-test',
     }));
     assert.equal(searched._tag, 'Ok', JSON.stringify(searched));
+    await graph.close();
     assert.deepEqual(traces.map((event) => event.operation).filter((operation) => !operation.endsWith('_request_queued')), [
       'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes', 'search_graph',
     ]);
@@ -66,13 +67,38 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     assert.ok(traces.every((event) => event.providerVersion === 'codebase-memory-mcp/0.12.1'));
     assert.ok(traces.every((event) => !('query' in event) && !('arguments' in event) && !('result' in event)));
     const entries = readLog(log);
-    assert.deepEqual(entries.map((item) => item.tool), [
+    const cliEntries = entries.filter((item) => item.method === 'cli');
+    assert.deepEqual(cliEntries.map((item) => item.tool), [
       'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes', 'search_graph',
     ]);
-    assert.ok(entries.every((item) => item.method === 'cli'));
-    assert.ok(new Set(entries.map((item) => item.pid)).size > 1, 'each CLI operation is a one-shot process');
+    assert.deepEqual(entries.filter((item) => item.method === 'daemon').map((item) => item.action),
+      ['start', 'status', 'status', 'stop'], 'the CBM coordination daemon is held for one ACE graph lifetime');
+    assert.ok(cliEntries.every((item) => item.method === 'cli'));
+    assert.ok(new Set(cliEntries.map((item) => item.pid)).size > 1, 'retrieval commands remain one-shot CLI processes');
   } finally {
     await graph.close();
+    delete process.env.ACE_CBM_TEST_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('daemon startup failure blocks CBM retrieval and remains a typed not-ready result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-daemon-failure-'));
+  const log = join(dir, 'calls.jsonl');
+  process.env.ACE_CBM_TEST_LOG = log;
+  const client = makeCodebaseMemoryCli({
+    rootPath: root, command: process.execPath, args: [fixture, '--daemon-start-fail'], timeoutMs: 5_000,
+  });
+  try {
+    const result = await client.invoke('index_repository', { repo_path: root });
+    assert.equal(result._tag, 'Err');
+    if (result._tag === 'Err') assert.equal(result.error.code, 'NOT_READY');
+    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'cli' && entry.tool === 'index_repository'), []);
+    await client.close();
+    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'daemon').map((entry) => entry.action),
+      ['start', 'status']);
+  } finally {
+    await client.close();
     delete process.env.ACE_CBM_TEST_LOG;
     rmSync(dir, { recursive: true, force: true });
   }

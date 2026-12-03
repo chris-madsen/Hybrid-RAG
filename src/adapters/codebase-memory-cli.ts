@@ -110,6 +110,11 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
   let suspended = false;
   let epoch = 0;
   let versionCheck: Promise<Result<void, DomainError>> | undefined;
+  let daemonStartAttempted = false;
+  let daemonStarted = false;
+  let daemonStartCheck: Promise<Result<void, DomainError>> | undefined;
+  let closeCheck: Promise<void> | undefined;
+  const daemonTimeoutMs = Math.max(timeoutMs, 30_000);
 
   const stop = async (
     child: ChildProcessWithoutNullStreams,
@@ -131,8 +136,9 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     args: readonly string[],
     input: string | undefined,
     deadlineMs: number,
+    allowSuspended = false,
   ): Promise<ProcessResult> => {
-    if (closed || suspended) {
+    if (closed || suspended && !allowSuspended) {
       return { stdout: '', exitCode: null, signal: null, timedOut: false, outputExceeded: false, spawnFailed: true, terminated: true };
     }
     const env: NodeJS.ProcessEnv = { ...process.env, CBM_ALLOWED_ROOT: root };
@@ -218,6 +224,42 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     return result;
   };
 
+  const processSucceeded = (result: ProcessResult): boolean =>
+    result.exitCode === 0 && result.signal === null && !result.timedOut
+      && !result.outputExceeded && !result.spawnFailed && result.terminated;
+
+  const daemonIsActiveForPinnedVersion = (output: string): boolean =>
+    /^daemon:\s+active\b/mu.test(output)
+    && /^build:\s+0\.12\.1(?:\s|\()/mu.test(output);
+
+  const daemonIsInactive = (output: string): boolean =>
+    /^daemon:\s+(?:inactive|stopped|not running)\b/mu.test(output);
+
+  const ensureDaemon = (): Promise<Result<void, DomainError>> => {
+    if (daemonStarted) return Promise.resolve(ok(undefined));
+    if (daemonStartCheck !== undefined) return daemonStartCheck;
+    const attempt = (async (): Promise<Result<void, DomainError>> => {
+      daemonStartAttempted = true;
+      const started = await run(['daemon', 'start'], undefined, daemonTimeoutMs);
+      if (!processSucceeded(started)) {
+        return err(domainError('NOT_READY', 'codebase_memory.daemon',
+          'pinned coordination daemon failed to start'));
+      }
+      const status = await run(['daemon', 'status'], undefined, daemonTimeoutMs);
+      if (!processSucceeded(status) || !daemonIsActiveForPinnedVersion(status.stdout)) {
+        return err(domainError('NOT_READY', 'codebase_memory.daemon',
+          'pinned coordination daemon readiness was not confirmed'));
+      }
+      daemonStarted = true;
+      return ok(undefined);
+    })();
+    daemonStartCheck = attempt;
+    void attempt.then((result) => {
+      if (result._tag === 'Err' && daemonStartCheck === attempt) daemonStartCheck = undefined;
+    });
+    return attempt;
+  };
+
   const validateVersion = (): Promise<Result<void, DomainError>> => {
     if (versionCheck !== undefined) return versionCheck;
     const attempt = (async (): Promise<Result<void, DomainError>> => {
@@ -270,6 +312,14 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
       return version;
     }
 
+    const daemon = await ensureDaemon();
+    if (cancelled()) return cancellationError();
+    if (daemon._tag === 'Err') {
+      options.onLost?.();
+      trace('failure', daemon.error.code, 'daemon_start');
+      return daemon;
+    }
+
     if (tool === 'index_repository' || tool === 'search_graph') {
       // Dispatch observation only; the terminal trace below owns result status.
       trace('success', undefined, `${tool}_request_queued`);
@@ -314,9 +364,38 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     }
   };
 
-  const close = async (): Promise<void> => {
-    closed = true;
-    await suspend();
+  const close: CodebaseMemoryCli['close'] = () => {
+    if (closeCheck !== undefined) return closeCheck;
+    closeCheck = (async () => {
+      if (closed) return;
+      try {
+        await suspend();
+        if (daemonStartAttempted) {
+          const pendingStart = daemonStartCheck;
+          if (pendingStart !== undefined) {
+            try { await pendingStart; } catch { /* status below owns cleanup evidence */ }
+          }
+          const status = await run(['daemon', 'status'], undefined, daemonTimeoutMs, true);
+          if (!processSucceeded(status)) {
+            throw new Error('Codebase Memory daemon status could not be confirmed during shutdown');
+          }
+          if (daemonIsActiveForPinnedVersion(status.stdout)) {
+            const stopped = await run(['daemon', 'stop'], undefined, daemonTimeoutMs, true);
+            if (!processSucceeded(stopped)) {
+              throw new Error('Codebase Memory daemon did not confirm shutdown');
+            }
+            daemonStarted = false;
+          } else if (daemonIsInactive(status.stdout)) {
+            daemonStarted = false;
+          } else {
+            throw new Error('Codebase Memory daemon status was unrecognized during shutdown');
+          }
+        }
+      } finally {
+        closed = true;
+      }
+    })();
+    return closeCheck;
   };
 
   const resume = (): void => {
