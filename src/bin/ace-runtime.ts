@@ -35,13 +35,14 @@ import {
   type WorkspaceSyncState,
 } from '../application/workspace-sync.js';
 import { isSourceAceRuntimeEntrypoint, verifyCompiledRuntimeProvenance } from '../application/runtime-provenance.js';
+import type { ContextProvider } from '../application/ports.js';
 import { makeContextTransformService } from '../application/context-transform-service.js';
 import { makeContextAssembler } from '../application/context-assembler.js';
 import { makeGatewayAttemptAuthorizationService } from '../application/gateway-attempt-authorization-service.js';
 import { validateNativeResponsesStreamingRoutes } from '../application/gateway-security-contract.js';
 import { makeRoutedLspSession } from '../application/lsp/routed-semantic.js';
 import { makeResponsesProjectionService } from '../application/responses-projection-service.js';
-import { runContextRpcHttp } from '../transport/context-rpc-http.js';
+import { startContextRpcHttpServer } from '../transport/context-rpc-http.js';
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -230,8 +231,87 @@ const main = async (): Promise<void> => {
   // Provider provenance follows committed workspace publication, not an
   // unobserved default LS from process configuration.
   let activeContextProviderIdentities: Readonly<Record<string, string>> | undefined;
-  const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
-  {
+  const gatewayAllowedLlmProviders = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON', [])
+    .map((provider) => provider.trim().toLowerCase())
+    .filter((provider) => provider.length > 0);
+  const gatewayAllowedLlmDestinations = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON', [])
+    .map((destination) => destination.trim())
+    .filter((destination) => destination.length > 0);
+  const gatewayAllowedLlmModelsByProvider = configuredStringArrayMap('ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON');
+  const gatewayAllowedLlmStreamingRoutes = configuredNativeResponsesStreamingRoutes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON');
+  for (const route of gatewayAllowedLlmStreamingRoutes) {
+    if (!gatewayAllowedLlmProviders.includes(route.provider)
+      || !(gatewayAllowedLlmModelsByProvider[route.provider] ?? []).includes(route.model)
+      || !gatewayAllowedLlmDestinations.includes(route.destination)) {
+      throw new Error('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON must be a subset of the provider, model, and destination allowlists');
+    }
+  }
+  const configuredGatewayDataClasses = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON', [])
+    .map((dataClass) => dataClass.trim());
+  const allowedGatewayDataClasses = new Set<Exclude<DataClass, 'secret'>>([
+    'private_source', 'private_conversation', 'project_document', 'public',
+  ]);
+  if (configuredGatewayDataClasses.some((dataClass) => !allowedGatewayDataClasses.has(dataClass as Exclude<DataClass, 'secret'>))) {
+    throw new Error('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON contains an unsupported or secret data class');
+  }
+  const gatewayAllowedLlmDataClasses = [...new Set(configuredGatewayDataClasses)] as Exclude<DataClass, 'secret'>[];
+  const gatewayExternalLlmOptIn = process.env.ACE_CONTEXT_EXTERNAL_LLM_OPT_IN === 'true';
+  const gatewayPolicy = {
+    ...defaultLocalPolicy(registered.value.workspaceId),
+    cloudOptIn: gatewayExternalLlmOptIn,
+    allowedCloudProviders: gatewayExternalLlmOptIn ? ['other_external'] as const : [],
+    allowedCloudDataClassesByProvider: gatewayExternalLlmOptIn
+      ? { other_external: gatewayAllowedLlmDataClasses }
+      : {},
+  };
+
+  // The Context RPC is constructed before CBM indexing; this port stays unavailable
+  // until the initial verified graph has been published.
+  const contextProvider: ContextProvider = {
+    search: (input) => context === undefined
+      ? Effect.succeed(err(domainError(
+        'NOT_READY', 'unified_context', 'required context provider is unavailable',
+      )))
+      : context.search(input),
+  };
+  const contextBridge = makeContextTransformService({
+    ids: ports.ids,
+    store,
+    context: contextProvider,
+    assembler: makeContextAssembler(),
+    providerIdentities: () => activeContextProviderIdentities ?? {},
+  });
+  // The LLM Gateway is the single agent-facing context-delivery owner.
+  // There is no model-invoked fallback, even when the provider is not ready.
+  if (process.env.ACE_CONTEXT_BRIDGE_MODE === 'true') {
+    throw new Error('Direct agent context bridge mode is retired; configure the agent endpoint through Bifrost');
+  }
+  // Keep the Gateway available for readiness and explicit blocked projection
+  // receipts during provider outages. Never turn missing retrieval into an
+  // unmodified model request, and never install an optional tool fallback.
+  const gatewaySecurity = {
+    policy: gatewayPolicy,
+    allowedProviders: gatewayAllowedLlmProviders,
+    allowedModelsByProvider: gatewayAllowedLlmModelsByProvider,
+    allowedDestinations: gatewayAllowedLlmDestinations,
+    allowedStreamingRoutes: gatewayAllowedLlmStreamingRoutes,
+    // Projection receipts are intentionally process-scoped. After a restart,
+    // any in-flight Bifröst attempt fails closed and must prepare again.
+    receiptSigningKey: randomBytes(32).toString('base64url'),
+    clock: ports.clock,
+    audit: makeFileAuditSink(resolve(stateDirectory, 'gateway-policy-audit.jsonl')),
+  };
+  const projection = makeResponsesProjectionService(contextBridge, gatewaySecurity, benchmarkTrace?.recordProjection);
+  const attemptAuthorization = makeGatewayAttemptAuthorizationService(gatewaySecurity);
+  let contextRpcServer: Awaited<ReturnType<typeof startContextRpcHttpServer>> | undefined;
+  try {
+    // Bind the authenticated, loopback-only Gateway RPC before the full CBM index.
+    contextRpcServer = await startContextRpcHttpServer({
+      projectResponses: projection.projectResponses,
+      authorizePhysicalSend: attemptAuthorization.authorizePhysicalSend,
+    });
+    const rpcServer = contextRpcServer;
+    const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
     const candidateLimit = Number(process.env.ACE_CONTEXT_CANDIDATE_LIMIT ?? '6');
     if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
       throw new Error('ACE_CONTEXT_CANDIDATE_LIMIT must be an integer between 1 and 20');
@@ -315,7 +395,17 @@ const main = async (): Promise<void> => {
         ...(documentation === undefined ? {} : { documentation }),
       });
     };
-    const native = await rebuildNative();
+    const initialBuild = rebuildNative();
+    const initial = await Promise.race([
+      initialBuild.then((value) => ({ kind: 'built' as const, value })),
+      rpcServer.closed.then(() => ({ kind: 'closed' as const })),
+      rpcServer.failure,
+    ]);
+    if (initial.kind === 'closed') {
+      void initialBuild.catch(() => undefined);
+      return;
+    }
+    const native = initial.value;
     if (native._tag === 'Err') {
       process.stderr.write(`ace-runtime context NOT_READY: native CBM index failed (${native.error.code})\n`);
     } else {
@@ -393,89 +483,18 @@ const main = async (): Promise<void> => {
       activeContextProviderIdentities = nativeIdentities;
       process.stderr.write('ace-runtime native CBM code retrieval initialized; external vector and embedding providers are not started\n');
     }
-  }
-  const gatewayAllowedLlmProviders = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON', [])
-    .map((provider) => provider.trim().toLowerCase())
-    .filter((provider) => provider.length > 0);
-  const gatewayAllowedLlmDestinations = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON', [])
-    .map((destination) => destination.trim())
-    .filter((destination) => destination.length > 0);
-  const gatewayAllowedLlmModelsByProvider = configuredStringArrayMap('ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON');
-  const gatewayAllowedLlmStreamingRoutes = configuredNativeResponsesStreamingRoutes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON');
-  for (const route of gatewayAllowedLlmStreamingRoutes) {
-    if (!gatewayAllowedLlmProviders.includes(route.provider)
-      || !(gatewayAllowedLlmModelsByProvider[route.provider] ?? []).includes(route.model)
-      || !gatewayAllowedLlmDestinations.includes(route.destination)) {
-      throw new Error('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON must be a subset of the provider, model, and destination allowlists');
-    }
-  }
-  const configuredGatewayDataClasses = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON', [])
-    .map((dataClass) => dataClass.trim());
-  const allowedGatewayDataClasses = new Set<Exclude<DataClass, 'secret'>>([
-    'private_source', 'private_conversation', 'project_document', 'public',
-  ]);
-  if (configuredGatewayDataClasses.some((dataClass) => !allowedGatewayDataClasses.has(dataClass as Exclude<DataClass, 'secret'>))) {
-    throw new Error('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON contains an unsupported or secret data class');
-  }
-  const gatewayAllowedLlmDataClasses = [...new Set(configuredGatewayDataClasses)] as Exclude<DataClass, 'secret'>[];
-  const gatewayExternalLlmOptIn = process.env.ACE_CONTEXT_EXTERNAL_LLM_OPT_IN === 'true';
-  const gatewayPolicy = {
-    ...defaultLocalPolicy(registered.value.workspaceId),
-    cloudOptIn: gatewayExternalLlmOptIn,
-    allowedCloudProviders: gatewayExternalLlmOptIn ? ['other_external'] as const : [],
-    allowedCloudDataClassesByProvider: gatewayExternalLlmOptIn
-      ? { other_external: gatewayAllowedLlmDataClasses }
-      : {},
-  };
-
-  const contextBridge = context === undefined
-    ? undefined
-    : makeContextTransformService({
-      ids: ports.ids,
-      store,
-      context,
-      assembler: makeContextAssembler(),
-      providerIdentities: () => activeContextProviderIdentities ?? {},
-    });
-  // The LLM Gateway is the single agent-facing context-delivery owner.
-  // There is no model-invoked fallback, even when the provider is not ready.
-  if (process.env.ACE_CONTEXT_BRIDGE_MODE === 'true') {
-    throw new Error('Direct agent context bridge mode is retired; configure the agent endpoint through Bifrost');
-  }
-  // Keep the Gateway available for readiness and explicit blocked projection
-  // receipts during provider outages. Never turn missing retrieval into an
-  // unmodified model request, and never install an optional tool fallback.
-  const unavailableContext = {
-    transform: () => Effect.succeed(err(domainError(
-      'NOT_READY', 'unified_context', 'required context provider is unavailable',
-    ))),
-  };
-  const gatewaySecurity = {
-    policy: gatewayPolicy,
-    allowedProviders: gatewayAllowedLlmProviders,
-    allowedModelsByProvider: gatewayAllowedLlmModelsByProvider,
-    allowedDestinations: gatewayAllowedLlmDestinations,
-    allowedStreamingRoutes: gatewayAllowedLlmStreamingRoutes,
-    // Projection receipts are intentionally process-scoped. After a restart,
-    // any in-flight Bifröst attempt fails closed and must prepare again.
-    receiptSigningKey: randomBytes(32).toString('base64url'),
-    clock: ports.clock,
-    audit: makeFileAuditSink(resolve(stateDirectory, 'gateway-policy-audit.jsonl')),
-  };
-  const contextProvider = contextBridge ?? unavailableContext;
-  try {
-    const projection = makeResponsesProjectionService(contextProvider, gatewaySecurity, benchmarkTrace?.recordProjection);
-    const attemptAuthorization = makeGatewayAttemptAuthorizationService(gatewaySecurity);
-    await runContextRpcHttp({
-      projectResponses: projection.projectResponses,
-      authorizePhysicalSend: attemptAuthorization.authorizePhysicalSend,
-    });
+    await Promise.race([rpcServer.closed, rpcServer.failure]);
   } finally {
     let cleanupError: unknown;
     try {
-      if (closeCodebaseMemory !== undefined) await closeCodebaseMemory();
+      if (contextRpcServer !== undefined) await contextRpcServer.close();
     } catch (error) {
       cleanupError = error;
+    }
+    try {
+      if (closeCodebaseMemory !== undefined) await closeCodebaseMemory();
+    } catch (error) {
+      cleanupError ??= error;
     } finally {
       try {
         if (benchmarkTrace !== undefined) await benchmarkTrace.close();

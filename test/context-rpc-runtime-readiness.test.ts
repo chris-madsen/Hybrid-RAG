@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { containsLikelySecret } from '../src/domain/sensitive-text.js';
 
@@ -24,6 +25,53 @@ const availablePort = async (): Promise<number> => new Promise((resolve, reject)
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 const readinessToken = ['readiness', 'fixture', 'secret'].join('-');
 const readinessAuthorization = `Bearer ${readinessToken}`;
+const workspaceId = '11111111-1111-4111-8111-111111111111';
+
+const makeProjectionRequest = (sessionId: string, query: string) => {
+  const body = { model: 'mock', store: false, input: query };
+  const bodyBase64 = Buffer.from(JSON.stringify(body), 'utf8').toString('base64');
+  return {
+    schemaVersion: 'ace.context.v3',
+    requestId: 'request-' + sessionId,
+    attemptGroupId: 'turn-' + sessionId,
+    agentSessionId: sessionId,
+    workspaceId,
+    dataClass: 'private',
+    protocol: 'openai.responses',
+    provider: 'mock',
+    model: 'mock',
+    bodyBase64,
+    bodySha256: digest(Buffer.from(bodyBase64, 'base64').toString('utf8')),
+    query,
+    projectionMode: 'bifrost_hook',
+    deadlineEpochMs: Date.now() + 30_000,
+    attestation: {
+      hostBuildDigest: digest('host'),
+      sessionId,
+      activeEngineId: 'gateway',
+      effectiveCompressionControlsDigest: digest('controls'),
+      durableActiveTranscriptRevision: 'r1',
+      durableActiveTranscriptDigest: digest('transcript'),
+      hostCompactionEpoch: 0,
+      attestorId: 'local-test',
+      providerManagedHistoryCapability: 'visible',
+      hostTranscriptAttested: true,
+      compactionEnabled: false,
+    },
+  };
+};
+
+const waitForCondition = async (
+  predicate: () => boolean,
+  label: string,
+  timeoutMs = 15_000,
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error('Timed out waiting for ' + label);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+  }
+};
 
 test('DBC-01 real Gateway remains reachable but blocks projection when required retrieval is unavailable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ace-gateway-readiness-'));
@@ -32,8 +80,7 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
   await writeFile(join(workspace, 'code.ts'), 'export const context = true;\n');
   const port = await availablePort();
   const session = 'session-readiness';
-  const body = { model: 'mock', store: false, input: 'find context' };
-  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64');
+  const request = makeProjectionRequest(session, 'find context');
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/bin/ace-context-rpc.ts'], {
     cwd: process.cwd(),
     env: {
@@ -83,35 +130,7 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
     assert.equal(health.status, 200);
     const readiness = await health.json() as { providerWire: string };
     assert.equal(readiness.providerWire, 'not_certified');
-    const request = {
-      schemaVersion: 'ace.context.v3',
-      requestId: 'request-readiness',
-      attemptGroupId: 'turn-readiness',
-      agentSessionId: session,
-      workspaceId: '11111111-1111-4111-8111-111111111111',
-      dataClass: 'private',
-      protocol: 'openai.responses',
-      provider: 'mock',
-      model: 'mock',
-      bodyBase64: encoded,
-      bodySha256: digest(Buffer.from(encoded, 'base64').toString('utf8')),
-      query: 'find context',
-      projectionMode: 'bifrost_hook',
-      deadlineEpochMs: Date.now() + 30_000,
-      attestation: {
-        hostBuildDigest: digest('host'),
-        sessionId: session,
-        activeEngineId: 'gateway',
-        effectiveCompressionControlsDigest: digest('controls'),
-        durableActiveTranscriptRevision: 'r1',
-        durableActiveTranscriptDigest: digest('transcript'),
-        hostCompactionEpoch: 0,
-        attestorId: 'local-test',
-        providerManagedHistoryCapability: 'visible',
-        hostTranscriptAttested: true,
-        compactionEnabled: false,
-      },
-    };
+
     const response = await fetch(base + '/project', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
@@ -127,6 +146,112 @@ test('DBC-01 real Gateway remains reachable but blocks projection when required 
       if (child.exitCode !== null) { resolve(); return; }
       const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 2_000);
       child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the Gateway stays reachable and blocks while the initial CBM index is held', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-gateway-slow-index-'));
+  const workspace = join(root, 'workspace');
+  await mkdir(join(workspace, 'src'), { recursive: true });
+  await writeFile(join(workspace, 'src', 'handler.ts'), 'export function handler() {\n  return true;\n}\n');
+  const indexStarted = join(root, 'cbm-index-started');
+  const indexRelease = join(root, 'cbm-index-release');
+  const providerTrace = join(root, 'provider-trace.jsonl');
+  const cbmCommand = join(root, 'codebase-memory-mcp-fixture');
+  const fixture = resolve('test/fixtures/cbm-cli-fixture.mjs');
+  await writeFile(cbmCommand,
+    '#!/bin/sh\nexec ' + process.execPath + ' ' + fixture + ' --native-bm25 "$@"\n',
+    { mode: 0o700 });
+  const port = await availablePort();
+  const session = 'session-slow-index';
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/bin/ace-context-rpc.ts'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      ACE_ALLOW_SOURCE_RUNTIME: 'true',
+      ACE_WORKSPACE_ROOT: workspace,
+      ACE_ALLOWED_ROOTS: root,
+      ACE_WORKSPACE_ID: workspaceId,
+      ACE_STATE_DIR: join(root, 'state'),
+      ACE_ARTIFACT_DIR: join(root, 'artifacts'),
+      ACE_ENABLE_EXPERIMENTAL_QDRANT: 'false',
+      ACE_CBM_COMMAND: cbmCommand,
+      ACE_CBM_TEST_INDEX_STARTED_FILE: indexStarted,
+      ACE_CBM_TEST_INDEX_RELEASE_FILE: indexRelease,
+      ACE_CBM_TEST_RETURN_CANDIDATE: 'true',
+      ACE_PROVIDER_TRACE_FILE: providerTrace,
+      ACE_ENABLE_GRAPHITI: 'false',
+      ACE_CONTEXT_RPC_HOST: '127.0.0.1',
+      ACE_CONTEXT_RPC_PORT: String(port),
+      ACE_CONTEXT_RPC_SHARED_SECRET: readinessToken,
+      ACE_CONTEXT_EXTERNAL_LLM_OPT_IN: 'true',
+      ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON: '["mock"]',
+      ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON: '{"mock":["mock"]}',
+      ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON: '["private_source"]',
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+  const base = `http://127.0.0.1:${port}/internal/ace-context/v3`;
+  try {
+    await waitForCondition(() => existsSync(indexStarted), 'CBM initial index barrier');
+    let health: Response | undefined;
+    try {
+      health = await fetch(base + '/health', {
+        headers: { authorization: readinessAuthorization },
+        signal: AbortSignal.timeout(2_000),
+      });
+    } catch { /* asserted below with the startup invariant */ }
+    assert.ok(health, 'Context RPC must listen while CBM indexing is in progress');
+    assert.equal(health.status, 200);
+    const beforeRequest = makeProjectionRequest(session + '-before', 'startup handler');
+    const unavailable = await fetch(base + '/project', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
+      body: JSON.stringify(beforeRequest),
+    });
+    assert.equal(unavailable.status, 200);
+    const blocked = await unavailable.json() as { kind: string; reasonCode: string; baseBodySha256: string };
+    assert.deepEqual(blocked, {
+      kind: 'BLOCK', reasonCode: 'NOT_READY', baseBodySha256: beforeRequest.bodySha256,
+    });
+    await writeFile(indexRelease, 'continue');
+    await waitForCondition(
+      () => stderr.includes('ace-runtime native CBM code retrieval initialized'),
+      'CBM context publication',
+    );
+    const afterRequest = makeProjectionRequest(session + '-after', 'startup handler');
+    const available = await fetch(base + '/project', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
+      body: JSON.stringify(afterRequest),
+    });
+    assert.equal(available.status, 200);
+    const prepared = await available.json() as { kind: string; reasonCode: string };
+    assert.equal(prepared.kind, 'PREPARED', JSON.stringify({
+      prepared,
+      providerTrace: await readFile(providerTrace, 'utf8'),
+    }));
+    assert.equal(prepared.reasonCode, 'VERIFIED_CONTEXT_ADDED');
+  } finally {
+    await writeFile(indexRelease, 'continue');
+    try {
+      await waitForCondition(
+        () => child.exitCode !== null || stderr.includes('ace-runtime native CBM code retrieval initialized'),
+        'startup completion before signal',
+        15_000,
+      );
+    } catch { /* bounded fallback below */ }
+    if (child.exitCode === null) child.kill('SIGTERM');
+    await new Promise<void>((resolveExit) => {
+      if (child.exitCode !== null) { resolveExit(); return; }
+      const timer = setTimeout(() => { child.kill('SIGKILL'); resolveExit(); }, 2_000);
+      child.once('exit', () => { clearTimeout(timer); resolveExit(); });
     });
     await rm(root, { recursive: true, force: true });
   }

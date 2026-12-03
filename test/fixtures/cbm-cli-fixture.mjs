@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 const commandArgs = process.argv.slice(2);
 
 const log = (value) => {
@@ -84,9 +84,23 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
   }
   let data;
   switch (input.name) {
-    case 'index_repository':
+    case 'index_repository': {
+      const startedPath = process.env.ACE_CBM_TEST_INDEX_STARTED_FILE;
+      const releasePath = process.env.ACE_CBM_TEST_INDEX_RELEASE_FILE;
+      if (startedPath !== undefined && releasePath !== undefined) {
+        writeFileSync(startedPath, 'started\n');
+        const deadline = Date.now() + 30_000;
+        while (!existsSync(releasePath)) {
+          if (Date.now() >= deadline) {
+            process.stderr.write('test index barrier timed out\n');
+            process.exit(70);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
       data = { status: 'indexed', project: 'test-cbm' };
       break;
+    }
     case 'get_file_outline':
       data = {
         file_path: input.arguments.file_path,
@@ -97,7 +111,16 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
       };
       break;
     case 'search_graph':
-      if (process.argv.includes('--native-bm25')) {
+      if (process.env.ACE_CBM_TEST_RETURN_CANDIDATE === 'true') {
+        data = {
+          cols: ['qn', 'file', 'rank'], rows: [['test-cbm.src.handler', 'src/handler.ts', -0.1]],
+          has_more: false, truncated: false, next_offset: 1, total: 1,
+          semantic: { cols: ['qn', 'label', 'file', 'score'],
+            rows: [['test-cbm.src.handler', 'Function', 'src/handler.ts', 0.9]] },
+          semantic_total: 1, semantic_total_relation: 'eq', semantic_returned: 1,
+          semantic_has_more: false,
+        };
+      } else if (process.argv.includes('--native-bm25')) {
         const query = input.arguments.query;
         if (input.arguments.semantic_query !== undefined) {
           const keywords = input.arguments.semantic_query;
@@ -140,12 +163,15 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
               semantic_total: 0, semantic_total_relation: 'eq', semantic_returned: 0,
               semantic_has_more: false };
           }
-        } else if (!['find exact evidence', 'empty lexical', 'duplicate lexical', 'unowned lexical',
+        } else if (!['find exact evidence', 'startup handler', 'empty lexical', 'duplicate lexical', 'unowned lexical',
           'unmatched lexical', 'full lexical', 'Find exactEvidence and third', 'paged lexical',
           'short page lexical', 'malformed page lexical', 'bounded lexical', 'terminal truncated lexical',
           'budget no cursor lexical', 'contradictory page lexical', 'false terminal lexical',
           'changing total lexical', 'malformed lexical'].includes(query)) {
           data = { error: 'expected unchanged native BM25 query' };
+        } else if (query === 'startup handler') {
+          data = { cols: ['qn', 'file', 'rank'], rows: [['test-cbm.src.handler', 'src/handler.ts', -0.1]],
+            has_more: false, truncated: false, next_offset: 1, total: 1 };
         } else if (query === 'empty lexical') {
           data = { cols: ['qn', 'file', 'rank'], rows: [], has_more: false, truncated: false,
             next_offset: 0, total: 0 };
