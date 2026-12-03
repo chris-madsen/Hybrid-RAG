@@ -1,0 +1,53 @@
+name: Simgit real reflink qualification
+
+on:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/local-environment.nix
+      - scripts/git-worktree-lifecycle.mjs
+      - test/simgit-reflink-qualification.sh
+      - .github/workflows/ace-simgit-reflink.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - name: Bootstrap pinned multi-user Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Build the pinned Simgit and Btrfs tools
+        run: |
+          set -euo pipefail
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          simgit="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file .#ace-simgit)"
+          btrfs="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file 'github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f#btrfs-progs')"
+          printf '%s/bin\n' "$simgit" >> "$GITHUB_PATH"
+          printf 'ACE_TEST_BTRFS=%s/bin/mkfs.btrfs\n' "$btrfs" >> "$GITHUB_ENV"
+      - name: Qualify real allocations in a disposable Btrfs filesystem
+        run: |
+          set -euo pipefail
+          image="$(mktemp "$RUNNER_TEMP/ace-reflink.XXXXXXXX")"
+          mountpoint="$(mktemp -d "$RUNNER_TEMP/ace-reflink-mount.XXXXXXXX")"
+          cleanup() {
+            if mountpoint -q "$mountpoint"; then sudo umount "$mountpoint" || return; fi
+            rm -f -- "$image"
+            rmdir -- "$mountpoint"
+          }
+          trap cleanup EXIT
+          truncate -s 512M "$image"
+          "$ACE_TEST_BTRFS" -q -f "$image"
+          sudo mount -o loop "$image" "$mountpoint"
+          sudo chown "$(id -u):$(id -g)" "$mountpoint"
+          bash test/simgit-reflink-qualification.sh "$mountpoint"
