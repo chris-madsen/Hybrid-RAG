@@ -71,6 +71,32 @@ let
     '';
   };
 
+  # Published release archive, pinned to the GitHub release asset SHA-256.
+  simgit = pkgs.stdenvNoCC.mkDerivation {
+    pname = "simgit";
+    version = "0.5.0";
+    src = pkgs.fetchurl {
+      url = "https://github.com/abendrothj/simgit/releases/download/v0.5.0/sg-x86_64-unknown-linux-gnu.tar.gz";
+      sha256 = "a50874409fc2b35c2f70792a521ed2248f63eb9d56142d16ca97e9a527339a12";
+    };
+    sourceRoot = "sg-x86_64-unknown-linux-gnu";
+    nativeBuildInputs = [ pkgs.autoPatchelfHook pkgs.makeWrapper ];
+    buildInputs = [ pkgs.glibc pkgs.stdenv.cc.cc.lib ];
+    dontBuild = true;
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 simgit "$out/bin/simgit"
+      install -Dm644 LICENSE "$out/share/licenses/simgit/LICENSE"
+      wrapProgram "$out/bin/simgit" --set SIMGIT_NO_UPDATE_CHECK 1 --prefix PATH : ${lib.makeBinPath [ pkgs.git pkgs.fuse-overlayfs ]}
+      runHook postInstall
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      test "$("$out/bin/simgit" --version)" = "simgit 0.5.0"
+      "$out/bin/simgit" doctor --json | ${pkgs.jq}/bin/jq -e '.identity == "simgit" and .version == "0.5.0"'
+    '';
+  };
+
   helm = pkgs.kubernetes-helm;
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
@@ -161,6 +187,7 @@ let
       pkgs.findutils
       pkgs.gettext
       codebaseMemoryCli
+      simgit
     ];
 
     shellHook = ''
@@ -178,5 +205,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle;
+  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle simgit;
 }

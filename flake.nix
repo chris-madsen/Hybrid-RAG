@@ -35,6 +35,7 @@
         ace-bifrost-nodejs = localEnvironment.bifrostNode;
         ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
         ace-codebase-memory-cli = localEnvironment.codebaseMemoryCli;
+        ace-simgit = localEnvironment.simgit;
         ace-local-environment-manager = localEnvironment.manager;
         ace-local-k3s-unit = localEnvironment.k3sUnit;
         ace-local-service-bundle = localEnvironment.serviceBundle;

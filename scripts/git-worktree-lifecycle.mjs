@@ -42,6 +42,32 @@ const git = (args, cwd, options = {}) => commandResult('git', args, { ...options
 
 const requireGit = (args, cwd) => git(args, cwd).stdout.trim();
 
+// Only the reflink backend is admitted here. Mounted backends have a different
+// lifecycle and require independent Kubernetes/Harbor visibility evidence.
+const simgitJson = (args, cwd) => {
+  const result = commandResult('simgit', args, {
+    cwd,
+    env: { ...process.env, SIMGIT_POPULATE: 'reflink', SIMGIT_NO_UPDATE_CHECK: '1' },
+  });
+  try {
+    const value = JSON.parse(result.stdout);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('expected object');
+    return value;
+  } catch {
+    throw new LifecycleError('SIMGIT_INVALID_RESULT', 'simgit did not return its documented JSON object');
+  }
+};
+
+const simgitDoctor = (cwd) => {
+  const report = simgitJson(['doctor', '--json'], cwd);
+  if (report.identity !== 'simgit' || report.version !== '0.5.0'
+      || report.git_worktree_supported !== true || report.populate_mode !== 'cow-clone'
+      || typeof report.repository_details?.common_git_owner !== 'string') {
+    throw new LifecycleError('SIMGIT_NOT_READY', 'pinned simgit reflink backend is unavailable; no checkout fallback');
+  }
+  return report;
+};
+
 const canonicalPath = (value) => {
   const absolute = isAbsolute(value) ? value : resolve(value);
   try {
@@ -466,9 +492,27 @@ const start = async (context, options) => {
   const worktreePath = canonicalPath(options.path.startsWith('~') ? join(homedir(), options.path.slice(2)) : options.path);
   if (existsSync(worktreePath)) throw new LifecycleError('PATH_EXISTS', `target worktree path already exists: ${worktreePath}`);
   await mkdir(dirname(worktreePath), { recursive: true });
-  git(['worktree', 'add', '-b', result.branch, worktreePath, result.base], context.root);
+  const backend = process.env.ACE_TASK_WORKTREE_BACKEND ?? 'git';
+  if (!['git', 'simgit-reflink'].includes(backend)) throw new LifecycleError('INVALID_WORKTREE_BACKEND', 'expected git or simgit-reflink');
+  let allocation;
+  if (backend === 'simgit-reflink') {
+    const doctor = simgitDoctor(context.root);
+    const source = canonicalPath(doctor.repository_details.common_git_owner);
+    if (worktreePath === source || worktreePath.startsWith(source + '/')) {
+      throw new LifecycleError('SIMGIT_DESTINATION_INSIDE_SOURCE', 'simgit requires an outside-source worktree');
+    }
+    const base = requireGit(['rev-parse', '--verify', result.base + '^{commit}'], context.root);
+    allocation = simgitJson(['add', '--json', '--require-cow', '--path', worktreePath, '--base', base, result.branch], context.root);
+    if (allocation.path !== worktreePath || allocation.mode !== 'cow-clone'
+        || allocation.base !== base || typeof allocation.cleanup_token !== 'string'
+        || allocation.cleanup_token !== worktreePath) {
+      throw new LifecycleError('SIMGIT_ALLOCATION_MISMATCH', 'allocation is unproven; preserve it for operator recovery');
+    }
+  } else {
+    git(['worktree', 'add', '-b', result.branch, worktreePath, result.base], context.root);
+  }
   const worktree = listWorktrees(context).find((item) => canonicalPath(item.path) === worktreePath);
-  if (!worktree) throw new LifecycleError('WORKTREE_VERIFY_FAILED', `git worktree add succeeded but ${worktreePath} is not registered`);
+  if (!worktree || (allocation && (worktree.branch !== result.branch || worktree.headSha !== allocation.base || !worktree.clean))) throw new LifecycleError('WORKTREE_VERIFY_FAILED', `git worktree add succeeded but ${worktreePath} is not registered`);
   const record = recordFrom({
     context,
     taskId: result.taskId,
@@ -479,6 +523,7 @@ const start = async (context, options) => {
     sessionId: options.sessionId,
     headSha: worktree.headSha,
   });
+  if (allocation) record.simgit = { mode: allocation.mode, cleanupToken: allocation.cleanup_token };
   await writeRecord(context, record);
   return { ...result, worktree, record };
 };
@@ -568,7 +613,19 @@ const cleanup = async (context, options) => {
     );
   }
 
-  git(['worktree', 'remove', worktree.path], context.root);
+  if (record.simgit !== undefined) {
+    if (record.simgit?.mode !== 'cow-clone' || record.simgit.cleanupToken !== worktree.path) {
+      throw new LifecycleError('SIMGIT_CLEANUP_BINDING_INVALID', 'refusing cleanup of an unbound allocation');
+    }
+    simgitDoctor(context.root);
+    const removed = simgitJson(['remove', '--json', record.simgit.cleanupToken], context.root);
+    if (removed.already_absent !== false || removed.removed !== worktree.path || removed.branch_deleted !== false
+        || listWorktrees(context).some((item) => item.path === worktree.path)) {
+      throw new LifecycleError('SIMGIT_CLEANUP_UNPROVEN', 'refusing branch deletion without confirmed worktree removal');
+    }
+  } else {
+    git(['worktree', 'remove', worktree.path], context.root);
+  }
   // A merged PR may have been squash-merged, so ancestry-based `git branch -d`
   // is not a valid deletion proof. Delete the local ref with an expected-old
   // value instead: Git refuses if another process moved the branch meanwhile.
