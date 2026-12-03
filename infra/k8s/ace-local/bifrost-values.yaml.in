@@ -49,7 +49,12 @@ env:
         name: ace-bifrost-context
         key: token
   - name: ACE_BIFROST_TENANCY_MODE
-    value: single-workspace
+    value: hermes-worktrees
+  - name: ACE_BIFROST_WORKSPACE_ROUTING_KEY
+    valueFrom:
+      secretKeyRef:
+        name: ace-bifrost-context
+        key: workspace-routing-key
   - name: ACE_BIFROST_WORKSPACE_ID
     value: ace-local-workspace-v2
 storage:
@@ -135,6 +140,9 @@ extraContainers:
         value: ace-local-workspace-v2
       - name: ACE_ALLOWED_ROOTS
         value: /workspace/Hybrid-RAG
+      # Preserve host Git administrative paths for linked Hermes worktrees.
+      - name: ACE_HERMES_WORKTREE_ROOT
+        value: "${ACE_LOCAL_WORKSPACE_ROOT}"
       - name: CBM_CACHE_DIR
         value: /var/lib/ace/cbm-cache
       - name: CBM_RUNTIME_DIR
@@ -151,6 +159,9 @@ extraContainers:
     volumeMounts:
       - name: ace-workspace
         mountPath: /workspace/Hybrid-RAG
+        readOnly: true
+      - name: ace-workspace
+        mountPath: "${ACE_LOCAL_WORKSPACE_ROOT}"
         readOnly: true
       - name: ace-state
         mountPath: /var/lib/ace

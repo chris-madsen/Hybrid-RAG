@@ -90,3 +90,25 @@ A retained workspace registry from another deployment must not silently be
 reassigned; investigate any identity mismatch before real acceptance.
 
 The chart upstream is [app-template 4.5.0](https://github.com/bjw-s-labs/helm-charts/tree/app-template-4.5.0/charts/other/app-template), Apache-2.0. Existing claim and release names are preserved. An already-deployed historical local FalkorDB StatefulSet may have incompatible immutable selector labels; do not use Helm force replacement or delete its PVC. Verify a separately reviewed controller migration if such a deployment exists. The new chart is checked by real OCI rendering, not evidence of live deployment.
+
+## Hermes native multiple workspaces
+
+The local Helm release enables `hermes-worktrees` mode by default. It mounts the
+same checkout at its original host path so Git linked-worktree metadata is
+resolvable, and creates a separate mode-0600 routing key. Existing ACE RPC
+credentials and subscription OAuth are not reused for workspace selection.
+
+After rebuilding the local release with `make install-local`, run
+`make enable-hermes-workspaces` and restart the pinned Hermes v0.22.3 process
+from the repository checkout (keep `make local-forward` active). The installer
+uses native Hermes configuration APIs, preserves OAuth/model selection and
+enables `delegation.worktree_isolation: true`. The plugin is version-bound to
+the inspected native turn and auxiliary relay functions; no upstream source
+is modified. Unsigned or incorrectly scoped requests cannot fall back to the
+parent. The integration only admits Git-registered linked worktrees under this
+checkout, with a bound of 16 simultaneously registered child runtimes. This is
+single-operator worktree isolation, not hostile multi-tenant isolation.
+
+Harbor remains optional and may use a separate single-workspace gateway for
+frozen evaluation. Local mock and contract tests do not establish live provider
+or delegated-agent economics certification.

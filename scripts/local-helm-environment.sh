@@ -8,6 +8,7 @@ readonly namespace="${ACE_LOCAL_KUBERNETES_NAMESPACE:-ace-local}"
 readonly kubeconfig_source="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
 readonly config_directory="$HOME/.config/ace"
 readonly context_token="$config_directory/local-bifrost-context-token"
+readonly workspace_key="$config_directory/local-bifrost-workspace-key"
 readonly secret_name='ace-bifrost-context'
 readonly ownership_label_key='ace.local/managed-by'
 readonly ownership_label_value='ace-local-environment'
@@ -140,9 +141,12 @@ remove_release() {
 }
 
 assert_local_context_token_path() {
-  if [[ -e "$context_token" || -L "$context_token" ]]; then
-    [[ -f "$context_token" && ! -L "$context_token" && -O "$context_token" ]] || { printf '%s\n' 'Refusing to remove an unexpected local context-token path.' >&2; return 1; }
-  fi
+  local path
+  for path in "$context_token" "$workspace_key"; do
+    if [[ -e "$path" || -L "$path" ]]; then
+      [[ -f "$path" && ! -L "$path" && -O "$path" ]] || { printf '%s\n' 'Refusing to remove an unexpected local context-token path.' >&2; return 1; }
+    fi
+  done
 }
 
 remove_internal_token() {
@@ -150,6 +154,7 @@ remove_internal_token() {
   assert_secret_owner remove || return 1
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" delete secret "$secret_name" --ignore-not-found
   if [[ -e "$context_token" ]]; then rm -- "$context_token"; fi
+  if [[ -e "$workspace_key" ]]; then rm -- "$workspace_key"; fi
 }
 
 install_local_helm_environment() {
@@ -194,9 +199,23 @@ install_local_helm_environment() {
     token_temporary=''
   fi
 
+  # Separate operator-local routing capability from the internal RPC token.
+  if [[ -e "$workspace_key" || -L "$workspace_key" ]]; then
+    [[ -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" && "$(stat -c '%a' -- "$workspace_key")" == '600' ]] \
+      || { printf '%s\n' 'Invalid local workspace routing key file.' >&2; exit 2; }
+  else
+    token_temporary="$(mktemp "$config_directory/.local-bifrost-workspace-key.XXXXXX")"
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$token_temporary"
+    chmod 600 "$token_temporary"
+    mv -T -- "$token_temporary" "$workspace_key"
+    token_temporary=''
+  fi
+  [[ "$(wc -c <"$workspace_key")" -eq 64 ]] && grep -Eq '^[0-9a-f]{64}$' "$workspace_key" \
+    || { printf '%s\n' 'Invalid local workspace routing key encoding.' >&2; exit 2; }
+
   assert_secret_owner modify
   kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" create secret generic "$secret_name" \
-    --from-file="token=$context_token" --dry-run=client -o yaml \
+    --from-file="token=$context_token" --from-file="workspace-routing-key=$workspace_key" --dry-run=client -o yaml \
     | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" label --local -f - "$ownership_label" -o yaml \
     | kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" apply -f -
 

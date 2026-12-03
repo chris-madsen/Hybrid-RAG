@@ -1,0 +1,228 @@
+"""ACE workspace routing for the pinned native Hermes agent.
+
+Only request-local routing headers are added. Hermes still owns delegation,
+Git, OAuth, the native Responses loop and compaction. No context tool is exposed.
+The execution seams are deliberately pinned: observer hooks are fail-open and
+the main LLM middleware does not cover auxiliary/compression calls.
+"""
+from __future__ import annotations
+
+import contextvars
+import functools
+import hashlib
+import hmac
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+from urllib.parse import urlsplit
+
+PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
+PINNED_BLOBS = {
+    "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
+    "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
+    "agent/auxiliary_client.py": "88f1fa59b52e374382666b5258c7348a9e32d62e",
+    "agent/turn_facade.py": "3830058dce47b13f1846a6805e994f0a468a02de",
+}
+SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
+HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
+           "x-ace-workspace-id", "x-workspace-id", "x-bf-workspace-id"}
+_SCOPE = contextvars.ContextVar("ace_hermes_workspace_scope", default=None)
+
+
+def git(root, *args):
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}}
+    return subprocess.check_output(
+        ["git", "--no-optional-locks", "-C", str(root), *args],
+        env=env, text=True, timeout=5, stderr=subprocess.DEVNULL,
+    )
+
+
+def verify_source(root):
+    root = Path(root).resolve(strict=True)
+    for name, expected in PINNED_BLOBS.items():
+        data = (root / name).read_bytes()
+        digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+        if digest != expected:
+            raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
+    if (root / ".git").exists():
+        if git(root, "rev-parse", "HEAD").strip() != PINNED_COMMIT:
+            raise RuntimeError("ACE_HERMES_UNSUPPORTED_SOURCE_COMMIT")
+    else:
+        stamp = json.loads((root / "install-stamp.json").read_text())
+        if stamp.get("commit") != PINNED_COMMIT or stamp.get("dirty") is not False:
+            raise RuntimeError("ACE_HERMES_UNSUPPORTED_INSTALL_STAMP")
+    return root
+
+
+def read_key(path):
+    # The routing capability is not the internal RPC token or provider OAuth.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise RuntimeError("ACE_HERMES_ROUTING_KEY_PERMISSIONS")
+        value = stream.read(65)
+    if not re.fullmatch(rb"[0-9a-f]{64}", value):
+        raise RuntimeError("ACE_HERMES_ROUTING_KEY_INVALID")
+    return bytes.fromhex(value.decode("ascii"))
+
+
+def selector_for(root, cwd, child):
+    root = Path(root).resolve(strict=True)
+    checkout = Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve(strict=True)
+    if checkout == root:
+        if child:
+            # Hermes can degrade silently to shared cwd when worktree creation
+            # fails. ACE does not treat that downgrade as isolated delegation.
+            raise RuntimeError("ACE_HERMES_CHILD_WORKTREE_REQUIRED")
+        return "root"
+    try:
+        relative = checkout.relative_to(root).as_posix()
+    except ValueError:
+        raise RuntimeError("ACE_HERMES_WORKSPACE_OUTSIDE_ROOT") from None
+    if not SELECTOR.fullmatch(relative) or len(relative) > 496:
+        raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
+    if (checkout / ".git").is_symlink() or not (checkout / ".git").is_file():
+        raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
+    listed = git(root, "worktree", "list", "--porcelain", "-z").split("\0")
+    if "worktree " + str(checkout) not in listed:
+        raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
+    if git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() != \
+            git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir").strip():
+        raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
+    return "hermes-worktree:" + relative
+
+
+def signed_headers(key, selector, session, now=None):
+    if not re.fullmatch(r"[A-Za-z0-9._:@-]{1,256}", session):
+        raise RuntimeError("ACE_HERMES_SESSION_REQUIRED")
+    expiry = str(int(time.time() if now is None else now) + 120)
+    message = "\n".join(("ace-hermes-worktree-v1", selector, session, expiry)).encode()
+    proof = hmac.new(key, message, hashlib.sha256).hexdigest()
+    return {"x-bf-session-id": session, "x-bf-ace-workspace": selector,
+            "x-bf-ace-workspace-proof": "v1:" + expiry + ":" + proof}
+
+
+def bind_headers(request, key, selector, session):
+    headers = {k: v for k, v in (request.get("extra_headers") or {}).items()
+               if k.lower() not in HEADERS}
+    headers.update(signed_headers(key, selector, session))
+    return {**request, "extra_headers": headers}
+
+
+def validate_endpoint(endpoint):
+    endpoint = str(endpoint).rstrip("/")
+    parts = urlsplit(endpoint)
+    if (parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port
+            or parts.username or parts.password or parts.query or parts.fragment
+            or parts.path != "/chatgpt_passthrough/backend-api/codex"):
+        raise RuntimeError("ACE_HERMES_GATEWAY_ENDPOINT_INVALID")
+    return endpoint
+
+
+def install_execution_binding(root, endpoint, key):
+    from agent import conversation_loop, turn_api_call, auxiliary_client
+    from agent.delegation_context import is_delegated_child_context
+    from tools.terminal_tool import get_session_cwd
+    from tools.subagent_worktree import local_backend_active
+
+    root = Path(root).resolve(strict=True)
+    endpoint = validate_endpoint(endpoint)
+    if getattr(conversation_loop.run_conversation, "_ace_workspace_binding", False):
+        raise RuntimeError("ACE_HERMES_BINDING_ALREADY_INSTALLED")
+    if conversation_loop.perform_api_call is not turn_api_call.perform_api_call:
+        raise RuntimeError("ACE_HERMES_EXECUTION_SEAM_CHANGED")
+
+    def current_scope():
+        scope = _SCOPE.get()
+        if scope is None:
+            raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
+        task, session, selector, child = scope
+        cwd = get_session_cwd(task)
+        if cwd is None:
+            if child:
+                raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
+            cwd = os.getcwd()
+        if selector_for(root, cwd, child) != selector:
+            raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
+        return selector, session
+
+    def request_for(request, actual_endpoint):
+        if str(actual_endpoint).rstrip("/") != endpoint:
+            raise RuntimeError("ACE_HERMES_DIRECT_PROVIDER_ROUTE_DENIED")
+        selector, session = current_scope()
+        return bind_headers(request, key, selector, session)
+
+    native_turn = conversation_loop.run_conversation
+    signature = inspect.signature(native_turn)
+
+    @functools.wraps(native_turn)
+    def turn(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        agent = bound.arguments["agent"]
+        task = bound.arguments.get("task_id")
+        session = str(getattr(agent, "session_id", "") or "")
+        child = bool(getattr(agent, "is_subagent", False) or is_delegated_child_context())
+        if not task or not session or not local_backend_active():
+            raise RuntimeError("ACE_HERMES_LOCAL_TASK_BINDING_REQUIRED")
+        cwd = get_session_cwd(task)
+        if cwd is None:
+            if child:
+                raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
+            cwd = os.getcwd()
+        selector = selector_for(root, cwd, child)
+        token = _SCOPE.set((task, session, selector, child))
+        try:
+            return native_turn(*args, **kwargs)
+        finally:
+            _SCOPE.reset(token)
+
+    turn._ace_workspace_binding = True
+    native_call = turn_api_call.perform_api_call
+
+    @functools.wraps(native_call)
+    def call(agent, *, api_kwargs, **kwargs):
+        if agent.api_mode != "codex_responses":
+            raise RuntimeError("ACE_HERMES_NATIVE_RESPONSES_REQUIRED")
+        return native_call(agent, api_kwargs=request_for(api_kwargs, agent.base_url), **kwargs)
+
+    def sync_wrapper(native):
+        @functools.wraps(native)
+        def wrapped(client, kwargs, *args, **options):
+            return native(client, request_for(kwargs, client.base_url), *args, **options)
+        return wrapped
+
+    def async_wrapper(native):
+        @functools.wraps(native)
+        async def wrapped(client, kwargs, *args, **options):
+            return await native(client, request_for(kwargs, client.base_url), *args, **options)
+        return wrapped
+
+    # These are the native relay attempt funnels, including retries, fallback
+    # rungs and auxiliary compression. The original implementation is retained.
+    replacements = {
+        "_relay_sync_completion": sync_wrapper(auxiliary_client._relay_sync_completion),
+        "_relay_async_completion": async_wrapper(auxiliary_client._relay_async_completion),
+        "_relay_sync_stream": sync_wrapper(auxiliary_client._relay_sync_stream),
+    }
+    conversation_loop.run_conversation = turn
+    conversation_loop.perform_api_call = call
+    turn_api_call.perform_api_call = call
+    for name, replacement in replacements.items():
+        setattr(auxiliary_client, name, replacement)
+
+
+def register(ctx):
+    # Native Hermes plugin entrypoint. Failures cannot select the parent
+    # implicitly: Bifröst worktree mode rejects all unsigned generation.
+    import agent.conversation_loop
+    source = Path(agent.conversation_loop.__file__).resolve().parents[1]
+    verify_source(source)
+    config = json.loads((Path(__file__).parent / "binding.json").read_text())
+    install_execution_binding(config["root"], config["endpoint"], read_key(config["keyFile"]))

@@ -1,0 +1,4 @@
+name: ace-workspace-routing
+version: "0.1.0"
+description: "Bind native Hermes turns and auxiliary Responses attempts to the authorized local ACE worktree."
+author: "ACE"
