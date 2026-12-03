@@ -161,6 +161,7 @@ let
       pkgs.findutils
       pkgs.gettext
       codebaseMemoryCli
+      (import ./riftri.nix { inherit pkgs; })
     ];
 
     shellHook = ''

@@ -31,7 +31,9 @@
         };
       };
 
-      packages.${system} = {
+      packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ] (target: {
+        ace-riftri = import ./nix/riftri.nix { pkgs = import nixpkgs { system = target; }; };
+      } // nixpkgs.lib.optionalAttrs (target == system) {
         ace-bifrost-nodejs = localEnvironment.bifrostNode;
         ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
         ace-codebase-memory-cli = localEnvironment.codebaseMemoryCli;
@@ -39,6 +41,6 @@
         ace-local-k3s-unit = localEnvironment.k3sUnit;
         ace-local-service-bundle = localEnvironment.serviceBundle;
         ace-local-helm-cli = localEnvironment.helm;
-      };
+      });
     };
 }
