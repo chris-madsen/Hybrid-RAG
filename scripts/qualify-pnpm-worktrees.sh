@@ -11,7 +11,7 @@ case "$output/" in "$source_root/"*) echo 'output must be outside source checkou
 if [[ -e "$output" && ( ! -d "$output" || -n "$(ls -A "$output")" ) ]]; then
   echo 'output must be a new or empty directory' >&2; exit 2
 fi
-git -C "$source_root" diff --quiet HEAD -- package.json package-lock.json pnpm-workspace.yaml scripts/qualify-pnpm-worktrees.sh scripts/qualify-pnpm-layout.mjs
+git -C "$source_root" diff --quiet HEAD -- package.json package-lock.json pnpm-lock.yaml pnpm-workspace.yaml scripts/qualify-pnpm-worktrees.sh scripts/qualify-pnpm-layout.mjs
 test "$(pnpm --version)" = 11.29.0
 node --test "$source_root/test/pnpm-layout-qualification.test.mjs"
 root="$(mktemp -d)"
@@ -67,10 +67,11 @@ printf '%s\n' "$mode" > "$output/virtual-store-mode.txt"
 # The first install downloads; the second runs strictly offline with the same
 # isolated store. Do not select a different resolved graph for the second tree.
 cd "$root/a"
+# The verified candidate is now committed. Never resolve a fresh graph
+# in qualification; dependency changes must update the candidate explicitly.
+test -s pnpm-lock.yaml
 if [[ "$mode" == global && -n "${3:-}" ]]; then
-  cp -- "$3" pnpm-lock.yaml
-else
-  pnpm import
+  cmp "$3" pnpm-lock.yaml
 fi
 test -s pnpm-lock.yaml
 cp pnpm-lock.yaml "$root/b/pnpm-lock.yaml"

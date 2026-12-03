@@ -21,25 +21,6 @@ permissions:
   contents: read
 
 jobs:
-  recover-qualified-lock:
-    # One-time read-only transfer of the already reviewed public lockfile.
-    # Remove this job after committing the exact verified bytes.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Recover immutable qualification artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/ace-qualified-lock.zip"
-          gh api repos/chris-madsen/Hybrid-RAG/actions/artifacts/15715112045/zip > "$archive"
-          unzip -p "$archive" project/pnpm-lock.yaml > "$RUNNER_TEMP/qualified-lock.yaml"
-          printf '%s  %s\n' 7fdba6037252900bc9b6033360fe158efcc7efcdbd64a149d1300ea464be81d7 "$RUNNER_TEMP/qualified-lock.yaml" | sha256sum -c -
-          base64 -w 120 "$RUNNER_TEMP/qualified-lock.yaml" | sed 's/^/ACE_QUALIFIED_LOCK_CHUNK:/'
   qualify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
