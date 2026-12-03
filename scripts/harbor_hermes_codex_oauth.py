@@ -216,6 +216,16 @@ class HermesCodexOAuth(Hermes):
         if not isinstance(config, dict):
             raise RuntimeError("Hermes generated an invalid base config")
         config["provider"] = "openai-codex"
+        # Hermes v0.22.3 creates independent child sessions but may inherit
+        # the parent's endpoint even when delegation creates a new worktree.
+        # The current Gateway is bound to one workspace, not a session router.
+        # Keep same-workspace delegation available; never silently route a
+        # separate child worktree to the parent's ACE index.
+        delegation = config.get("delegation", {})
+        if not isinstance(delegation, dict):
+            raise ValueError("Hermes delegation configuration must be a mapping")
+        if bool(delegation.get("worktree_isolation", False)):
+            raise ValueError("Isolated Hermes child worktrees require an explicitly bound Gateway workspace; automatic routing is not supported")
         agent = config.get("agent")
         if not isinstance(agent, dict):
             agent = {}
@@ -265,6 +275,11 @@ class HermesCodexOAuth(Hermes):
             self._extra_env.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS")
             or os.environ.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
         )
+        config_yaml = self._provider_config(
+            self._build_config_yaml(model, self.options.max_turns),
+            self.options.reasoning_effort,
+            self.options.ace_context_enabled,
+        )
         await self._stage_hermes_auth(environment)
         env = {
             "HERMES_HOME": "/tmp/hermes",
@@ -280,11 +295,6 @@ class HermesCodexOAuth(Hermes):
             value = option_value or self._extra_env.get(name) or os.environ.get(name)
             if value:
                 env[name] = value
-        config_yaml = self._provider_config(
-            self._build_config_yaml(model, self.options.max_turns),
-            self.options.reasoning_effort,
-            self.options.ace_context_enabled,
-        )
         await self.exec_as_agent(
             environment,
             command=("mkdir -p /tmp/hermes && " + f"cat > /tmp/hermes/config.yaml << 'EOF'\n{config_yaml}EOF"),

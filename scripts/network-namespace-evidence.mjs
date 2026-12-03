@@ -17,6 +17,7 @@ export const inspectLoopbackOnlyNetwork = ({ links, ipv4Routes, ipv6Routes }) =>
   return {
     interfaces,
     routeDevices,
+    hasDefaultRoute,
     isolated: interfaces.length === 1 && interfaces[0] === 'lo' && routesAreLoopbackOnly,
   };
 };
@@ -35,6 +36,8 @@ export const assertLoopbackOnlyNetworkNamespace = () => {
     ipv4Routes: readIpOutput(['-4', 'route', 'show', 'table', 'main']),
     ipv6Routes: readIpOutput(['-6', 'route', 'show', 'table', 'main']),
   });
-  if (!evidence.isolated) throw new Error('NETWORK_NAMESPACE_NOT_LOOPBACK_ONLY');
+  // Report only interface names, device names and the default-route flag.
+  // Never weaken the fail-closed check or print route addresses.
+  if (!evidence.isolated) throw new Error('NETWORK_NAMESPACE_NOT_LOOPBACK_ONLY: ' + JSON.stringify(evidence));
   return evidence;
 };
