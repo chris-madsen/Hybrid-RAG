@@ -64,6 +64,32 @@ try:
         raise AssertionError("unbound child was admitted")
 finally:
     clear_session_cwd(task)
+# A nested child inheriting a registered parent checkout must also fail.
+# Use the disposable Hermes profile, not the operator checkout's Git registry.
+import subprocess
+import tempfile
+with tempfile.TemporaryDirectory() as repo:
+    # The plugin binding is already installed for ROOT, so exercise its pure
+    # selector using the exact installed plugin copy and an isolated fixture.
+    import importlib.util
+    from hermes_constants import get_hermes_home
+    plugin_path = get_hermes_home() / "plugins/ace-workspace-routing/__init__.py"
+    spec = importlib.util.spec_from_file_location("ace_routing_probe", plugin_path)
+    routing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(routing)
+    def git(*args):
+        subprocess.run(["git", "-C", repo, *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    git("init", "-q")
+    git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "base")
+    parent = Path(repo) / ".worktrees/subagent-parent"
+    git("worktree", "add", "-q", "--detach", str(parent), "HEAD")
+    assert routing.selector_for(repo, parent, True, "parent").endswith("subagent-parent")
+    try:
+        routing.selector_for(repo, parent, True, "nested")
+    except RuntimeError as exc:
+        assert str(exc) == "ACE_HERMES_CHILD_WORKTREE_MISMATCH"
+    else:
+        raise AssertionError("nested child admitted to parent worktree")
 print("Pinned native Hermes plugin discovery and fail-closed request seams: PASS")
 """
     subprocess.run([sys.executable, "-B", "-c", script, str(UPSTREAM), str(ROOT)],

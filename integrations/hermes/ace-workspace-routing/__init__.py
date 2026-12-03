@@ -73,7 +73,7 @@ def read_key(path):
     return bytes.fromhex(value.decode("ascii"))
 
 
-def selector_for(root, cwd, child):
+def selector_for(root, cwd, child, child_id=None):
     root = Path(root).resolve(strict=True)
     checkout = Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve(strict=True)
     if checkout == root:
@@ -88,6 +88,14 @@ def selector_for(root, cwd, child):
         raise RuntimeError("ACE_HERMES_WORKSPACE_OUTSIDE_ROOT") from None
     if not SELECTOR.fullmatch(relative) or len(relative) > 496:
         raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
+    if child:
+        # A failed nested delegation may inherit a *registered* parent
+        # worktree. Merely checking that cwd is not the root is insufficient.
+        # The pinned native allocator names the leaf from child._subagent_id.
+        if not isinstance(child_id, str) or not re.fullmatch(r"[A-Za-z0-9_/-]+", child_id):
+            raise RuntimeError("ACE_HERMES_CHILD_ID_REQUIRED")
+        if checkout.name != "subagent-" + child_id.replace("/", "-"):
+            raise RuntimeError("ACE_HERMES_CHILD_WORKTREE_MISMATCH")
     if (checkout / ".git").is_symlink() or not (checkout / ".git").is_file():
         raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
     listed = git(root, "worktree", "list", "--porcelain", "-z").split("\0")
@@ -147,13 +155,13 @@ def install_execution_binding(root, endpoint, key):
         scope = _SCOPE.get()
         if scope is None:
             raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
-        task, session, selector, child = scope
+        task, session, selector, child, child_id = scope
         cwd = get_session_cwd(task)
         if cwd is None:
             if child:
                 raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
             cwd = os.getcwd()
-        if selector_for(root, cwd, child) != selector:
+        if selector_for(root, cwd, child, child_id) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
         return selector, session
 
@@ -180,8 +188,11 @@ def install_execution_binding(root, endpoint, key):
             if child:
                 raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
             cwd = os.getcwd()
-        selector = selector_for(root, cwd, child)
-        token = _SCOPE.set((task, session, selector, child))
+        child_id = getattr(agent, "_subagent_id", None) if child else None
+        selector = selector_for(root, cwd, child, child_id)
+        if child and task != child_id:
+            raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
+        token = _SCOPE.set((task, session, selector, child, child_id))
         try:
             return native_turn(*args, **kwargs)
         finally:

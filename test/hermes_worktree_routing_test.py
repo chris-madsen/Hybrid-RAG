@@ -27,11 +27,23 @@ class WorktreeRouting(unittest.TestCase):
             for child in children:
                 git("worktree", "add", "-q", "--detach", str(child), "HEAD")
             with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-                results = list(pool.map(lambda p: routing.selector_for(root, p, p != root), [root, *children]))
+                results = list(pool.map(lambda p: routing.selector_for(
+                    root, p, p != root, p.name.removeprefix("subagent-") if p != root else None),
+                    [root, *children]))
             self.assertEqual(results, ["root", "hermes-worktree:.worktrees/subagent-one",
                                        "hermes-worktree:.worktrees/subagent-two"])
             with self.assertRaisesRegex(RuntimeError, "CHILD_WORKTREE_REQUIRED"):
                 routing.selector_for(root, root, True)
+            nested = children[0] / ".worktrees" / "subagent-nested"
+            git("worktree", "add", "-q", "--detach", str(nested), "HEAD")
+            self.assertEqual(routing.selector_for(root, nested, True, "nested"),
+                             "hermes-worktree:.worktrees/subagent-one/.worktrees/subagent-nested")
+            with self.assertRaisesRegex(RuntimeError, "CHILD_WORKTREE_MISMATCH"):
+                routing.selector_for(root, children[0], True, "nested")
+            with self.assertRaisesRegex(RuntimeError, "CHILD_WORKTREE_MISMATCH"):
+                routing.selector_for(root, children[1], True, "one")
+            with self.assertRaisesRegex(RuntimeError, "CHILD_ID_REQUIRED"):
+                routing.selector_for(root, children[0], True)
             key = bytes(range(32))
             headers = routing.signed_headers(key, results[1], "session-one", now=1800000000)
             self.assertEqual(headers["x-bf-ace-workspace"], results[1])
