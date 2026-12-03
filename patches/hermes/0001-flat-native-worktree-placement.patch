@@ -17,7 +17,7 @@ diff --git a/tools/subagent_worktree.py b/tools/subagent_worktree.py
 +        # never needs a second upper/work layer inside a mounted parent view.
 +        if os.environ.get("HERMES_SUBAGENT_FLAT_WORKTREES") == "1":
 +            listing = _run_git(["worktree", "list", "--porcelain", "-z"], cwd=repo_root)
-+            first = listing.stdout.split("\\0", 1)[0]
++            first = listing.stdout.split("\0", 1)[0]
 +            if listing.returncode != 0 or not first.startswith("worktree "):
 +                return None
 +            primary = Path(first[len("worktree "):]).resolve(strict=True)

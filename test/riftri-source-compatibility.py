@@ -25,7 +25,11 @@ def run(cwd, *args, env=None, ok=True):
 def git(cwd, *args, env=None):
     return run(cwd, "git", *args, env=env).stdout
 
-with tempfile.TemporaryDirectory(prefix="ace-riftri-source-", dir=base) as scratch:
+# Keep failed mounted fixtures for the disposable runner to unmount; do not
+# recursively remove live storage or mask the original exception.
+scratch = tempfile.mkdtemp(prefix="ace-riftri-source-", dir=base)
+print("Candidate fixture:", scratch, flush=True)
+if True:
     root = Path(scratch) / "source"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
@@ -100,15 +104,49 @@ assert {x["path"] for x in report["worktrees"] if x["backend"] == backend} >= {s
 assert (ap / "source.txt").read_text() == "baseline\n"
 assert (bp / "source.txt").read_text() == "baseline\n"
 assert (root / "source.txt").read_text() == "baseline\n"
-# Native archive/finalize must preserve dirty work and remove a clean sibling.
+# Hermes itself deliberately refuses archives containing gitlinks. Do not
+# turn that data-retention guard into a destructive "successful" archive.
 dirty = native.finalize_subagent_worktree(nested)
-assert dirty.get("archive") and dirty.get("pruned"), dirty
-assert not np.exists()
-assert git(root, "show", dirty["archive"] + ":source.txt").strip() == "nested private"
+assert not dirty.get("pruned") and np.exists(), dirty
+assert (np / "source.txt").read_text() == "nested private\n"
+parent = native.finalize_subagent_worktree(a)
+assert not parent.get("pruned") and ap.exists(), parent
+assert (ap / "parent.txt").read_text() == "committed by parent\n"
 clean = native.finalize_subagent_worktree(b)
 assert clean.get("pruned") and not bp.exists(), clean
-parent = native.finalize_subagent_worktree(a)
-assert parent.get("archive") and parent.get("pruned") and not ap.exists(), parent
+# The remaining data is disposable fixture data. Prove ordinary clean removal
+# after explicitly restoring the known fixture edit; no forced removal.
+git(np, "restore", "source.txt")
+git(root, "worktree", "remove", str(np))
+git(root, "worktree", "remove", str(ap))
+assert not np.exists() and not ap.exists()
+# Prove native archive and restore independently on a tree without gitlinks.
+# Preserve the original upstream submodule archive refusal above.
+archive_repo = root.parent / "archive-source"
+archive_repo.mkdir()
+git(archive_repo, "init", "-q", "-b", "main")
+git(archive_repo, "config", "user.name", "ACE fixture")
+git(archive_repo, "config", "user.email", "ace@example.invalid")
+(archive_repo / ".gitignore").write_text(".worktrees/\n")
+(archive_repo / "source.txt").write_text("baseline\n")
+git(archive_repo, "add", ".")
+git(archive_repo, "commit", "-qm", "archive fixture")
+subprocess.run(["riftri", "enable"], cwd=archive_repo, check=True)
+archivable = native.create_subagent_worktree(str(archive_repo), "archive")
+assert archivable
+archive_path = Path(archivable["path"])
+(archive_path / "source.txt").write_text("archive private\n")
+saved = native.finalize_subagent_worktree(archivable)
+assert saved.get("archive") and saved.get("pruned") and not archive_path.exists(), saved
+assert git(archive_repo, "show", saved["archive"] + ":source.txt").strip() == "archive private"
+from hermes_cli.worktree_archive import restore_archive
+restored = restore_archive(str(archive_repo), saved["archive"])
+assert Path(restored["path"]) == archive_path
+assert (archive_path / "source.txt").read_text() == "archive private\n"
+git(archive_path, "restore", "source.txt")
+git(archive_repo, "worktree", "remove", str(archive_path))
+subprocess.run(["riftri", "gc", "--apply", "--yes", "--json"], cwd=archive_repo, check=True)
+subprocess.run(["riftri", "disable"], cwd=archive_repo, check=True)
 assert not (root / "hook-executed").exists()
 assert not (root / "filter-executed").exists()
 # Unsupported active attribute profile must still refuse without mutation.
@@ -120,10 +158,12 @@ assert native.create_subagent_worktree(str(root), "unsafe") is None
 assert git(root, "worktree", "list", "--porcelain") == before
 assert not (root / "hook-executed").exists()
 assert not (root / "filter-executed").exists()
-print("Patched native Hermes allocation, flat nested delegation, gitlinks, archive, cleanup and negative profile: PASS")
+print("Patched native Hermes allocation, flat nested delegation, gitlink retention, native archive/restore and negative profile: PASS")
 """
     p = run(root, "riftri", "exec", "--", sys.executable, "-B", "-c", child_script, str(upstream), str(root), backend, expected)
     print(p.stdout)
     assert "PASS" in p.stdout
     run(root, "riftri", "gc", "--apply", "--yes", "--json")
     run(root, "riftri", "disable")
+    import shutil
+    shutil.rmtree(scratch)
