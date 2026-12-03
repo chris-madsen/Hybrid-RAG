@@ -71,8 +71,7 @@ let
     '';
   };
 
-  # pnpm 11.27.0 from the existing locked nixpkgs input.
-  pnpm = pkgs.pnpm_11;
+  pnpm = import ./pnpm.nix { inherit pkgs; };
 
   helm = pkgs.kubernetes-helm;
   bifrostNode = pkgs.nodejs_26;

@@ -1,54 +1,80 @@
 #!/usr/bin/env bash
-# Qualify pnpm in disposable Git worktrees. Never change the operator checkout.
+# Qualify dependency storage, not a production build. Use committed sources only.
 set -euo pipefail
 source_root="$(git rev-parse --show-toplevel)"
+source_root="$(cd "$source_root" && pwd -P)"
+source_sha="$(git -C "$source_root" rev-parse HEAD)"
+mode="${2:-project}"
+case "$mode" in project|global) ;; *) echo 'expected project or global' >&2; exit 2;; esac
 output="$(realpath -m "${1:?pass an output directory outside the source checkout}")"
 case "$output/" in "$source_root/"*) echo 'output must be outside source checkout' >&2; exit 2;; esac
-test "$(pnpm --version)" = 11.27.0
+if [[ -e "$output" && ( ! -d "$output" || -n "$(ls -A "$output")" ) ]]; then
+  echo 'output must be a new or empty directory' >&2; exit 2
+fi
+git -C "$source_root" diff --quiet HEAD -- package.json package-lock.json pnpm-workspace.yaml scripts/qualify-pnpm-worktrees.sh scripts/qualify-pnpm-layout.mjs
+test "$(pnpm --version)" = 11.29.0
 root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
-export CI=true
+# Do not reuse the operator's pnpm configuration/cache or expose its auth file.
+# This qualification only downloads the public dependency set from npmjs.
+export CI=true XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data" PNPM_HOME="$root/pnpm-home" NPM_CONFIG_USERCONFIG=/dev/null
 git clone -q --no-hardlinks --no-checkout "$source_root" "$root/repo"
-git -C "$root/repo" worktree add -q --detach "$root/a" HEAD
-git -C "$root/repo" worktree add -q --detach "$root/b" HEAD
-test ! -e "$root/a/node_modules"
-test ! -e "$root/b/node_modules"
-# Pin the store to this qualification run; both checkouts share it.
+for checkout in a b; do
+  git -C "$root/repo" worktree add -q --detach "$root/$checkout" "$source_sha"
+  test "$(git -C "$root/$checkout" rev-parse HEAD)" = "$source_sha"
+  test ! -e "$root/$checkout/node_modules"
+  if [[ "$mode" == global ]]; then
+    # Change only the disposable qualification copies, not the repository default.
+    sed -i 's/^enableGlobalVirtualStore: false$/virtualStoreType: global/' "$root/$checkout/pnpm-workspace.yaml"
+    grep -qx 'virtualStoreType: global' "$root/$checkout/pnpm-workspace.yaml"
+  fi
+done
+mkdir -p "$output"
+printf '%s\n' "$source_sha" > "$output/source-commit.txt"
+printf '%s\n' "$(pnpm --version)" > "$output/pnpm-version.txt"
+printf '%s\n' "$mode" > "$output/virtual-store-mode.txt"
+# The first install downloads; the second runs strictly offline with the same
+# isolated store. Do not select a different resolved graph for the second tree.
 cd "$root/a"
-pnpm import
+if [[ "$mode" == global && -n "${3:-}" ]]; then
+  cp -- "$3" pnpm-lock.yaml
+else
+  pnpm import
+fi
 test -s pnpm-lock.yaml
 cp pnpm-lock.yaml "$root/b/pnpm-lock.yaml"
-pnpm install --frozen-lockfile --ignore-scripts --store-dir "$root/store"
-# Reuse the same store offline; separate node_modules trees and build outputs.
-cd "$root/b"
-pnpm install --offline --frozen-lockfile --ignore-scripts --store-dir "$root/store"
-cmp "$root/a/pnpm-lock.yaml" "$root/b/pnpm-lock.yaml"
-for checkout in "$root/a" "$root/b"; do
-  cd "$checkout"
-  node --input-type=module <<'JS'
-import assert from 'node:assert/strict';
-import {readFileSync, realpathSync} from 'node:fs';
-import {join, sep} from 'node:path';
-const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-const root = realpathSync('node_modules') + sep;
-for (const [name, spec] of Object.entries({...manifest.dependencies, ...manifest.devDependencies})) {
-  const resolved = realpathSync(join('node_modules', name));
-  assert.ok(resolved.startsWith(root), 'dependency escaped the local virtual store: ' + name);
-  const pkg = JSON.parse(readFileSync(join(resolved, 'package.json'), 'utf8'));
-  const version = spec.startsWith('npm:') ? spec.slice(spec.lastIndexOf('@') + 1) : spec;
-  assert.equal(pkg.version, version, name + ' direct dependency version drift');
-}
-JS
-  pnpm run check
-done
-# Only one lint/build/test pass; the second check above establishes installation
-# validity without repeating the full suite.
-cd "$root/a"
-pnpm run lint
-pnpm run build
-pnpm exec tsx --test test/git-worktree-lifecycle.contracts.test.ts
-test ! -e "$root/b/dist"
-mkdir -p "$output"
 cp pnpm-lock.yaml "$output/pnpm-lock.yaml"
 sha256sum package-lock.json pnpm-lock.yaml > "$output/lockfile-sha256.txt"
-printf '%s\n' "$(pnpm --version)" > "$output/pnpm-version.txt"
+# On ext4, hardlinks demonstrate actual physical file reuse, not just
+# downloaded=0. Other filesystems may choose native CoW via auto.
+fstype="$(findmnt -T "$root" -n -o FSTYPE)"
+printf '%s\n' "$fstype" > "$output/filesystem.txt"
+start=$SECONDS
+pnpm install --frozen-lockfile --ignore-scripts --store-dir "$root/store"
+first_seconds=$((SECONDS - start))
+cd "$root/b"
+start=$SECONDS
+pnpm install --offline --frozen-lockfile --ignore-scripts --store-dir "$root/store"
+second_seconds=$((SECONDS - start))
+printf 'first_install_seconds=%s\nsecond_install_seconds=%s\n' "$first_seconds" "$second_seconds" > "$output/install-timing.txt"
+cmp "$root/a/pnpm-lock.yaml" "$root/b/pnpm-lock.yaml"
+cmp "$root/a/pnpm-lock.yaml" "$output/pnpm-lock.yaml"
+for checkout in a b; do
+  cd "$root/$checkout"
+  pnpm list --json --depth Infinity > "$output/graph-$checkout.json"
+done
+# This report separates same-file hardlinks from distinct inodes (which may
+# still share CoW extents). Do not mislabel downloads avoided as bytes saved.
+node "$source_root/scripts/qualify-pnpm-layout.mjs" "$root/a" "$root/b" "$root/store" "$output" "$mode" "$fstype"
+# Do not invoke the npm-lock-based production provenance generator against a
+# pnpm installation. Compile A once, check B, then use a bounded test set.
+cd "$root/b"
+pnpm run check
+cd "$root/a"
+pnpm run lint
+node node_modules/typescript-native/bin/tsc -p tsconfig.json
+test -d dist
+test ! -e dist/runtime-provenance.json
+pnpm exec tsx --test test/git-worktree-lifecycle.contracts.test.ts
+test ! -e "$root/b/dist"
+printf '%s\n' 'storage-and-smoke-qualified; migration-not-certified' > "$output/result.txt"

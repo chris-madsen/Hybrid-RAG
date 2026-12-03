@@ -4,6 +4,14 @@ on:
   pull_request:
     paths:
       - pnpm-workspace.yaml
+      - package.json
+      - package-lock.json
+      - pnpm-lock.yaml
+      - flake.nix
+      - flake.lock
+      - nix/pnpm.nix
+      - nix/local-environment.nix
+      - scripts/qualify-pnpm-layout.mjs
       - scripts/qualify-pnpm-worktrees.sh
       - .github/workflows/ace-pnpm-worktrees.yml
   workflow_dispatch:
@@ -24,11 +32,16 @@ jobs:
       - name: Import and qualify in isolated linked worktrees
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
-          nix --extra-experimental-features 'nix-command flakes' develop --no-write-lock-file --command bash scripts/qualify-pnpm-worktrees.sh "$RUNNER_TEMP/pnpm-qualification"
-      - name: Retain the generated candidate lockfile
+          nix --extra-experimental-features 'nix-command flakes' develop --no-write-lock-file --command bash scripts/qualify-pnpm-worktrees.sh "$RUNNER_TEMP/pnpm-qualification/project" project
+      - name: Qualify experimental shared virtual store against the same candidate lock
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix --extra-experimental-features 'nix-command flakes' develop --no-write-lock-file --command bash scripts/qualify-pnpm-worktrees.sh "$RUNNER_TEMP/pnpm-qualification/global" global "$RUNNER_TEMP/pnpm-qualification/project/pnpm-lock.yaml"
+      - name: Retain candidate lock and evidence, including failed qualification
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: pnpm-worktree-qualification
           path: ${{ runner.temp }}/pnpm-qualification
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7

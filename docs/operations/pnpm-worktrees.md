@@ -2,16 +2,21 @@
 
 Status: candidate toolchain integration, not an npm migration or release certification.
 
-The pinned Nix input provides pnpm 11.27.0. Use the existing npm lock as the migration input and the upstream [pnpm import](https://pnpm.io/cli/import) and [worktree guidance](https://pnpm.io/git-worktrees). No hand-authored lockfile or new resolver is used. The existing npm pipeline, Dockerfile, provenance, dependency and security gates remain authoritative.
+The previous locked nixpkgs pnpm 11.27.0 is affected by [GHSA-vhr2-359g-qgjm](https://github.com/pnpm/pnpm/security/advisories/GHSA-vhr2-359g-qgjm), [GHSA-8phr-vrxr-cgqc](https://github.com/pnpm/pnpm/security/advisories/GHSA-8phr-vrxr-cgqc), and the upstream [standalone TLS advisory](https://github.com/pnpm/pnpm/security/advisories/GHSA-w8f5-6m3h-r453). The candidate pins the official 11.29.0 Linux x64 archive and digest without changing the existing nixpkgs input. Version verification is an install check; no claim that all future advisories are covered.
+
+Use the native [pnpm import](https://pnpm.io/cli/import) against the committed npm lock and the upstream [worktree guidance](https://pnpm.io/git-worktrees). No hand-authored lockfile or new resolver. The current npm pipeline, Dockerfile, security and provenance contracts remain authoritative.
 
 ```sh
 nix develop
-pnpm --version
-bash scripts/qualify-pnpm-worktrees.sh /tmp/ace-pnpm-qualification
+output="$(mktemp -d)"
+bash scripts/qualify-pnpm-worktrees.sh "$output/project" project
+bash scripts/qualify-pnpm-worktrees.sh "$output/global" global "$output/project/pnpm-lock.yaml"
 ```
 
-The script uses two disposable, registered Git worktrees with one content-addressable store, separate node_modules and build outputs. It imports the npm lock, performs a frozen first install, then a frozen offline second install. It checks direct dependency versions including the TypeScript alias, typechecks both trees, and runs a bounded lint/build/test set. It produces a candidate lockfile artifact only after those checks pass. This does not yet prove transitive graph parity, physical storage savings, production OCI behavior, runtime provenance, or compatibility with all current checks.
+The Linux qualification uses exact committed source identity, two disposable registered worktrees per mode, an isolated store, frozen first install, and frozen offline second install. It verifies direct versions, including the TypeScript alias; reports installed package version inventory differences from the npm lock and rejects newly introduced versions. Missing lock entries are reported without claiming platform parity. The report measures shared file inodes, not inferred filesystem extent savings. Distinct inodes may be CoW clones or copies; full disk accounting remains unmeasured.
 
-Global Virtual Store is deliberately disabled in this candidate. Enable it only in a separate experiment after the isolated linker works, verify ESM/TypeScript and native package resolution, and account for its shared mutable trust boundary. Do not mount or symlink a single writable node_modules directory into independent agents. pnpm's auto import method may use reflinks, hardlinks or copies depending on the filesystem; a shared store is a trusted-operator optimization, not hostile-agent isolation.
+Project-local virtual stores remain the default candidate. The experimental global mode sets the canonical v11.23+ `virtualStoreType: global` only in disposable copies, reuses the project-mode candidate lock, and verifies that matching dependencies resolve to the same actual shared package paths. No operator store or global shell configuration is modified. Both modes are trusted-operator optimizations, not hostile-agent isolation; hardlinks and global writable package directories can propagate modifications across worktrees. Never share a writable node_modules wholesale or run unknown package builds in the shared store.
 
-Migration acceptance: review the generated lock against package-lock.json, including transitive versions, integrity, override and optional platform dependencies; convert the current build, CI, security, provenance and OCI packaging contracts together; freeze a single supported lockfile; measure physical disk usage and warm install time with the actual filesystem. Do not discard the current lock or activate pnpm for ongoing agent jobs until these gates pass.
+The bounded compile/typecheck/lint/test checks intentionally do not invoke the current npm-lock-based runtime provenance generator: a pnpm candidate must not emit an apparently certified npm build. The candidate lock and evidence are retained even on failure; only an explicit result file indicates the smoke checks completed. That result never certifies migration.
+
+Migration acceptance still requires full transitive edge and integrity review, optional platform coverage, the existing security/dependency and provenance gates, CI/OCI packaging conversion, one authoritative frozen lockfile, and actual host measurements. No package-manager switch for active agents, automatic global activation, or npm lock removal in this PR.
