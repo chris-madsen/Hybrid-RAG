@@ -14,10 +14,12 @@ import type { ProviderTraceEvent } from '../src/domain/provider-trace.js';
 
 const fixture = resolve('test/fixtures/cbm-cli-fixture.mjs');
 const root = resolve(process.cwd());
-const readLog = (path: string): { pid: number; method: string; tool?: string; action?: string }[] => {
+const readLog = (path: string): { pid: number; method: string; tool?: string; action?: string; baseBranch?: string; since?: string }[] => {
   try {
     return readFileSync(path, 'utf8').trim().split('\n')
-      .filter(Boolean).map((line) => JSON.parse(line) as { pid: number; method: string; tool?: string; action?: string });
+      .filter(Boolean).map((line) => JSON.parse(line) as {
+      pid: number; method: string; tool?: string; action?: string; baseBranch?: string; since?: string;
+    });
   } catch { return []; }
 };
 
@@ -53,7 +55,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     assert.equal((await Effect.runPromise(graph.outline('src/app.ts' as never)))._tag, 'Ok');
     assert.equal((await Effect.runPromise(graph.trace('test-cbm.src.handler')))._tag, 'Ok');
     assert.equal((await Effect.runPromise(graph.queryGraph('MATCH (n) RETURN n LIMIT 1')))._tag, 'Ok');
-    assert.equal((await Effect.runPromise(graph.detectChanges()))._tag, 'Ok');
+    assert.equal((await Effect.runPromise(graph.detectChanges('HEAD')))._tag, 'Ok');
     const searched = await Effect.runPromise(graph.search({
       query: 'empty lexical', mode: { _tag: 'bm25' }, limit: 2, requestId: 'request-cbm-cli-test',
     }));
@@ -71,6 +73,9 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     assert.deepEqual(cliEntries.map((item) => item.tool), [
       'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes', 'search_graph',
     ]);
+    const changeDetection = cliEntries.find((item) => item.tool === 'detect_changes');
+    assert.equal(changeDetection?.baseBranch, 'HEAD');
+    assert.equal(changeDetection?.since, undefined, 'the pinned CLI uses base_branch, not the retired since field');
     assert.deepEqual(entries.filter((item) => item.method === 'daemon').map((item) => item.action),
       ['start', 'status', 'status', 'stop'], 'the CBM coordination daemon is held for one ACE graph lifetime');
     assert.ok(cliEntries.every((item) => item.method === 'cli'));

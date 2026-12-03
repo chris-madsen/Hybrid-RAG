@@ -80,7 +80,12 @@ if ((tool === 'index_repository' && argumentsValue.format !== undefined)
   process.stderr.write('JSON arguments must use the pinned tool schema output format\n');
   process.exit(68);
 }
-log({ method: 'cli', tool });
+log({ method: 'cli', tool,
+  ...(tool === 'detect_changes' ? {
+    baseBranch: argumentsValue.base_branch,
+    since: argumentsValue.since,
+  } : {}),
+});
 if (commandArgs.includes(`--hang-tool=${tool}`)) {
   if (commandArgs.includes('--ignore-termination')) process.on('SIGTERM', () => undefined);
   setInterval(() => undefined, 1000);

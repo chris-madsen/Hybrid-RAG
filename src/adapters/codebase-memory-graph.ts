@@ -41,7 +41,7 @@ export interface CodebaseMemoryGraph extends CodeGraphCandidatePort {
   readonly outline: (filePath: RepoPath) => Effect.Effect<Result<readonly NativeOutlineRow[], DomainError>>;
   readonly trace: (qualifiedName: string) => Effect.Effect<Result<unknown, DomainError>>;
   readonly queryGraph: (cypher: string) => Effect.Effect<Result<unknown, DomainError>>;
-  readonly detectChanges: (since?: string) => Effect.Effect<Result<unknown, DomainError>>;
+  readonly detectChanges: (baseBranch?: string) => Effect.Effect<Result<unknown, DomainError>>;
   /** Stop active CLI operations during Gateway shutdown. */
   readonly close: () => Promise<void>;
 }
@@ -290,10 +290,10 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
       ? err(domainError('NOT_READY', 'codebase_memory.graph', 'no published graph'))
       : invoke('query_graph', { project, query: cypher, max_rows: 50,
         format: 'json', max_output_tokens: 6000 }));
-  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (since) => Effect.promise(async () =>
+  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (baseBranch) => Effect.promise(async () =>
     project === undefined
       ? err(domainError('NOT_READY', 'codebase_memory.impact', 'no published graph'))
-      : invoke('detect_changes', { project, ...(since ? { since } : {}), scope: 'impact',
+      : invoke('detect_changes', { project, ...(baseBranch ? { base_branch: baseBranch } : {}), scope: 'impact',
         direction: 'both', depth: 2, format: 'json' }));
 
   const isNativeCbmSearchMode = (mode: unknown): mode is NativeCbmSearchMode => {

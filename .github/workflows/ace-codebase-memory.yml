@@ -80,7 +80,7 @@ jobs:
       - name: Native provider contract on actual ACE repository
         env:
           ACE_TEST_REAL_CBM: 'true'
-        run: npx tsx --test test/codebase-memory-cli.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts
+        run: npm run test:cbm-native-contracts
 
       - name: Native CBM-only compiled Context RPC projection
         env:
