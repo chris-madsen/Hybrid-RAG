@@ -28,7 +28,7 @@ Do not unset GIT_CONFIG_COUNT, remove Hermes protections, turn off the Riftri gu
 
 ## Exact ACE repository readiness gate
 
-The actual repository has a Gitlink at `infra/upstream/bifrost` (see `.gitmodules`). Riftri v0.7.1's documented checkout policy refuses submodules and non-deterministic attributes. Passing a small supported fixture does not establish support for this tree. The reflink job also clones the exact ACE source commit and attempts a real allocation with the pinned provider. A refusal is an explicit blocking failure, not a skipped or passing production criterion. Do not remove the Bifröst submodule or weaken checkout policy merely to make this gate green. Upstream support for this checkout, including its attributes, is required before actual task activation in ACE.
+The actual repository has a Gitlink at `infra/upstream/bifrost` (see `.gitmodules`). Riftri v0.7.1's documented checkout policy refuses submodules and non-deterministic attributes. Passing a small supported fixture does not establish support for this tree. The reflink job also clones the exact ACE source commit and attempts a real allocation through the ACE task lifecycle using the pinned provider. Riftri owns creation of missing parent directories, so a provider compatibility refusal cannot leave a parent directory created by ACE. The gate checks the original Git registration and local refs are unchanged on refusal. A refusal is an explicit blocking failure, not a skipped or passing production criterion. Do not remove the Bifröst submodule or weaken checkout policy merely to make this gate green. Upstream support for this checkout, including its attributes, is required before actual task activation in ACE.
 
 ## Qualification
 

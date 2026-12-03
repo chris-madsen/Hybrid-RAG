@@ -514,7 +514,6 @@ const start = async (context, options) => {
   if (!options.path) throw new LifecycleError('PATH_REQUIRED', '--path is required when creating a new worktree');
   const worktreePath = canonicalPath(options.path.startsWith('~') ? join(homedir(), options.path.slice(2)) : options.path);
   if (existsSync(worktreePath)) throw new LifecycleError('PATH_EXISTS', `target worktree path already exists: ${worktreePath}`);
-  await mkdir(dirname(worktreePath), { recursive: true });
   const backend = process.env.ACE_TASK_WORKTREE_BACKEND ?? 'git';
   if (!['git', 'riftri'].includes(backend)) throw new LifecycleError('INVALID_WORKTREE_BACKEND', 'expected git or riftri');
   const baseCommit = requireGit(['rev-parse', '--verify', result.base + '^{commit}'], context.root);
@@ -525,6 +524,7 @@ const start = async (context, options) => {
       throw new LifecycleError('RIFTRI_ALLOCATION_UNPROVEN', 'preserve the allocation for operator recovery');
     }
   } else {
+    await mkdir(dirname(worktreePath), { recursive: true });
     git(['worktree', 'add', '-b', result.branch, worktreePath, baseCommit], context.root);
   }
   const worktree = listWorktrees(context).find((item) => canonicalPath(item.path) === worktreePath);
