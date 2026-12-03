@@ -1,4 +1,4 @@
-name: Riftri portable CoW qualification
+name: Riftri unmodified upstream regression control
 
 on:
   pull_request:
@@ -122,7 +122,7 @@ jobs:
             bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
             # One exact-source gate is enough: repository checkout policy is
             # independent of the selected filesystem.
-            bash test/riftri-ace-checkout-readiness.sh "$volume"
+            bash test/riftri-ace-checkout-readiness.sh "$volume" upstream-control
           fi
       - name: Qualify real APFS on disposable image
         if: runner.os == 'macOS'

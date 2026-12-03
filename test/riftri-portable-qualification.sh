@@ -17,12 +17,24 @@ if [[ "${1:-}" == --scoped ]]; then
   test "$first_status" = 0
   test "$second_status" = 0
   before_nested="$(git worktree list --porcelain)"
+  before_branches="$(git for-each-ref --format='%(refname) %(objectname)' refs/heads)"
   nested_ok=true
-  if ! (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD); then
+  if [[ "$backend" == overlay-fs ]]; then
+    # This job is the unmodified upstream control, NOT the production gate.
+    # Require the known refusal and prove it did not mutate Git registration.
+    if (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD) 2>"$root/nested-error"; then
+      echo 'Upstream nested OverlayFS behavior changed; requalify the candidate' >&2
+      exit 1
+    fi
+    grep -F 'caller-visible OverlayFS probe failed on overlayfs' "$root/nested-error"
+    grep -F 'Invalid argument' "$root/nested-error"
     nested_ok=false
     test ! -e "$nested"
     test "$(git worktree list --porcelain)" = "$before_nested"
-    printf 'BLOCKED: %s nested allocation failed\n' "$backend" > "$root/nested-blocked"
+    test "$(git for-each-ref --format='%(refname) %(objectname)' refs/heads)" = "$before_branches"
+    echo 'UPSTREAM CONTROL: nested OverlayFS refusal reproduced without mutation'
+  else
+    (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD)
   fi
   riftri worktree list --json | jq -e --arg b "$backend" --arg a "$a" --arg second "$b" \
     '[.worktrees[] | select(.backend == $b) | .path] | contains([$a, $second])'
@@ -106,9 +118,6 @@ test "$(git worktree list --porcelain | grep -c '^worktree ')" = 1
 riftri worktree list --json | jq -e '(.worktrees | length) == 0 and (.diagnostic_issues | length) == 0'
 riftri gc --apply --yes --json
 riftri disable
-nested_status=0
-if [[ -f "$root/nested-blocked" ]]; then cat "$root/nested-blocked" >&2; nested_status=1; fi
 cd "$base"
 rm -rf -- "$root"
 trap - EXIT
-exit "$nested_status"

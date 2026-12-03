@@ -1,0 +1,18 @@
+diff --git a/crates/riftri-cli/tests/checkout_compatibility.rs b/crates/riftri-cli/tests/checkout_compatibility.rs
+--- a/crates/riftri-cli/tests/checkout_compatibility.rs
++++ b/crates/riftri-cli/tests/checkout_compatibility.rs
+@@ -153,7 +153,13 @@
+                     "[submodule \"dependency\"]\n\tpath = vendor/dependency\n\turl = ../dependency\n",
+                 )
+                 .expect("write submodule metadata");
+-                fixture.commit(&[".gitmodules"], "submodule gitlink");
++                fixture.commit(&[".gitmodules"], "submodule gitlink");
++                // Nonrecursive uninitialized gitlinks now have a positive
++                // integration oracle. Recursive checkout is still refused.
++                assert_git_success(
++                    &fixture.repository,
++                    &["config", "submodule.recurse", "true"],
++                );
+             }
+             Self::SourceBranchConfiguration | Self::LinkedWorktreeConfiguration => {
+                 fs::write(fixture.repository.join(".gitattributes"), "*.txt text\n")

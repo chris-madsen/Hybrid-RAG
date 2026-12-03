@@ -154,13 +154,20 @@ git(archive_repo, "config", "user.name", "ACE fixture")
 git(archive_repo, "config", "user.email", "ace@example.invalid")
 (archive_repo / ".gitignore").write_text(".worktrees/\n")
 (archive_repo / "source.txt").write_text("baseline\n")
+(archive_repo / "deleted.txt").write_text("must not reappear\n")
 git(archive_repo, "add", ".")
 git(archive_repo, "commit", "-qm", "archive fixture")
 subprocess.run(["riftri", "enable"], cwd=archive_repo, check=True)
 archivable = native.create_subagent_worktree(str(archive_repo), "archive")
 assert archivable
 archive_path = Path(archivable["path"])
+(archive_path / "source.txt").write_text("staged bytes\n")
+git(archive_path, "add", "source.txt")
 (archive_path / "source.txt").write_text("archive private\n")
+(archive_path / "deleted.txt").unlink()
+(archive_path / "untracked.txt").write_text("untracked bytes\n")
+before_status = git(archive_path, "status", "--porcelain")
+before_index = git(archive_path, "ls-files", "--stage")
 saved = native.finalize_subagent_worktree(archivable)
 assert saved.get("archive") and saved.get("pruned") and not archive_path.exists(), saved
 assert git(archive_repo, "show", saved["archive"] + ":source.txt").strip() == "archive private"
@@ -168,8 +175,22 @@ from hermes_cli.worktree_archive import restore_archive
 restored = restore_archive(str(archive_repo), saved["archive"])
 assert Path(restored["path"]) == archive_path
 assert (archive_path / "source.txt").read_text() == "archive private\n"
-git(archive_path, "restore", "source.txt")
+assert not (archive_path / "deleted.txt").exists()
+assert (archive_path / "untracked.txt").read_text() == "untracked bytes\n"
+assert git(archive_path, "status", "--porcelain") == before_status
+assert git(archive_path, "ls-files", "--stage") == before_index
+restored_report = json.loads(subprocess.check_output(["riftri", "worktree", "owner", str(archive_path), "--json"], cwd=archive_repo, text=True))
+assert restored_report["state_directory"] is None, "ordinary recovery must not be reported as CoW"
+assert os.environ.get("RIFTRI_BYPASS") != "1", "restore leaked bypass into normal allocations"
+git(archive_path, "restore", "--source=HEAD", "--staged", "--worktree", "source.txt", "deleted.txt")
+(archive_path / "untracked.txt").unlink()
 git(archive_repo, "worktree", "remove", str(archive_path))
+# An ordinary recovery must not disable later optimized allocations.
+again = native.create_subagent_worktree(str(archive_repo), "after-restore")
+assert again
+report = json.loads(subprocess.check_output(["riftri", "worktree", "list", "--json"], cwd=archive_repo, text=True))
+assert any(x["path"] == again["path"] and x["backend"] == backend for x in report["worktrees"])
+assert native.finalize_subagent_worktree(again).get("pruned")
 subprocess.run(["riftri", "gc", "--apply", "--yes", "--json"], cwd=archive_repo, check=True)
 subprocess.run(["riftri", "disable"], cwd=archive_repo, check=True)
 assert not (root / "hook-executed").exists()

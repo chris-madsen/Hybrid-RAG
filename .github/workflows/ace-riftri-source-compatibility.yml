@@ -59,12 +59,17 @@ jobs:
           git -C .cache/riftri-source apply "$PWD/patches/riftri/0001-agent-git-compat.patch"
           git -C .cache/hermes-source apply --check "$PWD/patches/hermes/0001-flat-native-worktree-placement.patch"
           git -C .cache/hermes-source apply "$PWD/patches/hermes/0001-flat-native-worktree-placement.patch"
+          git -C .cache/hermes-source apply --check "$PWD/patches/hermes/0002-native-empty-archive-recovery.patch"
+          git -C .cache/hermes-source apply "$PWD/patches/hermes/0002-native-empty-archive-recovery.patch"
+          git -C .cache/riftri-source apply --check "$PWD/patches/riftri/0002-recursive-gitlink-regression.patch"
+          git -C .cache/riftri-source apply "$PWD/patches/riftri/0002-recursive-gitlink-regression.patch"
           cd .cache/riftri-source
           rustc --version
           cargo --version
           cargo build --locked --release -p riftri-cli
           cargo test --locked -p riftri-core injected_configuration_tests
           cargo test --locked -p riftri-cli --test git_environment
+          cargo test --locked -p riftri-cli --test checkout_compatibility unsafe_checkout_inputs_are_diagnosed_and_rejected_without_mutation
           printf '%s/target/release\n' "$PWD" >> "$GITHUB_PATH"
       - name: Install pinned Hermes dependencies
         working-directory: .cache/hermes-source
@@ -97,7 +102,11 @@ jobs:
               apparmor_original="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             fi
-            unshare --user --map-root-user --mount --propagation private "$python" test/riftri-source-compatibility.py "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
+            unshare --user --map-root-user --mount --propagation private bash -c '
+              set -euo pipefail
+              "$1" test/riftri-source-compatibility.py "$2" "$3" "$4"
+              bash test/riftri-ace-checkout-readiness.sh "$3"
+            ' _ "$python" "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
           else
             "$python" test/riftri-source-compatibility.py "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
             bash test/riftri-ace-checkout-readiness.sh "$volume"

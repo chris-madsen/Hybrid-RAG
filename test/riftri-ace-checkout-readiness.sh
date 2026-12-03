@@ -19,12 +19,25 @@ task="$root/not-yet-created/task"
 riftri doctor --destination "$task" --json
 export ACE_WORKTREE_LIFECYCLE_PR_JSON='[]'
 # Exercise the actual task lifecycle rather than the provider in isolation.
-if ! allocation="$(ACE_TASK_WORKTREE_BACKEND=riftri node "$ace/scripts/git-worktree-lifecycle.mjs" start --task-id actual-ace --path "$task" --json)"; then
+if ! allocation="$(ACE_TASK_WORKTREE_BACKEND=riftri node "$ace/scripts/git-worktree-lifecycle.mjs" start --task-id actual-ace --path "$task" --json 2>"$root/allocation-error")"; then
   test ! -e "$task"
   test ! -e "$root/not-yet-created"
   test "$(git worktree list --porcelain)" = "$before"
   test "$(git for-each-ref --format='%(refname) %(objectname)' refs/heads)" = "$branches"
+  cat "$root/allocation-error" >&2
+  if [[ "${2:-candidate}" == upstream-control ]]; then
+    grep -F 'tree contains submodule metadata or gitlink entries; submodules are not supported yet' "$root/allocation-error"
+    echo 'UPSTREAM CONTROL: exact Hybrid-RAG gitlink refusal reproduced without mutation'
+    cd "$base"
+    rm -rf -- "$root"
+    trap - EXIT
+    exit 0
+  fi
   echo 'BLOCKED: exact Hybrid-RAG task allocation was refused; no ordinary Git fallback or partial checkout.' >&2
+  exit 1
+fi
+if [[ "${2:-candidate}" == upstream-control ]]; then
+  echo 'Upstream gitlink behavior changed; requalify the candidate' >&2
   exit 1
 fi
 jq -e --arg task "$task" --arg sha "$sha" '.record.worktreePath == $task and .record.headSha == $sha and (.record.riftriStateDirectory | type == "string")' <<<"$allocation"
