@@ -120,6 +120,7 @@ try {
     let settled = false;
     let tail = '';
     let indexed = false;
+    let listening = false;
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
@@ -130,8 +131,11 @@ try {
     child.stderr?.on('data', (chunk: Buffer) => {
       tail = (tail + chunk.toString('utf8')).slice(-8192);
       indexed ||= tail.includes('native CBM code retrieval initialized');
-      if (tail.includes('ace-context-rpc listening')) {
-        finish(indexed ? undefined : new Error('native holdout runtime failed initial indexing'));
+      listening ||= tail.includes('ace-context-rpc listening');
+      if (tail.includes('native CBM index failed')) {
+        finish(new Error('native holdout runtime failed initial indexing'));
+      } else if (indexed && listening) {
+        finish();
       }
     });
     child.once('error', () => finish(new Error('native holdout runtime spawn failed')));
