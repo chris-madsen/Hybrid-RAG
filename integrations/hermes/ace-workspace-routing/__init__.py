@@ -73,6 +73,28 @@ def read_key(path):
     return bytes.fromhex(value.decode("ascii"))
 
 
+def session_workspace_cwd(task_id, child):
+    """Resolve the calling session's workspace without using the shared gateway cwd."""
+    from tools.terminal_tool import get_session_cwd
+
+    cwd = get_session_cwd(task_id)
+    if cwd:
+        return cwd
+    # In the TUI gateway process, os.getcwd() is the shared Hermes install root.
+    # Use the pinned upstream's per-session context for the first turn, before
+    # terminal tools have had a chance to record their task-local cwd.
+    try:
+        from hermes_cli.plugin_session import session_cwd
+        cwd = session_cwd()
+    except Exception as exc:
+        raise RuntimeError("ACE_HERMES_SESSION_CWD_UNAVAILABLE") from exc
+    if isinstance(cwd, str) and cwd.strip():
+        return cwd
+    if child:
+        raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
+    raise RuntimeError("ACE_HERMES_SESSION_CWD_REQUIRED")
+
+
 def selector_for(root, cwd, child, child_id=None):
     root = Path(root).resolve(strict=True)
     checkout = Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve(strict=True)
@@ -137,7 +159,6 @@ def validate_endpoint(endpoint):
 def install_execution_binding(root, endpoint, key):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
-    from tools.terminal_tool import get_session_cwd
     from tools.subagent_worktree import local_backend_active
 
     root = Path(root).resolve(strict=True)
@@ -156,11 +177,7 @@ def install_execution_binding(root, endpoint, key):
         if scope is None:
             raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
         task, session, selector, child, child_id = scope
-        cwd = get_session_cwd(task)
-        if cwd is None:
-            if child:
-                raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
-            cwd = os.getcwd()
+        cwd = session_workspace_cwd(task, child)
         if selector_for(root, cwd, child, child_id) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
         return selector, session
@@ -183,11 +200,7 @@ def install_execution_binding(root, endpoint, key):
         child = bool(getattr(agent, "is_subagent", False) or is_delegated_child_context())
         if not task or not session or not local_backend_active():
             raise RuntimeError("ACE_HERMES_LOCAL_TASK_BINDING_REQUIRED")
-        cwd = get_session_cwd(task)
-        if cwd is None:
-            if child:
-                raise RuntimeError("ACE_HERMES_CHILD_CWD_REQUIRED")
-            cwd = os.getcwd()
+        cwd = session_workspace_cwd(task, child)
         child_id = getattr(agent, "_subagent_id", None) if child else None
         selector = selector_for(root, cwd, child, child_id)
         if child and task != child_id:
