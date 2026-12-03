@@ -70,11 +70,25 @@ jobs:
           cd .cache/riftri-source
           rustc --version
           cargo --version
-          cargo build --locked --release -p riftri-cli
+          if [[ "$(uname -s)" == Darwin ]]; then
+            cargo build --locked --release -p riftri-cli
+          fi
           cargo test --locked -p riftri-core injected_configuration_tests
           cargo test --locked -p riftri-cli --test git_environment
           cargo test --locked -p riftri-cli --test checkout_compatibility unsafe_checkout_inputs_are_diagnosed_and_rejected_without_mutation
-          printf '%s/target/release\n' "$PWD" >> "$GITHUB_PATH"
+          if [[ "$(uname -s)" == Darwin ]]; then
+            printf '%s/target/release\n' "$PWD" >> "$GITHUB_PATH"
+          fi
+      - name: Build exact Nix-installed patched Riftri on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-local-nix.sh
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          output="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file .#ace-riftri)"
+          test "$(cat "$output/share/ace-riftri/upstream-commit")" = e9530ec24dbc513d6c617af4935a6f8195d98213
+          test "$("$output/bin/riftri" --version)" = 'riftri 0.7.1'
+          printf '%s/bin\n' "$output" >> "$GITHUB_PATH"
       - name: Install pinned Hermes dependencies
         working-directory: .cache/hermes-source
         run: | # zizmor: ignore[adhoc-packages] Existing pinned Hermes runtime qualification uses the same upstream lock
