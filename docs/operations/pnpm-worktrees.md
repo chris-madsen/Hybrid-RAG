@@ -2,7 +2,7 @@
 
 Status: candidate toolchain integration, not an npm migration or release certification.
 
-The previous locked nixpkgs pnpm 11.27.0 is affected by [GHSA-vhr2-359g-qgjm](https://github.com/pnpm/pnpm/security/advisories/GHSA-vhr2-359g-qgjm), [GHSA-8phr-vrxr-cgqc](https://github.com/pnpm/pnpm/security/advisories/GHSA-8phr-vrxr-cgqc), and the upstream [standalone TLS advisory](https://github.com/pnpm/pnpm/security/advisories/GHSA-w8f5-6m3h-r453). The candidate pins the official 11.29.0 Linux x64 archive and digest without changing the existing nixpkgs input. Version verification is an install check; no claim that all future advisories are covered.
+The previous locked nixpkgs pnpm 11.27.0 is affected by [GHSA-vhr2-359g-qgjm](https://github.com/pnpm/pnpm/security/advisories/GHSA-vhr2-359g-qgjm), [GHSA-8phr-vrxr-cgqc](https://github.com/pnpm/pnpm/security/advisories/GHSA-8phr-vrxr-cgqc). The standalone binary also had a separate [TLS advisory](https://github.com/pnpm/pnpm/security/advisories/GHSA-w8f5-6m3h-r453). The candidate overrides the version and fixed-output hash in the standard locked nixpkgs pnpm recipe, using the official 11.29.0 npm registry tarball. Its SHA-512 registry integrity and SHA-256 digest were verified against downloaded bytes in qualification job 144217535283; no change to the existing nixpkgs input. Version verification is an install check; no claim that all future advisories are covered.
 
 Use the native [pnpm import](https://pnpm.io/cli/import) against the committed npm lock and the upstream [worktree guidance](https://pnpm.io/git-worktrees). No hand-authored lockfile or new resolver. The current npm pipeline, Dockerfile, security and provenance contracts remain authoritative.
 
