@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, rename, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -101,6 +101,25 @@ test('NodeWorkspacePort keeps Git submodule contents outside the parent workspac
     await writeFile(join(root, 'src', 'untracked.ts'), 'export const untracked = true;\n');
 
     const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const detachedGitRoot = await mkdtemp(join(tmpdir(), 'ace-submodule-git-'));
+    const detachedGitDir = join(detachedGitRoot, 'bifrost-admin');
+    await rename(join(submoduleRoot, '.git'), detachedGitDir);
+    const submoduleGitFile = join(submoduleRoot, '.git');
+    await writeFile(submoduleGitFile, 'gitdir: /tmp/ace-missing-bifrost-gitdir\n');
+    try {
+      const isolatedSnapshot = await Effect.runPromise(port.snapshot(root, 2));
+      assert.equal(isolatedSnapshot._tag, 'Ok',
+        isolatedSnapshot._tag === 'Err' ? isolatedSnapshot.error.message : 'expected Gitlink metadata to remain opaque');
+      if (isolatedSnapshot._tag === 'Ok') {
+        const isolatedChanges = await Effect.runPromise(port.observeChanges(root, isolatedSnapshot.value.headRevision));
+        assert.equal(isolatedChanges._tag, 'Ok',
+          isolatedChanges._tag === 'Err' ? isolatedChanges.error.message : 'expected Git changes to ignore submodule internals');
+      }
+    } finally {
+      await rm(submoduleGitFile, { force: true });
+      await rename(detachedGitDir, submoduleGitFile);
+      await rm(detachedGitRoot, { recursive: true, force: true });
+    }
     const snapshot = await Effect.runPromise(port.snapshot(root, 2));
     assert.equal(snapshot._tag, 'Ok');
     if (snapshot._tag === 'Err') return;
@@ -507,6 +526,40 @@ test('NodeWorkspacePort preserves scoped Git semantics for a tracked monorepo su
     assert.equal(observed.value.changedPaths.some((changedPath) => changedPath.includes('sibling')), false);
   } finally {
     await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test('NodeWorkspacePort snapshots a Git worktree with read-only Git metadata', async () => {
+  const root = await createGitWorkspace();
+  const gitDirectory = join(root, '.git');
+  const originalModes: { readonly path: string; readonly mode: number }[] = [];
+  const makeReadOnly = async (directory: string): Promise<void> => {
+    const directoryMode = (await stat(directory)).mode & 0o777;
+    originalModes.push({ path: directory, mode: directoryMode });
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const entryPath = join(directory, entry.name);
+      const entryMode = (await stat(entryPath)).mode & 0o777;
+      originalModes.push({ path: entryPath, mode: entryMode });
+      if (entry.isDirectory()) await makeReadOnly(entryPath);
+      else await chmod(entryPath, entryMode & ~0o222);
+    }
+    await chmod(directory, directoryMode & ~0o222);
+  };
+  try {
+    const sourcePath = join(root, 'src/changed.ts');
+    const before = await stat(sourcePath);
+    await utimes(sourcePath, before.atime, new Date(before.mtimeMs + 5000));
+    await makeReadOnly(gitDirectory);
+    const port = makeNodeWorkspacePort({ allowedRoots: [root] });
+    const snapshot = await Effect.runPromise(port.snapshot(root, 1));
+    assert.equal(snapshot._tag, 'Ok', snapshot._tag === 'Err' ? snapshot.error.message : 'expected a complete Git snapshot');
+    if (snapshot._tag === 'Ok') {
+      assert.equal(snapshot.value.gitStatus, 'available');
+      assert.match(snapshot.value.headRevision, /^[a-f0-9]{40,64}$/u);
+    }
+  } finally {
+    for (const entry of originalModes.reverse()) await chmod(entry.path, entry.mode);
+    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -163,6 +163,9 @@ extraContainers:
       - name: ace-workspace
         mountPath: "${ACE_LOCAL_WORKSPACE_ROOT}"
         readOnly: true
+      - name: ace-git-common
+        mountPath: "${ACE_LOCAL_GIT_COMMON_DIR}"
+        readOnly: true
       - name: ace-state
         mountPath: /var/lib/ace
       - name: ace-tmp
@@ -213,6 +216,10 @@ volumes:
   - name: ace-workspace
     hostPath:
       path: "${ACE_LOCAL_WORKSPACE_ROOT}"
+      type: Directory
+  - name: ace-git-common
+    hostPath:
+      path: "${ACE_LOCAL_GIT_COMMON_DIR}"
       type: Directory
   - name: ace-state
     persistentVolumeClaim:
