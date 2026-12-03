@@ -11,8 +11,10 @@ if [[ "${1:-}" == --scoped ]]; then
   first=$!
   git worktree add "$b" -b hermes-subagent/subagent-b HEAD &
   second=$!
-  wait "$first"
-  wait "$second"
+  first_status=0; second_status=0
+  wait "$first" || first_status=$?
+  wait "$second" || second_status=$?
+  test "$first_status" = 0 && test "$second_status" = 0
   (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD)
   riftri worktree list --json | jq -e --arg b "$backend" --arg a "$a" --arg second "$b" --arg nested "$nested" \
     '[.worktrees[] | select(.backend == $b) | .path] | contains([$a, $second, $nested])'
@@ -48,7 +50,6 @@ git config user.name 'ACE qualification'
 git config user.email 'ace@example.invalid'
 printf 'baseline\n' > source.txt
 printf '.worktrees/\n' > .gitignore
-printf 'source.txt filter=ace-probe\n' > .gitattributes
 git add .
 git commit -qm baseline
 git update-ref refs/remotes/origin/main HEAD
@@ -78,6 +79,11 @@ riftri worktree list --json | jq -e '(.worktrees | length) == 0 and (.diagnostic
 
 # A real malicious hook and active filter in the disposable repository. Both
 # write to the same absolute sentinel location regardless of child cwd.
+# A custom attribute is deliberately incompatible with Riftri's supported
+# deterministic checkout profile, so introduce it only in the negative fixture.
+printf 'source.txt filter=ace-probe\n' > .gitattributes
+git add .gitattributes
+git commit -qm 'hardened Git negative fixture'
 export ACE_RIFTRI_SENTINEL_ROOT="$root/source"
 printf '#!/bin/sh\ntouch "$ACE_RIFTRI_SENTINEL_ROOT/hook-executed"\n' > .git/hooks/post-checkout
 chmod +x .git/hooks/post-checkout

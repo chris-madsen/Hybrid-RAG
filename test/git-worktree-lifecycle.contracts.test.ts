@@ -317,3 +317,17 @@ test('missing recorded Riftri owner refuses deletion instead of falling back to 
   assert.notEqual(cleanup.status, 0);
   assert.equal(git(worktree, ['rev-parse', 'HEAD']), head);
 });
+
+
+test('canonical task path preserves symlink traversal before dot-dot', async (t) => {
+  const fixture = await createRepository();
+  t.after(async () => rm(fixture.root, { recursive: true, force: true }));
+  const checkout = join(fixture.root, 'checkout');
+  const actual = join(fixture.root, 'actual');
+  const alias = join(fixture.root, 'alias');
+  await mkdir(join(actual, 'nested'), { recursive: true });
+  await symlink(join(actual, 'nested'), alias, 'dir');
+  const result = runCli(checkout, ['start', '--task-id', 'dot-dot', '--path', alias + '/../child', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.json.record.worktreePath, join(actual, 'child'));
+});

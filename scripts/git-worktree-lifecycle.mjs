@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCHEMA_VERSION = 1;
@@ -45,7 +45,7 @@ const requireGit = (args, cwd) => git(args, cwd).stdout.trim();
 // Resolve the nearest existing ancestor using Node's platform-native API.
 // Do not silently downgrade an inaccessible or dangling symlink to a lexical path.
 const canonicalPath = (value) => {
-  let current = resolve(value);
+  let current = isAbsolute(value) ? value : process.cwd() + sep + value;
   const suffix = [];
   for (;;) {
     try {
@@ -60,7 +60,7 @@ const canonicalPath = (value) => {
       }
       const parent = dirname(current);
       if (parent === current) throw error;
-      suffix.unshift(current.slice(parent.endsWith('/') ? parent.length : parent.length + 1));
+      suffix.unshift(basename(current));
       current = parent;
     }
   }
