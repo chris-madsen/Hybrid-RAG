@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-30T14:12:26.550Z",
-  "sourceCommit": "34816d17fb51f6b9706a188d7a4e5d0177968886",
+  "generatedAt": "2026-12-03T07:01:40.185Z",
+  "sourceCommit": "032569504f4f3b31cdf37468f11f4ec17c17be04",
   "command": "npm run test:real-same-name",
   "status": "provider-pass",
   "contract": "DBC-04",
-  "provider": "ast-grep 0.51.0 + typescript-language-server 6.0.2",
+  "provider": "codebase-memory-mcp 0.12.1 + typescript-language-server 6.1.0",
   "source": "repositories.ts",
   "sourceDigest": "264aa0d5fe4e56e05a2b8e50d1e0e97689dc4483eb6185afaf605ae836a8dadf",
   "structuralSaveSpans": [
     {
       "startLine": 2,
-      "startColumn": 3,
-      "endLine": 2,
-      "endColumn": 58
+      "startColumn": 1,
+      "endLine": 3,
+      "endColumn": 1
     },
     {
       "startLine": 5,
-      "startColumn": 3,
-      "endLine": 5,
-      "endColumn": 59
+      "startColumn": 1,
+      "endLine": 6,
+      "endColumn": 1
     }
   ],
   "userDefinition": {
