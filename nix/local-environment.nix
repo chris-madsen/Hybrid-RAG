@@ -1,4 +1,4 @@
-{ pkgs, goPkgs }:
+{ pkgs, goPkgs, riftri-src }:
 
 let
   inherit (pkgs) lib;
@@ -164,6 +164,7 @@ let
       pkgs.findutils
       pkgs.gettext
       codebaseMemoryCli
+      (import ./riftri-source.nix { inherit pkgs riftri-src; })
     ];
 
     shellHook = ''

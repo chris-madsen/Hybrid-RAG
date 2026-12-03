@@ -1,0 +1,19 @@
+diff --git a/hermes_cli/worktree_archive.py b/hermes_cli/worktree_archive.py
+--- a/hermes_cli/worktree_archive.py
++++ b/hermes_cli/worktree_archive.py
+@@ -401,8 +401,13 @@
+     env = _env(repo_root)
+     args, detached = _add_args(repo_root, dest, meta.get("branch"), head, env)
+     dest.parent.mkdir(parents=True, exist_ok=True)
+-    _ok(args, repo_root, env)
+-    wenv = _env(dest)
++    # The native archive protocol requires an EMPTY registered checkout,
++    # including files absent from the archived working tree. Riftri cannot
++    # optimize --no-checkout; use its documented explicit ordinary Git path
++    # for this single new allocation, never for removing managed storage.
++    # No global bypass, no retry after a failed optimized allocation.
++    _ok(args, repo_root, {**env, "RIFTRI_BYPASS": "1"})
++    wenv = _env(dest)
+     empty_tree = _ok(["mktree"], dest, wenv, stdin_text="").strip()
+     _ok(["read-tree", f"{arc.sha}^{{tree}}"], dest, wenv)
+     _raw_attrs(["checkout-index", "-a", "-f"], dest, wenv, empty_tree)

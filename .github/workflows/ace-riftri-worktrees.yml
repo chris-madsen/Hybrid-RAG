@@ -1,0 +1,136 @@
+name: Riftri unmodified upstream regression control
+
+on:
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/riftri.nix
+      - nix/local-environment.nix
+      - test/riftri-*
+      - .gitattributes
+      - .gitmodules
+      - infra/upstream/bifrost
+      - scripts/git-worktree-lifecycle.mjs
+      - test/git-worktree-lifecycle.contracts.test.ts
+      - .github/workflows/ace-riftri-worktrees.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            backend: reflink
+          - os: ubuntu-24.04
+            backend: overlay-fs
+          - os: macos-15
+            backend: apfs-clone
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 5b147ab036d6d19131bff8d20701b5001eab844a
+          path: .cache/riftri-hermes
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install only the pinned Hermes probe dependency
+        run: |
+          python - <<'PY'
+          import tomllib
+          from pathlib import Path
+          lock = tomllib.loads(Path(".cache/riftri-hermes/uv.lock").read_text())
+          entry = next(p for p in lock["package"] if p["name"] == "psutil" and p["version"] == "7.2.2")
+          hashes = " ".join("--hash=" + wheel["hash"] for wheel in entry["wheels"])
+          Path("hermes-probe-requirements.txt").write_text("psutil==7.2.2 " + hashes + "\n")
+          PY
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r hermes-probe-requirements.txt
+          rm hermes-probe-requirements.txt
+      - name: Build pinned Nix package on Linux
+        if: runner.os == 'Linux'
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          output="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file .#ace-riftri-upstream)"
+          printf '%s/bin\n' "$output" >> "$GITHUB_PATH"
+      - name: Verify pinned native macOS archive
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) target=darwin-arm64; digest=8d47795d48eda6189e16bd5ea157764468e35d00e3f3f559d2e071e8c9289814 ;;
+            x86_64) target=darwin-x64; digest=3f02951b6f14ffa77054249b3e21153642ab01b3b61179eade02e53d5bcb19cf ;;
+            *) exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/riftri.tar.gz"
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error "https://github.com/assistant-ui/riftri/releases/download/v0.7.1/riftri-$target-v0.7.1.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/riftri-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/riftri-bin" riftri
+          printf '%s\n' "$RUNNER_TEMP/riftri-bin" >> "$GITHUB_PATH"
+      - name: Qualify Linux backend on real disposable filesystem
+        if: runner.os == 'Linux'
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          volume="$(mktemp -d "$RUNNER_TEMP/riftri-volume.XXXXXXXX")"
+          image="$(mktemp "$RUNNER_TEMP/riftri-image.XXXXXXXX")"
+          apparmor_original=""
+          cleanup() {
+            if [[ -n "$apparmor_original" ]]; then
+              sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$apparmor_original"
+            fi
+            if mountpoint -q "$volume"; then sudo umount "$volume" || return; fi
+            rm -f -- "$image"
+            rmdir -- "$volume"
+          }
+          trap cleanup EXIT
+          truncate -s 1G "$image"
+          if [[ "$BACKEND" == reflink ]]; then
+            sudo mkfs.btrfs -q -f "$image"
+          else
+            mkfs.ext4 -q -F "$image"
+          fi
+          sudo mount -o loop "$image" "$volume"
+          sudo chown "$(id -u):$(id -g)" "$volume"
+          if [[ "$BACKEND" == overlay-fs ]]; then
+            # Same isolated user/mount namespace strategy as upstream CI.
+            # Ubuntu's hosted image restricts unprivileged user namespaces.
+            # Match upstream CI on this disposable runner only; restore on exit.
+            if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+              apparmor_original="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+            unshare --user --map-root-user --mount --propagation private bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
+          else
+            bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
+            # One exact-source gate is enough: repository checkout policy is
+            # independent of the selected filesystem.
+            bash test/riftri-ace-checkout-readiness.sh "$volume" upstream-control
+          fi
+      - name: Qualify real APFS on disposable image
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/riftri-apfs"
+          mkdir "$volume"
+          hdiutil create -size 1g -fs APFS -volname RiftriQualification -type SPARSEBUNDLE "$RUNNER_TEMP/riftri-apfs-image"
+          hdiutil attach "$RUNNER_TEMP/riftri-apfs-image.sparsebundle" -mountpoint "$volume" -nobrowse
+          trap 'hdiutil detach "$volume"' EXIT
+          bash test/riftri-portable-qualification.sh "$volume" apfs-clone "$PWD/.cache/riftri-hermes"

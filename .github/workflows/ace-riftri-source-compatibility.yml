@@ -1,0 +1,138 @@
+name: Riftri upstream compatibility candidate
+
+on:
+  pull_request:
+    paths:
+      - 'patches/riftri/**'
+      - 'patches/hermes/**'
+      - 'test/riftri-source-compatibility.py'
+      - 'test/riftri-source-qualification.sh'
+      - 'nix/riftri-source.nix'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/ace-riftri-source-compatibility.yml'
+      - 'test/riftri-ace-checkout-readiness.sh'
+      - 'scripts/git-worktree-lifecycle.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            backend: reflink
+          - os: ubuntu-24.04
+            backend: overlay-fs
+          - os: macos-15
+            backend: apfs-clone
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: assistant-ui/riftri
+          ref: e9530ec24dbc513d6c617af4935a6f8195d98213
+          path: .cache/riftri-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 5b147ab036d6d19131bff8d20701b5001eab844a
+          path: .cache/hermes-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - name: Apply exact source patches and build candidate
+        run: |
+          set -euo pipefail
+          test "$(git -C .cache/riftri-source rev-parse HEAD)" = e9530ec24dbc513d6c617af4935a6f8195d98213
+          test "$(git -C .cache/hermes-source rev-parse HEAD)" = 5b147ab036d6d19131bff8d20701b5001eab844a
+          git -C .cache/riftri-source apply --check "$PWD/patches/riftri/0001-agent-git-compat.patch"
+          git -C .cache/riftri-source apply "$PWD/patches/riftri/0001-agent-git-compat.patch"
+          git -C .cache/hermes-source apply --check "$PWD/patches/hermes/0001-flat-native-worktree-placement.patch"
+          git -C .cache/hermes-source apply "$PWD/patches/hermes/0001-flat-native-worktree-placement.patch"
+          git -C .cache/hermes-source apply --check "$PWD/patches/hermes/0002-native-empty-archive-recovery.patch"
+          git -C .cache/hermes-source apply "$PWD/patches/hermes/0002-native-empty-archive-recovery.patch"
+          git -C .cache/riftri-source apply --check "$PWD/patches/riftri/0002-recursive-gitlink-regression.patch"
+          git -C .cache/riftri-source apply "$PWD/patches/riftri/0002-recursive-gitlink-regression.patch"
+          cd .cache/riftri-source
+          rustc --version
+          cargo --version
+          if [[ "$(uname -s)" == Darwin ]]; then
+            cargo build --locked --release -p riftri-cli
+          fi
+          cargo test --locked -p riftri-core injected_configuration_tests
+          cargo test --locked -p riftri-cli --test git_environment
+          cargo test --locked -p riftri-cli --test checkout_compatibility unsafe_checkout_inputs_are_diagnosed_and_rejected_without_mutation
+          if [[ "$(uname -s)" == Darwin ]]; then
+            printf '%s/target/release\n' "$PWD" >> "$GITHUB_PATH"
+          fi
+      - name: Build exact Nix-installed patched Riftri on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-local-nix.sh
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          output="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file .#ace-riftri)"
+          test "$(cat "$output/share/ace-riftri/upstream-commit")" = e9530ec24dbc513d6c617af4935a6f8195d98213
+          test "$("$output/bin/riftri" --version)" = 'riftri 0.7.1'
+          printf '%s/bin\n' "$output" >> "$GITHUB_PATH"
+      - name: Install pinned Hermes dependencies
+        working-directory: .cache/hermes-source
+        run: | # zizmor: ignore[adhoc-packages] Existing pinned Hermes runtime qualification uses the same upstream lock
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv sync --locked --no-dev --python "$(command -v python)"
+      - name: Test native candidate on Linux filesystem
+        if: runner.os == 'Linux'
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          volume="$(mktemp -d "$RUNNER_TEMP/riftri-source-volume.XXXXXXXX")"
+          image="$(mktemp "$RUNNER_TEMP/riftri-source-image.XXXXXXXX")"
+          apparmor_original=""
+          cleanup() {
+            if [[ -n "$apparmor_original" ]]; then sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$apparmor_original"; fi
+            if mountpoint -q "$volume"; then sudo umount "$volume" || return; fi
+            rm -f -- "$image"
+            rmdir -- "$volume"
+          }
+          trap cleanup EXIT
+          truncate -s 2G "$image"
+          if [[ "$BACKEND" == reflink ]]; then sudo mkfs.btrfs -q -f "$image"; else mkfs.ext4 -q -F "$image"; fi
+          sudo mount -o loop "$image" "$volume"
+          sudo chown "$(id -u):$(id -g)" "$volume"
+          python="$PWD/.cache/hermes-source/.venv/bin/python"
+          if [[ "$BACKEND" == overlay-fs ]]; then
+            if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+              apparmor_original="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+            unshare --user --map-root-user --mount --propagation private bash test/riftri-source-qualification.sh "$python" "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
+          else
+            "$python" test/riftri-source-compatibility.py "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
+            bash test/riftri-ace-checkout-readiness.sh "$volume"
+          fi
+      - name: Test native candidate on APFS
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/riftri-source-apfs"
+          mkdir "$volume"
+          hdiutil create -size 2g -fs APFS -volname RiftriSource -type SPARSEBUNDLE "$RUNNER_TEMP/riftri-source-image"
+          hdiutil attach "$RUNNER_TEMP/riftri-source-image.sparsebundle" -mountpoint "$volume" -nobrowse
+          trap 'hdiutil detach "$volume"' EXIT
+          "$PWD/.cache/hermes-source/.venv/bin/python" test/riftri-source-compatibility.py "$PWD/.cache/hermes-source" "$volume" apfs-clone
+          bash test/riftri-ace-checkout-readiness.sh "$volume"

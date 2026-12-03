@@ -33,10 +33,28 @@
         "type": "github"
       }
     },
+    "riftri-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795717489,
+        "narHash": "sha256-HvwJPjuHzoWFwHq4+EGEM1QVIS5oJtPfrW4+DGeRtvY=",
+        "owner": "assistant-ui",
+        "repo": "riftri",
+        "rev": "e9530ec24dbc513d6c617af4935a6f8195d98213",
+        "type": "github"
+      },
+      "original": {
+        "owner": "assistant-ui",
+        "repo": "riftri",
+        "rev": "e9530ec24dbc513d6c617af4935a6f8195d98213",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "nixpkgs-go": "nixpkgs-go"
+        "nixpkgs-go": "nixpkgs-go",
+        "riftri-src": "riftri-src"
       }
     }
   },

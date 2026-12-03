@@ -3,6 +3,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
+    riftri-src = {
+      url = "github:assistant-ui/riftri/e9530ec24dbc513d6c617af4935a6f8195d98213";
+      flake = false;
+    };
 
     # Keep the Go release used by the CI workflows even when the primary
     # toolchain pin has not caught up to that patch release yet.
@@ -12,13 +16,13 @@
     };
   };
 
-  outputs = { nixpkgs, nixpkgs-go, ... }:
+  outputs = { nixpkgs, nixpkgs-go, riftri-src, ... }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
       goPkgs = import nixpkgs-go { inherit system; };
       localEnvironment = import ./nix/local-environment.nix {
-        inherit pkgs goPkgs;
+        inherit pkgs goPkgs riftri-src;
       };
     in
     {
@@ -31,7 +35,13 @@
         };
       };
 
-      packages.${system} = {
+      packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ] (target: {
+        ace-riftri = import ./nix/riftri-source.nix {
+          pkgs = import nixpkgs { system = target; };
+          inherit riftri-src;
+        };
+        ace-riftri-upstream = import ./nix/riftri.nix { pkgs = import nixpkgs { system = target; }; };
+      } // nixpkgs.lib.optionalAttrs (target == system) {
         ace-bifrost-nodejs = localEnvironment.bifrostNode;
         ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
         ace-codebase-memory-cli = localEnvironment.codebaseMemoryCli;
@@ -40,6 +50,6 @@
         ace-local-k3s-unit = localEnvironment.k3sUnit;
         ace-local-service-bundle = localEnvironment.serviceBundle;
         ace-local-helm-cli = localEnvironment.helm;
-      };
+      });
     };
 }
