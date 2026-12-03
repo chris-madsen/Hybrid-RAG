@@ -228,6 +228,8 @@ const parseGitlinkPaths = (
 // Git identifies current gitlinks and untracked embedded repositories as
 // boundaries. A retired submodule checkout can remain a separate repository
 // even after both the index and HEAD have lost its gitlink.
+// Parent-repository diffs keep these boundaries opaque too. Without this
+// option Git opens every nested worktree to inspect its local state.
 const readRepositoryBoundaries = async (
   rootPath: string,
   headRevision: string,
@@ -457,14 +459,14 @@ const observeGitChanges = async (
       && /^[a-f0-9]{40,64}$/iu.test(previousHeadRevision)
       && previousHeadRevision !== headRevision
       ? [
-        ['diff', '--name-status', '-z', '-M', '--relative', `${previousHeadRevision}..${headRevision}`, '--', '.'],
-        ['diff', '--name-status', '-z', '-M', '--relative', 'HEAD', '--', '.'],
+        ['diff', '--ignore-submodules=all', '--name-status', '-z', '-M', '--relative', `${previousHeadRevision}..${headRevision}`, '--', '.'],
+        ['diff', '--ignore-submodules=all', '--name-status', '-z', '-M', '--relative', 'HEAD', '--', '.'],
       ] as const
-      : [['diff', '--name-status', '-z', '-M', '--relative', 'HEAD', '--', '.']] as const;
+      : [['diff', '--ignore-submodules=all', '--name-status', '-z', '-M', '--relative', 'HEAD', '--', '.']] as const;
     const outputs = await Promise.all(ranges.map((args) => execFileAsync('git', [...args], { cwd: rootPath, encoding: 'utf8' })));
     const [staged, unstaged, branchResult] = await Promise.all([
-      gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
-      gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
+      gitList(rootPath, ['diff', '--ignore-submodules=all', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
+      gitList(rootPath, ['diff', '--ignore-submodules=all', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
       execFileAsync('git', ['branch', '--show-current'], { cwd: rootPath, encoding: 'utf8' }),
     ]);
     const parsed: GitNameStatus[] = [];
@@ -644,10 +646,10 @@ export const makeNodeWorkspacePort = (options: NodeWorkspacePortOptions): Worksp
             ] = await Promise.all([
               gitList(rootPath, ['ls-files', '-z', '--', '.']),
               readRepositoryBoundaries(rootPath, headRevision, excluded),
-              gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
-              gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
-              gitList(rootPath, ['diff', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
-              gitList(rootPath, ['diff', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
+              gitList(rootPath, ['diff', '--ignore-submodules=all', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
+              gitList(rootPath, ['diff', '--ignore-submodules=all', '--cached', '--name-only', '-z', '--relative', '--diff-filter=D', '--', '.']),
+              gitList(rootPath, ['diff', '--ignore-submodules=all', '--cached', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
+              gitList(rootPath, ['diff', '--ignore-submodules=all', '--name-only', '-z', '--relative', '--diff-filter=ACMRT', '--', '.']),
               execFileAsync('git', ['branch', '--show-current'], { cwd: rootPath, encoding: 'utf8' }),
             ]);
             if (boundaries._tag === 'Err') return boundaries;

@@ -3,6 +3,9 @@ set -euo pipefail
 
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
+ACE_LOCAL_GIT_COMMON_DIR="$(git -C "$repository_root" rev-parse --path-format=absolute --git-common-dir)"
+readonly ACE_LOCAL_GIT_COMMON_DIR
+[[ -d "$ACE_LOCAL_GIT_COMMON_DIR" && ! -L "$ACE_LOCAL_GIT_COMMON_DIR" && -O "$ACE_LOCAL_GIT_COMMON_DIR" ]] || { printf "%s" "ACE Git common directory must be an owned, non-symlink directory." >&2; exit 2; }
 readonly action="${1:-}"
 readonly namespace="${ACE_LOCAL_KUBERNETES_NAMESPACE:-ace-local}"
 readonly kubeconfig_source="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
@@ -239,7 +242,8 @@ install_local_helm_environment() {
     env \
       ACE_LOCAL_IMAGE_TAG="$(git -C "$repository_root" rev-parse --short=12 HEAD)" \
       ACE_LOCAL_WORKSPACE_ROOT="$repository_root" \
-      envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT" \
+      ACE_LOCAL_GIT_COMMON_DIR="$ACE_LOCAL_GIT_COMMON_DIR" \
+      envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_GIT_COMMON_DIR" \
         <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   fi
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
