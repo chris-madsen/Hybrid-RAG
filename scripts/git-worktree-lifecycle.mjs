@@ -609,6 +609,8 @@ const cleanup = async (context, options) => {
     throw new LifecycleError('WORKTREE_NOT_CLEAN', `refusing to delete merged worktree with local changes: ${worktree.path}`, { status: updated.status });
   }
   if (canonicalPath(worktree.path) === context.root) throw new LifecycleError('CURRENT_WORKTREE', 'refusing to remove the current worktree');
+  const nested = worktrees.find((item) => item.path !== worktree.path && item.path.startsWith(worktree.path + sep));
+  if (nested) throw new LifecycleError('NESTED_WORKTREE_ACTIVE', 'refusing cleanup of a parent with a registered child', { child: nested.path });
   if (worktree.branch !== record.branch) {
     throw new LifecycleError(
       'WORKTREE_BRANCH_MISMATCH',

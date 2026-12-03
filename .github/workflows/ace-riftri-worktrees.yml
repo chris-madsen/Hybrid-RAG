@@ -8,6 +8,9 @@ on:
       - nix/riftri.nix
       - nix/local-environment.nix
       - test/riftri-*
+      - .gitattributes
+      - .gitmodules
+      - infra/upstream/bifrost
       - scripts/git-worktree-lifecycle.mjs
       - test/git-worktree-lifecycle.contracts.test.ts
       - .github/workflows/ace-riftri-worktrees.yml
@@ -117,6 +120,9 @@ jobs:
             unshare --user --map-root-user --mount --propagation private bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
           else
             bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
+            # One exact-source gate is enough: repository checkout policy is
+            # independent of the selected filesystem.
+            bash test/riftri-ace-checkout-readiness.sh "$volume"
           fi
       - name: Qualify real APFS on disposable image
         if: runner.os == 'macOS'

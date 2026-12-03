@@ -331,3 +331,24 @@ test('canonical task path preserves symlink traversal before dot-dot', async (t)
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.json.record.worktreePath, join(actual, 'child'));
 });
+
+
+test('cleanup preserves registered nested worktrees even when ignored by parent Git status', async (t) => {
+  const fixture = await createRepository();
+  t.after(async () => rm(fixture.root, { recursive: true, force: true }));
+  const checkout = join(fixture.root, 'checkout');
+  const worktree = join(fixture.root, 'parent');
+  await writeFile(join(checkout, '.git', 'info', 'exclude'), '.worktrees/\n');
+  const start = runCli(checkout, ['start', '--task-id', 'nested-parent', '--path', worktree, '--json']);
+  assert.equal(start.status, 0, start.stderr);
+  const child = join(worktree, '.worktrees', 'subagent-active');
+  git(worktree, ['worktree', 'add', '-b', 'hermes-subagent/subagent-active', child, 'HEAD']);
+  await writeFile(join(child, 'private.txt'), 'uncommitted child work\n');
+  assert.equal(git(worktree, ['status', '--porcelain']), '');
+  const head = git(worktree, ['rev-parse', 'HEAD']);
+  const cleanup = runCli(checkout, ['cleanup', '--task-id', 'nested-parent', '--json'], [branchPr('codex/nested-parent', 'MERGED', head)]);
+  assert.notEqual(cleanup.status, 0);
+  assert.match(cleanup.stderr, /NESTED_WORKTREE_ACTIVE/);
+  assert.equal(await readFile(join(child, 'private.txt'), 'utf8'), 'uncommitted child work\n');
+  assert.equal(git(child, ['branch', '--show-current']), 'hermes-subagent/subagent-active');
+});

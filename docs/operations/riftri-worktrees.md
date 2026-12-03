@@ -26,6 +26,10 @@ Hermes [noninteractive_repo_git_env](https://github.com/NousResearch/hermes-agen
 
 Do not unset GIT_CONFIG_COUNT, remove Hermes protections, turn off the Riftri guard or pass through an unreported ordinary Git allocation. Upstream compatibility must safely preserve the exact effective hardened configuration through base checkout, Git hooks, filter validation, removal and archive recovery. Require positive and negative regression tests (including malicious hooks and filters), nested creation, dirty archive/restore and cleanup. The probe imports the actual pinned Hermes hardening helper and process supervisor with the lock-pinned psutil dependency. It first proves the native Git control with an active malicious hook and filter, then characterizes Riftri's refusal; success of that negative test is NOT successful Hermes CoW.
 
+## Exact ACE repository readiness gate
+
+The actual repository has a Gitlink at `infra/upstream/bifrost` (see `.gitmodules`). Riftri v0.7.1's documented checkout policy refuses submodules and non-deterministic attributes. Passing a small supported fixture does not establish support for this tree. The reflink job also clones the exact ACE source commit and attempts a real allocation with the pinned provider. A refusal is an explicit blocking failure, not a skipped or passing production criterion. Do not remove the Bifröst submodule or weaken checkout policy merely to make this gate green. Upstream support for this checkout, including its attributes, is required before actual task activation in ACE.
+
 ## Qualification
 
 The matrix exercises real Btrfs, ext4 with caller-visible kernel OverlayFS inside a disposable namespace, and macOS APFS; it checks actual backend identity, nested linked worktrees, private writes, dirty retention, existing PR-aware task lifecycle and the hardened Hermes refusal. The namespace test is not a production host mount test. The disposable Ubuntu runner temporarily relaxes its AppArmor user namespace restriction, restoring it at exit; no such change is proposed for the operator host. All checks must run before claims are made.
