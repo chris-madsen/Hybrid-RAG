@@ -253,19 +253,28 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
     }
   });
 
+  const published = (expectedGeneration: number): boolean =>
+    !closed && project !== undefined && reindexing === undefined && generation === expectedGeneration;
+  const invalidatedPublication = () =>
+    err(domainError('NOT_READY', 'codebase_memory', 'native graph invalidated during retrieval'));
+
   const outline = (filePath: RepoPath): Effect.Effect<Result<readonly NativeOutlineRow[], DomainError>> =>
     Effect.promise(async () => {
-      if (project === undefined || reindexing !== undefined) {
+      const indexedProject = project;
+      const expectedGeneration = generation;
+      if (indexedProject === undefined || !published(expectedGeneration)) {
         return err(domainError('NOT_READY', 'codebase_memory', 'native graph must be indexed before extracting symbols'));
       }
       const rows: NativeOutlineRow[] = [];
       // Native API has stable pagination; no truncated file can silently be
       // considered fully indexed. The cap is an explicit coverage failure.
       for (let offset = 0; offset < 4000; offset += 200) {
+        if (!published(expectedGeneration)) return invalidatedPublication();
         const output = await invoke('get_file_outline', {
-          project, file_path: filePath, limit: 200, offset, format: 'json',
+          project: indexedProject, file_path: filePath, limit: 200, offset, format: 'json',
         });
         if (output._tag === 'Err') return output;
+        if (!published(expectedGeneration)) return invalidatedPublication();
         const o = object(output.value);
         if (o === undefined || o.file_path !== filePath || !Array.isArray(o.cols)
           || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean') {
@@ -280,21 +289,23 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
       }
       return err(domainError('NOT_READY', 'codebase_memory.outline', 'native file outline exceeded bounded pagination'));
     });
-  const trace: CodebaseMemoryGraph['trace'] = (qualifiedName) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.trace', 'no published graph'))
-      : invoke('trace_path', { project, function_name: qualifiedName, direction: 'both',
-        depth: 2, limit: 24, format: 'json', max_output_tokens: 4096 }));
-  const queryGraph: CodebaseMemoryGraph['queryGraph'] = (cypher) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.graph', 'no published graph'))
-      : invoke('query_graph', { project, query: cypher, max_rows: 50,
-        format: 'json', max_output_tokens: 6000 }));
-  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (baseBranch) => Effect.promise(async () =>
-    project === undefined
-      ? err(domainError('NOT_READY', 'codebase_memory.impact', 'no published graph'))
-      : invoke('detect_changes', { project, ...(baseBranch ? { base_branch: baseBranch } : {}), scope: 'impact',
-        direction: 'both', depth: 2, format: 'json' }));
+  const invokeGraph = (tool: 'trace_path' | 'query_graph' | 'detect_changes', args: Readonly<Record<string, unknown>>) =>
+    Effect.promise(async () => {
+      const indexedProject = project;
+      const expectedGeneration = generation;
+      if (indexedProject === undefined || !published(expectedGeneration)) return invalidatedPublication();
+      const result = await invoke(tool, { ...args, project: indexedProject });
+      if (result._tag === 'Err') return result;
+      return published(expectedGeneration) ? result : invalidatedPublication();
+    });
+  const trace: CodebaseMemoryGraph['trace'] = (qualifiedName) =>
+    invokeGraph('trace_path', { function_name: qualifiedName, direction: 'both',
+      depth: 2, limit: 24, format: 'json', max_output_tokens: 4096 });
+  const queryGraph: CodebaseMemoryGraph['queryGraph'] = (cypher) =>
+    invokeGraph('query_graph', { query: cypher, max_rows: 50, format: 'json', max_output_tokens: 6000 });
+  const detectChanges: CodebaseMemoryGraph['detectChanges'] = (baseBranch) =>
+    invokeGraph('detect_changes', { ...(baseBranch ? { base_branch: baseBranch } : {}), scope: 'impact',
+      direction: 'both', depth: 2, format: 'json' });
 
   const isNativeCbmSearchMode = (mode: unknown): mode is NativeCbmSearchMode => {
     const value = object(mode);

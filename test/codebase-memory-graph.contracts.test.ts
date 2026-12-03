@@ -42,6 +42,45 @@ test('native CBM BM25 rows use documented columns without inventing a search ran
   }), [{ qn: 'ace.makeNativeCbmContextProvider', file: 'adapters/native-cbm-context-provider.ts', score: 7.5 }]);
 });
 
+test('native outline and graph operations reject results invalidated by a concurrent reindex', async () => {
+  let graph: ReturnType<typeof makeCodebaseMemoryGraph>;
+  let invalidateOn: string | undefined;
+  let reindexDuringOperation: Promise<{ readonly _tag: string }> | undefined;
+  graph = makeCodebaseMemoryGraph({
+    rootPath: resolve(process.cwd()),
+    command: process.execPath,
+    args: [resolve('test/fixtures/cbm-cli-fixture.mjs')],
+    candidates: () => [],
+    trace: { record: (event) => {
+      if (event.operation === invalidateOn) {
+        invalidateOn = undefined;
+        reindexDuringOperation = Effect.runPromise(graph.reindex());
+      }
+    } },
+  });
+  try {
+    assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
+    const operations = [
+      { tool: 'get_file_outline', run: () => Effect.runPromise(graph.outline('src/handler.ts' as never)) },
+      { tool: 'trace_path', run: () => Effect.runPromise(graph.trace('app.handler')) },
+      { tool: 'query_graph', run: () => Effect.runPromise(graph.queryGraph('MATCH (n) RETURN n')) },
+      { tool: 'detect_changes', run: () => Effect.runPromise(graph.detectChanges('main')) },
+    ] as const;
+    for (const operation of operations) {
+      reindexDuringOperation = undefined;
+      invalidateOn = operation.tool;
+      const result = await operation.run();
+      assert.equal(result._tag, 'Err', operation.tool);
+      if (result._tag === 'Err') assert.equal(result.error.code, 'NOT_READY');
+      assert.ok(reindexDuringOperation, operation.tool + ' must trigger reindex');
+      assert.equal((await reindexDuringOperation)._tag, 'Ok');
+      assert.equal((await operation.run())._tag, 'Ok', operation.tool + ' must recover');
+    }
+  } finally {
+    await graph.close();
+  }
+});
+
 test('free-text retrieval delegates unchanged query and ranking to native CBM BM25', async (t) => {
   const workspaceId = 'cbm-partial-search-workspace' as CodeCandidate['workspaceId'];
   const candidate = (id: string, repoPath: string, symbolName: string): CodeCandidate => ({
