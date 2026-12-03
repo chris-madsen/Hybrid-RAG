@@ -15,14 +15,24 @@ if [[ "${1:-}" == --scoped ]]; then
   wait "$first" || first_status=$?
   wait "$second" || second_status=$?
   test "$first_status" = 0 && test "$second_status" = 0
-  (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD)
-  riftri worktree list --json | jq -e --arg b "$backend" --arg a "$a" --arg second "$b" --arg nested "$nested" \
-    '[.worktrees[] | select(.backend == $b) | .path] | contains([$a, $second, $nested])'
+  before_nested="$(git worktree list --porcelain)"
+  nested_ok=true
+  if ! (cd "$a"; git worktree add "$nested" -b hermes-subagent/subagent-nested HEAD); then
+    nested_ok=false
+    test ! -e "$nested"
+    test "$(git worktree list --porcelain)" = "$before_nested"
+    printf 'BLOCKED: %s nested allocation failed\n' "$backend" > "$root/nested-blocked"
+  fi
+  riftri worktree list --json | jq -e --arg b "$backend" --arg a "$a" --arg second "$b" \
+    '[.worktrees[] | select(.backend == $b) | .path] | contains([$a, $second])'
+  if $nested_ok; then
+    riftri worktree list --json | jq -e --arg b "$backend" --arg n "$nested" '.worktrees | any(.backend == $b and .path == $n)'
+  fi
   test "$(git -C "$a" branch --show-current)" = hermes-subagent/subagent-a
-  test "$(git -C "$nested" branch --show-current)" = hermes-subagent/subagent-nested
+  if $nested_ok; then test "$(git -C "$nested" branch --show-current)" = hermes-subagent/subagent-nested; fi
   printf 'agent a\n' > "$a/source.txt"
   test "$(cat "$b/source.txt")" = baseline
-  test "$(cat "$nested/source.txt")" = baseline
+  if $nested_ok; then test "$(cat "$nested/source.txt")" = baseline; fi
   test "$(cat source.txt)" = baseline
   if git worktree remove "$a"; then
     echo 'dirty worktree removal unexpectedly succeeded' >&2
@@ -30,7 +40,7 @@ if [[ "${1:-}" == --scoped ]]; then
   fi
   test "$(cat "$a/source.txt")" = 'agent a'
   git -C "$a" restore source.txt
-  git worktree remove "$nested"
+  if $nested_ok; then git worktree remove "$nested"; fi
   git worktree remove "$a"
   git worktree remove "$b"
   exit 0
@@ -92,7 +102,12 @@ git config filter.ace-probe.required true
 python3 "$ace/test/riftri-hermes-hardening-probe.py" "$upstream" "$root/source" native
 riftri exec -- python3 "$ace/test/riftri-hermes-hardening-probe.py" "$upstream" "$root/source" shim
 test "$(git worktree list --porcelain | grep -c '^worktree ')" = 1
+riftri worktree list --json | jq -e '(.worktrees | length) == 0 and (.diagnostic_issues | length) == 0'
+riftri gc --apply --yes --json
 riftri disable
+nested_status=0
+if [[ -f "$root/nested-blocked" ]]; then cat "$root/nested-blocked" >&2; nested_status=1; fi
 cd "$base"
 rm -rf -- "$root"
 trap - EXIT
+exit "$nested_status"

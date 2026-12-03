@@ -26,6 +26,7 @@ test -z "$(git -C "$root/task" status --porcelain)"
 riftri worktree remove "$root/task" --json
 test ! -e "$root/task"
 test "$(git worktree list --porcelain)" = "$before"
+riftri gc --apply --yes --json
 cd "$base"
 rm -rf -- "$root"
 trap - EXIT
