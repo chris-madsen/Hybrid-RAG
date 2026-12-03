@@ -68,6 +68,11 @@ jobs:
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           output="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --no-write-lock-file .#ace-riftri)"
           printf '%s/bin\n' "$output" >> "$GITHUB_PATH"
+      - name: Observe fixed source NAR digest for candidate packaging
+        if: runner.os == 'Linux' && matrix.backend == 'reflink'
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix --extra-experimental-features 'nix-command flakes' flake prefetch --json github:assistant-ui/riftri/e9530ec24dbc513d6c617af4935a6f8195d98213
       - name: Verify pinned native macOS archive
         if: runner.os == 'macOS'
         run: |

@@ -6,6 +6,10 @@ on:
       - 'patches/riftri/**'
       - 'patches/hermes/**'
       - 'test/riftri-source-compatibility.py'
+      - 'test/riftri-source-qualification.sh'
+      - 'nix/riftri-source.nix'
+      - 'flake.nix'
+      - 'flake.lock'
       - '.github/workflows/ace-riftri-source-compatibility.yml'
       - 'test/riftri-ace-checkout-readiness.sh'
       - 'scripts/git-worktree-lifecycle.mjs'
@@ -102,11 +106,7 @@ jobs:
               apparmor_original="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             fi
-            unshare --user --map-root-user --mount --propagation private bash -c '
-              set -euo pipefail
-              "$1" test/riftri-source-compatibility.py "$2" "$3" "$4"
-              bash test/riftri-ace-checkout-readiness.sh "$3"
-            ' _ "$python" "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
+            unshare --user --map-root-user --mount --propagation private bash test/riftri-source-qualification.sh "$python" "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
           else
             "$python" test/riftri-source-compatibility.py "$PWD/.cache/hermes-source" "$volume" "$BACKEND"
             bash test/riftri-ace-checkout-readiness.sh "$volume"
