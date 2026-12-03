@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
 import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
@@ -445,5 +448,49 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     }
   } finally {
     await provider.close();
+  }
+});
+
+
+test('installed CBM isolates simultaneous linked Git worktrees and survives another client closing', {
+  skip: process.env.ACE_TEST_REAL_CBM !== 'true',
+  timeout: 180_000,
+}, async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'ace-cbm-worktrees-'));
+  const parent = join(temp, 'parent');
+  const child = join(temp, 'child');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await mkdir(parent);
+  await writeFile(join(parent, 'service.ts'), 'export function parentOnlyFixture() { return 11; }\n');
+  git(parent, 'init', '--quiet');
+  git(parent, 'add', 'service.ts');
+  git(parent, '-c', 'user.name=ACE Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture');
+  git(parent, 'worktree', 'add', '-b', 'agent-child', child);
+  await writeFile(join(child, 'service.ts'), 'export function childOnlyFixture() { return 22; }\n');
+
+  const a = makeCodebaseMemoryGraph({ rootPath: parent, candidates: () => [] });
+  const b = makeCodebaseMemoryGraph({ rootPath: child, candidates: () => [] });
+  try {
+    const indexed = await Promise.all([Effect.runPromise(a.reindex()), Effect.runPromise(b.reindex())]);
+    assert.ok(indexed.every((result) => result._tag === 'Ok'), JSON.stringify(indexed));
+    const [parentOutline, childOutline] = await Promise.all([
+      Effect.runPromise(a.outline('service.ts' as never)), Effect.runPromise(b.outline('service.ts' as never)),
+    ]);
+    assert.equal(parentOutline._tag, 'Ok', JSON.stringify(parentOutline));
+    assert.equal(childOutline._tag, 'Ok', JSON.stringify(childOutline));
+    assert.ok(parentOutline.value.some((entry) => entry.name === 'parentOnlyFixture'));
+    assert.ok(parentOutline.value.every((entry) => entry.name !== 'childOnlyFixture'));
+    assert.ok(childOutline.value.some((entry) => entry.name === 'childOnlyFixture'));
+    assert.ok(childOutline.value.every((entry) => entry.name !== 'parentOnlyFixture'));
+    await a.close();
+    const stillActive = await Effect.runPromise(b.outline('service.ts' as never));
+    assert.equal(stillActive._tag, 'Ok', JSON.stringify(stillActive));
+    assert.ok(stillActive.value.some((entry) => entry.name === 'childOnlyFixture'));
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    await rm(temp, { recursive: true, force: true });
   }
 });

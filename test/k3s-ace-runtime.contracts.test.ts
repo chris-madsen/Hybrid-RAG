@@ -18,6 +18,7 @@ test('ACE image requires an operator-supplied pinned base and contains pinned lo
   assert.match(native, /npm install --global codebase-memory-mcp@0\.12\.1/u);
   assert.doesNotMatch(native, /ACE_CODE_RETRIEVAL_MODE|ACE_ENABLE_EXPERIMENTAL_QDRANT|ACE_RERANKER_MODE/u);
   assert.match(native, /USER node/u);
+  assert.match(native, /codebase-memory-mcp daemon start; exec node/u);
   assert.doesNotMatch(native, /iproute2/u);
   assert.match(dockerfile.trimEnd(), /FROM native-cbm-runtime AS native-cbm$/u);
   assert.doesNotMatch(native, /python3|pip install|fastembed==|onnxruntime==/u);
@@ -61,6 +62,7 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
     /umask 077[\s\S]*mkdir -p \/var\/lib\/ace\/cbm-cache[\s\S]*chmod 700 \/var\/lib\/ace\/cbm-cache/u,
   );
   assert.doesNotMatch(localValues, /\/dev\/shm\/ace-cbm/u);
+  assert.match(localValues, /codebase-memory-mcp daemon start\n\s+exec node/u);
   assert.match(localValues, /startupProbe:/u);
   assert.match(localValues, /failureThreshold: 120/u);
   assert.match(localValues, /periodSeconds: 5/u);

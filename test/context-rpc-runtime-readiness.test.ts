@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
@@ -271,4 +271,43 @@ test('readiness bearer remains detectable at runtime without making its source f
   const source = await readFile('test/context-rpc-runtime-readiness.test.ts', 'utf8');
   assert.equal(containsLikelySecret(readinessAuthorization), true);
   assert.equal(containsLikelySecret(source), false);
+});
+
+
+test('runtime rejects an explicit workspace identity that conflicts with persisted registration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-workspace-binding-'));
+  const workspace = join(root, 'workspace');
+  const state = join(root, 'state');
+  await mkdir(workspace);
+  await mkdir(state);
+  const previous = JSON.stringify({ schemaVersion: 1, workspaces: [{
+    workspaceId: 'old-workspace',
+    rootPath: await realpath(workspace), observationEpoch: 0, createdAtMs: 1,
+  }] });
+  await writeFile(join(state, 'workspaces.json'), previous);
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/bin/ace-context-rpc.ts'], {
+    env: {
+      ...process.env, ACE_ALLOW_SOURCE_RUNTIME: 'true', ACE_WORKSPACE_ROOT: workspace,
+      ACE_ALLOWED_ROOTS: root, ACE_WORKSPACE_ID: 'new-workspace', ACE_STATE_DIR: state,
+      ACE_ARTIFACT_DIR: join(root, 'artifacts'), ACE_ENABLE_GRAPHITI: 'false',
+      ACE_CBM_COMMAND: join(root, 'must-not-start-cbm'), ACE_CONTEXT_RPC_PORT: '0',
+      ACE_CONTEXT_RPC_SHARED_SECRET: readinessToken,
+    }, stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+  try {
+    const exit = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('workspace binding startup timed out')); }, 20_000);
+      child.once('error', (error) => { clearTimeout(timer); reject(error); });
+      child.once('close', (code) => { clearTimeout(timer); resolve(code); });
+    });
+    assert.equal(exit, 1, stderr);
+    assert.match(stderr, /Configured ACE_WORKSPACE_ID differs from the persisted workspace binding/u);
+    assert.doesNotMatch(stderr, /ace-context-rpc listening/u);
+    assert.equal(await readFile(join(state, 'workspaces.json'), 'utf8'), previous);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await rm(root, { recursive: true, force: true });
+  }
 });

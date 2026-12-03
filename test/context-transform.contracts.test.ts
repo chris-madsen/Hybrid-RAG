@@ -300,3 +300,45 @@ test('AR07 Gateway provider labels follow resolved Rust/Python LSP, never TS def
   assert.equal(next._tag, 'Ok');
   if (next._tag === 'Ok') assert.equal(next.value.providerIdentities.semantic, semantic);
 });
+
+
+test('parent and subagent requests cannot reuse another session\'s evidence receipts', async () => {
+  const service = makeContextTransformService(makePorts());
+  const parent = await Effect.runPromise(service.transform(request));
+  assert.equal(parent._tag, 'Ok');
+  const receipt = parent.value.evidence[0]?.receiptId;
+  assert.ok(receipt);
+  const knownBundleId = parent.value.receiptId.replace(/^ace-transform-/u, '');
+  const [same, child] = await Promise.all([
+    Effect.runPromise(service.transform({
+      ...request, requestId: 'parent-next', knownEvidenceIds: [receipt], knownBundleId,
+    })),
+    Effect.runPromise(service.transform({
+      ...request, requestId: 'child-first', sessionId: 'child-session',
+      knownEvidenceIds: [receipt], knownBundleId,
+    })),
+  ]);
+  assert.equal(same._tag, 'Ok');
+  assert.equal(child._tag, 'Ok');
+  assert.equal(same.value.evidence[0]?.contentDelivery, 'known_reference');
+  assert.notEqual(child.value.evidence[0]?.receiptId, receipt);
+  assert.notEqual(child.value.receiptId, parent.value.receiptId);
+  assert.match(child.value.contextText, /context transform service is available;/u);
+  assert.equal(child.value.evidence[0]?.reusedContentBytes, undefined);
+
+  // Exact source bytes already present in the parent's current body do
+  // not become a known reference in a simultaneous child request.
+  const [parentVisible, childFresh] = await Promise.all([
+    Effect.runPromise(service.transform({
+      ...request, requestId: 'parent-visible',
+      visibleNativeInputText: [bundle().evidence[0]!.content],
+    })),
+    Effect.runPromise(service.transform({
+      ...request, requestId: 'child-fresh', sessionId: 'child-session',
+    })),
+  ]);
+  assert.equal(parentVisible._tag, 'Ok');
+  assert.equal(childFresh._tag, 'Ok');
+  assert.equal(parentVisible.value.evidence[0]?.contentDelivery, 'known_reference');
+  assert.match(childFresh.value.contextText, /context transform service is available;/u);
+});

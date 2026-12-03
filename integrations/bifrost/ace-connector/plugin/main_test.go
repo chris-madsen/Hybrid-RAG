@@ -56,6 +56,27 @@ func TestSessionCorrelationFromRequestMatchesBifrostHeaderPrecedence(t *testing.
 	}
 }
 
+// Pinned Hermes Codex transport emits the physical child session_id header.
+func TestHermesDelegatedSessionsRemainDistinctCorrelationOnly(t *testing.T) {
+	body := []byte(`{"model":"test-model","input":"find handler","store":false}`)
+	ids := map[string]bool{}
+	for _, session := range []string{"hermes-parent", "hermes-child-one", "hermes-child-two"} {
+		req := &schemas.HTTPRequest{Headers: map[string]string{
+			"session_id": session,
+			"x-parent-session-id": "hermes-parent",
+		}, Body: body}
+		id, actual, _, _, raw, err := requestBoundIdentityForProvider(req, body, "test-model", schemas.OpenAI)
+		if err != nil || actual != session || ids[id] {
+			t.Fatalf("isolated request/session binding: session=%q actual=%q id=%q err=%v", session, actual, id, err)
+		}
+		ids[id] = true
+		var attestation map[string]any
+		if err := json.Unmarshal(raw, &attestation); err != nil || attestation["sessionId"] != session || attestation["hostTranscriptAttested"] != false {
+			t.Fatalf("must retain distinct, unattested session correlation: %#v %v", attestation, err)
+		}
+	}
+}
+
 func TestRequestBoundIdentityDoesNotDependOnLaterBifrostContextPopulation(t *testing.T) {
 	body := []byte(`{"model":"openai/test-model","input":"find handler","store":false}`)
 	req := &schemas.HTTPRequest{Headers: map[string]string{"session-id": "codex-session"}, Body: body}

@@ -203,6 +203,11 @@ const main = async (): Promise<void> => {
   };
   const registered = await Effect.runPromise(registerWorkspace(ports, { rootPath }));
   if (registered._tag === 'Err') throw new Error(`${registered.error.code}: ${registered.error.message}`);
+  // A reused state directory must not silently replace the deployment's
+  // explicit workspace binding with a previously registered identity.
+  if (configuredWorkspaceId !== undefined && registered.value.workspaceId !== configuredWorkspaceId) {
+    throw new Error('Configured ACE_WORKSPACE_ID differs from the persisted workspace binding');
+  }
   const observed = await Effect.runPromise(observeWorkspace(ports, registered.value.workspaceId));
   if (observed._tag === 'Err') throw new Error(`${observed.error.code}: ${observed.error.message}`);
   const observationEpoch = observed.value.observationEpoch;
