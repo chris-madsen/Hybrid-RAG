@@ -370,7 +370,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     assert.ok(exactGraphSymbol, 'real CBM must return the declaration qualified name');
     const trace = await Effect.runPromise(provider.trace(exactGraphSymbol!));
     assert.equal(trace._tag, 'Ok', JSON.stringify(trace));
-    const impact = await Effect.runPromise(provider.detectChanges('HEAD~1'));
+    const impact = await Effect.runPromise(provider.detectChanges('HEAD'));
     assert.equal(impact._tag, 'Ok', JSON.stringify(impact));
     // Actual ACE checkout: native CBM -> source-checked symbol spans ->
     // native candidate inventory; no secondary code vector index.
