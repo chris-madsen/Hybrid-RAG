@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +38,51 @@ const (
 
 var projectionClient connector.Client
 var defaultWorkspaceID string
+var workspaceRoutingKey []byte
+
+const workspaceSelectorHeader = "x-bf-ace-workspace"
+const workspaceProofHeader = "x-bf-ace-workspace-proof"
+
+var hermesWorkspaceSelector = regexp.MustCompile(`^hermes-worktree:\.worktrees/subagent-[A-Za-z0-9_-]+(/\.worktrees/subagent-[A-Za-z0-9_-]+)*//go:build bifrost_plugin
+
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/chris-madsen/Mult-agent-AI-Orchestration/integrations/bifrost/ace-connector"
+	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
+	"github.com/maximhq/bifrost/core/schemas"
+)
+
+const (
+	workspaceKey               schemas.BifrostContextKey = "ace.workspace_id"
+	physicalRequestIDKey       schemas.BifrostContextKey = "ace.projection.physical_request_id"
+	sessionCorrelationKey      schemas.BifrostContextKey = "ace.projection.session_correlation"
+	physicalSendMaxHeaderBytes                           = 64 * 1024
+	// Bifröst already owns this native subscription route and its OAuth bearer.
+	// ACE extends the same provider pipeline; this is NOT a second LLM Gateway.
+	chatGPTResponsesIngress = "/chatgpt_passthrough/backend-api/codex/responses"
+	chatGPTModelsIngress    = "/chatgpt_passthrough/backend-api/codex/models"
+	chatGPTResponsesPath    = "/backend-api/codex/responses"
+	chatGPTProviderOrigin   = "https://chatgpt.com"
+)
+
+var projectionClient connector.Client
+)
 
 type projectionBindingKey struct{}
 
@@ -90,16 +138,26 @@ func Init(config any) error {
 		return errors.New("ACE_CONTEXT_RPC_TOKEN is required")
 	}
 	projectionClient = connector.Client{Endpoint: endpoint, AuthToken: token, MaxBodyBytes: connector.DefaultMaxBodyBytes}
-	// The Bifröst transport hook authenticates its connector, not a per-user
-	// workspace principal. Permit only an explicitly isolated one-workspace
-	// deployment until an authenticated tenant binding is available.
-	if os.Getenv("ACE_BIFROST_TENANCY_MODE") != "single-workspace" {
-		return errors.New("ACE Bifröst requires ACE_BIFROST_TENANCY_MODE=single-workspace")
+	// Worktree mode is for one trusted local operator, not multi-tenant identity.
+	// Every generation request must carry a workspace capability.
+	mode := os.Getenv("ACE_BIFROST_TENANCY_MODE")
+	var routingKey []byte
+	switch mode {
+	case "single-workspace":
+	case "hermes-worktrees":
+		key, err := hex.DecodeString(os.Getenv("ACE_BIFROST_WORKSPACE_ROUTING_KEY"))
+		if err != nil || len(key) != 32 {
+			return errors.New("ACE Hermes worktree routing requires a dedicated 32-byte routing key")
+		}
+		routingKey = key
+	default:
+		return errors.New("ACE Bifröst requires single-workspace or hermes-worktrees tenancy mode")
 	}
 	defaultWorkspaceID = strings.TrimSpace(os.Getenv("ACE_BIFROST_WORKSPACE_ID"))
-	if defaultWorkspaceID == "" {
-		return errors.New("ACE_BIFROST_WORKSPACE_ID is required for single-workspace mode")
+	if defaultWorkspaceID == "" || hermesWorkspaceSelector.MatchString(defaultWorkspaceID) {
+		return errors.New("ACE_BIFROST_WORKSPACE_ID must identify the primary workspace")
 	}
+	workspaceRoutingKey = routingKey
 	return nil
 }
 
@@ -154,6 +212,73 @@ func singleWorkspaceAllowed(req *schemas.HTTPRequest) bool {
 		}
 	}
 	return true
+}
+
+func uniqueHeader(req *schemas.HTTPRequest, name string) (string, bool) {
+	var value string
+	count := 0
+	for key, candidate := range req.Headers {
+		if strings.EqualFold(key, name) {
+			count++
+			value = candidate
+		}
+	}
+	return value, count == 1 && value != "" && strings.TrimSpace(value) == value
+}
+
+// Session IDs are correlation, not authority. x-bf-* are gateway-local.
+func workspaceForRequest(req *schemas.HTTPRequest, now time.Time) (string, bool) {
+	if req == nil || defaultWorkspaceID == "" {
+		return "", false
+	}
+	if len(workspaceRoutingKey) == 0 {
+		return defaultWorkspaceID, singleWorkspaceAllowed(req)
+	}
+	for _, name := range []string{"x-ace-workspace-id", "x-workspace-id", "x-bf-workspace-id"} {
+		if req.CaseInsensitiveHeaderLookup(name) != "" {
+			return "", false
+		}
+	}
+	selector, selectorOK := uniqueHeader(req, workspaceSelectorHeader)
+	session, sessionOK := uniqueHeader(req, "x-bf-session-id")
+	proof, proofOK := uniqueHeader(req, workspaceProofHeader)
+	if !selectorOK || !sessionOK || !proofOK || len(selector) > 512 || len(session) > 256 ||
+		(selector != "root" && !hermesWorkspaceSelector.MatchString(selector)) {
+		return "", false
+	}
+	if strings.ContainsAny(session, "\r\n") {
+		return "", false
+	}
+	if _, ok := schemas.NormalizeSessionID(session); !ok {
+		return "", false
+	}
+	parts := strings.Split(proof, ":")
+	if len(parts) != 3 || parts[0] != "v1" || len(parts[2]) != 64 {
+		return "", false
+	}
+	expiry, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || expiry < now.Unix() || expiry > now.Add(5*time.Minute).Unix() ||
+		strconv.FormatInt(expiry, 10) != parts[1] {
+		return "", false
+	}
+	signature, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, workspaceRoutingKey)
+	_, _ = mac.Write([]byte("ace-hermes-worktree-v1\n" + selector + "\n" + session + "\n" + parts[1]))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return "", false
+	}
+	for key := range req.Headers {
+		if strings.EqualFold(key, workspaceSelectorHeader) || strings.EqualFold(key, workspaceProofHeader) {
+			delete(req.Headers, key)
+		}
+	}
+	if selector == "root" {
+		return defaultWorkspaceID, true
+	}
+	return selector, true
 }
 
 func requestBoundIdentity(req *schemas.HTTPRequest, body []byte, rawModel string) (string, string, string, string, json.RawMessage, error) {
@@ -279,8 +404,9 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if defaultWorkspaceID == "" {
 		return errorResponse(503, "ACE workspace identity is unavailable"), nil
 	}
-	if !singleWorkspaceAllowed(req) {
-		return errorResponse(403, "ACE workspace binding differs from the isolated connector workspace"), nil
+	workspaceID, workspaceOK := workspaceForRequest(req, time.Now())
+	if !workspaceOK {
+		return errorResponse(403, "ACE workspace binding is missing, invalid or unauthorized"), nil
 	}
 	var expectedProvider schemas.ModelProvider
 	if req.Path == chatGPTResponsesIngress {
@@ -312,7 +438,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	deadline := time.Now().Add(30 * time.Second).UnixMilli()
 	decision, projected, err := projectionClient.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
 		RequestID: requestID, AttemptGroupID: requestID, AgentSessionID: session,
-		WorkspaceID: defaultWorkspaceID, DataClass: "private",
+		WorkspaceID: workspaceID, DataClass: "private",
 		Provider: provider, Model: normalizedModel, Query: query, DeadlineEpochMs: deadline,
 		Body: normalizedBody, Attestation: attestation,
 	})
@@ -332,7 +458,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	}
 	binding := projectionBinding{
 		requestID: requestID, attemptGroupID: requestID, sessionID: session,
-		workspaceID: defaultWorkspaceID, dataClass: "private", provider: provider,
+		workspaceID: workspaceID, dataClass: "private", provider: provider,
 		model: normalizedModel, preparedBodySHA256: decision.ProjectedBodySHA256,
 		preparedBodySemanticSHA256: semanticDigest, projectionReceipt: decision.ProjectionReceipt,
 		noContextNeeded: decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED",
