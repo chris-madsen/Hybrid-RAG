@@ -17,12 +17,15 @@ const approvedNativeRelease = new RegExp(
   String.raw`(?<![\w./-])https://github\.com/DeusData/codebase-memory-${removed}/releases/download/v0\.12\.1/codebase-memory-${removed}-linux-amd64-portable\.tar\.gz(?=$|[\s"'\x60,;)])`,
   'g',
 );
-// Only the two maintained npm lockfiles and canonical, correctly sized SRI
-// fields are exempt. Package names, URLs, other fields and malformed digests
-// are still scanned.
-const lockfiles = new Set(['package-lock.json', 'typespec/package-lock.json']);
-const opaqueIntegrity = (line) => {
-  const match = /^[ \t]*"integrity":[ \t]*"sha(256|512)-([A-Za-z0-9+/]+={0,2})"[ \t]*,?[ \t]*$/u.exec(line);
+// Only maintained lockfiles and canonical, correctly sized SRI fields
+// are exempt. Package names, URLs, other fields and malformed digests
+// are still scanned. pnpm's canonical inline resolution mapping is a
+// separate syntax; never exempt the entire YAML document.
+const lockfiles = new Set(['package-lock.json', 'typespec/package-lock.json', 'pnpm-lock.yaml']);
+const opaqueIntegrity = (line, path) => {
+  const match = path === 'pnpm-lock.yaml'
+    ? /^[ \t]+resolution: \{integrity: sha(256|512)-([A-Za-z0-9+/]+={0,2})\}[ \t]*$/u.exec(line)
+    : /^[ \t]*"integrity":[ \t]*"sha(256|512)-([A-Za-z0-9+/]+={0,2})"[ \t]*,?[ \t]*$/u.exec(line);
   if (!match) return false;
   const bytes = Buffer.from(match[2], 'base64');
   return bytes.length === (match[1] === '256' ? 32 : 64)
@@ -41,7 +44,7 @@ for (const path of paths) {
     // Pin integrity hashes are opaque bytes, not protocol references. Never
     // mutate a checked-in SRI digest solely because its base64 contains a
     // three-letter substring. The exception is restricted to this exact field.
-    if (lockfiles.has(path) && opaqueIntegrity(lines[i])) continue;
+    if (lockfiles.has(path) && opaqueIntegrity(lines[i], path)) continue;
     const nativeReferencesRemoved = lines[i]
       .replace(approvedNativeRelease, 'approved-native-release')
       .replace(approvedNativeCLI, 'codebase-memory-native-cli');
