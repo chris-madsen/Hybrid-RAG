@@ -27,6 +27,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Observe official pnpm npm tarball integrity without executing it
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/pnpm-11.29.0.json"
+          archive="$RUNNER_TEMP/pnpm-11.29.0.tgz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://registry.npmjs.org/pnpm/11.29.0 -o "$metadata"
+          jq -e '.name == "pnpm" and .version == "11.29.0" and .dist.tarball == "https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz"' "$metadata"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz -o "$archive"
+          expected="$(jq -er .dist.integrity "$metadata")"
+          actual="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          test "$actual" = "$expected"
+          printf 'Official tarball integrity: %s\n' "$actual"
+          printf 'Nix fixed-output SHA-256: sha256-%s\n' "$(openssl dgst -sha256 -binary "$archive" | openssl base64 -A)"
       - name: Bootstrap pinned multi-user Nix
         run: bash scripts/bootstrap-local-nix.sh
       - name: Import and qualify in isolated linked worktrees
