@@ -13,6 +13,7 @@ if [[ -e "$output" && ( ! -d "$output" || -n "$(ls -A "$output")" ) ]]; then
 fi
 git -C "$source_root" diff --quiet HEAD -- package.json package-lock.json pnpm-workspace.yaml scripts/qualify-pnpm-worktrees.sh scripts/qualify-pnpm-layout.mjs
 test "$(pnpm --version)" = 11.29.0
+node --test "$source_root/test/pnpm-layout-qualification.test.mjs"
 root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
 # Do not reuse the operator's pnpm configuration/cache or expose its auth file.

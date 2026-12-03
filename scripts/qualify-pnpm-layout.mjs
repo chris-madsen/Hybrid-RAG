@@ -7,8 +7,11 @@ const [a, b, store, output, mode, fstype] = process.argv.slice(2);
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const manifest = read(join(a, 'package.json'));
 const locked = read(join(a, 'package-lock.json'));
-const lockVersions = new Set(Object.entries(locked.packages).filter(([path, p]) => path && p.version)
-  .map(([path, p]) => `${p.name ?? path.split('node_modules/').at(-1)}@${p.version}`));
+const lockEntries = Object.entries(locked.packages).filter(([path, p]) => path && p.version)
+  .map(([path, p]) => [`${p.name ?? path.split('node_modules/').at(-1)}@${p.version}`, p]);
+const lockVersions = new Set(lockEntries.map(([id]) => id));
+const optionalVersions = new Set(lockEntries.filter(([, p]) => p.optional === true).map(([id]) => id));
+const requiredVersions = new Set(lockEntries.filter(([, p]) => p.optional !== true).map(([id]) => id));
 const direct = Object.entries({ ...manifest.dependencies, ...manifest.devDependencies });
 const storeRoot = realpathSync(store) + sep;
 const targets = { a: {}, b: {} };
@@ -34,11 +37,24 @@ for (const [name] of direct) {
 // equivalence; platform-excluded lock entries are reported, not called losses.
 function inventory(label) {
   const ids = new Set();
+  const absentOptional = new Set();
   const walk = (item) => {
     for (const group of ['dependencies', 'devDependencies', 'optionalDependencies']) {
       for (const dep of Object.values(item[group] ?? {})) {
         assert.equal(typeof dep.path, 'string', 'pnpm list dependency path is missing');
-        const pkg = read(join(dep.path, 'package.json'));
+        // pnpm list includes optional platform variants that were never linked
+        // on this host, even under a nested "dependencies" key. Only tolerate
+        // ENOENT when the exact npm-lock identity is explicitly optional and
+        // no required lock entry has that identity. Never swallow other errors.
+        let pkg;
+        try {
+          pkg = read(join(dep.path, 'package.json'));
+        } catch (error) {
+          const id = `${dep.from}@${dep.version}`;
+          if (error.code !== 'ENOENT' || !optionalVersions.has(id) || requiredVersions.has(id)) throw error;
+          absentOptional.add(id);
+          continue;
+        }
         ids.add(`${pkg.name}@${pkg.version}`);
         walk(dep);
       }
@@ -46,12 +62,14 @@ function inventory(label) {
   };
   for (const project of read(join(output, `graph-${label}.json`))) walk(project);
   assert.ok(ids.size >= direct.length, 'incomplete installed dependency inventory');
-  return ids;
+  return { ids, absentOptional };
 }
 const one = inventory('a'), two = inventory('b');
-assert.deepEqual([...one].sort(), [...two].sort(), 'installed graph inventories differ');
-const introduced = [...one].filter(id => !lockVersions.has(id)).sort();
-const notObserved = [...lockVersions].filter(id => !one.has(id)).sort();
+assert.deepEqual([...one.ids].sort(), [...two.ids].sort(), 'installed graph inventories differ');
+assert.deepEqual([...one.absentOptional].sort(), [...two.absentOptional].sort(), 'optional inventory differs');
+const introduced = [...one.ids].filter(id => !lockVersions.has(id)).sort();
+const notObserved = [...lockVersions].filter(id => !one.ids.has(id)).sort();
+const missingRequired = [...requiredVersions].filter(id => !one.ids.has(id)).sort();
 
 // Compare regular files in the direct package trees, without following
 // directory symlinks or counting the same inode pair repeatedly.
@@ -76,11 +94,12 @@ function compareDirectories(left, right) {
   }
 }
 for (const [name] of direct) compareDirectories(targets.a[name], targets.b[name]);
-const report = { mode, fstype, packageVersionInventory: { installed: one.size, npmLock: lockVersions.size, introduced, notObserved }, storage: {
+const report = { mode, fstype, packageVersionInventory: { installed: one.ids.size, npmLock: lockVersions.size, introduced, notObserved, missingRequired, absentOptional: [...one.absentOptional].sort() }, storage: {
   comparedFiles, sameInodeFiles, sameInodeLogicalBytes: sameInodeBytes,
   interpretation: 'same inode proves reuse; distinct inode may be CoW or a copy; this is not extent accounting',
-}, migrationParity: introduced.length ? 'BLOCKED_VERSION_DRIFT' : 'NOT_CERTIFIED_EDGES_INTEGRITY_PLATFORM' };
+}, migrationParity: introduced.length || missingRequired.length ? 'BLOCKED_VERSION_DRIFT' : 'NOT_CERTIFIED_EDGES_INTEGRITY_PLATFORM' };
 writeFileSync(join(output, 'qualification-report.json'), JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report));
 assert.equal(introduced.length, 0, 'pnpm installed versions absent from the source npm lock; review candidate, do not migrate');
+assert.equal(missingRequired.length, 0, 'required npm lock versions not observed; review candidate, do not migrate');
 if (mode === 'global' || fstype === 'ext4') assert.ok(sameInodeFiles > 0, 'physical file reuse not demonstrated');

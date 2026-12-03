@@ -12,6 +12,7 @@ on:
       - nix/pnpm.nix
       - nix/local-environment.nix
       - scripts/qualify-pnpm-layout.mjs
+      - test/pnpm-layout-qualification.test.mjs
       - scripts/qualify-pnpm-worktrees.sh
       - .github/workflows/ace-pnpm-worktrees.yml
   workflow_dispatch:
