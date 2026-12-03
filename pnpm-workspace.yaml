@@ -1,0 +1,8 @@
+# Qualification settings; npm remains the supported build/CI contract until the
+# generated pnpm lockfile and dependency/runtime compatibility are reviewed.
+nodeLinker: isolated
+enableGlobalVirtualStore: false
+packageImportMethod: auto
+verifyStoreIntegrity: true
+overrides:
+  '@typescript-eslint/typescript-estree>minimatch': '11.0.1'
