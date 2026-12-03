@@ -7,6 +7,7 @@ on:
       - 'scripts/install-hermes-worktree-routing.py'
       - 'integrations/hermes/**'
       - 'test/hermes_worktree_routing_test.py'
+      - 'test/hermes_worktree_plugin_probe.py'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'

@@ -2,7 +2,6 @@
 
 The provider boundary is a synthetic callback: no account, token or model calls.
 """
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -28,7 +27,6 @@ import os
 from pathlib import Path
 import sys
 import types
-from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 from agent import conversation_loop, turn_api_call, auxiliary_client

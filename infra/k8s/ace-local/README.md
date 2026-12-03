@@ -23,7 +23,7 @@ remains in the PVC, and the new ID avoids rewriting that persisted root.
 Local state uses retained persistent volume claims.
 
 The local image builder runs a disposable rootless BuildKit workload in k3s,
-builds ACE, the Bifröst subscriber, and the Harbor Runner from committed source,
+builds ACE and the Bifröst subscriber from committed source,
 then imports their exact OCI manifests into the k3s containerd namespace. No
 Docker or Podman daemon or socket is used. The Bifröst subscriber and ACE plugin
 are built with the Nix-pinned musl compiler to match the upstream Alpine
@@ -31,7 +31,9 @@ runtime. The subscriber is dynamically linked so Bifröst can load the ACE Go
 plugin at runtime; the host and plugin use the same compiler, CGO mode, module
 workspace, build tags, and trim-path options.
 
-The Harbor Kubernetes runner is an experimental candidate. Local image import
+The optional Harbor Kubernetes runner is an experimental candidate. Build it only with
+`ACE_LOCAL_WITH_HARBOR=1` in the trusted local builder or the independent Harbor CI.
+Local image import
 does not certify Harbor task execution or promote the candidate to the
 supported Harbor runtime.
 
@@ -52,8 +54,8 @@ remain NOT_READY, and no model-invoked context tool is installed.
 
 make install-local verifies pinned Graphiti Core, installs the ACE-managed k3s
 service, and deploys the local state, FalkorDB, and upstream Bifröst Helm
-releases. It builds all three local OCI images with the in-cluster BuildKit
-workload. It does not require, install, or start Docker or Podman.
+releases. It builds ACE and Bifröst OCI images with the in-cluster BuildKit
+workload. Harbor is not required for this installation. It does not require, install, or start Docker or Podman.
 
 make uninstall-local removes the Helm releases and generated RPC token, then
 stops and removes the ACE-owned systemd units and kubeconfig. It preserves the
@@ -98,9 +100,10 @@ same checkout at its original host path so Git linked-worktree metadata is
 resolvable, and creates a separate mode-0600 routing key. Existing ACE RPC
 credentials and subscription OAuth are not reused for workspace selection.
 
-After rebuilding the local release with `make install-local`, run
-`make enable-hermes-workspaces` and restart the pinned Hermes v0.22.3 process
-from the repository checkout (keep `make local-forward` active). The installer
+`make install-local` also activates workspace routing if pinned Hermes v0.22.3
+is installed. Otherwise install pinned Hermes and run `make enable-hermes-workspaces`.
+Restart Hermes from the repository checkout (keep `make local-forward` active).
+The installer
 uses native Hermes configuration APIs, preserves OAuth/model selection and
 enables `delegation.worktree_isolation: true`. The plugin is version-bound to
 the inspected native turn and auxiliary relay functions; no upstream source

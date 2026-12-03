@@ -522,6 +522,8 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.match(ace, /npm run build/u);
   assert.match(builder, /build-ace-oci\.sh/u);
   assert.match(builder, /build-harbor-runner-image\.sh/u);
+  assert.match(builder, /ACE_LOCAL_WITH_HARBOR:-0/u);
+  assert.match(builder, /if \[\[ "\$with_harbor" == '1' \]\]; then[\s\S]*?build-harbor-runner-image\.sh/u);
   const lifecycle = readFileSync(join(repositoryRoot, 'scripts', 'local-environment.sh'), 'utf8');
   assert.match(lifecycle, /--no-install-package harbor/u);
   assert.match(lifecycle, /--graphiti-only/u);
@@ -548,7 +550,7 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.match(builder, /restartCount,state,lastState/u);
   assert.match(values, /failureThreshold: 6/u);
   const rootless = workflow.slice(workflow.indexOf('      - name: Build all local OCI images'), workflow.indexOf('      - name: Execute Helm-managed Harbor Runner Job'));
-  assert.match(rootless, /bash scripts\/build-local-images\.sh/u);
+  assert.match(rootless, /ACE_LOCAL_WITH_HARBOR=1 bash scripts\/build-local-images\.sh/u);
   assert.doesNotMatch(rootless, /bash scripts\/build-harbor-runner-image\.sh/u);
   assert.match(rootless, /harbor-runner-oci\/image\.txt/u);
   assert.match(rootless, /if docker info[^\n]*then exit 1/u);
