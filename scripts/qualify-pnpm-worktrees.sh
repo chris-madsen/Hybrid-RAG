@@ -23,6 +23,7 @@ for checkout in a b; do
   git -C "$root/repo" worktree add -q --detach "$root/$checkout" "$source_sha"
   test "$(git -C "$root/$checkout" rev-parse HEAD)" = "$source_sha"
   test ! -e "$root/$checkout/node_modules"
+  printf '\nstoreDir: "%s"\n' "$root/store" >> "$root/$checkout/pnpm-workspace.yaml"
   if [[ "$mode" == global ]]; then
     # Change only the disposable qualification copies, not the repository default.
     sed -i 's/^enableGlobalVirtualStore: false$/virtualStoreType: global/' "$root/$checkout/pnpm-workspace.yaml"
