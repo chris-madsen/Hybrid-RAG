@@ -40,7 +40,7 @@ for relative_path in flake.nix flake.lock scripts/local-environment-root.sh; do
 done
 
 nix_input_manifest="$flake_source/.nix-inputs"
-git -C "$repository_root" ls-files -z -- nix >"$nix_input_manifest"
+git -C "$repository_root" ls-files -z -- nix patches >"$nix_input_manifest"
 [[ -s "$nix_input_manifest" ]] \
   || { printf '%s\n' 'No tracked Nix source files were found.' >&2; exit 2; }
 while IFS= read -r -d '' relative_path; do
