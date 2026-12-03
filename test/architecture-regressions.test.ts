@@ -140,7 +140,7 @@ test('Bifröst-only composition cannot start an optional model tool transport', 
   const gateway = await readFile(join(process.cwd(), 'src/transport/context-rpc-http.ts'), 'utf8');
   assert.match(runtime, /const projection = makeResponsesProjectionService\(contextBridge, gatewaySecurity, benchmarkTrace\?\.recordProjection\)/u);
   assert.match(runtime, /const attemptAuthorization = makeGatewayAttemptAuthorizationService\(gatewaySecurity\)/u);
-  assert.match(runtime, /startContextRpcHttpServer\(\{[\s\S]*?projectResponses: projection\.projectResponses,[\s\S]*?authorizePhysicalSend: attemptAuthorization\.authorizePhysicalSend/u);
+  assert.match(runtime, /startContextRpcHttpServer\(\{ projectResponses, authorizePhysicalSend \}\)/u);
   assert.match(gateway, /\/internal\/ace-context\/v3\/project/u);
   assert.doesNotMatch(runtime, /createAceServer/u);
   const ports = await readFile(join(process.cwd(), 'src/application/ports.ts'), 'utf8');

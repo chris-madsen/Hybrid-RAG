@@ -2,7 +2,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { delimiter, dirname, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Semaphore } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
@@ -43,6 +43,9 @@ import { validateNativeResponsesStreamingRoutes } from '../application/gateway-s
 import { makeRoutedLspSession } from '../application/lsp/routed-semantic.js';
 import { makeResponsesProjectionService } from '../application/responses-projection-service.js';
 import { startContextRpcHttpServer } from '../transport/context-rpc-http.js';
+import { validateResponsesProjectionRequest } from '../domain/responses-projection.js';
+import { validatePhysicalSendAttemptRequest, physicalSendAttemptBlocked } from '../domain/gateway-attempt-authorization.js';
+import { resolveHermesWorktree, verifyHermesRoot } from '../adapters/hermes-worktree-binding.js';
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -184,331 +187,429 @@ const main = async (): Promise<void> => {
   if (process.env.ACE_TEST_FAILPOINT?.trim() || process.env.ACE_ENABLE_TEST_FAILPOINTS === 'true') {
     throw new Error('Retired vector runtime test failpoints are unsupported');
   }
-  const rootPath = resolve(required('ACE_WORKSPACE_ROOT'));
-  const allowedRoots = (process.env.ACE_ALLOWED_ROOTS ?? rootPath)
-    .split(delimiter)
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0)
-    .map((value) => resolve(value));
-  const stateDirectory = optionalPath(process.env.ACE_STATE_DIR, `${homedir()}/.local/state/ace`);
-  const configuredWorkspaceId = process.env.ACE_WORKSPACE_ID?.trim();
-  const files = makeNodeWorkspacePort({ allowedRoots });
-  const workspaceState = resolve(stateDirectory, 'workspaces.json');
-  const store = makeFileWorkspaceStore(workspaceState);
-  const ports = {
-    clock: { nowMs: () => Date.now() },
-    ids: { newWorkspaceId: () => configuredWorkspaceId ?? randomUUID(), newRequestId: () => randomUUID() },
-    files,
-    store,
-  };
-  const registered = await Effect.runPromise(registerWorkspace(ports, { rootPath }));
-  if (registered._tag === 'Err') throw new Error(`${registered.error.code}: ${registered.error.message}`);
-  // A reused state directory must not silently replace the deployment's
-  // explicit workspace binding with a previously registered identity.
-  if (configuredWorkspaceId !== undefined && registered.value.workspaceId !== configuredWorkspaceId) {
-    throw new Error('Configured ACE_WORKSPACE_ID differs from the persisted workspace binding');
-  }
-  const observed = await Effect.runPromise(observeWorkspace(ports, registered.value.workspaceId));
-  if (observed._tag === 'Err') throw new Error(`${observed.error.code}: ${observed.error.message}`);
-  const observationEpoch = observed.value.observationEpoch;
-  const providerTrace = makeFileProviderTrace(process.env.ACE_PROVIDER_TRACE_FILE);
-  const benchmarkTracePath = process.env.ACE_BENCHMARK_TRACE_FILE?.trim();
-  const benchmarkRepositoryId = process.env.ACE_BENCHMARK_REPOSITORY_ID?.trim();
-  let benchmarkTrace: RetrievalBenchmarkTraceSink | undefined;
-  if (benchmarkTracePath !== undefined && benchmarkTracePath.length > 0) {
-    const resolvedBenchmarkTracePath = resolve(benchmarkTracePath);
-    const declaredCommit = process.env.ACE_EVIDENCE_SOURCE_COMMIT?.trim();
-    if (declaredCommit && declaredCommit !== verifiedRuntimeCommit) {
-      throw new Error('benchmark source commit must match verified compiled ACE runtime provenance');
+  const primaryRoot = resolve(required('ACE_WORKSPACE_ROOT'));
+  const allowedRoots = (process.env.ACE_ALLOWED_ROOTS ?? primaryRoot)
+    .split(delimiter).map((value) => value.trim()).filter(Boolean).map((value) => resolve(value));
+  const stateRoot = optionalPath(process.env.ACE_STATE_DIR, `${homedir()}/.local/state/ace`);
+  const hermesRoot = process.env.ACE_HERMES_WORKTREE_ROOT?.trim();
+  if (hermesRoot !== undefined && hermesRoot !== '') verifyHermesRoot(hermesRoot, primaryRoot);
+  const createWorkspace = async (
+    rootPath: string, workspaceRoots: readonly string[], stateDirectory: string,
+    configuredWorkspaceId: string | undefined, primary: boolean,
+  ) => {
+    const files = makeNodeWorkspacePort({ allowedRoots: workspaceRoots });
+    const workspaceState = resolve(stateDirectory, 'workspaces.json');
+    const store = makeFileWorkspaceStore(workspaceState);
+    const ports = {
+      clock: { nowMs: () => Date.now() },
+      ids: { newWorkspaceId: () => configuredWorkspaceId ?? randomUUID(), newRequestId: () => randomUUID() },
+      files,
+      store,
+    };
+    const registered = await Effect.runPromise(registerWorkspace(ports, { rootPath }));
+    if (registered._tag === 'Err') throw new Error(`${registered.error.code}: ${registered.error.message}`);
+    // A reused state directory must not silently replace the deployment's
+    // explicit workspace binding with a previously registered identity.
+    if (configuredWorkspaceId !== undefined && registered.value.workspaceId !== configuredWorkspaceId) {
+      throw new Error('Configured ACE_WORKSPACE_ID differs from the persisted workspace binding');
     }
-    // The indexed workspace HEAD is a corpus revision, not the ACE runtime
-    // commit. Development source-runtime traces remain explicitly unbound.
-    benchmarkTrace = await makeFileRetrievalBenchmarkTrace(resolvedBenchmarkTracePath, {
-      ...(verifiedRuntimeCommit === undefined ? {} : { sourceCommit: verifiedRuntimeCommit }),
-      runnerVersion: process.env.ACE_BENCHMARK_RUNNER_VERSION?.trim() || 'ace-harness/0.1.0',
-    });
-  }
-  const history = makeGitHistoryPort({ trace: providerTrace, providerVersion: 'git/cli' });
-  let closeCodebaseMemory: (() => Promise<void>) | undefined;
-  const scopeFingerprint = process.env.ACE_INDEX_SCOPE_FINGERPRINT?.trim()
-    || createHash('sha256').update('ace-scope/default-v1', 'utf8').digest('hex');
-  let context: ReturnType<typeof makeNativeCbmContextProvider> | undefined;
-  // Provider provenance follows committed workspace publication, not an
-  // unobserved default LS from process configuration.
-  let activeContextProviderIdentities: Readonly<Record<string, string>> | undefined;
-  const gatewayAllowedLlmProviders = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON', [])
-    .map((provider) => provider.trim().toLowerCase())
-    .filter((provider) => provider.length > 0);
-  const gatewayAllowedLlmDestinations = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON', [])
-    .map((destination) => destination.trim())
-    .filter((destination) => destination.length > 0);
-  const gatewayAllowedLlmModelsByProvider = configuredStringArrayMap('ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON');
-  const gatewayAllowedLlmStreamingRoutes = configuredNativeResponsesStreamingRoutes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON');
-  for (const route of gatewayAllowedLlmStreamingRoutes) {
-    if (!gatewayAllowedLlmProviders.includes(route.provider)
-      || !(gatewayAllowedLlmModelsByProvider[route.provider] ?? []).includes(route.model)
-      || !gatewayAllowedLlmDestinations.includes(route.destination)) {
-      throw new Error('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON must be a subset of the provider, model, and destination allowlists');
+    const observed = await Effect.runPromise(observeWorkspace(ports, registered.value.workspaceId));
+    if (observed._tag === 'Err') throw new Error(`${observed.error.code}: ${observed.error.message}`);
+    const observationEpoch = observed.value.observationEpoch;
+    const providerTrace = makeFileProviderTrace(process.env.ACE_PROVIDER_TRACE_FILE);
+    const benchmarkTracePath = primary ? process.env.ACE_BENCHMARK_TRACE_FILE?.trim() : undefined;
+    const benchmarkRepositoryId = primary ? process.env.ACE_BENCHMARK_REPOSITORY_ID?.trim() : undefined;
+    let benchmarkTrace: RetrievalBenchmarkTraceSink | undefined;
+    if (benchmarkTracePath !== undefined && benchmarkTracePath.length > 0) {
+      const resolvedBenchmarkTracePath = resolve(benchmarkTracePath);
+      const declaredCommit = process.env.ACE_EVIDENCE_SOURCE_COMMIT?.trim();
+      if (declaredCommit && declaredCommit !== verifiedRuntimeCommit) {
+        throw new Error('benchmark source commit must match verified compiled ACE runtime provenance');
+      }
+      // The indexed workspace HEAD is a corpus revision, not the ACE runtime
+      // commit. Development source-runtime traces remain explicitly unbound.
+      benchmarkTrace = await makeFileRetrievalBenchmarkTrace(resolvedBenchmarkTracePath, {
+        ...(verifiedRuntimeCommit === undefined ? {} : { sourceCommit: verifiedRuntimeCommit }),
+        runnerVersion: process.env.ACE_BENCHMARK_RUNNER_VERSION?.trim() || 'ace-harness/0.1.0',
+      });
     }
-  }
-  const configuredGatewayDataClasses = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON', [])
-    .map((dataClass) => dataClass.trim());
-  const allowedGatewayDataClasses = new Set<Exclude<DataClass, 'secret'>>([
-    'private_source', 'private_conversation', 'project_document', 'public',
-  ]);
-  if (configuredGatewayDataClasses.some((dataClass) => !allowedGatewayDataClasses.has(dataClass as Exclude<DataClass, 'secret'>))) {
-    throw new Error('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON contains an unsupported or secret data class');
-  }
-  const gatewayAllowedLlmDataClasses = [...new Set(configuredGatewayDataClasses)] as Exclude<DataClass, 'secret'>[];
-  const gatewayExternalLlmOptIn = process.env.ACE_CONTEXT_EXTERNAL_LLM_OPT_IN === 'true';
-  const gatewayPolicy = {
-    ...defaultLocalPolicy(registered.value.workspaceId),
-    cloudOptIn: gatewayExternalLlmOptIn,
-    allowedCloudProviders: gatewayExternalLlmOptIn ? ['other_external'] as const : [],
-    allowedCloudDataClassesByProvider: gatewayExternalLlmOptIn
-      ? { other_external: gatewayAllowedLlmDataClasses }
-      : {},
-  };
+    const history = makeGitHistoryPort({ trace: providerTrace, providerVersion: 'git/cli' });
+    let closeCodebaseMemory: (() => Promise<void>) | undefined;
+    const scopeFingerprint = process.env.ACE_INDEX_SCOPE_FINGERPRINT?.trim()
+      || createHash('sha256').update('ace-scope/default-v1', 'utf8').digest('hex');
+    let context: ReturnType<typeof makeNativeCbmContextProvider> | undefined;
+    // Provider provenance follows committed workspace publication, not an
+    // unobserved default LS from process configuration.
+    let activeContextProviderIdentities: Readonly<Record<string, string>> | undefined;
+    const gatewayAllowedLlmProviders = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON', [])
+      .map((provider) => provider.trim().toLowerCase())
+      .filter((provider) => provider.length > 0);
+    const gatewayAllowedLlmDestinations = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON', [])
+      .map((destination) => destination.trim())
+      .filter((destination) => destination.length > 0);
+    const gatewayAllowedLlmModelsByProvider = configuredStringArrayMap('ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON');
+    const gatewayAllowedLlmStreamingRoutes = configuredNativeResponsesStreamingRoutes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON');
+    for (const route of gatewayAllowedLlmStreamingRoutes) {
+      if (!gatewayAllowedLlmProviders.includes(route.provider)
+        || !(gatewayAllowedLlmModelsByProvider[route.provider] ?? []).includes(route.model)
+        || !gatewayAllowedLlmDestinations.includes(route.destination)) {
+        throw new Error('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON must be a subset of the provider, model, and destination allowlists');
+      }
+    }
+    const configuredGatewayDataClasses = configuredStringArray('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON', [])
+      .map((dataClass) => dataClass.trim());
+    const allowedGatewayDataClasses = new Set<Exclude<DataClass, 'secret'>>([
+      'private_source', 'private_conversation', 'project_document', 'public',
+    ]);
+    if (configuredGatewayDataClasses.some((dataClass) => !allowedGatewayDataClasses.has(dataClass as Exclude<DataClass, 'secret'>))) {
+      throw new Error('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON contains an unsupported or secret data class');
+    }
+    const gatewayAllowedLlmDataClasses = [...new Set(configuredGatewayDataClasses)] as Exclude<DataClass, 'secret'>[];
+    const gatewayExternalLlmOptIn = process.env.ACE_CONTEXT_EXTERNAL_LLM_OPT_IN === 'true';
+    const gatewayPolicy = {
+      ...defaultLocalPolicy(registered.value.workspaceId),
+      cloudOptIn: gatewayExternalLlmOptIn,
+      allowedCloudProviders: gatewayExternalLlmOptIn ? ['other_external'] as const : [],
+      allowedCloudDataClassesByProvider: gatewayExternalLlmOptIn
+        ? { other_external: gatewayAllowedLlmDataClasses }
+        : {},
+    };
 
-  // The Context RPC is constructed before CBM indexing; this port stays unavailable
-  // until the initial verified graph has been published.
-  const contextProvider: ContextProvider = {
-    search: (input) => context === undefined
-      ? Effect.succeed(err(domainError(
-        'NOT_READY', 'unified_context', 'required context provider is unavailable',
-      )))
-      : context.search(input),
-  };
-  const contextBridge = makeContextTransformService({
-    ids: ports.ids,
-    store,
-    context: contextProvider,
-    assembler: makeContextAssembler(),
-    providerIdentities: () => activeContextProviderIdentities ?? {},
-  });
-  // The LLM Gateway is the single agent-facing context-delivery owner.
-  // There is no model-invoked fallback, even when the provider is not ready.
-  if (process.env.ACE_CONTEXT_BRIDGE_MODE === 'true') {
-    throw new Error('Direct agent context bridge mode is retired; configure the agent endpoint through Bifrost');
-  }
-  // Keep the Gateway available for readiness and explicit blocked projection
-  // receipts during provider outages. Never turn missing retrieval into an
-  // unmodified model request, and never install an optional tool fallback.
-  const gatewaySecurity = {
-    policy: gatewayPolicy,
-    allowedProviders: gatewayAllowedLlmProviders,
-    allowedModelsByProvider: gatewayAllowedLlmModelsByProvider,
-    allowedDestinations: gatewayAllowedLlmDestinations,
-    allowedStreamingRoutes: gatewayAllowedLlmStreamingRoutes,
-    // Projection receipts are intentionally process-scoped. After a restart,
-    // any in-flight Bifröst attempt fails closed and must prepare again.
-    receiptSigningKey: randomBytes(32).toString('base64url'),
-    clock: ports.clock,
-    audit: makeFileAuditSink(resolve(stateDirectory, 'gateway-policy-audit.jsonl')),
-  };
-  const projection = makeResponsesProjectionService(contextBridge, gatewaySecurity, benchmarkTrace?.recordProjection);
-  const attemptAuthorization = makeGatewayAttemptAuthorizationService(gatewaySecurity);
-  let contextRpcServer: Awaited<ReturnType<typeof startContextRpcHttpServer>> | undefined;
-  try {
-    // Bind the authenticated, loopback-only Gateway RPC before the full CBM index.
-    contextRpcServer = await startContextRpcHttpServer({
+    // The Context RPC is constructed before CBM indexing; this port stays unavailable
+    // until the initial verified graph has been published.
+    const contextProvider: ContextProvider = {
+      search: (input) => context === undefined
+        ? Effect.succeed(err(domainError(
+          'NOT_READY', 'unified_context', 'required context provider is unavailable',
+        )))
+        : context.search(input),
+    };
+    const contextBridge = makeContextTransformService({
+      ids: ports.ids,
+      store,
+      context: contextProvider,
+      assembler: makeContextAssembler(),
+      providerIdentities: () => activeContextProviderIdentities ?? {},
+    });
+    // The LLM Gateway is the single agent-facing context-delivery owner.
+    // There is no model-invoked fallback, even when the provider is not ready.
+    if (process.env.ACE_CONTEXT_BRIDGE_MODE === 'true') {
+      throw new Error('Direct agent context bridge mode is retired; configure the agent endpoint through Bifrost');
+    }
+    // Keep the Gateway available for readiness and explicit blocked projection
+    // receipts during provider outages. Never turn missing retrieval into an
+    // unmodified model request, and never install an optional tool fallback.
+    const gatewaySecurity = {
+      policy: gatewayPolicy,
+      allowedProviders: gatewayAllowedLlmProviders,
+      allowedModelsByProvider: gatewayAllowedLlmModelsByProvider,
+      allowedDestinations: gatewayAllowedLlmDestinations,
+      allowedStreamingRoutes: gatewayAllowedLlmStreamingRoutes,
+      // Projection receipts are intentionally process-scoped. After a restart,
+      // any in-flight Bifröst attempt fails closed and must prepare again.
+      receiptSigningKey: randomBytes(32).toString('base64url'),
+      clock: ports.clock,
+      audit: makeFileAuditSink(resolve(stateDirectory, 'gateway-policy-audit.jsonl')),
+    };
+    const projection = makeResponsesProjectionService(contextBridge, gatewaySecurity, benchmarkTrace?.recordProjection);
+    const attemptAuthorization = makeGatewayAttemptAuthorizationService(gatewaySecurity);
+    let initialization: Promise<boolean> | undefined;
+    let closing = false;
+    const initialize = (): Promise<boolean> => {
+      if (initialization !== undefined) return initialization;
+      initialization = (async () => {
+      if (closing) return false;
+      const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
+      const candidateLimit = Number(process.env.ACE_CONTEXT_CANDIDATE_LIMIT ?? '6');
+      if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
+        throw new Error('ACE_CONTEXT_CANDIDATE_LIMIT must be an integer between 1 and 20');
+      }
+      const structuralFingerprint = createHash('sha256').update(cbmStructuralIdentity).digest('hex');
+      let candidates: readonly CodeCandidate[] = [];
+      let latestBuild: LocalCodeIndexBuild | undefined;
+      let nativeGeneration = observationEpoch;
+      let nativePublished = false;
+      const graph = makeCodebaseMemoryGraph({
+        rootPath: registered.value.rootPath,
+        ...(process.env.ACE_CBM_COMMAND?.trim() ? { command: process.env.ACE_CBM_COMMAND.trim() } : {}),
+        trace: providerTrace,
+        candidates: () => candidates,
+      });
+      closeCodebaseMemory = graph.close;
+      const structural = makeCodebaseMemoryStructuralPort(graph);
+      const documentation = makeDocumentationProvider(registered.value.workspaceId, makeFetchHttpPort(), providerTrace);
+      // The current Context RPC requests code only. A separate exact identifier
+      // selection/definition contract remains open (#364); do not claim that
+      // native line-based outlines provide independent LSP confirmation.
+      const semantics = makeRoutedLspSession([]);
+      const nativeIdentities = nativeCodeRetrieval.providerIdentities;
+      const rebuildNative = async (expected?: WorkspaceManifest, sourceSnapshot?: WorkspaceSnapshot): Promise<Result<NativeCbmContextConfig, DomainError>> => {
+        const before = sourceSnapshot === undefined
+          ? await Effect.runPromise(files.snapshot(registered.value.rootPath, Date.now()))
+          : ok(sourceSnapshot);
+        if (before._tag === 'Err') return before;
+        const manifest = workspaceManifestFromSnapshot(before.value, scopeFingerprint);
+        if (expected !== undefined && !workspaceManifestEqual(manifest, expected)) {
+          return err(domainError('WORKTREE_RACED', 'workspace_manifest', 'workspace changed before native CBM reconciliation'));
+        }
+        // Structural reuse is valid only across a still-owned native session.
+        // On transport/generation loss, rebuild even unchanged source outlines.
+        if (!nativePublished || !graph.isIndexed()) latestBuild = undefined;
+        // Invalidate candidates before any native index mutation. A failed
+        // reindex must not reuse previously certified candidate membership.
+        nativePublished = false;
+        candidates = [];
+        const indexed = await Effect.runPromise(graph.reindex());
+        if (indexed._tag === 'Err') return indexed;
+        nativeGeneration += 1;
+        const built = await Effect.runPromise(buildLocalCodeIndex(
+          files, registered.value.workspaceId, registered.value.rootPath, {
+            generation: nativeGeneration,
+            ...(latestBuild === undefined ? {} : { previous: latestBuild }),
+            scopeFingerprint, structural, parserVersion: structuralFingerprint,
+            snapshot: before.value,
+          },
+        ));
+        if (built._tag === 'Err') return built;
+        const after = await Effect.runPromise(files.snapshot(registered.value.rootPath, Date.now()));
+        if (after._tag === 'Err') return after;
+        if (!workspaceManifestEqual(built.value.workspaceManifest,
+          workspaceManifestFromSnapshot(after.value, scopeFingerprint))) {
+          return err(domainError('WORKTREE_RACED', 'workspace_manifest', 'workspace changed during native CBM indexing'));
+        }
+        if (!graph.isIndexed()) {
+          return err(domainError('NOT_READY', 'codebase_memory', 'native session lost before publication'));
+        }
+        latestBuild = built.value;
+        candidates = built.value.index.candidates;
+        nativePublished = true;
+        return ok({
+          mode: 'cbm',
+          workspaceId: registered.value.workspaceId,
+          rootPath: registered.value.rootPath,
+          files, semantics, codeGraph: graph, candidateLimit,
+          newRequestId: () => randomUUID(),
+          generation: nativeGeneration,
+          indexKey: createHash('sha256').update(cbmStructuralIdentity).update(manifest.contentIdentity).digest('hex'),
+          coverage: built.value.coverage,
+          workspaceManifest: built.value.workspaceManifest,
+          scopeFingerprint,
+          isPublished: () => nativePublished && graph.isIndexed(),
+          trace: providerTrace,
+          ...(benchmarkTrace === undefined ? {} : { benchmarkTrace }),
+          ...(benchmarkRepositoryId === undefined ? {} : { benchmarkRepositoryId }),
+          benchmarkProviderIdentities: nativeIdentities,
+          history,
+          ...(documentation === undefined ? {} : { documentation }),
+        });
+      };
+      const native = await rebuildNative();
+      if (closing) return false;
+      if (native._tag === 'Err') {
+        process.stderr.write(`ace-runtime context NOT_READY: native CBM index failed (${native.error.code})\n`);
+        return false;
+      } else {
+        let published = native.value;
+        const syncState = (config: NativeCbmContextConfig): WorkspaceSyncState => ({
+          workspaceId: config.workspaceId,
+          workspaceManifest: config.workspaceManifest!,
+          generation: config.generation!,
+          indexKey: config.indexKey!,
+          candidateIdsByPath: candidateMembershipByPath(candidates.map((candidate) => ({
+            candidate, score: 0, freshness: 'unknown',
+          }))),
+        });
+        const sync = makeWorkspaceSync({
+          initial: syncState(published),
+          isPublished: () => nativePublished && graph.isIndexed(),
+          // Git-diff hints alone do not establish full source membership on
+          // reverted dirty files, ignored paths or trust-index flags. Keep exact
+          // observation; only changed paths need new structural extraction.
+          observeChanges: (current) => Effect.gen(function* () {
+            const snapshot = yield* files.snapshot(registered.value.rootPath, Date.now());
+            if (snapshot._tag === 'Err') return snapshot;
+            const manifest = workspaceManifestFromSnapshot(snapshot.value, scopeFingerprint);
+            return ok({
+              changed: !workspaceManifestEqual(current.workspaceManifest, manifest)
+                || current.workspaceManifest.headRevision !== manifest.headRevision,
+              manifest, sourceSnapshot: snapshot.value,
+              workingContext: workingContextFromSnapshot(snapshot.value),
+            });
+          }),
+          rebuild: ({ nextManifest, sourceSnapshot }) => Effect.promise(async () => {
+            if (sourceSnapshot === undefined) {
+              return err(domainError('NOT_READY', 'workspace_sync', 'native rebuild requires an exact observed snapshot'));
+            }
+            const rebuilt = await rebuildNative(nextManifest, sourceSnapshot);
+            if (rebuilt._tag === 'Err') return rebuilt;
+            published = rebuilt.value;
+            return ok(syncState(published));
+          }),
+        });
+        const reconcileNative: NonNullable<NativeCbmContextConfig['reconcile']> = (manifest) => Effect.sync(() => {
+          if (!nativePublished || !graph.isIndexed() || published.workspaceManifest === undefined
+            || !workspaceManifestEqual(published.workspaceManifest, manifest)) {
+            return err(domainError('NOT_READY', 'workspace_sync', 'native publication does not match synchronized source'));
+          }
+          return ok({ ...published, workspaceSync: sync, reconcile: reconcileNative });
+        });
+        const provider = makeNativeCbmContextProvider({ ...published, workspaceSync: sync, reconcile: reconcileNative });
+        // Serialize the complete search/reconciliation transaction; no query
+        // may read a candidate list while another query mutates the native index.
+        const semaphore = await Effect.runPromise(Semaphore.make(1));
+        context = {
+          // Interrupt the caller's wait, retire its actual native I/O, then
+          // drain the owned transaction in the interrupt finalizer BEFORE
+          // releasing the semaphore. The nested promise cannot publish after
+          // suspension; subsequent calls cannot dispatch to another child.
+          search: (input) => semaphore.withPermits(1)(Effect.suspend(() => {
+            graph.resume();
+            let pending: Promise<unknown> | undefined;
+            const operation = Effect.promise(() => {
+              const work = Effect.runPromise(provider.search(input));
+              pending = work;
+              return work;
+            });
+            return Effect.onInterrupt(operation, () => Effect.promise(async () => {
+              nativePublished = false;
+              candidates = [];
+              await graph.suspend();
+              try { await pending; } catch { /* interrupted transaction cannot deliver */ }
+              nativePublished = false;
+              candidates = [];
+            }));
+          })),
+        };
+        activeContextProviderIdentities = nativeIdentities;
+        process.stderr.write('ace-runtime native CBM code retrieval initialized; external vector and embedding providers are not started\n');
+      }
+      return true;
+      })();
+      return initialization;
+    };
+    const close = async (): Promise<void> => {
+      closing = true;
+      try {
+        if (closeCodebaseMemory !== undefined) await closeCodebaseMemory();
+      } finally {
+        try { await initialization; } catch { /* initialization failure already blocks admission */ }
+        if (benchmarkTrace !== undefined) await benchmarkTrace.close();
+      }
+    };
+    return {
+      workspaceId: registered.value.workspaceId, initialize, close,
       projectResponses: projection.projectResponses,
       authorizePhysicalSend: attemptAuthorization.authorizePhysicalSend,
-    });
-    const rpcServer = contextRpcServer;
-    const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
-    const candidateLimit = Number(process.env.ACE_CONTEXT_CANDIDATE_LIMIT ?? '6');
-    if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
-      throw new Error('ACE_CONTEXT_CANDIDATE_LIMIT must be an integer between 1 and 20');
-    }
-    const structuralFingerprint = createHash('sha256').update(cbmStructuralIdentity).digest('hex');
-    let candidates: readonly CodeCandidate[] = [];
-    let latestBuild: LocalCodeIndexBuild | undefined;
-    let nativeGeneration = observationEpoch;
-    let nativePublished = false;
-    const graph = makeCodebaseMemoryGraph({
-      rootPath: registered.value.rootPath,
-      ...(process.env.ACE_CBM_COMMAND?.trim() ? { command: process.env.ACE_CBM_COMMAND.trim() } : {}),
-      trace: providerTrace,
-      candidates: () => candidates,
-    });
-    closeCodebaseMemory = graph.close;
-    const structural = makeCodebaseMemoryStructuralPort(graph);
-    const documentation = makeDocumentationProvider(registered.value.workspaceId, makeFetchHttpPort(), providerTrace);
-    // The current Context RPC requests code only. A separate exact identifier
-    // selection/definition contract remains open (#364); do not claim that
-    // native line-based outlines provide independent LSP confirmation.
-    const semantics = makeRoutedLspSession([]);
-    const nativeIdentities = nativeCodeRetrieval.providerIdentities;
-    const rebuildNative = async (expected?: WorkspaceManifest, sourceSnapshot?: WorkspaceSnapshot): Promise<Result<NativeCbmContextConfig, DomainError>> => {
-      const before = sourceSnapshot === undefined
-        ? await Effect.runPromise(files.snapshot(registered.value.rootPath, Date.now()))
-        : ok(sourceSnapshot);
-      if (before._tag === 'Err') return before;
-      const manifest = workspaceManifestFromSnapshot(before.value, scopeFingerprint);
-      if (expected !== undefined && !workspaceManifestEqual(manifest, expected)) {
-        return err(domainError('WORKTREE_RACED', 'workspace_manifest', 'workspace changed before native CBM reconciliation'));
-      }
-      // Structural reuse is valid only across a still-owned native session.
-      // On transport/generation loss, rebuild even unchanged source outlines.
-      if (!nativePublished || !graph.isIndexed()) latestBuild = undefined;
-      // Invalidate candidates before any native index mutation. A failed
-      // reindex must not reuse previously certified candidate membership.
-      nativePublished = false;
-      candidates = [];
-      const indexed = await Effect.runPromise(graph.reindex());
-      if (indexed._tag === 'Err') return indexed;
-      nativeGeneration += 1;
-      const built = await Effect.runPromise(buildLocalCodeIndex(
-        files, registered.value.workspaceId, registered.value.rootPath, {
-          generation: nativeGeneration,
-          ...(latestBuild === undefined ? {} : { previous: latestBuild }),
-          scopeFingerprint, structural, parserVersion: structuralFingerprint,
-          snapshot: before.value,
-        },
-      ));
-      if (built._tag === 'Err') return built;
-      const after = await Effect.runPromise(files.snapshot(registered.value.rootPath, Date.now()));
-      if (after._tag === 'Err') return after;
-      if (!workspaceManifestEqual(built.value.workspaceManifest,
-        workspaceManifestFromSnapshot(after.value, scopeFingerprint))) {
-        return err(domainError('WORKTREE_RACED', 'workspace_manifest', 'workspace changed during native CBM indexing'));
-      }
-      if (!graph.isIndexed()) {
-        return err(domainError('NOT_READY', 'codebase_memory', 'native session lost before publication'));
-      }
-      latestBuild = built.value;
-      candidates = built.value.index.candidates;
-      nativePublished = true;
-      return ok({
-        mode: 'cbm',
-        workspaceId: registered.value.workspaceId,
-        rootPath: registered.value.rootPath,
-        files, semantics, codeGraph: graph, candidateLimit,
-        newRequestId: () => randomUUID(),
-        generation: nativeGeneration,
-        indexKey: createHash('sha256').update(cbmStructuralIdentity).update(manifest.contentIdentity).digest('hex'),
-        coverage: built.value.coverage,
-        workspaceManifest: built.value.workspaceManifest,
-        scopeFingerprint,
-        isPublished: () => nativePublished && graph.isIndexed(),
-        trace: providerTrace,
-        ...(benchmarkTrace === undefined ? {} : { benchmarkTrace }),
-        ...(benchmarkRepositoryId === undefined ? {} : { benchmarkRepositoryId }),
-        benchmarkProviderIdentities: nativeIdentities,
-        history,
-        ...(documentation === undefined ? {} : { documentation }),
-      });
     };
-    const initialBuild = rebuildNative();
-    const initial = await Promise.race([
-      initialBuild.then((value) => ({ kind: 'built' as const, value })),
-      rpcServer.closed.then(() => ({ kind: 'closed' as const })),
-      rpcServer.failure,
-    ]);
-    if (initial.kind === 'closed') {
-      void initialBuild.catch(() => undefined);
-      return;
+  };
+
+  const primary = await createWorkspace(primaryRoot, allowedRoots, stateRoot, process.env.ACE_WORKSPACE_ID?.trim(), true);
+  type WorkspaceRuntime = Awaited<ReturnType<typeof createWorkspace>>;
+  type Child = { identity: string; runtime: Promise<WorkspaceRuntime>; users: number };
+  const children = new Map<string, Child>();
+  const retire = async (id: string, child: Child): Promise<void> => {
+    if (children.get(id) !== child || child.users !== 0) return;
+    children.delete(id);
+    const runtime = await child.runtime.catch(() => undefined);
+    await runtime?.close();
+  };
+  // Only authenticated connector requests can reach this internal RPC. The
+  // signed ingress selector is checked by Bifröst; ACE independently checks
+  // the actual Git worktree before it reads any bytes or authorizes a send.
+  const acquireChild = async (id: string, create: boolean): Promise<Child | undefined> => {
+    if (!hermesRoot) return undefined;
+    const binding = resolveHermesWorktree(hermesRoot, id);
+    if (binding === undefined) return undefined;
+    let child = children.get(id);
+    if (child !== undefined && child.identity !== binding.identity) {
+      // Do not rebind an old receipt or in-flight operation to a replacement.
+      await retire(id, child);
+      return undefined;
     }
-    const native = initial.value;
-    if (native._tag === 'Err') {
-      process.stderr.write(`ace-runtime context NOT_READY: native CBM index failed (${native.error.code})\n`);
-    } else {
-      let published = native.value;
-      const syncState = (config: NativeCbmContextConfig): WorkspaceSyncState => ({
-        workspaceId: config.workspaceId,
-        workspaceManifest: config.workspaceManifest!,
-        generation: config.generation!,
-        indexKey: config.indexKey!,
-        candidateIdsByPath: candidateMembershipByPath(candidates.map((candidate) => ({
-          candidate, score: 0, freshness: 'unknown',
-        }))),
-      });
-      const sync = makeWorkspaceSync({
-        initial: syncState(published),
-        isPublished: () => nativePublished && graph.isIndexed(),
-        // Git-diff hints alone do not establish full source membership on
-        // reverted dirty files, ignored paths or trust-index flags. Keep exact
-        // observation; only changed paths need new structural extraction.
-        observeChanges: (current) => Effect.gen(function* () {
-          const snapshot = yield* files.snapshot(registered.value.rootPath, Date.now());
-          if (snapshot._tag === 'Err') return snapshot;
-          const manifest = workspaceManifestFromSnapshot(snapshot.value, scopeFingerprint);
-          return ok({
-            changed: !workspaceManifestEqual(current.workspaceManifest, manifest)
-              || current.workspaceManifest.headRevision !== manifest.headRevision,
-            manifest, sourceSnapshot: snapshot.value,
-            workingContext: workingContextFromSnapshot(snapshot.value),
-          });
-        }),
-        rebuild: ({ nextManifest, sourceSnapshot }) => Effect.promise(async () => {
-          if (sourceSnapshot === undefined) {
-            return err(domainError('NOT_READY', 'workspace_sync', 'native rebuild requires an exact observed snapshot'));
-          }
-          const rebuilt = await rebuildNative(nextManifest, sourceSnapshot);
-          if (rebuilt._tag === 'Err') return rebuilt;
-          published = rebuilt.value;
-          return ok(syncState(published));
-        }),
-      });
-      const reconcileNative: NonNullable<NativeCbmContextConfig['reconcile']> = (manifest) => Effect.sync(() => {
-        if (!nativePublished || !graph.isIndexed() || published.workspaceManifest === undefined
-          || !workspaceManifestEqual(published.workspaceManifest, manifest)) {
-          return err(domainError('NOT_READY', 'workspace_sync', 'native publication does not match synchronized source'));
+    if (child === undefined && create) {
+      for (const [otherId, other] of children) {
+        if (other.users === 0 && resolveHermesWorktree(hermesRoot, otherId)?.identity !== other.identity) {
+          await retire(otherId, other);
         }
-        return ok({ ...published, workspaceSync: sync, reconcile: reconcileNative });
-      });
-      const provider = makeNativeCbmContextProvider({ ...published, workspaceSync: sync, reconcile: reconcileNative });
-      // Serialize the complete search/reconciliation transaction; no query
-      // may read a candidate list while another query mutates the native index.
-      const semaphore = await Effect.runPromise(Semaphore.make(1));
-      context = {
-        // Interrupt the caller's wait, retire its actual native I/O, then
-        // drain the owned transaction in the interrupt finalizer BEFORE
-        // releasing the semaphore. The nested promise cannot publish after
-        // suspension; subsequent calls cannot dispatch to another child.
-        search: (input) => semaphore.withPermits(1)(Effect.suspend(() => {
-          graph.resume();
-          let pending: Promise<unknown> | undefined;
-          const operation = Effect.promise(() => {
-            const work = Effect.runPromise(provider.search(input));
-            pending = work;
-            return work;
-          });
-          return Effect.onInterrupt(operation, () => Effect.promise(async () => {
-            nativePublished = false;
-            candidates = [];
-            await graph.suspend();
-            try { await pending; } catch { /* interrupted transaction cannot deliver */ }
-            nativePublished = false;
-            candidates = [];
-          }));
-        })),
-      };
-      activeContextProviderIdentities = nativeIdentities;
-      process.stderr.write('ace-runtime native CBM code retrieval initialized; external vector and embedding providers are not started\n');
+      }
+      // A concurrent request may have installed the same child while cleanup awaited.
+      child = children.get(id);
+      if (child !== undefined && child.identity !== binding.identity) return undefined;
+      if (child === undefined) {
+        if (children.size >= 16) return undefined;
+        const childState = join(stateRoot, 'hermes-worktrees',
+          createHash('sha256').update(id).update(binding.identity).digest('hex'));
+        child = {
+          identity: binding.identity, users: 0,
+          runtime: createWorkspace(binding.root, [binding.root], childState, id, false),
+        };
+        children.set(id, child);
+      }
     }
+    if (child !== undefined) child.users += 1;
+    return child;
+  };
+  const releaseChild = (id: string, child: Child, failed: boolean): Effect.Effect<void> =>
+    Effect.promise(async () => {
+      child.users -= 1;
+      if (failed) await retire(id, child);
+    });
+  const projectResponses: WorkspaceRuntime['projectResponses'] = (value) => Effect.gen(function* () {
+    const valid = validateResponsesProjectionRequest(value);
+    if (valid._tag === 'Err') return valid;
+    const request = valid.value;
+    if (request.workspaceId === primary.workspaceId) return yield* primary.projectResponses(value);
+    const unavailable = () => ok({ kind: 'BLOCK' as const, reasonCode: 'NOT_READY', baseBodySha256: request.bodySha256 });
+    if (request.deadlineEpochMs <= Date.now()) return unavailable();
+    return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+    const child = yield* Effect.promise(() => acquireChild(request.workspaceId, true));
+    if (child === undefined) return unavailable();
+    let failed = false;
+    return yield* Effect.ensuring(restore(Effect.gen(function* () {
+      const runtime = yield* Effect.promise(() => child.runtime.catch(() => undefined));
+      if (runtime === undefined) { failed = true; return unavailable(); }
+      const ready = yield* Effect.promise(() => runtime.initialize().catch(() => false));
+      if (!ready) { failed = true; return unavailable(); }
+      if (!hermesRoot || resolveHermesWorktree(hermesRoot, request.workspaceId)?.identity !== child.identity
+        || request.deadlineEpochMs <= Date.now()) return unavailable();
+      return yield* runtime.projectResponses(value);
+    })), Effect.suspend(() => releaseChild(request.workspaceId, child, failed)));
+    }));
+  });
+  const authorizePhysicalSend: WorkspaceRuntime['authorizePhysicalSend'] = (value) => Effect.gen(function* () {
+    const valid = validatePhysicalSendAttemptRequest(value);
+    if (valid._tag === 'Err') return valid;
+    const request = valid.value;
+    if (request.workspaceId === primary.workspaceId) return yield* primary.authorizePhysicalSend(value);
+    return yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+    const child = yield* Effect.promise(() => acquireChild(request.workspaceId, false));
+    if (child === undefined) return physicalSendAttemptBlocked(request, 'WORKSPACE_BINDING_UNAVAILABLE');
+    return yield* Effect.ensuring(restore(Effect.gen(function* () {
+      const runtime = yield* Effect.promise(() => child.runtime.catch(() => undefined));
+      if (runtime === undefined || !hermesRoot
+        || resolveHermesWorktree(hermesRoot, request.workspaceId)?.identity !== child.identity) {
+        return physicalSendAttemptBlocked(request, 'WORKSPACE_BINDING_UNAVAILABLE');
+      }
+      return yield* runtime.authorizePhysicalSend(value);
+    })), releaseChild(request.workspaceId, child, false));
+    }));
+  });
+  let contextRpcServer: Awaited<ReturnType<typeof startContextRpcHttpServer>> | undefined;
+  try {
+    contextRpcServer = await startContextRpcHttpServer({ projectResponses, authorizePhysicalSend });
+    const rpcServer = contextRpcServer;
+    const initialBuild = primary.initialize();
+    await Promise.race([initialBuild, rpcServer.closed, rpcServer.failure]);
     await Promise.race([rpcServer.closed, rpcServer.failure]);
   } finally {
-    let cleanupError: unknown;
-    try {
-      if (contextRpcServer !== undefined) await contextRpcServer.close();
-    } catch (error) {
-      cleanupError = error;
+    try { await contextRpcServer?.close(); }
+    finally {
+      const results = await Promise.allSettled([primary.close(), ...[...children.values()].map(async (child) => {
+        const runtime = await child.runtime.catch(() => undefined);
+        await runtime?.close();
+      })]);
+      if (results.some((result) => result.status === 'rejected')) throw new Error('ACE cleanup failed');
     }
-    try {
-      if (closeCodebaseMemory !== undefined) await closeCodebaseMemory();
-    } catch (error) {
-      cleanupError ??= error;
-    } finally {
-      try {
-        if (benchmarkTrace !== undefined) await benchmarkTrace.close();
-      } catch (error) {
-        cleanupError ??= error;
-      }
-    }
-    if (cleanupError instanceof Error) throw cleanupError;
-    if (cleanupError !== undefined) throw new Error('ACE cleanup failed');
   }
 };
 
