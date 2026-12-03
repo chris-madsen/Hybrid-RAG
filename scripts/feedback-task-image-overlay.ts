@@ -23,12 +23,16 @@ export const stagePinnedTaskImageOverlay = async (
   target: string,
   reference: string,
   digest: string,
-  pinnedImageReference: string = `${reference}@${digest}`,
+  pinnedImageReference?: string,
 ): Promise<PinnedTaskImageOverlay> => {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/u.test(reference) || !/^sha256:[a-f0-9]{64}$/u.test(digest)) {
     throw new Error('BLOCKED: pinned task image reference or digest is invalid');
   }
-  if (pinnedImageReference !== `${reference}@${digest}` && pinnedImageReference !== digest) {
+  const lastColon = reference.lastIndexOf(':');
+  const imageName = lastColon > reference.lastIndexOf('/') ? reference.slice(0, lastColon) : reference;
+  const defaultPinnedImageReference = imageName + '@' + digest;
+  const resolvedImageReference = pinnedImageReference ?? defaultPinnedImageReference;
+  if (resolvedImageReference !== defaultPinnedImageReference && resolvedImageReference !== digest) {
     throw new Error('BLOCKED: runtime image locator does not match its verified immutable digest');
   }
   if (existsSync(target)) throw new Error('BLOCKED: runtime task overlay already exists');
@@ -42,7 +46,7 @@ export const stagePinnedTaskImageOverlay = async (
   const inside = lines.slice(start + 1, end)
     .filter((line) => !/^\s*docker_image\s*=/u.test(line));
   const after = lines.slice(end);
-  const effectiveToml = [...before, `docker_image = "${pinnedImageReference}"`, ...inside, ...after].join('\n');
+  const effectiveToml = [...before, `docker_image = "${resolvedImageReference}"`, ...inside, ...after].join('\n');
   await mkdir(join(target, '..'), { recursive: true });
   await cp(source, target, { recursive: true, force: false, errorOnExist: true, dereference: false });
   // An existing Dockerfile would otherwise permit fallback to a build path.
@@ -53,6 +57,6 @@ export const stagePinnedTaskImageOverlay = async (
     taskPath: target,
     sourceTaskTomlSha256: sha256(sourceToml),
     effectiveTaskTomlSha256: sha256(Buffer.from(effectiveToml, 'utf8')),
-    image: pinnedImageReference,
+    image: resolvedImageReference,
   };
 };
