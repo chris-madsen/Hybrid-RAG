@@ -376,6 +376,13 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
             try { await pendingStart; } catch { /* status below owns cleanup evidence */ }
           }
           const status = await run(['daemon', 'status'], undefined, daemonTimeoutMs, true);
+          const inactiveDaemonConfirmed = status.exitCode === 1
+            && status.signal === null && !status.timedOut && !status.outputExceeded
+            && !status.spawnFailed && status.terminated && daemonIsInactive(status.stdout);
+          if (inactiveDaemonConfirmed) {
+            daemonStarted = false;
+            return;
+          }
           if (!processSucceeded(status)) {
             throw new Error('Codebase Memory daemon status could not be confirmed during shutdown');
           }

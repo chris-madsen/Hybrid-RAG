@@ -104,6 +104,31 @@ test('daemon startup failure blocks CBM retrieval and remains a typed not-ready 
   }
 });
 
+test('shutdown accepts an explicit inactive daemon status after another ACE client stopped it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-shared-daemon-'));
+  const log = join(dir, 'calls.jsonl');
+  process.env.ACE_CBM_TEST_LOG = log;
+  const makeClient = () => makeCodebaseMemoryCli({
+    rootPath: root, command: process.execPath,
+    args: [fixture, '--daemon-status-inactive-after-stop'], timeoutMs: 5_000,
+  });
+  const first = makeClient();
+  const second = makeClient();
+  try {
+    assert.equal((await first.invoke('index_repository', { repo_path: root }))._tag, 'Ok');
+    assert.equal((await second.invoke('index_repository', { repo_path: root }))._tag, 'Ok');
+    await second.close();
+    await assert.doesNotReject(() => first.close());
+    assert.deepEqual(readLog(log).filter((entry) => entry.method === 'daemon').map((entry) => entry.action), [
+      'start', 'status', 'start', 'status', 'status', 'stop', 'status',
+    ]);
+  } finally {
+    await Promise.all([first.close().catch(() => undefined), second.close().catch(() => undefined)]);
+    delete process.env.ACE_CBM_TEST_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI rejects non-retrieval commands before spawning a process', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ace-cbm-cli-deny-'));
   const log = join(dir, 'calls.jsonl');
