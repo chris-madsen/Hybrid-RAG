@@ -6,3 +6,8 @@ packageImportMethod: auto
 verifyStoreIntegrity: true
 overrides:
   '@typescript-eslint/typescript-estree>minimatch': '11.0.1'
+  # Candidate only: the pinned upstream LSP bundles its dependencies. The
+  # qualification verifies the actual locked tarball manifest before import;
+  # if either edge is declared there, this candidate must fail.
+  'typescript-language-server@6.1.0>vscode-jsonrpc': '-'
+  'typescript-language-server@6.1.0>vscode-languageserver-protocol': '-'

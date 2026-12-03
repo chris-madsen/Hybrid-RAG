@@ -32,6 +32,35 @@ for checkout in a b; do
   fi
 done
 mkdir -p "$output"
+# Registry packument data can disagree with the published, integrity-locked
+# tarball. Validate the two exact override edges against the latter before
+# accepting any import. This is a candidate correction, never a generic
+# suppression of dependency drift.
+archive="$root/language-server.tgz"
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+  https://registry.npmjs.org/typescript-language-server/-/typescript-language-server-6.1.0.tgz -o "$archive"
+node --input-type=module - "$root/a/package-lock.json" "$archive" <<'JS'
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const entry = JSON.parse(readFileSync(process.argv[2], 'utf8')).packages['node_modules/typescript-language-server'];
+assert.equal(entry.version, '6.1.0');
+assert.equal(entry.resolved, 'https://registry.npmjs.org/typescript-language-server/-/typescript-language-server-6.1.0.tgz');
+assert.equal('sha512-' + createHash('sha512').update(readFileSync(process.argv[3])).digest('base64'), entry.integrity);
+JS
+tar -xOf "$archive" package/package.json > "$output/language-server-tarball-manifest.json"
+node --input-type=module - "$output/language-server-tarball-manifest.json" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const p = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+assert.equal(p.name, 'typescript-language-server');
+assert.equal(p.version, '6.1.0');
+for (const name of ['vscode-jsonrpc', 'vscode-languageserver-protocol']) {
+  for (const group of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    assert.ok(!Object.hasOwn(p[group] ?? {}, name), 'published manifest requires ' + name + '; remove the candidate override and reconcile the npm lock');
+  }
+}
+JS
 printf '%s\n' "$source_sha" > "$output/source-commit.txt"
 printf '%s\n' "$(pnpm --version)" > "$output/pnpm-version.txt"
 printf '%s\n' "$mode" > "$output/virtual-store-mode.txt"
@@ -64,6 +93,8 @@ cmp "$root/a/pnpm-lock.yaml" "$output/pnpm-lock.yaml"
 for checkout in a b; do
   cd "$root/$checkout"
   pnpm list --json --depth Infinity > "$output/graph-$checkout.json"
+  # Ensure the actual packaged server still starts after the metadata correction.
+  test "$(node_modules/.bin/typescript-language-server --version)" = 6.1.0
 done
 # This report separates same-file hardlinks from distinct inodes (which may
 # still share CoW extents). Do not mislabel downloads avoided as bytes saved.
