@@ -47,7 +47,7 @@ diff --git a/crates/riftri-core/src/worktree.rs b/crates/riftri-core/src/worktre
 +        "core.pager" => value == "cat",
 +        "core.editor" | "sequence.editor" => value == "true",
 +        "core.sshcommand" => value == "ssh -o BatchMode=yes",
-+        "safe.directory" => value.is_empty(),
++        "safe.directory" => value.is_empty() || (Path::new(value).is_absolute() && !value.contains(['*', '?', '[', ']']) && !value.chars().any(char::is_control) && !Path::new(value).components().any(|part| matches!(part, std::path::Component::ParentDir))),
 +        _ => {
 +            let Some(rest) = key.strip_prefix("filter.") else { return false; };
 +            let Some((name, variable)) = rest.rsplit_once('.') else { return false; };

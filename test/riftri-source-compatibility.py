@@ -56,6 +56,15 @@ if True:
     env = compat.noninteractive_repo_git_env(root)
     assert env is not None
     run(root, "riftri", "enable")
+    # Explicitly verify that wildcard trust injection is still refused.
+    bad = dict(env)
+    index = int(bad["GIT_CONFIG_COUNT"])
+    bad[f"GIT_CONFIG_KEY_{index}"] = "safe.directory"
+    bad[f"GIT_CONFIG_VALUE_{index}"] = "*"
+    bad["GIT_CONFIG_COUNT"] = str(index + 1)
+    denied = run(root, "riftri", "worktree", "add", str(root / ".worktrees/wildcard"), "-b", "wildcard", "HEAD", env=bad, ok=False)
+    assert denied.returncode != 0 and "safe.directory" in denied.stderr
+    assert not (root / ".worktrees/wildcard").exists()
     # riftri exec controls the Git executable for this subprocess only.
     # Run the actual upstream allocation function inside that scope.
     child_script = r"""
