@@ -1,0 +1,99 @@
+diff --git a/crates/riftri-core/src/worktree.rs b/crates/riftri-core/src/worktree.rs
+--- a/crates/riftri-core/src/worktree.rs
++++ b/crates/riftri-core/src/worktree.rs
+@@ -899,7 +899,7 @@
+         && let Some(problem) = injected_configuration_problem(&count, std::env::var_os)
+     {
+         return Err(WorktreeError::Unsupported(format!(
+-            "GIT_CONFIG_COUNT is set and {problem}; unset GIT_CONFIG_COUNT before using Riftri lifecycle commands (only credential.*, http.*, and url.<base>.insteadOf or pushInsteadOf entries are allowed)"
++            "GIT_CONFIG_COUNT is set and {problem}; unset unsupported GIT_CONFIG_COUNT entries before using Riftri lifecycle commands (network configuration and exact protective values only)"
+         )));
+     }
+     Ok(())
+@@ -926,11 +926,14 @@
+         let Some(key) = key.to_str() else {
+             return Some(format!("GIT_CONFIG_KEY_{index} is not valid Unicode"));
+         };
+-        if !network_only_config_key(key) {
+-            return Some(format!(
+-                "injects `{key}`, which can reach internal Git operations"
+-            ));
+-        }
++        let value = var(format!("GIT_CONFIG_VALUE_{index}"));
++        if !network_only_config_key(key)
++            && !value.as_deref().is_some_and(|value| protective_config_value(key, value))
++        {
++            return Some(format!(
++                "injects `{key}`, which can reach internal Git operations"
++            ));
++        }
+     }
+     None
+ }
+@@ -937,6 +940,32 @@
+ 
+-/// Configuration that only changes how Git authenticates to or addresses a
+-/// remote: `credential.*`, `http.*`, and `url.<base>.insteadOf` /
++/// Exact disabling values used by noninteractive agent Git plumbing.
++/// Never admit executable hooks, fsmonitor, custom filters, config includes,
++/// repository redirection, or wildcard safe-directory trust through this path.
++fn protective_config_value(key: &str, value: &OsStr) -> bool {
++    let key = key.to_ascii_lowercase();
++    let Some(value) = value.to_str() else { return false; };
++    match key.as_str() {
++        "core.askpass" | "diff.external" => value.is_empty(),
++        "core.fsmonitor" | "core.untrackedcache" => value == "false",
++        "core.hookspath" => cfg!(unix) && value == "/dev/null",
++        "core.pager" => value == "cat",
++        "core.editor" | "sequence.editor" => value == "true",
++        "core.sshcommand" => value == "ssh -o BatchMode=yes",
++        "safe.directory" => value.is_empty(),
++        _ => {
++            let Some(rest) = key.strip_prefix("filter.") else { return false; };
++            let Some((name, variable)) = rest.rsplit_once('.') else { return false; };
++            !name.is_empty() && match variable {
++                "clean" | "smudge" | "process" => value.is_empty(),
++                "required" => value == "false",
++                _ => false,
++            }
++        }
++    }
++}
++
++/// Configuration that only changes how Git authenticates to or addresses a
++/// remote: `credential.*`, `http.*`, and `url.<base>.insteadOf` /
+ /// `pushInsteadOf`. Section and variable names are case-insensitive; the
+ /// subsection (a URL here) is not inspected.
+ fn network_only_config_key(key: &str) -> bool {
+@@ -6497,13 +6526,24 @@
+             has_in_tree_attribute_file = true;
+         }
+     }
+-    if has_submodules {
+-        blockers.push(RepositoryCompatibilityBlocker {
+-            kind: RepositoryCompatibilityBlockerKind::Submodules,
+-            explanation: "tree contains submodule metadata or gitlink entries; submodules are not supported yet"
+-                .to_owned(),
+-        });
+-    }
++    if has_submodules {
++        // Git's ordinary non-recursive checkout-index materializes gitlinks
++        // as empty directories and the linked worktree index retains mode
++        // 160000. The existing isolated materializer already uses that Git
++        // operation. Do not initialize, fetch or clone a submodule here.
++        // Sparse gitlink semantics and recursive configuration are not yet
++        // covered by this compatibility slice.
++        let submodule_config = git.config_values(repository, &["submodule.recurse"])?;
++        let recursive = submodule_config.values.get("submodule.recurse")
++            .is_some_and(|value| !value.eq_ignore_ascii_case(b"false"));
++        if recursive || !sparse_directories.is_empty() {
++            blockers.push(RepositoryCompatibilityBlocker {
++                kind: RepositoryCompatibilityBlockerKind::Submodules,
++                explanation: "recursive or sparse submodule checkout is not supported"
++                    .to_owned(),
++            });
++        }
++    }
+     let mut lfs_paths = Vec::new();
+ 
+     // Callers pass the common Git directory that `inspect_repository` already
