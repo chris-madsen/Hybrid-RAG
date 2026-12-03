@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,7 @@ const git = (cwd: string, args: string[]): string => {
 };
 
 const createRepository = async (): Promise<{ root: string; origin: string }> => {
-  const root = await mkdtemp(join(tmpdir(), 'ace-worktree-lifecycle-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'ace-worktree-lifecycle-')));
   const origin = join(root, 'origin.git');
   const checkout = join(root, 'checkout');
   execFileSync('git', ['init', '--bare', origin], { encoding: 'utf8' });
@@ -285,4 +285,35 @@ test('audit reports malformed registry records without touching worktrees', asyn
   assert.equal(audit.json.registryIssues.length, 1);
   assert.equal(audit.json.registryIssues[0].code, 'INVALID_RECORD');
   assert.equal(audit.json.worktrees.length, 1);
+});
+
+
+test('task path canonicalizes a symlinked existing parent and missing descendants', async (t) => {
+  const fixture = await createRepository();
+  t.after(async () => rm(fixture.root, { recursive: true, force: true }));
+  const checkout = join(fixture.root, 'checkout');
+  const real = join(fixture.root, 'actual');
+  const alias = join(fixture.root, 'alias');
+  await mkdir(real);
+  await symlink(real, alias, 'dir');
+  const result = runCli(checkout, ['start', '--task-id', 'canonical', '--path', join(alias, 'missing', 'tree'), '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.json.record.worktreePath, join(real, 'missing', 'tree'));
+  assert.equal(git(join(real, 'missing', 'tree'), ['branch', '--show-current']), 'codex/canonical');
+});
+
+test('missing recorded Riftri owner refuses deletion instead of falling back to plain Git', async (t) => {
+  const fixture = await createRepository();
+  t.after(async () => rm(fixture.root, { recursive: true, force: true }));
+  const checkout = join(fixture.root, 'checkout');
+  const worktree = join(fixture.root, 'owner-required');
+  const start = runCli(checkout, ['start', '--task-id', 'owner-required', '--path', worktree, '--json']);
+  assert.equal(start.status, 0, start.stderr);
+  const state = join(checkout, '.git', 'ace-worktree-state', 'owner-required.json');
+  const record = JSON.parse(await readFile(state, 'utf8'));
+  await writeFile(state, JSON.stringify({ ...record, riftriStateDirectory: join(fixture.root, 'missing-riftri-state') }));
+  const head = git(worktree, ['rev-parse', 'HEAD']);
+  const cleanup = runCli(checkout, ['cleanup', '--task-id', 'owner-required', '--json'], [branchPr('codex/owner-required', 'MERGED', head)]);
+  assert.notEqual(cleanup.status, 0);
+  assert.equal(git(worktree, ['rev-parse', 'HEAD']), head);
 });

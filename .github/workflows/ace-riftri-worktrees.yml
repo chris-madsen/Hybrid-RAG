@@ -8,6 +8,8 @@ on:
       - nix/riftri.nix
       - nix/local-environment.nix
       - test/riftri-*
+      - scripts/git-worktree-lifecycle.mjs
+      - test/git-worktree-lifecycle.contracts.test.ts
       - .github/workflows/ace-riftri-worktrees.yml
   workflow_dispatch:
 
@@ -44,6 +46,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+      - name: Install only the pinned Hermes probe dependency
+        run: |
+          python - <<'PY'
+          import tomllib
+          from pathlib import Path
+          lock = tomllib.loads(Path(".cache/riftri-hermes/uv.lock").read_text())
+          entry = next(p for p in lock["package"] if p["name"] == "psutil" and p["version"] == "7.2.2")
+          hashes = " ".join("--hash=" + wheel["hash"] for wheel in entry["wheels"])
+          Path("hermes-probe-requirements.txt").write_text("psutil==7.2.2 " + hashes + "\n")
+          PY
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r hermes-probe-requirements.txt
+          rm hermes-probe-requirements.txt
       - name: Build pinned Nix package on Linux
         if: runner.os == 'Linux'
         run: |
@@ -74,7 +88,11 @@ jobs:
           set -euo pipefail
           volume="$(mktemp -d "$RUNNER_TEMP/riftri-volume.XXXXXXXX")"
           image="$(mktemp "$RUNNER_TEMP/riftri-image.XXXXXXXX")"
+          apparmor_original=""
           cleanup() {
+            if [[ -n "$apparmor_original" ]]; then
+              sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$apparmor_original"
+            fi
             if mountpoint -q "$volume"; then sudo umount "$volume" || return; fi
             rm -f -- "$image"
             rmdir -- "$volume"
@@ -90,7 +108,12 @@ jobs:
           sudo chown "$(id -u):$(id -g)" "$volume"
           if [[ "$BACKEND" == overlay-fs ]]; then
             # Same isolated user/mount namespace strategy as upstream CI.
-            # No setuid helper installation or host-service changes.
+            # Ubuntu's hosted image restricts unprivileged user namespaces.
+            # Match upstream CI on this disposable runner only; restore on exit.
+            if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+              apparmor_original="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
             unshare --user --map-root-user --mount --propagation private bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"
           else
             bash test/riftri-portable-qualification.sh "$volume" "$BACKEND" "$PWD/.cache/riftri-hermes"

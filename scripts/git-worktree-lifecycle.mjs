@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -42,13 +42,62 @@ const git = (args, cwd, options = {}) => commandResult('git', args, { ...options
 
 const requireGit = (args, cwd) => git(args, cwd).stdout.trim();
 
+// Resolve the nearest existing ancestor using Node's platform-native API.
+// Do not silently downgrade an inaccessible or dangling symlink to a lexical path.
 const canonicalPath = (value) => {
-  const absolute = isAbsolute(value) ? value : resolve(value);
-  try {
-    return execFileSync('realpath', ['-m', absolute], { encoding: 'utf8' }).trim();
-  } catch {
-    return absolute;
+  let current = resolve(value);
+  const suffix = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...suffix);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      try {
+        lstatSync(current);
+        throw new LifecycleError('UNRESOLVED_PATH', `cannot resolve existing path ${current}`);
+      } catch (statError) {
+        if (statError.code !== 'ENOENT') throw statError;
+      }
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      suffix.unshift(current.slice(parent.endsWith('/') ? parent.length : parent.length + 1));
+      current = parent;
+    }
   }
+};
+
+// Native Riftri is the storage owner, not a second ACE worktree manager.
+// Discover ownership with its pinned read-only API before destructive Git work.
+const riftriJson = (args, cwd) => {
+  const version = commandResult('riftri', ['--version'], { cwd }).stdout.trim();
+  if (version !== 'riftri 0.7.1') throw new LifecycleError('RIFTRI_VERSION', 'expected pinned Riftri 0.7.1');
+  const output = commandResult('riftri', args, { cwd }).stdout;
+  try {
+    const value = JSON.parse(output);
+    if (value?.schema_version !== 1) throw new Error('schema');
+    return value;
+  } catch {
+    throw new LifecycleError('RIFTRI_INVALID_REPORT', 'Riftri did not return its documented schema v1');
+  }
+};
+
+const riftriOwner = (context, path, required = false) => {
+  const registration = git(['config', '--local', '--get-all', 'riftri.stateDirectory'], context.root, { allowFailure: true });
+  if (![0, 1].includes(registration.status)) throw new LifecycleError('RIFTRI_OWNERSHIP_UNKNOWN', 'could not inspect Git storage registration');
+  let defaultState = false;
+  try {
+    lstatSync(join(context.commonGitDirectory, 'riftri'));
+    defaultState = true;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (!required && !defaultState && registration.status !== 0) return null;
+  const report = riftriJson(['worktree', 'owner', path, '--json'], context.root);
+  if (report.state_directory === null) return null;
+  if (typeof report.state_directory !== 'string' || !isAbsolute(report.state_directory)) {
+    throw new LifecycleError('RIFTRI_OWNERSHIP_UNKNOWN', 'invalid Riftri state owner');
+  }
+  return canonicalPath(report.state_directory);
 };
 
 const now = () => new Date().toISOString();
@@ -466,9 +515,20 @@ const start = async (context, options) => {
   const worktreePath = canonicalPath(options.path.startsWith('~') ? join(homedir(), options.path.slice(2)) : options.path);
   if (existsSync(worktreePath)) throw new LifecycleError('PATH_EXISTS', `target worktree path already exists: ${worktreePath}`);
   await mkdir(dirname(worktreePath), { recursive: true });
-  git(['worktree', 'add', '-b', result.branch, worktreePath, result.base], context.root);
+  const backend = process.env.ACE_TASK_WORKTREE_BACKEND ?? 'git';
+  if (!['git', 'riftri'].includes(backend)) throw new LifecycleError('INVALID_WORKTREE_BACKEND', 'expected git or riftri');
+  const baseCommit = requireGit(['rev-parse', '--verify', result.base + '^{commit}'], context.root);
+  if (backend === 'riftri') {
+    const allocation = riftriJson(['worktree', 'add', worktreePath, '-b', result.branch, baseCommit, '--json'], context.root);
+    if (allocation.destination !== worktreePath || allocation.commit !== baseCommit
+        || !['reflink', 'apfs-clone', 'overlay-fs'].includes(allocation.backend)) {
+      throw new LifecycleError('RIFTRI_ALLOCATION_UNPROVEN', 'preserve the allocation for operator recovery');
+    }
+  } else {
+    git(['worktree', 'add', '-b', result.branch, worktreePath, baseCommit], context.root);
+  }
   const worktree = listWorktrees(context).find((item) => canonicalPath(item.path) === worktreePath);
-  if (!worktree) throw new LifecycleError('WORKTREE_VERIFY_FAILED', `git worktree add succeeded but ${worktreePath} is not registered`);
+  if (!worktree || worktree.branch !== result.branch || worktree.headSha !== baseCommit) throw new LifecycleError('WORKTREE_VERIFY_FAILED', `git worktree add succeeded but ${worktreePath} is not registered`);
   const record = recordFrom({
     context,
     taskId: result.taskId,
@@ -479,6 +539,9 @@ const start = async (context, options) => {
     sessionId: options.sessionId,
     headSha: worktree.headSha,
   });
+  const owner = riftriOwner(context, worktreePath, backend === 'riftri');
+  if (backend === 'riftri' && !owner) throw new LifecycleError('RIFTRI_ALLOCATION_UNPROVEN', 'no Riftri storage owner was found');
+  if (owner) record.riftriStateDirectory = owner;
   await writeRecord(context, record);
   return { ...result, worktree, record };
 };
@@ -568,7 +631,19 @@ const cleanup = async (context, options) => {
     );
   }
 
-  git(['worktree', 'remove', worktree.path], context.root);
+  const owner = riftriOwner(context, worktree.path, record.riftriStateDirectory !== undefined);
+  if (record.riftriStateDirectory !== undefined && owner !== record.riftriStateDirectory) {
+    throw new LifecycleError('RIFTRI_OWNERSHIP_CHANGED', 'refusing cleanup when recorded storage ownership is not proven');
+  }
+  if (owner) {
+    const removal = riftriJson(['worktree', 'remove', worktree.path, '--state-dir', owner, '--json'], context.root);
+    if (removal.destination !== worktree.path || removal.forced !== false
+        || existsSync(worktree.path) || listWorktrees(context).some((item) => item.path === worktree.path)) {
+      throw new LifecycleError('RIFTRI_REMOVAL_UNPROVEN', 'preserving branch until journaled removal is confirmed');
+    }
+  } else {
+    git(['worktree', 'remove', worktree.path], context.root);
+  }
   // A merged PR may have been squash-merged, so ancestry-based `git branch -d`
   // is not a valid deletion proof. Delete the local ref with an expected-old
   // value instead: Git refuses if another process moved the branch meanwhile.
