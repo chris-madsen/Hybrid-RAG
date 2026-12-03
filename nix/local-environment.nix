@@ -71,6 +71,8 @@ let
     '';
   };
 
+  pnpm = import ./pnpm.nix { inherit pkgs; };
+
   helm = pkgs.kubernetes-helm;
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
@@ -137,6 +139,7 @@ let
       pkgs.gnumake
       pkgs.git
       pkgs.nodejs_22
+      pnpm
       go123
       goPkgs.go_1_27
       pkgs.python313
@@ -178,5 +181,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle;
+  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle pnpm;
 }

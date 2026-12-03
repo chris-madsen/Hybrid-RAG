@@ -116,7 +116,16 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
     }
     assert.equal(exec('git', ['add', '.'], root).status, 0);
     assert.equal(exec(process.execPath, [script], root).status, 0);
+    const yaml = (integrity, name = 'safe-package') =>
+      "lockfileVersion: '9.0'\npackages:\n  " + name + "@1.0.0:\n    resolution: {integrity: " + integrity + "}\n";
+    writeFileSync(join(root, 'pnpm-lock.yaml'), yaml(sri));
+    assert.equal(exec('git', ['add', '.'], root).status, 0);
+    assert.equal(exec(process.execPath, [script], root).status, 0);
     for (const [path, body] of [
+      ['pnpm-lock.yaml', yaml(sri, retiredToken)],
+      ['pnpm-lock.yaml', yaml('sha512-' + retiredToken)],
+      ['pnpm-lock.yaml', yaml(sri).replace('}', ', tarball: https://example.invalid/' + retiredToken + '}')],
+      ['src/other.yaml', yaml(sri)],
       ['typespec/package-lock.json', lock(sri, retiredToken)],
       ['typespec/package-lock.json', lock('sha512-' + retiredToken)],
       ['src/other.json', lock(sri)],
@@ -127,7 +136,7 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
       assert.equal(result.status, 1, result.stdout);
       assert.equal(JSON.parse(result.stdout).matches.some((entry) => entry.path === path), true);
       if (path.startsWith('src/')) rmSync(join(root, path));
-      else writeFileSync(join(root, path), lock(sri));
+      else writeFileSync(join(root, path), path === 'pnpm-lock.yaml' ? yaml(sri) : lock(sri));
       assert.equal(exec('git', ['add', '-A'], root).status, 0);
     }
   } finally {
