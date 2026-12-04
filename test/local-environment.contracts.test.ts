@@ -180,7 +180,7 @@ test('ACE Bifrost sidecar mounts linked-worktree Git metadata read-only', () => 
   const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
   const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
 
-  assert.match(installer, /ACE_LOCAL_GIT_COMMON_DIR="\$\(git -C "\$repository_root" rev-parse --path-format=absolute --git-common-dir\)"/u);
+  assert.match(installer, /ACE_LOCAL_GIT_COMMON_DIR="\$\(git -C "\$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir\)"/u);
   assert.match(installer, /envsubst "[^"\n]*\$ACE_LOCAL_GIT_COMMON_DIR/u);
   assert.match(values, /- name: ace-git-common\n\s+hostPath:\n\s+path: "\$\{ACE_LOCAL_GIT_COMMON_DIR\}"\n\s+type: Directory/u);
   assert.match(values, /- name: ace-git-common\n\s+mountPath: "\$\{ACE_LOCAL_GIT_COMMON_DIR\}"\n\s+readOnly: true/u);
@@ -483,8 +483,8 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
     /^bifrost:\n(?:[ \t].*\n)*?^[ \t]{2}providers:\n^[ \t]{4}openai:\n^[ \t]{6}keys:\n^[ \t]{8}- name: ace-chatgpt-passthrough-placeholder\n^[ \t]{10}value: synthetic-unused\n^[ \t]{10}weight: 1\n^[ \t]{10}enabled: false\n^[ \t]{10}models: \[gpt-6-luna\][ \t]*$/mu,
     'the subscription passthrough needs an OpenAI queue with a disabled, non-secret placeholder key',
   );
-  assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
-  assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: ace-local-workspace-v2/u);
+  assert.match(bifrostValues, /name: ACE_WORKSPACE_ID\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
+  assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
   assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
   assert.match(bifrostValues, /placement: post_builtin/u);
   assert.match(bifrostValues, /enableLogging: false/u);
@@ -495,7 +495,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
     'initialize the reviewed gitlink before checking for its chart');
   assert.doesNotMatch(bifrostValues, /ACE_ENABLE_GRAPHITI/u);
   assert.match(localHelm, /upgrade --install bifrost "\$bifrost_chart"/u);
-  assert.match(localHelm, /ACE_LOCAL_IMAGE_TAG=[\s\S]*?ACE_LOCAL_WORKSPACE_ROOT=[\s\S]*?ACE_LOCAL_GIT_COMMON_DIR=[\s\S]*?envsubst/u);
+  assert.match(localHelm, /ACE_LOCAL_IMAGE_TAG=[\s\S]*?ACE_LOCAL_WORKSPACE_ROOT=[\s\S]*?ACE_LOCAL_WORKSPACE_ID=[\s\S]*?ACE_LOCAL_GIT_COMMON_DIR=[\s\S]*?envsubst/u);
   assert.match(localHelm, /delete secret "\$secret_name" --ignore-not-found/u);
   assert.doesNotMatch(localHelm, /delete pvc/u);
   assert.match(statePvc, /retain:\s*true/u);

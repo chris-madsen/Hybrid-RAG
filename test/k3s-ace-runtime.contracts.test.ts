@@ -47,8 +47,8 @@ test('Bifröst-only deployment never falls back to a retired kubectl tool launch
     localValues,
     /name: ace-state-permissions[\s\S]*?capabilities:[\s\S]*?drop:[\s\S]*?- ALL[\s\S]*?add:[\s\S]*?- CHOWN[\s\S]*?- FOWNER/u,
   );
-  assert.match(localValues, /ACE_WORKSPACE_ID\n\s+value: ace-local-workspace-v2/u);
-  assert.match(localValues, /ACE_BIFROST_WORKSPACE_ID\n\s+value: ace-local-workspace-v2/u);
+  assert.match(localValues, /ACE_WORKSPACE_ID\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
+  assert.match(localValues, /ACE_BIFROST_WORKSPACE_ID\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
   assert.match(localValues, /ACE_WORKSPACE_ROOT\n\s+value: \/workspace\/Hybrid-RAG/u);
   assert.match(localValues, /ACE_ALLOWED_ROOTS\n\s+value: \/workspace\/Hybrid-RAG/u);
   assert.match(localValues, /mountPath: \/workspace\/Hybrid-RAG\n\s+readOnly: true/u);

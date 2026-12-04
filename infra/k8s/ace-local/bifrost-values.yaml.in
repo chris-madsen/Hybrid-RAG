@@ -56,7 +56,7 @@ env:
         name: ace-bifrost-context
         key: workspace-routing-key
   - name: ACE_BIFROST_WORKSPACE_ID
-    value: ace-local-workspace-v2
+    value: "${ACE_LOCAL_WORKSPACE_ID}"
 storage:
   mode: sqlite
   persistence:
@@ -137,7 +137,7 @@ extraContainers:
       - name: ACE_WORKSPACE_ROOT
         value: /workspace/Hybrid-RAG
       - name: ACE_WORKSPACE_ID
-        value: ace-local-workspace-v2
+        value: "${ACE_LOCAL_WORKSPACE_ID}"
       - name: ACE_ALLOWED_ROOTS
         value: /workspace/Hybrid-RAG
       # Preserve host Git administrative paths for linked Hermes worktrees.

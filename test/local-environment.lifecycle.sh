@@ -739,9 +739,18 @@ case "$1" in
       exit 3
     fi
     owner=''
+    values_file=''
     while [[ "$#" -gt 0 ]]; do
-      if [[ "$1" == --labels ]]; then owner="$2"; shift 2; else shift; fi
+      case "$1" in
+        --labels) owner="$2"; shift 2 ;;
+        --values) values_file="$2"; shift 2 ;;
+        *) shift ;;
+      esac
     done
+    if [[ "$release" == bifrost ]]; then
+      [[ -f "$values_file" ]] || { printf '%s\n' 'Bifrost values file was not rendered' >&2; exit 3; }
+      cp -- "$values_file" "$ACE_LOCAL_TEST_ROOT/rendered-bifrost-values.yaml"
+    fi
     printf '%s\n' "${owner#*=}" >"$ACE_LOCAL_HELM_TEST_RELEASE_DIR/$release"
     ;;
   uninstall)
@@ -827,6 +836,15 @@ KUBECTL
       ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
       bash "$repository_root/scripts/local-helm-environment.sh" "$@"
   }
+  run_local_helm_with_workspace() {
+    local workspace_root="$1" workspace_id="$2"
+    shift 2
+    ACE_LOCAL_WORKSPACE_ROOT="$workspace_root" ACE_LOCAL_WORKSPACE_ID="$workspace_id" \
+      PATH="$test_root/bin:$PATH" KUBECONFIG="$test_root/kubeconfig" HOME="$home_path" \
+      ACE_LOCAL_TEST_ROOT="$test_root" ACE_LOCAL_TEST_HELM=1 \
+      ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
+      bash "$repository_root/scripts/local-helm-environment.sh" "$@"
+  }
 
   mkdir -p "$test_root/kubernetes-secrets"
   printf '%s\n' foreign-owner >"$test_root/kubernetes-secrets/ace-bifrost-context"
@@ -872,7 +890,24 @@ KUBECTL
     || fail 'uninstall removed releases before detecting a foreign Helm release'
   rm -- "$release_state_dir/bifrost"
 
-  run_local_helm install
+  local test_workspace_root="$test_root/trpc-workspace"
+  local test_workspace_id='ace-cbm-trpc-test-v1'
+  mkdir -p -- "$test_workspace_root"
+  git -C "$test_workspace_root" init -q
+  run_local_helm_with_workspace "$test_workspace_root" "$test_workspace_id" install
+  local rendered_values="$test_root/rendered-bifrost-values.yaml"
+  [[ -f "$rendered_values" ]] || fail 'Bifrost values were not captured after rendering'
+  rendered_workspace_ids="$(grep -n -A1 'WORKSPACE_ID' "$rendered_values" || true)"
+  [[ "$(grep -Fc "value: \"$test_workspace_id\"" "$rendered_values")" -eq 2 ]] \
+    || fail "ACE and Bifrost did not receive the same overridden workspace ID: $rendered_workspace_ids"
+  grep -Fq 'value: /workspace/Hybrid-RAG' "$rendered_values" \
+    || fail 'ACE workspace mount path was not rendered'
+  grep -Fq "path: \"$test_workspace_root\"" "$rendered_values" \
+    || fail 'ACE workspace hostPath did not use the pinned task source'
+  grep -Fq "mountPath: \"$test_workspace_root\"" "$rendered_values" \
+    || fail 'Hermes Git root was not mounted read-only at its pinned host path'
+  grep -Fq "path: \"$test_workspace_root/.git\"" "$rendered_values" \
+    || fail 'ACE Git common directory did not follow the selected workspace'
   local token_hash
   token_hash="$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')"
   [[ "$(stat -c '%a' "$home_path/.config/ace/local-bifrost-context-token")" == 600 ]] \
@@ -881,7 +916,7 @@ KUBECTL
     ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
     kubectl --kubeconfig "$test_root/kubeconfig" --namespace ace-local \
       set image statefulset/bifrost bifrost=ace-local/test:external-field-manager
-  run_local_helm install
+  run_local_helm_with_workspace "$test_workspace_root" "$test_workspace_id" install
   [[ "$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')" == "$token_hash" ]] \
     || fail 'repeated install rotated the internal RPC token'
   [[ "$(grep -c '^helm .*upgrade --install bifrost .*--force-conflicts$' "$helm_log" || true)" -eq 2 ]] \
