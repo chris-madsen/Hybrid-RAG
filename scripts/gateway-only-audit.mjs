@@ -50,6 +50,7 @@ const nativeHermesReferences = {
     "from tools.\u006dcp_tool_lifecycle import shutdown_\u006dcp_servers",
     "raw[\"\u006dcp_servers\"][NATIVE_ID][\"command\"], os.environ[\"HERMES_HOME\"],",
     "names = discover_\u006dcp_tools([NATIVE_ID])",
+    "assert discover_\u006dcp_tools([NATIVE_ID]) == []",
     "matching = [server for server in \u006dcp_tool._servers.values() if server.name == NATIVE_ID]",
     "prefix = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "shutdown_\u006dcp_servers(names={NATIVE_ID})",
