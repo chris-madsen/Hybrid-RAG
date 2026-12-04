@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sourceRangeFromByteOffsets } from '../src/domain/utf8-range.js';
+import { exactUtf8ByteRange, sourceRangeFromByteOffsets } from '../src/domain/utf8-range.js';
 
 test('UTF-8 byte offsets use exact one-based columns across CRLF, Unicode and EOF', () => {
   const source = Buffer.from('αβ\r\nthird😀line\nlast');
@@ -30,4 +30,17 @@ test('many large-file symbol offsets preserve exact line identity', () => {
       startLine: index + 1, startColumn: 1, endLine: index + 1, endColumn: 7,
     });
   }
+});
+
+
+test('absolute byte ranges reject split codepoints and positions inside CRLF', () => {
+  const source = Buffer.from('é\r\n😀\r\n');
+  assert.equal(sourceRangeFromByteOffsets(source, 1, 2), undefined);
+  assert.equal(sourceRangeFromByteOffsets(source, 0, 1), undefined);
+  assert.equal(sourceRangeFromByteOffsets(source, 0, 3), undefined);
+  assert.equal(sourceRangeFromByteOffsets(source, 3, 4), undefined);
+  assert.equal(sourceRangeFromByteOffsets(source, 4, 5), undefined);
+  const range = sourceRangeFromByteOffsets(source, 2, 4);
+  assert.ok(range);
+  assert.deepEqual(exactUtf8ByteRange(source, range), { offset: 2, length: 2 });
 });

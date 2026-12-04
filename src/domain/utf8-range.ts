@@ -42,7 +42,7 @@ export const exactUtf8ByteRange = (
   if (startLine === undefined || endLine === undefined) return undefined;
   const from = startLine.start + (range.startColumn - 1);
   const until = endLine.start + (range.endColumn - 1);
-  if (from < startLine.start || from >= startLine.end || until < endLine.start || until > endLine.end || until <= from) {
+  if (from < startLine.start || from > startLine.end || until < endLine.start || until > endLine.end || until <= from) {
     return undefined;
   }
   try {
@@ -79,7 +79,7 @@ export const exactUtf8Span = (
   const resolved = exactUtf8ByteRange(bytes, range);
   return resolved === undefined
     ? undefined
-    : new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(resolved.offset, resolved.offset + resolved.length));
+    : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(resolved.offset, resolved.offset + resolved.length));
 };
 
 /**
@@ -92,20 +92,13 @@ export const exactUtf8SourceSpan = (
   bytes: Uint8Array,
   range: Utf8ByteRange,
 ): string | undefined => {
-  const first = lineBounds(bytes, range.startLine);
   const last = lineBounds(bytes, range.endLine);
-  if (first === undefined || last === undefined || range.startLine > range.endLine) return undefined;
-  const startColumn = range.startColumn ?? 1;
-  const endColumn = range.endColumn ?? last.end - last.start + 1;
-  if (!validPoint(startColumn) || !validPoint(endColumn)) return undefined;
-  const from = first.start + startColumn - 1;
-  const to = last.start + endColumn - 1;
-  if (from < first.start || from > first.end || to < last.start || to > last.end || to <= from) return undefined;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(from, to));
-  } catch {
-    return undefined;
-  }
+  if (last === undefined) return undefined;
+  return exactUtf8Span(bytes, {
+    ...range,
+    startColumn: range.startColumn ?? 1,
+    endColumn: range.endColumn ?? last.end - last.start + 1,
+  });
 };
 
 const sourceLineStarts = (source: Uint8Array): readonly number[] => {
@@ -148,6 +141,12 @@ const sourceRangeWithLineStarts = (
 /** Convert an authoritative absolute UTF-8 byte range to the source range. */
 export const sourceRangeFromByteOffsets = (
   source: Uint8Array, startOffset: number, endOffset: number,
-): Utf8ByteRange | undefined =>
-  sourceRangeWithLineStarts(sourceLineStarts(source), source.byteLength, startOffset, endOffset);
+): Utf8ByteRange | undefined => {
+  const range = sourceRangeWithLineStarts(sourceLineStarts(source), source.byteLength, startOffset, endOffset);
+  if (range === undefined) return undefined;
+  const verified = exactUtf8ByteRange(source, range);
+  // Never publish a coordinate that cannot round-trip to the original bytes:
+  // split UTF-8 codepoints and positions inside CRLF are not source ranges.
+  return verified?.offset === startOffset && verified.length === endOffset - startOffset ? range : undefined;
+};
 

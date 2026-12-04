@@ -44,3 +44,5 @@ Hosted checks passed on intermediate commit `7b1a5b92332bbb77a20a7ab97de9bd0d30a
 - Old projection E2E jobs previously waited for a retired startup event and timed out. Fail explicitly until the coordinator replaces them with real native-client/admission tests. The required gates remain red, not waived. This is not a new successful integration oracle.
 
 Historical evidence review: the old holdout reader previously delegated to the active request validator. #441 rejects the old wire mode, so that would break validation of every historical capture after integration. The reader now verifies only the frozen mock text-envelope and recorded receipt/body layouts; it cannot sign, send, or authorize a request. Old acceptance results remain historical, not evidence for the new route.
+
+Exact-byte review: consolidate optional-column source extraction on the same validated UTF-8 range helper. Preserve BOM bytes in exact source slices; reject absolute offsets that split UTF-8 codepoints or CRLF and cannot round-trip. This is source verification, not a new retrieval algorithm. The previous historical mapping label policy remains unchanged.
