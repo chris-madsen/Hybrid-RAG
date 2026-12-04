@@ -8,6 +8,48 @@ if [[ "$action" == 'install' ]]; then
   native_trusted_workspace="${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false}"
   [[ "$native_trusted_workspace" == true || "$native_trusted_workspace" == false ]] \
     || { printf '%s\n' 'ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false.' >&2; exit 2; }
+  context_external_llm_opt_in="${ACE_CONTEXT_EXTERNAL_LLM_OPT_IN:-false}"
+  [[ "$context_external_llm_opt_in" == true || "$context_external_llm_opt_in" == false ]] \
+    || { printf '%s\n' 'ACE_CONTEXT_EXTERNAL_LLM_OPT_IN must be true or false.' >&2; exit 2; }
+  context_allowed_llm_providers_json="${ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON:-[]}"
+  context_allowed_llm_models_json="${ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON:-}"
+  [[ -n "$context_allowed_llm_models_json" ]] || context_allowed_llm_models_json='{}'
+  context_allowed_llm_destinations_json="${ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON:-[]}"
+  context_allowed_llm_data_classes_json="${ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON:-[]}"
+  context_allowed_llm_streaming_routes_json="${ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]}"
+  validate_json_shape() {
+    local name="$1" raw="$2" expression="$3"
+    if ! jq -e "$expression" >/dev/null <<<"$raw"; then
+      printf 'Invalid JSON policy input: %s\n' "$name" >&2
+      exit 2
+    fi
+  }
+  json_string_array='type == "array" and all(.[]; type == "string" and length > 0)'
+  validate_json_shape ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON "$context_allowed_llm_providers_json" "$json_string_array"
+  validate_json_shape ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON "$context_allowed_llm_destinations_json" "$json_string_array"
+  validate_json_shape ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON "$context_allowed_llm_data_classes_json" \
+    'type == "array" and all(.[]; . == "private_source" or . == "private_conversation" or . == "project_document" or . == "public")'
+  validate_json_shape ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON "$context_allowed_llm_models_json" \
+    'type == "object" and all(to_entries[]; (.key | type == "string" and length > 0) and (.value | type == "array" and all(.[]; type == "string" and length > 0)))'
+  validate_json_shape ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON "$context_allowed_llm_streaming_routes_json" \
+    'type == "array" and all(.[]; type == "object" and (.provider | type == "string" and length > 0) and (.model | type == "string" and length > 0) and (.destination | type == "string" and length > 0))'
+  if ! jq -e --argjson providers "$context_allowed_llm_providers_json" \
+    --argjson models "$context_allowed_llm_models_json" \
+    --argjson destinations "$context_allowed_llm_destinations_json" \
+    'all(.[]; . as $route | ($providers | index($route.provider)) != null and (($models[$route.provider] // []) | index($route.model)) != null and ($destinations | index($route.destination)) != null)' \
+    <<<"$context_allowed_llm_streaming_routes_json" >/dev/null; then
+    printf '%s\n' 'Streaming route allowlist must be a subset of provider/model/destination allowlists.' >&2
+    exit 2
+  fi
+  if [[ "$context_external_llm_opt_in" == true ]]; then
+    for policy_json in "$context_allowed_llm_providers_json" "$context_allowed_llm_models_json" \
+      "$context_allowed_llm_destinations_json" "$context_allowed_llm_data_classes_json"; do
+      jq -e 'length > 0' >/dev/null <<<"$policy_json" || {
+        printf '%s\n' 'External LLM opt-in requires non-empty provider, model, destination and data-class allowlists.' >&2
+        exit 2
+      }
+    done
+  fi
   workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
   [[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
     || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must be an absolute, existing non-symlink directory.' >&2; exit 2; }
@@ -273,9 +315,15 @@ install_local_helm_environment() {
   fi
   # JSON string escapes are valid in YAML double-quoted scalars. Keep the
   # canonical filesystem identity unchanged and escape only at rendering.
-  local yaml_workspace_root yaml_git_common_dir
+  local yaml_workspace_root yaml_git_common_dir yaml_allowed_llm_providers yaml_allowed_llm_models
+  local yaml_allowed_llm_destinations yaml_allowed_llm_data_classes yaml_allowed_llm_streaming_routes
   yaml_workspace_root="$(jq -rn --arg path "$ACE_LOCAL_WORKSPACE_ROOT" '$path | @json | .[1:-1]')"
   yaml_git_common_dir="$(jq -rn --arg path "$ACE_LOCAL_GIT_COMMON_DIR" '$path | @json | .[1:-1]')"
+  yaml_allowed_llm_providers="$(jq -rn --arg value "$context_allowed_llm_providers_json" '$value | @json | .[1:-1]')"
+  yaml_allowed_llm_models="$(jq -rn --arg value "$context_allowed_llm_models_json" '$value | @json | .[1:-1]')"
+  yaml_allowed_llm_destinations="$(jq -rn --arg value "$context_allowed_llm_destinations_json" '$value | @json | .[1:-1]')"
+  yaml_allowed_llm_data_classes="$(jq -rn --arg value "$context_allowed_llm_data_classes_json" '$value | @json | .[1:-1]')"
+  yaml_allowed_llm_streaming_routes="$(jq -rn --arg value "$context_allowed_llm_streaming_routes_json" '$value | @json | .[1:-1]')"
   env \
     ACE_LOCAL_IMAGE_TAG="$image_tag" \
     ACE_LOCAL_WORKSPACE_ROOT="$yaml_workspace_root" \
@@ -283,7 +331,13 @@ install_local_helm_environment() {
     ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT" \
     ACE_LOCAL_GIT_COMMON_DIR="$yaml_git_common_dir" \
     ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE="$native_trusted_workspace" \
-    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE" \
+    ACE_CONTEXT_EXTERNAL_LLM_OPT_IN="$context_external_llm_opt_in" \
+    ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON="$yaml_allowed_llm_providers" \
+    ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON="$yaml_allowed_llm_models" \
+    ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON="$yaml_allowed_llm_destinations" \
+    ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON="$yaml_allowed_llm_data_classes" \
+    ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON="$yaml_allowed_llm_streaming_routes" \
+    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE \$ACE_CONTEXT_EXTERNAL_LLM_OPT_IN \$ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON \$ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON \$ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON \$ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON \$ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON" \
       <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts
