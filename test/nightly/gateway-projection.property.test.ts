@@ -15,11 +15,11 @@ const attestation = (): Record<string, unknown> => ({
 const validRequest = (): Record<string, unknown> => {
   const bodyBase64 = Buffer.from(JSON.stringify({ model: 'fixture-model', store: false, input: 'fixture query' }), 'utf8').toString('base64');
   return {
-    schemaVersion: 'ace.context.v3', protocol: 'openai.responses', requestId: 'nightly-request',
-    attemptGroupId: 'nightly-attempt', agentSessionId: 'nightly-session', workspaceId: 'nightly-workspace',
+    schemaVersion: 'ace.context.v3', protocol: 'openai.responses', requestId: 'ace-' + 'a'.repeat(32),
+    attemptGroupId: 'ace-' + 'a'.repeat(32), agentSessionId: 'nightly-session', workspaceId: 'nightly-workspace',
     dataClass: 'private', provider: 'fixture-provider', model: 'fixture-model', bodyBase64,
     bodySha256: createHash('sha256').update(Buffer.from(bodyBase64, 'base64')).digest('hex'),
-    query: 'fixture query', projectionMode: 'bifrost_hook', deadlineEpochMs: Date.now() + 60_000,
+    projectionMode: 'native_policy_only', deadlineEpochMs: Date.now() + 60_000,
     attestation: attestation(),
   };
 };
@@ -37,11 +37,6 @@ test('native contract properties accept declared enum strings and reject coercio
     assert.ok(allowed?.length, `schema enum missing for ${field}`);
     for (const value of allowed) {
       const request = { ...validRequest(), [field]: value };
-      if (field === 'projectionMode' && value === 'native_policy_only') {
-        delete request.query;
-        request.requestId = 'ace-' + 'a'.repeat(32);
-        request.attemptGroupId = request.requestId;
-      }
       assert.equal(validateResponsesProjectionRequest(request)._tag, 'Ok');
     }
     for (const value of [[allowed[0]], { value: allowed[0] }, null, 0, `unknown-${field}`]) {
@@ -91,21 +86,13 @@ test('bounded unknown-field generation is rejected at both strict object boundar
   }
 });
 
-test('projection mode enforces the query and native request identity independently of enum validity', () => {
-  const legacy = validRequest();
-  delete legacy.query;
-  assert.equal(validateResponsesProjectionRequest(legacy)._tag, 'Err');
-
+test('legacy mode, any query and mismatched native identity are rejected', () => {
   const native = validRequest();
-  native.projectionMode = 'native_policy_only';
-  assert.equal(validateResponsesProjectionRequest(native)._tag, 'Err');
-  delete native.query;
-  assert.equal(validateResponsesProjectionRequest(native)._tag, 'Err');
-  native.requestId = 'ace-' + 'a'.repeat(32);
-  native.attemptGroupId = native.requestId;
   assert.equal(validateResponsesProjectionRequest(native)._tag, 'Ok');
+  assert.equal(validateResponsesProjectionRequest({ ...native, projectionMode: 'bifrost_hook' })._tag, 'Err');
   for (const query of ['not permitted', '', null]) {
     assert.equal(validateResponsesProjectionRequest({ ...native, query })._tag, 'Err');
   }
+  assert.equal(validateResponsesProjectionRequest({ ...native, requestId: 'old-id' })._tag, 'Err');
   assert.equal(validateResponsesProjectionRequest({ ...native, attemptGroupId: 'other' })._tag, 'Err');
 });

@@ -180,7 +180,7 @@ export const makeGatewayAttemptAuthorizationService = (
       if (request.deadlineEpochMs <= now) return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security);
 
       const receipt = verifyGatewayReceipt(request.projectionReceipt, security.receiptSigningKey, now);
-      if (receipt._tag === 'Err') return yield* sendBlock(request, 'PROJECTION_RECEIPT_INVALID', security);
+      if (receipt._tag === 'Err' || receipt.value.version !== 2) return yield* sendBlock(request, 'PROJECTION_RECEIPT_INVALID', security);
       const claims = receipt.value;
       // A valid HMAC is not a perpetual policy permit. Reject receipts
       // minted before (or for a different version than) the policy currently
@@ -199,12 +199,12 @@ export const makeGatewayAttemptAuthorizationService = (
         || claims.deadlineEpochMs !== request.deadlineEpochMs) {
         return yield* sendBlock(request, 'ATTEMPT_BINDING_MISMATCH', security);
       }
-      const receiptPurpose = claims.version === 2 ? 'native_policy_only' : 'legacy_projection';
+      const receiptPurpose = 'native_policy_only' as const;
       let observation = observeNativeInput(request, receiptPurpose);
       if (!claimAttempt(request.attemptId, claims.deadlineEpochMs, now)) {
         return yield* sendBlock(request, 'ATTEMPT_REPLAYED_OR_CAPACITY_EXHAUSTED', security, observation);
       }
-      if (claims.version === 2 && request.destination !== claims.destination) {
+      if (request.destination !== claims.destination) {
         return yield* sendBlock(request, 'NATIVE_ADMISSION_DESTINATION_CHANGED', security, observation);
       }
       if (!security.allowedProviders.some((provider) => provider.toLowerCase() === request.provider.toLowerCase())) {
@@ -248,22 +248,17 @@ export const makeGatewayAttemptAuthorizationService = (
         return yield* sendBlock(request, 'STREAMING_ROUTE_NOT_ALLOWED', security, observation);
       }
       const secretDetected = containsLikelySecret(bodyText);
-      let paths: readonly string[] = [];
-      if (claims.version === 2) {
-        // This initial offline contract requires exact prepared bytes. Only
-        // a qualified final-wire capture may justify broader normalization.
-        if (request.bodySha256 !== claims.projectedBodySha256) {
-          return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security, observation);
-        }
-        if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security, observation);
-        const source = yield* verifyNativeSourceAccess(request, security);
-        if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
-          return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security, observation);
-        }
-        paths = source.value.paths;
-        if (request.deadlineEpochMs <= security.clock.nowMs()) {
-          return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security, observation);
-        }
+      if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security, observation);
+      if (request.bodySha256 !== claims.projectedBodySha256) {
+        return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security, observation);
+      }
+      const source = yield* verifyNativeSourceAccess(request, security);
+      if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
+        return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security, observation);
+      }
+      const paths = source.value.paths;
+      if (request.deadlineEpochMs <= security.clock.nowMs()) {
+        return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security, observation);
       }
       const workspace = makeWorkspaceId(request.workspaceId);
       if (workspace._tag === 'Err') return workspace;

@@ -32,11 +32,11 @@ const attestation = {
 const req = (override:Partial<ResponsesProjectionRequest> = {}, requestBody:unknown = input):ResponsesProjectionRequest=>{
   const bodyBase64 = body(requestBody);
   return {
-    schemaVersion:'ace.context.v3', protocol:'openai.responses', requestId:'r1', attemptGroupId:'a1',
+    schemaVersion:'ace.context.v3', protocol:'openai.responses', requestId:'ace-'+'a'.repeat(32), attemptGroupId:'ace-'+'a'.repeat(32),
     agentSessionId:'hermes-session', workspaceId:'workspace-1', dataClass:'private',
     provider:'openai', model:'openai/gpt-test', bodyBase64,
     bodySha256:createHash('sha256').update(Buffer.from(bodyBase64, 'base64')).digest('hex'),
-    query:'entrypoint found', projectionMode:'bifrost_hook', deadlineEpochMs:Date.now() + 60000,
+    projectionMode:'native_policy_only', deadlineEpochMs:Date.now() + 60000,
     attestation, ...override,
   };
 };
@@ -52,7 +52,7 @@ test('v3 ACE context RPC validates exact original provider bytes and rejects unk
 test('native tool/reasoning input is preserved, original items stay in order', ()=>{
   const request = req();const d = decodeNativeResponsesBody(request);
   assert.equal(d._tag, 'Ok');if (d._tag === 'Err') return;
-  assert.equal(bodyQueryMatches(d.value, request.query), true);
+  assert.equal(bodyQueryMatches(d.value, 'entrypoint found'), true);
   const out = addVerifiedContextToResponses(d.value, 'context src/a.ts:3');
   assert.equal(out._tag, 'Ok');if (out._tag === 'Err') return;
   const parsed = JSON.parse(Buffer.from(out.value, 'base64').toString('utf8')) as Record<string, any>;
@@ -125,7 +125,6 @@ test('opaque native number lexemes survive context injection without floating-po
   const original = req({
     bodyBase64: bytes.toString('base64'),
     bodySha256: createHash('sha256').update(bytes).digest('hex'),
-    query: 'entrypoint found',
   });
   const decoded = decodeNativeResponsesBody(original);
   assert.equal(decoded._tag, 'Ok');

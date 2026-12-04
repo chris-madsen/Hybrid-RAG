@@ -15,7 +15,7 @@ const maxBytes = 4 * 1024 * 1024;
 const fields = new Set([
   'schemaVersion', 'protocol', 'requestId', 'attemptGroupId', 'agentSessionId',
   'workspaceId', 'dataClass', 'provider', 'model', 'bodyBase64', 'bodySha256',
-  'query', 'projectionMode', 'deadlineEpochMs', 'attestation',
+  'projectionMode', 'deadlineEpochMs', 'attestation',
 ]);
 const nonempty = (x: unknown): x is string => typeof x === 'string' && x.trim().length > 0;
 const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -29,16 +29,12 @@ export const validateResponsesProjectionRequest = (value: unknown): Result<Respo
   if (value.schemaVersion !== 'ace.context.v3' || value.protocol !== 'openai.responses') {
     return rejected('protocol', 'native Responses v2 only; alternate provider protocols are rejected');
   }
-  if (value.projectionMode !== 'bifrost_hook' && value.projectionMode !== 'native_policy_only') {
-    return rejected('projectionMode', 'unsupported native Responses preparation mode');
+  if (value.projectionMode !== 'native_policy_only') {
+    return rejected('projectionMode', 'only native policy-only admission is supported');
   }
-  if (value.projectionMode === 'bifrost_hook' && !nonempty(value.query)) {
-    return rejected('query', 'legacy projection requires a body-bound query');
-  }
-  if (value.projectionMode === 'native_policy_only'
-    && ('query' in value || typeof value.requestId !== 'string'
-      || !/^ace-[a-f0-9]{32}$/u.test(value.requestId) || value.attemptGroupId !== value.requestId)) {
-    return rejected('request', 'policy-only preparation requires native request identity and no retrieval query');
+  if (typeof value.requestId !== 'string' || !/^ace-[a-f0-9]{32}$/u.test(value.requestId)
+    || value.attemptGroupId !== value.requestId) {
+    return rejected('request', 'policy-only preparation requires native request identity');
   }
   for (const key of ['requestId', 'attemptGroupId', 'agentSessionId', 'workspaceId', 'provider', 'model', 'bodyBase64', 'bodySha256']) {
     if (!nonempty(value[key])) return rejected(key, 'missing required Responses identity');
@@ -70,8 +66,7 @@ export const validateResponsesProjectionRequest = (value: unknown): Result<Respo
 };
 
 // A native Responses body may contain arbitrary tool/reasoning/multimodal
-// objects. We never interpret or convert them. Only the additive developer
-// message is inserted; all existing input items stay identical and in order.
+// objects. Admission validates them but forwards the original bytes unchanged.
 export const decodeNativeResponsesBody = (
   request: Pick<ResponsesProjectionRequest, 'bodyBase64' | 'model'>,
 ): Result<Record<string, unknown>, DomainError> => {
@@ -107,6 +102,7 @@ export const decodeNativeResponsesBody = (
   return ok(value);
 };
 
+// Historical projection evidence helpers: no live Gateway consumer.
 const visibleQuery = (body: Record<string, unknown>): string | null => {
   if (typeof body.input === 'string') return body.input;
   if (!Array.isArray(body.input)) return null;

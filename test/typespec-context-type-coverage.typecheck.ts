@@ -21,8 +21,8 @@ type Expect<Value extends true> = Value;
 type RequestVersionMatches = Expect<Equal<GeneratedProjectionRequest['schemaVersion'], ResponsesProjectionRequest['schemaVersion']>>;
 type RequestProtocolMatches = Expect<Equal<GeneratedProjectionRequest['protocol'], ResponsesProjectionRequest['protocol']>>;
 type RequestFieldsMatch = Expect<Equal<
-  GeneratedProjectionRequest['bodySha256' | 'bodyBase64' | 'query' | 'deadlineEpochMs'],
-  ResponsesProjectionRequest['bodySha256' | 'bodyBase64' | 'query' | 'deadlineEpochMs']
+  GeneratedProjectionRequest['bodySha256' | 'bodyBase64' | 'projectionMode' | 'deadlineEpochMs'],
+  ResponsesProjectionRequest['bodySha256' | 'bodyBase64' | 'projectionMode' | 'deadlineEpochMs']
 >>;
 type AttestationSessionMatches = Expect<Equal<GeneratedHostAttestation['sessionId'], HostCompactionAttestation['sessionId']>>;
 type AttestationHistoryMatches = Expect<Equal<GeneratedHostAttestation['providerManagedHistoryCapability'], HostCompactionAttestation['providerManagedHistoryCapability']>>;
@@ -39,7 +39,7 @@ type DomainSendDecisionCoversGenerated = Expect<PhysicalSendAttemptDecision exte
 const request: GeneratedProjectionRequest = {
   schemaVersion: 'ace.context.v3', protocol: 'openai.responses', requestId: 'r1', attemptGroupId: 'a1',
   agentSessionId: 's1', workspaceId: 'ws1', dataClass: 'private', provider: 'openai', model: 'openai/model',
-  bodyBase64: 'e30=', bodySha256: 'a'.repeat(64), query: 'query', projectionMode: 'bifrost_hook',
+  bodyBase64: 'e30=', bodySha256: 'a'.repeat(64), projectionMode: 'native_policy_only',
   deadlineEpochMs: 1, attestation: {
     hostBuildDigest: 'a'.repeat(64), sessionId: 's1', activeEngineId: 'bifrost-visible-request-only',
     effectiveCompressionControlsDigest: 'b'.repeat(64), durableActiveTranscriptRevision: 'unattested',
@@ -49,7 +49,7 @@ const request: GeneratedProjectionRequest = {
 };
 const prepared: GeneratedProjectionDecision = {
   kind: 'PREPARED', baseBodySha256: 'a'.repeat(64), projectedBodySha256: 'b'.repeat(64),
-  bodyBase64: 'e30=', projectionReceipt: 'receipt', reasonCode: 'VERIFIED_CONTEXT_ADDED',
+  bodyBase64: 'e30=', projectionReceipt: 'receipt', reasonCode: 'POLICY_ONLY_PREPARED',
 };
 const blocked: GeneratedProjectionDecision = { kind: 'BLOCK', baseBodySha256: 'a'.repeat(64), reasonCode: 'NOT_READY' };
 const samples: readonly [GeneratedProjectionRequest, GeneratedProjectionDecision, GeneratedProjectionDecision] = [request, prepared, blocked];

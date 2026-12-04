@@ -7,20 +7,14 @@ import { validateNativeResponsesStreamingRoutes } from '../src/application/gatew
 import { makeResponsesProjectionService } from '../src/application/responses-projection-service.js';
 import { verifyGatewayReceipt, verifyProjectionReceipt } from '../src/application/projection-receipt.js';
 import { handleContextRpcHttp, createContextRpcServer } from '../src/transport/context-rpc-http.js';
-import { makeContextTransformService, type ContextTransformService, type AceTransformResult } from '../src/application/context-transform-service.js';
 import type { ResponsesProjectionRequest } from '../src/domain/responses-projection.js';
 import { defaultLocalPolicy } from '../src/domain/policy.js';
 import type { DataClass, ProjectDataPolicy, SafeAuditRecord } from '../src/domain/policy.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
-import type { WorkspaceRecord } from '../src/domain/workspace.js';
-import type { ContextBundle } from '../src/domain/retrieval.js';
-import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
 import { domainError } from '../src/domain/errors.js';
 import { err, ok } from '../src/domain/result.js';
 import type { GatewayProjectionSecurity } from '../src/application/gateway-security-contract.js';
 
-const sourcePlan = resolveExplicitSourceRequirements({ required: ['code'] });
-if (sourcePlan._tag === 'Err') throw new Error(sourcePlan.error.message);
 const hash = (x: string): string => createHash('sha256').update(x).digest('hex');
 const subscriptionResponsesUrl = 'https://chatgpt.com/backend-api/codex/responses';
 const encodeBase64Utf8 = (value: string): string => {
@@ -47,10 +41,10 @@ const req = (override: Partial<ResponsesProjectionRequest> = {}, bodyValue: unkn
   const bodyBase64 = encodeBase64Utf8(bodyText);
   return {
     schemaVersion: 'ace.context.v3', protocol: 'openai.responses',
-    requestId: 'r1', attemptGroupId: 'g1', agentSessionId: 's1',
+    requestId: 'ace-' + 'a'.repeat(32), attemptGroupId: 'ace-' + 'a'.repeat(32), agentSessionId: 's1',
     workspaceId: 'ws1', dataClass: 'private', provider: 'openai', model: native.model,
     bodyBase64, bodySha256: hash(bodyText),
-    query: 'entrypoint here', projectionMode: 'bifrost_hook', deadlineEpochMs: Date.now() + 30000,
+    projectionMode: 'native_policy_only', deadlineEpochMs: Date.now() + 30000,
     attestation: {
       hostBuildDigest: hash('host'), sessionId: 's1', activeEngineId: 'bifrost-visible-request-only',
       effectiveCompressionControlsDigest: hash('controls'),
@@ -61,24 +55,13 @@ const req = (override: Partial<ResponsesProjectionRequest> = {}, bodyValue: unkn
     ...override,
   };
 };
-const example: AceTransformResult = {
-  schemaVersion: 1, requestId: 'r1', sessionId: 's1', turnId: 'g1',
-  workspaceId: 'ws1' as never, status: 'ready',
-  contextText: 'src/main.ts:20 confirmed', evidence: [],
-  selectedEvidenceIds: ['ev1'], omittedEvidenceIds: [], estimatedTokens: 5,
-  tokenCountMode: 'character_estimate', providerIdentities: {},
-  receiptId: 'r', providerRequestId: 'p',
-  limitations: ['character token estimate only'],
-};
 interface MakeOptions {
-  readonly result?: Partial<AceTransformResult>;
   readonly deny?: boolean;
   readonly allowedProviders?: readonly string[];
   readonly allowedModelsByProvider?: Readonly<Record<string, readonly string[]>>;
   readonly allowedDataClasses?: readonly Exclude<DataClass, 'secret'>[];
   readonly allowedDestinations?: readonly string[];
   readonly allowedStreamingRoutes?: GatewayProjectionSecurity['allowedStreamingRoutes'];
-  readonly context?: ContextTransformService;
   readonly audit?: GatewayProjectionSecurity['audit'];
 }
 const makeSecurity = (options: MakeOptions = {}): GatewayProjectionSecurity => {
@@ -87,7 +70,7 @@ const makeSecurity = (options: MakeOptions = {}): GatewayProjectionSecurity => {
   const policy: ProjectDataPolicy = {
     ...defaultLocalPolicy(workspace.value), cloudOptIn: options.deny !== true,
     allowedCloudProviders: ['other_external'],
-    allowedCloudDataClassesByProvider: { other_external: options.allowedDataClasses ?? ['private_source'] },
+    allowedCloudDataClassesByProvider: { other_external: options.allowedDataClasses ?? ['private_source', 'private_conversation'] },
   };
   return {
     policy,
@@ -100,88 +83,24 @@ const makeSecurity = (options: MakeOptions = {}): GatewayProjectionSecurity => {
     audit: options.audit ?? { append: () => Effect.succeed(ok(undefined)) },
   };
 };
-const make = (options: MakeOptions = {}) => {
-  const context = options.context ?? { transform: () => Effect.succeed(ok({ ...example, ...(options.result ?? {}) })) };
-  return makeResponsesProjectionService(context, makeSecurity(options));
-};
-test('native policy/Effect produces additive context without mutating function/reasoning/tool items', async () => {
-  const response = await Effect.runPromise(make().projectResponses(req()));
-  assert.equal(response._tag, 'Ok');if (response._tag === 'Err') return;
-  assert.equal(response.value.kind, 'PREPARED');
-  if (response.value.kind !== 'PREPARED') return;
-  const decoded = JSON.parse(decodeBase64Utf8(response.value.bodyBase64)) as {
-    input: unknown[]; tools: unknown; reasoning: unknown; stream: boolean; store: boolean;
-  };
-  assert.deepEqual(decoded.input.slice(1), native.input);
-  assert.deepEqual(decoded.tools, native.tools);
-  assert.deepEqual(decoded.reasoning, native.reasoning);
-  assert.equal(decoded.stream, true);
-  assert.equal(decoded.store, false);
-  assert.equal(response.value.baseBodySha256, req().bodySha256);
-  const receipt = verifyProjectionReceipt(response.value.projectionReceipt, 'test-projection-receipt-secret', Date.now());
-  assert.equal(receipt._tag, 'Ok');
-  if (receipt._tag === 'Ok') assert.equal(receipt.value.projectedBodySha256, response.value.projectedBodySha256);
-});
-
-test('expired projection interrupts in-flight context and drains its finalizer before BLOCK', async () => {
-  let entered = false;
-  let retired = false;
-  const context: ContextTransformService = {
-    transform: () => Effect.onInterrupt(Effect.gen(function* () {
-      entered = true;
-      yield* Effect.never;
-      return ok(example);
-    }), () => Effect.sync(() => { retired = true; })),
-  };
-  const request = req({ deadlineEpochMs: Date.now() + 500 });
-  const result = await Effect.runPromise(make({ context }).projectResponses(request));
-  assert.equal(entered, true);
-  assert.equal(retired, true);
-  assert.deepEqual(result, ok({ kind: 'BLOCK', reasonCode: 'DEADLINE_EXCEEDED', baseBodySha256: request.bodySha256 }));
-});
-
-test('AR02 Native Responses blocks a ready transform that includes unrequested RepoMap evidence', async () => {
-  const context: ContextTransformService = {
-    transform: () => Effect.succeed(ok({
-      ...example,
-      evidence: [{
-        evidenceId: 'unverified-map' as never,
-        source: 'structural',
-        citation: 'repo-map:stale',
-        content: 'SENSITIVE_STALE_MAP_TEXT',
-        proofClass: 'derived',
-        freshness: 'unknown',
-      }],
-    })),
-  };
-  const response = await Effect.runPromise(make({ context }).projectResponses(req()));
-  assert.equal(response._tag, 'Ok');
-  if (response._tag === 'Ok') {
-    assert.equal(response.value.kind, 'BLOCK');
-    if (response.value.kind === 'BLOCK') {
-      assert.equal(response.value.reasonCode, 'UNREQUESTED_SOURCE_EVIDENCE');
-    }
-  }
-});
-
+const fixtureSourceAccess: NonNullable<GatewayProjectionSecurity['nativeSourceAccess']> = () =>
+  Effect.succeed(ok({ scopeSha256: hash('authorized fixture scope'), paths: ['src/main.ts'] }));
+const make = (options: MakeOptions = {}) => makeResponsesProjectionService({ ...makeSecurity(options), nativeSourceAccess: fixtureSourceAccess });
 test('physical-send authorization binds each attempt, consumes IDs once, and fails closed after restart', async () => {
   const requestId = 'ace-' + 'a'.repeat(32);
   const projectionRequest = req({ requestId, attemptGroupId: requestId }, { ...native, stream: false });
   const auditRecords: SafeAuditRecord[] = [];
-  const security = makeSecurity({
+  const security: GatewayProjectionSecurity = { ...makeSecurity({
     allowedDataClasses: ['private_source', 'private_conversation'],
     allowedStreamingRoutes: [{ provider: 'openai', model: native.model, destination: subscriptionResponsesUrl }],
     audit: { append: (record) => {
       auditRecords.push(record);
       return Effect.succeed(ok(undefined));
     } },
-  });
-  const context: ContextTransformService = {
-    transform: () => Effect.succeed(ok({ ...example, requestId, turnId: requestId })),
-  };
-  const projection = await Effect.runPromise(makeResponsesProjectionService(context, security).projectResponses(projectionRequest));
+  }), nativeSourceAccess: fixtureSourceAccess };
+  const projection = await Effect.runPromise(makeResponsesProjectionService(security).projectResponses(projectionRequest));
   assert.equal(projection._tag, 'Ok');
-  if (projection._tag === 'Err' || projection.value.kind !== 'PREPARED') return;
+  if (projection._tag === 'Err' || projection.value.kind !== 'PREPARED') assert.fail('native admission must prepare');
   const attempt = (
     attemptId: string,
     destination = subscriptionResponsesUrl,
@@ -304,7 +223,7 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
   assert.equal(changedDestination._tag, 'Ok');
   if (changedDestination._tag === 'Ok') {
     assert.equal(changedDestination.value.kind, 'BLOCK');
-    if (changedDestination.value.kind === 'BLOCK') assert.equal(changedDestination.value.reasonCode, 'DESTINATION_NOT_ALLOWED');
+    if (changedDestination.value.kind === 'BLOCK') assert.equal(changedDestination.value.reasonCode, 'NATIVE_ADMISSION_DESTINATION_CHANGED');
   }
   // A valid subscription token is not permission to send to an API-key endpoint.
   // The only configured destination is the subscription Codex backend.
@@ -313,7 +232,7 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
   ));
   assert.equal(apiKeyEndpoint._tag, 'Ok');
   if (apiKeyEndpoint._tag === 'Ok' && apiKeyEndpoint.value.kind === 'BLOCK') {
-    assert.equal(apiKeyEndpoint.value.reasonCode, 'DESTINATION_NOT_ALLOWED');
+    assert.equal(apiKeyEndpoint.value.reasonCode, 'NATIVE_ADMISSION_DESTINATION_CHANGED');
   }
 
   const spoofedSubscriptionHost = await Effect.runPromise(authorization.authorizePhysicalSend(
@@ -344,7 +263,7 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
     .authorizePhysicalSend(attempt('bf-attempt-' + '8'.repeat(32), 'https://alternate.example/v1/responses')));
   assert.equal(changedDestinationDataClass._tag, 'Ok');
   if (changedDestinationDataClass._tag === 'Ok' && changedDestinationDataClass.value.kind === 'BLOCK') {
-    assert.equal(changedDestinationDataClass.value.reasonCode, 'DATA_CLASS_DENIED');
+    assert.equal(changedDestinationDataClass.value.reasonCode, 'NATIVE_ADMISSION_DESTINATION_CHANGED');
   }
   const alternateProtocol = await Effect.runPromise(authorization.authorizePhysicalSend(
     attempt('bf-attempt-' + '0'.repeat(32), 'https://api.openai.com/v1/chat/completions'),
@@ -375,7 +294,7 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
 
   const streamingRequest = req({ requestId, attemptGroupId: requestId }, native);
   const streamingProjection = await Effect.runPromise(
-    makeResponsesProjectionService(context, security).projectResponses(streamingRequest),
+    makeResponsesProjectionService(security).projectResponses(streamingRequest),
   );
   assert.equal(streamingProjection._tag, 'Ok');
   if (streamingProjection._tag === 'Err' || streamingProjection.value.kind !== 'PREPARED') return;
@@ -408,7 +327,7 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
   // for either false or omitted stream must still require explicit permission.
   for (const [index, stream] of [false, undefined].entries()) {
     const effectiveRequest = req({ requestId, attemptGroupId: requestId }, { ...native, stream });
-    const prepared = await Effect.runPromise(makeResponsesProjectionService(context, security).projectResponses(effectiveRequest));
+    const prepared = await Effect.runPromise(makeResponsesProjectionService(security).projectResponses(effectiveRequest));
     assert.equal(prepared._tag, 'Ok');
     if (prepared._tag !== 'Ok' || prepared.value.kind !== 'PREPARED') assert.fail('effective-stream fixture must prepare');
     const denied = await Effect.runPromise(disabledStreamingAuthorization.authorizePhysicalSend({
@@ -469,194 +388,15 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
     if (staleReceipt.value.kind === 'BLOCK') assert.equal(staleReceipt.value.reasonCode, 'PROJECTION_RECEIPT_INVALID');
   }
 });
-test('secret-block audit identifies matched source metadata without retaining source text', async () => {
-  const sourceText = 'password: local-only-sample';
-  const contextText = `packages/tests/server/example.test.ts:40\n${sourceText}`;
-  const evidence = {
-    evidenceId: 'ev-secret-diagnostic', source: 'code',
-    citation: 'packages/tests/server/example.test.ts:40-40',
-    content: sourceText, sourceDigest: hash(sourceText), proofClass: 'direct', freshness: 'current',
-  } as unknown as AceTransformResult['evidence'][number];
-  const auditRecords: SafeAuditRecord[] = [];
-  const audit: GatewayProjectionSecurity['audit'] = {
-    append: (record) => Effect.sync(() => {
-      auditRecords.push(record);
-      return ok(undefined);
-    }),
-  };
-  const request = req();
-  const response = await Effect.runPromise(make({
-    result: { contextText, evidence: [evidence] }, audit,
-  }).projectResponses(request));
-
-  assert.deepEqual(response, ok({
-    kind: 'BLOCK', reasonCode: 'SECRET_DETECTED', baseBodySha256: request.bodySha256,
-  }));
-  const denial = auditRecords.find((record) => record.reasonCode === 'SECRET_DETECTED');
-  assert.deepEqual(denial?.secretDetection, {
-    contextSha256: hash(contextText),
-    matchedEvidence: [{
-      evidenceId: 'ev-secret-diagnostic',
-      citation: 'packages/tests/server/example.test.ts:40-40',
-      sourceDigest: hash(sourceText),
-    }],
-    unmatchedContextMatch: false,
-  });
-  assert.equal(JSON.stringify(denial).includes(sourceText), false);
-});
 test('no policy opt-in means BLOCK, not fallthrough', async () => {
   const response = await Effect.runPromise(make({ deny: true }).projectResponses(req()));
   assert.equal(response._tag, 'Ok');
   if (response._tag === 'Ok') assert.equal(response.value.kind, 'BLOCK');
 });
-test('identity mismatch or no retrieved evidence blocks transformation', async () => {
-  for (const changed of [
-    { requestId: 'wrong' }, { selectedEvidenceIds: [] }, { contextText: '' },
-  ]) {
-    const response = await Effect.runPromise(make({ result: changed }).projectResponses(req()));
-    assert.equal(response._tag, 'Ok');
-    if (response._tag === 'Ok') assert.equal(response.value.kind, 'BLOCK');
-  }
-});
-
-test('verified empty context preserves native request byte-for-byte; incomplete remains blocked', async () => {
-  const original = req();
-  const empty = await Effect.runPromise(make({
-    result: { contextText: '', selectedEvidenceIds: [], evidence: [], limitations: [] },
-  }).projectResponses(original));
-  assert.equal(empty._tag, 'Ok');
-  if (empty._tag === 'Ok') {
-    assert.equal(empty.value.kind, 'PREPARED');
-    assert.equal(empty.value.reasonCode, 'VERIFIED_NO_CONTEXT_NEEDED');
-    if (empty.value.kind === 'PREPARED') {
-      assert.equal(empty.value.bodyBase64, original.bodyBase64);
-      assert.equal(empty.value.projectedBodySha256, original.bodySha256);
-      const receipt = verifyProjectionReceipt(empty.value.projectionReceipt, 'test-projection-receipt-secret', Date.now());
-      assert.equal(receipt._tag, 'Ok', 'verified-empty still needs a signed physical-send binding');
-      if (receipt._tag === 'Ok') {
-        assert.equal(receipt.value.baseBodySha256, original.bodySha256);
-        assert.equal(receipt.value.projectedBodySha256, original.bodySha256);
-        assert.equal(receipt.value.evidenceIdsSha256, hash('[]'));
-        assert.equal(receipt.value.contextTextSha256, hash(''));
-      }
-    }
-  }
-  for (const result of [
-    { status: 'partial' as const, contextText: '', selectedEvidenceIds: [], limitations: [] },
-    { contextText: '', selectedEvidenceIds: [], limitations: ['required code source is stale'] },
-  ]) {
-    const denied = await Effect.runPromise(make({ result }).projectResponses(original));
-    assert.equal(denied._tag, 'Ok');
-    if (denied._tag === 'Ok') assert.equal(denied.value.kind, 'BLOCK');
-  }
-});
-
-test('incomplete source coverage and truncated context are distinct fail-closed Gateway reasons', async () => {
-  const reasons = [
-    ['REQUIRED_CODE_COVERAGE_INCOMPLETE', 'TRANSFORM_REQUIRED_CODE_COVERAGE_INCOMPLETE'],
-    ['CONTEXT_BUDGET_TRUNCATED', 'TRANSFORM_CONTEXT_BUDGET_TRUNCATED'],
-  ] as const;
-  for (const [notReadyReason, expected] of reasons) {
-    const response = await Effect.runPromise(make({
-      result: {
-        status: 'partial', notReadyReason,
-        limitations: ['private/path/never-expose.ts: partial'],
-      },
-    }).projectResponses(req()));
-    assert.equal(response._tag, 'Ok');
-    if (response._tag !== 'Ok') continue;
-    assert.equal(response.value.kind, 'BLOCK');
-    assert.equal(response.value.reasonCode, expected);
-    assert.equal(JSON.stringify(response.value).includes('private/path'), false);
-  }
-});
-
-test('hidden provider state and active host compaction block before retrieval', async () => {
-  let transforms = 0;
-  const context: ContextTransformService = { transform: () => {
-    transforms += 1;
-    return Effect.succeed(ok(example));
-  } };
-  for (const attestation of [
-    { ...req().attestation, providerManagedHistoryCapability: 'hidden' as const },
-    { ...req().attestation, hostTranscriptAttested: true, providerManagedHistoryCapability: 'unknown' as const },
-    { ...req().attestation, hostTranscriptAttested: true, compactionEnabled: true },
-    { ...req().attestation, hostTranscriptAttested: true, hostCompactionEpoch: 'unknown' as const },
-  ]) {
-    const response = await Effect.runPromise(make({ context }).projectResponses(req({ attestation })));
-    assert.equal(response._tag, 'Ok');
-    if (response._tag === 'Ok') assert.equal(response.value.kind, 'BLOCK');
-  }
-  assert.equal(transforms, 0);
-});
-
 test('unattested but explicitly stateless native input may prepare context without fabricated provider history evidence', async () => {
   const response = await Effect.runPromise(make().projectResponses(req()));
   assert.equal(response._tag, 'Ok');
   if (response._tag === 'Ok') assert.equal(response.value.kind, 'PREPARED');
-});
-
-test('provider allowlist, cloud opt-in, and private-source policy deny before retrieval', async () => {
-  let transforms = 0;
-  const context: ContextTransformService = { transform: () => {
-    transforms += 1;
-    return Effect.succeed(ok(example));
-  } };
-  for (const service of [
-    make({ context, allowedProviders: ['another-provider'] }),
-    make({ context, allowedModelsByProvider: { openai: ['openai/another-model'] } }),
-    make({ context, deny: true }),
-    make({ context, allowedDataClasses: ['public'] }),
-  ]) {
-    const response = await Effect.runPromise(service.projectResponses(req()));
-    assert.equal(response._tag, 'Ok');
-    if (response._tag === 'Ok') assert.equal(response.value.kind, 'BLOCK');
-  }
-  assert.equal(transforms, 0);
-});
-
-test('secret material in the original request or selected evidence blocks projection', async () => {
-  let transforms = 0;
-  const context: ContextTransformService = { transform: () => {
-    transforms += 1;
-    return Effect.succeed(ok(example));
-  } };
-  const secretInput = {
-    ...native,
-    input: [{ role: 'user', content: 'deploy with api_key=abcd1234567890' }],
-  };
-  const originalSecret = await Effect.runPromise(make({ context }).projectResponses(
-    req({ query: 'deploy with api_key=abcd1234567890' }, secretInput),
-  ));
-  assert.equal(originalSecret._tag, 'Ok');
-  if (originalSecret._tag === 'Ok') assert.equal(originalSecret.value.kind, 'BLOCK');
-  assert.equal(transforms, 0);
-
-  const selectedSecret = await Effect.runPromise(make({
-    result: { contextText: 'deployment api_key=abcd1234567890' },
-  }).projectResponses(req()));
-  assert.equal(selectedSecret._tag, 'Ok');
-  if (selectedSecret._tag === 'Ok') assert.equal(selectedSecret.value.kind, 'BLOCK');
-});
-
-test('body/model/query mismatch and transform failure never become empty success', async () => {
-  let transforms = 0;
-  const context: ContextTransformService = { transform: () => {
-    transforms += 1;
-    return Effect.succeed(ok(example));
-  } };
-  for (const request of [req({ model: 'different-model' }), req({ query: 'unbound query' })]) {
-    const response = await Effect.runPromise(make({ context }).projectResponses(request));
-    assert.ok(response._tag === 'Err' || response.value.kind === 'BLOCK');
-  }
-  assert.equal(transforms, 0);
-
-  const failing: ContextTransformService = {
-    transform: () => Effect.succeed(err(domainError('NOT_READY', 'context', 'fixture unavailable'))),
-  };
-  const response = await Effect.runPromise(make({ context: failing }).projectResponses(req()));
-  assert.equal(response._tag, 'Ok');
-  if (response._tag === 'Ok') assert.equal(response.value.kind, 'BLOCK');
 });
 
 test('audit failure is explicit and blocks native projection', async () => {
@@ -693,180 +433,16 @@ test('native gateway HTTP endpoint requires auth and returns local preparation o
   }
 });
 
-test('native projection forwards only visible input text to incremental receipt assembly', async () => {
-  let seen: readonly string[] | undefined;
-  const context: ContextTransformService = {
-    transform: (args) => {
-      seen = args.visibleNativeInputText;
-      return Effect.succeed(ok(example));
-    },
-  };
-  const response = await Effect.runPromise(make({ context }).projectResponses(req()));
-  assert.equal(response._tag, 'Ok');
-  if (response._tag === 'Ok') assert.equal(response.value.kind, 'PREPARED');
-  assert.deepEqual(seen, ['find entrypoint', 'entrypoint here']);
-});
-
-test('completed empty retrieval and unavailable retrieval have different outcomes', async () => {
-  const workspaceId = makeWorkspaceId('ws1');
-  assert.equal(workspaceId._tag, 'Ok');
-  if (workspaceId._tag === 'Err') return;
-  const workspace: WorkspaceRecord = {
-    workspaceId: workspaceId.value, rootPath: '/workspace',
-    observationEpoch: 1, createdAtMs: 1,
-  };
-  const makeSearch = (complete: boolean, partialSources: string[] = [], proof = true) =>
-    makeContextTransformService({
-      ids: { newRequestId: () => 'search-generated-id' },
-      store: { get: () => Effect.succeed(ok(workspace)) },
-      context: { search: () => Effect.succeed(ok({
-        requestId: 'search-empty' as ContextBundle['requestId'],
-        query: 'summarize the task', evidence: [], warnings: [],
-        partialSources, complete, sourcePlan: sourcePlan.value,
-        ...(proof ? { sourceCoverage: [{
-          source: 'code' as const, requirement: 'required' as const,
-          status: complete ? 'satisfied' as const : 'unavailable' as const,
-        }] } : {}),
-      })) },
-    });
-  const body = { ...native, input: [{ role: 'user', content: 'summarize the task' }] };
-  const request = req({ query: 'summarize the task' }, body);
-  const success = await Effect.runPromise(make({ context: makeSearch(true) }).projectResponses(request));
-  assert.equal(success._tag, 'Ok');
-  if (success._tag === 'Ok') {
-    assert.equal(success.value.kind, 'PREPARED');
-    if (success.value.kind === 'PREPARED') assert.equal(success.value.bodyBase64, request.bodyBase64);
-  }
-  // A provider's complete:true flag is not itself a source-observation receipt.
-  const unverified = await Effect.runPromise(make({
-    context: makeSearch(true, [], false),
-  }).projectResponses(request));
-  assert.equal(unverified._tag, 'Ok');
-  if (unverified._tag === 'Ok') assert.equal(unverified.value.kind, 'BLOCK');
-  const unavailable = await Effect.runPromise(make({
-    context: makeSearch(false, ['code']),
-  }).projectResponses(request));
-  assert.equal(unavailable._tag, 'Ok');
-  if (unavailable._tag === 'Ok') assert.equal(unavailable.value.kind, 'BLOCK');
-});
-
-test('end-to-end native projection keeps Hermes input and sends only references for already-visible verified code', async () => {
-  const code = 'export function locateEntry() {\n  return true;\n}';
-  const workspaceId = makeWorkspaceId('ws1');
-  if (workspaceId._tag === 'Err') throw Error('invalid workspace fixture');
-  const workspace: WorkspaceRecord = {
-    workspaceId: workspaceId.value,
-    rootPath: '/workspace',
-    observationEpoch: 1,
-    createdAtMs: 1,
-    lastObservation: {
-      headRevision: 'a'.repeat(40), observationEpoch: 1,
-      files: [], removedPaths: [], gitStatus: 'available',
-    },
-  };
-  const providerResult: ContextBundle = {
-    requestId: 'search-1' as ContextBundle['requestId'],
-    query: code,
-    evidence: [{
-      evidenceId: 'evidence-code' as ContextBundle['evidence'][number]['evidenceId'],
-      source: 'code', citation: 'src/entrypoint.ts:1-3', content: code,
-      sourceDigest: 'b'.repeat(64) as never,
-      proofClass: 'direct', freshness: 'current',
-    }],
-    warnings: [], partialSources: [], complete: true, sourcePlan: sourcePlan.value,
-  };
-  let searches = 0;
-  const context = makeContextTransformService({
-    ids: { newRequestId: () => 'search-generated-id' },
-    store: { get: () => Effect.succeed(ok(workspace)) },
-    context: { search: () => {
-      searches += 1;
-      return Effect.succeed(ok(providerResult));
-    } },
-  });
-  const nativeWithCode = {
-    ...native,
-    input: [
-      native.input[0],
-      native.input[1],
-      { type: 'function_call_output', call_id: 'call-1', output: code },
-    ],
-  };
-  const prior = req({ query: code }, nativeWithCode);
-  const decision = await Effect.runPromise(make({ context }).projectResponses(prior));
-  assert.equal(decision._tag, 'Ok');
-  if (decision._tag === 'Err') return;
-  assert.equal(decision.value.kind, 'PREPARED', 'all-known evidence must not BLOCK normal Hermes progression');
-  if (decision.value.kind !== 'PREPARED') return;
-  const parsed = JSON.parse(Buffer.from(decision.value.bodyBase64, 'base64').toString('utf8')) as {
-    input: { role?: string; content?: string }[];
-    reasoning: unknown; tools: unknown; store: boolean;
-  };
-  assert.equal(parsed.input.length, nativeWithCode.input.length + 1);
-  assert.deepEqual(parsed.input.slice(1), nativeWithCode.input);
-  assert.match(parsed.input[0]?.content ?? '', /src\/entrypoint\.ts:1-3/u);
-  assert.match(parsed.input[0]?.content ?? '', /known source body/u);
-  assert.ok(!(parsed.input[0]?.content ?? '').includes(code),
-    'developer evidence item must not repeat the already-visible code body');
-  assert.deepEqual(parsed.reasoning, native.reasoning);
-  assert.deepEqual(parsed.tools, native.tools);
-  assert.equal(parsed.store, false);
-  assert.equal(searches, 1, 'native visibility check must not trigger a second retrieval');
-
-  const unseen = await Effect.runPromise(make({ context }).projectResponses(req()));
-  assert.equal(unseen._tag, 'Ok');
-  if (unseen._tag === 'Ok' && unseen.value.kind === 'PREPARED') {
-    const unchanged = JSON.parse(Buffer.from(unseen.value.bodyBase64, 'base64').toString('utf8')) as {
-      input: { content?: string }[];
-    };
-    assert.match(unchanged.input[0]?.content ?? '', /export function locateEntry/u,
-      'unseen source evidence must still be delivered exactly');
-    assert.equal(searches, 2);
-  } else {
-    assert.fail('normal unseen evidence must prepare successfully');
-  }
-});
-
-
 test('native policy-only preparation is query-free, byte-exact and gated by independently verified source access', async () => {
   const requestId = 'ace-' + 'e'.repeat(32);
   const original = req({ requestId, attemptGroupId: requestId }, {
     ...native, input: [{ type: 'function_call_output', call_id: 'call-1', output: 'native tool result' }],
   });
-  const { query, ...binding } = original;
-  assert.equal(query, 'entrypoint here');
+  const binding = original;
   const bodyText = decodeBase64Utf8(original.bodyBase64).replace('"model":', '"opaque":9007199254740993, "model":');
   const request = {
     ...binding, projectionMode: 'native_policy_only' as const,
     bodyBase64: encodeBase64Utf8(bodyText), bodySha256: hash(bodyText),
-  };
-  let transforms = 0;
-  let projections = 0;
-  const context: ContextTransformService = { transform: () => {
-    transforms += 1;
-    return Effect.succeed(err(domainError('NOT_READY', 'context', 'legacy retrieval must not run')));
-  } };
-  const auditRecords: SafeAuditRecord[] = [];
-  const security = makeSecurity({
-    allowedDataClasses: ['private_source', 'private_conversation'],
-    allowedStreamingRoutes: [{ provider: 'openai', model: native.model, destination: subscriptionResponsesUrl }],
-    audit: { append: (record) => Effect.sync(() => { auditRecords.push(record); return ok(undefined); }) },
-  });
-  const service = (policy: GatewayProjectionSecurity) =>
-    makeResponsesProjectionService(context, policy, () => { projections += 1; });
-  const missing = await Effect.runPromise(service(security).projectResponses(request));
-  assert.deepEqual(missing, ok({ kind: 'BLOCK', reasonCode: 'NATIVE_SOURCE_ACCESS_UNVERIFIED', baseBodySha256: request.bodySha256 }));
-
-  const sourceProof = { scopeSha256: hash('authorized fixture scope'), paths: ['src/main.ts'] };
-  const trusted: GatewayProjectionSecurity = {
-    ...security,
-    nativeSourceAccess: (input) => {
-      assert.equal(input.workspaceId, request.workspaceId);
-      assert.equal(input.agentSessionId, request.agentSessionId);
-      assert.equal(input.bodySha256, request.bodySha256);
-      assert.equal(input.bodyBase64, request.bodyBase64);
-      return Effect.succeed(ok(sourceProof));
-    },
   };
   for (const nativeSourceAccess of [
     () => { throw new Error('private source boundary details'); },
@@ -954,9 +530,7 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
     ...native, input: [call, output, call, output,
       { ...call, call_id: 'ambiguous-id' }, { ...call, call_id: 'ambiguous-id', name: 'other_tool' }],
   });
-  const { query: repeatedQuery, ...repeatedBinding } = repeated;
-  assert.equal(repeatedQuery, query);
-  const repeatedRequest = { ...repeatedBinding, projectionMode: 'native_policy_only' as const };
+  const repeatedRequest = repeated;
   const repeatedSecurity = { ...security, nativeSourceAccess: () => Effect.succeed(ok(sourceProof)) };
   const repeatedPrepared = await Effect.runPromise(service(repeatedSecurity).projectResponses(repeatedRequest));
   assert.ok(repeatedPrepared._tag === 'Ok' && repeatedPrepared.value.kind === 'PREPARED');
@@ -976,6 +550,34 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
   assert.deepEqual(repeatedAudit?.physicalSend?.nativeInput?.outputs, [hash('repeat-id')]);
   assert.equal(JSON.stringify(repeatedAudit).includes('private result'), false);
   assert.equal(JSON.stringify(repeatedAudit).includes('private text'), false);
-  assert.equal(transforms, 0);
-  assert.equal(projections, 0, 'policy-only admission is not a legacy retrieval evidence event');
+});
+
+test('native admission denies old wire modes, hidden history, secrets and disallowed source policy', async () => {
+  const ordinary = req();
+  for (const request of [{ ...ordinary, projectionMode: 'bifrost_hook', query: 'legacy' },
+    { ...ordinary, model: 'different-model' }, { ...ordinary, query: 'injected' }]) {
+    const response = await Effect.runPromise(make().projectResponses(request));
+    assert.ok(response._tag === 'Err' || response.value.kind === 'BLOCK');
+  }
+  for (const options of [{ deny: true }, { allowedProviders: ['another-provider'] },
+    { allowedModelsByProvider: { openai: ['different'] } }, { allowedDataClasses: ['public'] as const }]) {
+    const response = await Effect.runPromise(make(options).projectResponses(ordinary));
+    assert.ok(response._tag === 'Ok' && response.value.kind === 'BLOCK');
+  }
+  const secret = req({}, { ...native, input: 'deploy with api_key=abcd1234567890' });
+  const denied = await Effect.runPromise(make().projectResponses(secret));
+  assert.ok(denied._tag === 'Ok' && denied.value.kind === 'BLOCK');
+  const hidden = await Effect.runPromise(make().projectResponses(req({
+    attestation: { ...ordinary.attestation, providerManagedHistoryCapability: 'hidden' },
+  })));
+  assert.ok(hidden._tag === 'Ok' && hidden.value.kind === 'BLOCK');
+  // Compacted but stateless history is admissible only when the independent
+  // source boundary covers the exact current body, not because of compaction.
+  const compacted = req({ attestation: { ...ordinary.attestation, hostTranscriptAttested: true,
+    providerManagedHistoryCapability: 'visible', hostCompactionEpoch: 1, compactionEnabled: true } });
+  const missing = await Effect.runPromise(makeResponsesProjectionService(makeSecurity()).projectResponses(compacted));
+  assert.ok(missing._tag === 'Ok' && missing.value.kind === 'BLOCK');
+  const allowed = await Effect.runPromise(make().projectResponses(compacted));
+  assert.ok(allowed._tag === 'Ok' && allowed.value.kind === 'PREPARED');
+  assert.equal(allowed.value.bodyBase64, compacted.bodyBase64);
 });
