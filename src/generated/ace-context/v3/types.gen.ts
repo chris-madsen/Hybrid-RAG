@@ -111,7 +111,7 @@ export type PreparedProjection = {
     projectedBodySha256: string;
     bodyBase64: string;
     projectionReceipt: string;
-    reasonCode: 'VERIFIED_CONTEXT_ADDED' | 'VERIFIED_NO_CONTEXT_NEEDED';
+    reasonCode: 'VERIFIED_CONTEXT_ADDED' | 'VERIFIED_NO_CONTEXT_NEEDED' | 'POLICY_ONLY_PREPARED';
     [key: string]: unknown;
 };
 
@@ -133,8 +133,8 @@ export type ProjectionRequest = {
     model: string;
     bodyBase64: string;
     bodySha256: string;
-    query: string;
-    projectionMode: 'bifrost_hook';
+    query?: string;
+    projectionMode: 'bifrost_hook' | 'native_policy_only';
     deadlineEpochMs: number;
     attestation: HostCompactionAttestation;
     [key: string]: unknown;

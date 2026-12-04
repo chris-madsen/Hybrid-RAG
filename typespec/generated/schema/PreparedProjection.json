@@ -33,6 +33,10 @@
                 {
                     "type": "string",
                     "const": "VERIFIED_NO_CONTEXT_NEEDED"
+                },
+                {
+                    "type": "string",
+                    "const": "POLICY_ONLY_PREPARED"
                 }
             ]
         }

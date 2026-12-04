@@ -65,8 +65,16 @@
             "minLength": 1
         },
         "projectionMode": {
-            "type": "string",
-            "const": "bifrost_hook"
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "bifrost_hook"
+                },
+                {
+                    "type": "string",
+                    "const": "native_policy_only"
+                }
+            ]
         },
         "deadlineEpochMs": {
             "type": "integer",
@@ -88,7 +96,6 @@
         "model",
         "bodyBase64",
         "bodySha256",
-        "query",
         "projectionMode",
         "deadlineEpochMs",
         "attestation"

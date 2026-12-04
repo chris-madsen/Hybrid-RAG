@@ -103,7 +103,7 @@ export const verifyNativeSourceAccess = (
     if (Option.isNone(outcome) || outcome.value._tag === 'Err'
       || request.deadlineEpochMs <= security.clock.nowMs()) return sourceAccessUnavailable();
     const proof = outcome.value.value;
-    if (typeof proof.scopeSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(proof.scopeSha256)
+    if (typeof proof !== 'object' || proof === null || typeof proof.scopeSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(proof.scopeSha256)
       || !Array.isArray(proof.paths) || proof.paths.some((path: unknown) =>
         typeof path !== 'string' || /[\\:\u0000-\u001f]/u.test(path)
         || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {

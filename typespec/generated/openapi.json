@@ -728,7 +728,8 @@
             "type": "string",
             "enum": [
               "VERIFIED_CONTEXT_ADDED",
-              "VERIFIED_NO_CONTEXT_NEEDED"
+              "VERIFIED_NO_CONTEXT_NEEDED",
+              "POLICY_ONLY_PREPARED"
             ]
           }
         },
@@ -768,7 +769,6 @@
           "model",
           "bodyBase64",
           "bodySha256",
-          "query",
           "projectionMode",
           "deadlineEpochMs",
           "attestation"
@@ -834,7 +834,8 @@
           "projectionMode": {
             "type": "string",
             "enum": [
-              "bifrost_hook"
+              "bifrost_hook",
+              "native_policy_only"
             ]
           },
           "deadlineEpochMs": {
