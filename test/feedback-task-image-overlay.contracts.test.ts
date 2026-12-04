@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -32,6 +32,38 @@ test('pinned task image overlay removes tags and keeps registry ports before add
       assert.equal(existsSync(join(target, 'environment', 'Dockerfile')), false);
       await assert.rejects(() => stagePinnedTaskImageOverlay(source, target, reference, digest), /runtime task overlay already exists/u);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('pinned task overlay never mutates authoritative inputs through symbolic links', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-task-image-links-'));
+  const reference = 'swebench/example:latest';
+  const digest = 'sha256:' + 'b'.repeat(64);
+  const source = join(root, 'source');
+  const original = join(root, 'authoritative');
+  const toml = '[environment]\ndocker_image = "' + reference + '"\n';
+  try {
+    await mkdir(source);
+    await mkdir(original);
+    await writeFile(join(original, 'task.toml'), toml);
+    await writeFile(join(original, 'Dockerfile'), 'FROM ubuntu:24.04\n');
+    await symlink(join(original, 'task.toml'), join(source, 'task.toml'));
+    await assert.rejects(() => stagePinnedTaskImageOverlay(source, join(root, 'first'), reference, digest), /must not be symlinks/u);
+    assert.equal(await readFile(join(original, 'task.toml'), 'utf8'), toml);
+    await rm(join(source, 'task.toml'));
+    await writeFile(join(source, 'task.toml'), toml);
+    await symlink(original, join(source, 'environment'));
+    await assert.rejects(() => stagePinnedTaskImageOverlay(source, join(root, 'second'), reference, digest), /must not be a symlink/u);
+    assert.equal(await readFile(join(original, 'Dockerfile'), 'utf8'), 'FROM ubuntu:24.04\n');
+    await rm(join(source, 'environment'));
+    await symlink(source, join(root, 'output-link'));
+    await assert.rejects(() => stagePinnedTaskImageOverlay(source, join(root, 'output-link', 'derived'), reference, digest), /outside the source task/u);
+    assert.equal(existsSync(join(source, 'derived')), false);
+    assert.equal(await readFile(join(source, 'task.toml'), 'utf8'), toml);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

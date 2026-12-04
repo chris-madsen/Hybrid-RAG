@@ -86,7 +86,7 @@
       "sessionExportSha256": "a2b127beaa2e8c1c997e212086c4d085ffaa561e8fd7ba1c0d48a5b344b94a28",
       "taskShellSshSessionStarts": 30,
       "terminalBackend": "k3s-task-shell",
-      "terminalIsolationVerified": true,
+      "terminalIsolationVerified": false,
       "terminalToolCalls": 23,
       "totalTokensIncludingAuxiliary": 1218230,
       "unsafeTerminalIntents": [],
@@ -142,7 +142,7 @@
       "sessionExportSha256": "74f223047ffe99442fc7ed40aa6f1c152c09a9ecd19a0c5186523364b0ef6ebe",
       "taskShellSshSessionStarts": 25,
       "terminalBackend": "k3s-task-shell",
-      "terminalIsolationVerified": true,
+      "terminalIsolationVerified": false,
       "terminalToolCalls": 18,
       "totalTokensIncludingAuxiliary": 379515,
       "unsafeTerminalIntents": [],
@@ -161,7 +161,7 @@
   "attemptNumber": 4,
   "comparison": {
     "acceptedTask": false,
-    "acePercentAboveBaseline": 221.0,
+    "acePercentAboveBaseline": 221,
     "aceToBaselineTerminalToolCallRatio": 1.2778,
     "aceToBaselineTokenRatio": 3.21,
     "aceToBaselineWallClockRatio": 1.9962,
@@ -170,7 +170,7 @@
     "baselineTotalTokens": 379515,
     "benchmarkConclusion": "NOT_EVALUATED; this is one paired row, not the full D1-D5/Harbor result",
     "eligibleForConfirmatoryEconomics": false,
-    "observationStatus": "valid paired usage observation; not an accepted-task economics row",
+    "observationStatus": "descriptive paired usage only; confirmatory validity and acceptance are not established",
     "quality": "PARTIAL in both arms; scores are preliminary and unblinded"
   },
   "costLedger": {
@@ -178,7 +178,7 @@
     "indexAndInfrastructureCost": "unknown",
     "subscriptionBilling": "included"
   },
-  "executionStatus": "valid_paired_observation_quality_partial_unblinded",
+  "executionStatus": "descriptive_observation_pending_source_and_isolation_verification",
   "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
   "hermesIntegrationSourceCommit": "4b37dd6f85e1f7efab681ebcfb1b7a76086f66a7",
   "limitations": [
@@ -335,5 +335,26 @@
     "workspaceReadOnly": true
   },
   "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
-  "title": "Codebase Memory savings evaluation: D5-r1 paired observation (K3s task shell, attempt 4)"
+  "title": "Codebase Memory savings evaluation: D5-r1 paired observation (K3s task shell, attempt 4)",
+  "reviewDisposition": {
+    "status": "REVIEW_BLOCKED_PENDING_SOURCE_AND_ISOLATION_EVIDENCE",
+    "originalExecutionStatus": "valid_paired_observation_quality_partial_unblinded",
+    "originalTerminalIsolationVerified": {
+      "baseline": true,
+      "ace": true
+    },
+    "reasons": [
+      "The recorded runtime and root selector do not independently prove the task source was the corpus used by ACE. The earlier runtime template retained the default workspace identity; actual deployed host mount and index manifest must be checked against the pinned task revision.",
+      "The SSH session counts and preflight are transport observations, not proof of per-command source binding, fresh task-pod state or denied egress. The generic SSH provider also allowed environment forwarding before the corrective PR.",
+      "Baseline and treatment used different loopback Bifrost endpoints; matched provider/model/route and configuration parity beyond the context hook require evidence.",
+      "Quality was graded after unblinding; no accepted-task economics may be inferred."
+    ],
+    "cbmCompletedOperationCount": 171,
+    "cbmQueuedSearchRecordCount": 21,
+    "uncachedPromptTokens": {
+      "baseline": 63326,
+      "ace": 1139424
+    },
+    "cashCost": "unknown"
+  }
 }
