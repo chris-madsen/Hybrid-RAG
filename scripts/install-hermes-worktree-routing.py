@@ -88,7 +88,9 @@ def main():
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
         raise RuntimeError("Unsafe Hermes plugin path")
     destination.mkdir(parents=True, mode=0o700, exist_ok=True)
-    for name in ("__init__.py", "plugin.yaml"):
+    # Ship the dormant native integration components; the current shared-host
+    # profile must not activate them until the isolated runtime is qualified.
+    for name in ("__init__.py", "plugin.yaml", "native_bootstrap.py", "cbm_policy.py"):
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
     atomic_write(destination / "binding.json", (json.dumps({
         "root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file),

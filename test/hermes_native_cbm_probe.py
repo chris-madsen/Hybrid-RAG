@@ -24,6 +24,16 @@ NATIVE_VERSION = "0.12.1"
 NATIVE_ID = "codebase-memory-mcp"
 
 
+def load_native_bootstrap():
+    local = Path(__file__).resolve().parents[1] / "integrations" / "hermes" / "ace-workspace-routing" / "native_bootstrap.py"
+    if not local.is_file():
+        local = Path(__file__).with_name("native_bootstrap.py")
+    spec = importlib.util.spec_from_file_location("ace_native_bootstrap", local)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def run(command, *, cwd=None, input_text=None, extra_env=None, check=True, timeout=120):
     result = subprocess.run(
         [str(arg) for arg in command], cwd=cwd,
@@ -245,6 +255,15 @@ def verify_native_operations(dispatch, checkout, project, marker):
     missing = call("search_graph", label="Function", name_pattern="^not_a_fixture_symbol$")
     assert missing.get("returned", missing.get("count")) == 0, missing
 
+    # A real tracked edit must appear in the upstream Git-diff operation.
+    fixture = checkout / "fixture.py"
+    original = fixture.read_bytes()
+    try:
+        fixture.write_bytes(original + b"\n# fixture edit for native impact detection\n")
+        changed = call("detect_changes", scope="files", base_branch="HEAD")
+        assert changed["changed_total"] >= 1 and "fixture.py" in json.dumps(changed["changed_files"]), changed
+    finally:
+        fixture.write_bytes(original)
     print(json.dumps({
         "native_operation_oracles": "PASS",
         "structural_paged_symbols": sorted(seen),
@@ -332,35 +351,18 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
 def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
     # Use the original installed server and actual pinned Hermes client. This
     # is a public offline fixture, not an operator profile or production route.
-    from hermes_cli.config import save_config, load_config_readonly
     from tools import mcp_tool
     from tools.mcp_tool_discovery import discover_mcp_tools
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
     from tools.registry import registry
 
-    entry = dict(raw["mcp_servers"][NATIVE_ID])
-    expected_read = {
-        "search_graph", "search_code", "trace_path", "get_code_snippet",
-        "get_architecture", "query_graph", "get_graph_schema", "get_file_outline",
-        "detect_changes", "check_index_coverage", "index_status", "list_projects",
-    }
-    # list_projects is deliberately enabled for cross-project diagnosis only.
-    entry.update({
-        "cwd": str(checkout),
-        "env": {**(entry.get("env") or {}), **{
-            key: os.environ[key] for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR", "CBM_ALLOWED_ROOT")
-        }},
-        "sampling": {"enabled": False},
-        "elicitation": {"enabled": False},
-        "tools": {"include": sorted(expected_read), "resources": False, "prompts": False},
-        "lazy": False,
-    })
-    save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
-    effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
-    assert effective["sampling"]["enabled"] is False
-    assert effective["elicitation"]["enabled"] is False
-    assert effective["tools"]["resources"] is False and effective["tools"]["prompts"] is False
-    assert effective["env"]["CBM_ALLOWED_ROOT"] == str(checkout)
+    bootstrap = load_native_bootstrap()
+    # The public synthetic fixture explicitly owns both comparison snapshots.
+    expected_read = bootstrap.configure_native_profile(
+        raw["mcp_servers"][NATIVE_ID]["command"], os.environ["HERMES_HOME"],
+        checkout, os.environ["CBM_CACHE_DIR"], os.environ["CBM_RUNTIME_DIR"],
+        include=bootstrap.READ_TOOLS | {bootstrap.COMPARISON_TOOL}, authorized_comparison=True,
+    )
     try:
         names = discover_mcp_tools([NATIVE_ID])
         assert len(names) == len(set(names)), names
@@ -412,6 +414,10 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
             return payload
 
         verify_native_operations(dispatch, checkout, project, marker)
+        compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
+        assert marker in json.dumps(compared["nodes"]["removed"]), compared
+        assert foreign_marker in json.dumps(compared["nodes"]["added"]), compared
+        print(json.dumps({"authorized_fixture_comparison": "PASS"}), flush=True)
         verify_cbm_first_policy(checkout, project, marker, prefix)
         wrong, envelope = graph_result(project, foreign_marker)
         assert wrong is not None and not contains_symbol(wrong, foreign_marker), envelope
@@ -488,14 +494,13 @@ def main():
         unrelated_skill.parent.mkdir(parents=True)
         unrelated_skill.write_text("---\nname: fixture-unrelated\ndescription: Fixture only\n---\nKeep this.\n")
         saved_skill = unrelated_skill.read_bytes()
-        install = [binary, "install", "--skip-binary", "--clients=hermes",
-                   "--dir", binary.parent, "-y"]
         before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
-        run(install, cwd=root)
-        run(install, cwd=root)
+        sys.path.insert(0, str(upstream))
+        bootstrap = load_native_bootstrap()
+        bootstrap.install_original(binary, profile, root)
+        bootstrap.install_original(binary, profile, root)
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
         assert unrelated_skill.read_bytes() == saved_skill
-        sys.path.insert(0, str(upstream))
         from hermes_cli.config import load_config_readonly
         from hermes_constants import get_hermes_home
         from agent import shell_hooks
@@ -554,7 +559,11 @@ def main():
         foreign = observe_foreign_query(binary, projects[1], right_marker, left)
         sibling_visible = right_marker in (right / "fixture.py").read_text()
         assert sibling_visible
+        # A shared Git common object database also reveals sibling commits.
+        foreign_head = run(["git", "rev-parse", "HEAD"], cwd=right).stdout.strip()
+        assert right_marker in run(["git", "show", foreign_head + ":fixture.py"], cwd=left).stdout
         print(json.dumps({
+            "shared_git_object_visible": True,
             "foreign_project_query_observation": foreign,
             "same_uid_sibling_file_visible": sibling_visible,
         }, sort_keys=True), flush=True)

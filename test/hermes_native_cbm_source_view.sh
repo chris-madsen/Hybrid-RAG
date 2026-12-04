@@ -27,6 +27,7 @@ bind_ro "$upstream" "$upstream"
 bind_ro "$native" /native/codebase-memory-mcp
 bind_ro "$tests/hermes_native_cbm_source_view.py" /ace-test/hermes_native_cbm_source_view.py
 bind_ro "$tests/hermes_native_cbm_probe.py" /ace-test/hermes_native_cbm_probe.py
+bind_ro "$tests/../integrations/hermes/ace-workspace-routing/native_bootstrap.py" /ace-test/native_bootstrap.py
 mkdir -p "$jail/etc" "$jail/dev" "$jail/proc" "$jail/state" "$jail/tmp" "$jail/workspaces/$side"
 for name in passwd group nsswitch.conf ld.so.cache; do
   if [[ -f "/etc/$name" ]]; then cp "/etc/$name" "$jail/etc/$name"; fi

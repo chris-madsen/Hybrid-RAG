@@ -15,7 +15,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from hermes_native_cbm_probe import contains_symbol, native_call, run, NATIVE_ID, HERMES_REVISION
+from hermes_native_cbm_probe import contains_symbol, native_call, load_native_bootstrap, NATIVE_ID
 
 
 def decode(raw):
@@ -72,10 +72,10 @@ def main():
         assert not path.exists(), path
     config_path = Path("/state/profile/config.yaml")
     config_path.write_text("terminal:\n  backend: local\n")
-    run([binary, "install", "--skip-binary", "--clients=hermes",
-         "--dir", binary.parent, "-y"], cwd=root)
     sys.path.insert(0, str(args.upstream))
-    from hermes_cli.config import load_config_readonly, save_config
+    bootstrap = load_native_bootstrap()
+    bootstrap.install_original(binary, Path("/state/profile"), root)
+    from hermes_cli.config import load_config_readonly
     from agent import shell_hooks
     from tools.mcp_tool_discovery import discover_mcp_tools
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
@@ -84,16 +84,9 @@ def main():
     from tools.terminal_tool import terminal_tool, record_session_cwd, clear_session_cwd
 
     config = load_config_readonly()
-    entry = dict(config["mcp_servers"][NATIVE_ID])
-    entry.update({
-        "cwd": str(root),
-        "env": {key: os.environ[key] for key in
-                ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR", "CBM_ALLOWED_ROOT")},
-        "tools": {"include": ["search_graph", "list_projects", "get_code_snippet", "search_code"],
-                  "resources": False, "prompts": False},
-        "sampling": {"enabled": False}, "elicitation": {"enabled": False}, "lazy": False,
-    })
-    save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
+    bootstrap.configure_native_profile(binary, Path("/state/profile"), root,
+        Path("/state/cache"), Path("/state/runtime"),
+        include={"search_graph", "list_projects", "get_code_snippet", "search_code"})
     prefix = "mcp__codebase_memory_mcp__"
     task = "isolated-" + side
     record_session_cwd(task, str(root))
