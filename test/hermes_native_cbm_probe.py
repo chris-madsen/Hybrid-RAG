@@ -204,7 +204,11 @@ def verify_native_operations(dispatch, checkout, project, marker):
         query = call("query_graph", query="MATCH (f:Function) RETURN f.name",
                      max_rows=1, cursor=cursor)
         rows.extend(query["rows"])
-    assert sorted(row[0] for row in rows) == sorted(seen), rows
+    # CBM also indexes external/builtin functions. Assert complete fixture
+    # membership and lossless pagination without mistaking those for source.
+    row_names = [row[0] for row in rows]
+    assert len(row_names) == len(set(row_names)), rows
+    assert {name for name in row_names if name.startswith("ace_fixture_")} == seen, rows
     outline = call("get_file_outline", file_path="fixture.py", labels=["Function"], limit=1)
     assert marker in json.dumps(outline), outline
     architecture = call("get_architecture", aspects=["languages"])
@@ -322,7 +326,7 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         policy.close_turn(session, task, turn)
         clear_session_cwd(task)
         for handle in reversed(handles):
-            handle.close()
+            handle.dispose()
 
 
 def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
