@@ -8,14 +8,14 @@ import type { DomainError } from '../domain/errors.js';
 import { authorizeOutbound, type DataClass, type SafePhysicalSendAuditDetails } from '../domain/policy.js';
 import { containsLikelySecret } from '../domain/sensitive-text.js';
 import { makeWorkspaceId } from '../domain/workspace.js';
-import type { GatewayProjectionSecurity } from './gateway-security-contract.js';
+import { verifyNativeSourceAccess, type GatewayProjectionSecurity } from './gateway-security-contract.js';
 import { isErr, type Result } from '../domain/result.js';
 import {
   physicalSendAttemptAllowed,
   physicalSendAttemptBlocked,
   validatePhysicalSendAttemptRequest,
 } from '../domain/gateway-attempt-authorization.js';
-import { verifyProjectionReceipt } from './projection-receipt.js';
+import { verifyGatewayReceipt } from './projection-receipt.js';
 
 export interface GatewayAttemptAuthorizationService {
   readonly authorizePhysicalSend: (value: unknown) => Effect.Effect<Result<GeneratedPhysicalSendAttemptDecision, DomainError>>;
@@ -116,7 +116,7 @@ export const makeGatewayAttemptAuthorizationService = (
       const now = security.clock.nowMs();
       if (request.deadlineEpochMs <= now) return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security);
 
-      const receipt = verifyProjectionReceipt(request.projectionReceipt, security.receiptSigningKey, now);
+      const receipt = verifyGatewayReceipt(request.projectionReceipt, security.receiptSigningKey, now);
       if (receipt._tag === 'Err') return yield* sendBlock(request, 'PROJECTION_RECEIPT_INVALID', security);
       const claims = receipt.value;
       // A valid HMAC is not a perpetual policy permit. Reject receipts
@@ -179,6 +179,23 @@ export const makeGatewayAttemptAuthorizationService = (
         return yield* sendBlock(request, 'STREAMING_ROUTE_NOT_ALLOWED', security);
       }
       const secretDetected = containsLikelySecret(bodyText);
+      let paths: readonly string[] = [];
+      if (claims.version === 2) {
+        // This initial offline contract requires exact prepared bytes. Only
+        // a qualified final-wire capture may justify broader normalization.
+        if (request.bodySha256 !== claims.projectedBodySha256) {
+          return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security);
+        }
+        if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security);
+        const source = yield* verifyNativeSourceAccess(request, security);
+        if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
+          return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security);
+        }
+        paths = source.value.paths;
+        if (request.deadlineEpochMs <= security.clock.nowMs()) {
+          return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security);
+        }
+      }
       const workspace = makeWorkspaceId(request.workspaceId);
       if (workspace._tag === 'Err') return workspace;
       const policyDecision = authorizeOutbound({
@@ -186,7 +203,7 @@ export const makeGatewayAttemptAuthorizationService = (
         operation: 'gateway_llm_physical_send',
         destination: 'other_external',
         dataClasses: dataClassesFor(request.dataClass),
-        paths: [],
+        paths,
         secretDetected,
       }, security.policy);
       if (policyDecision._tag === 'Err') {

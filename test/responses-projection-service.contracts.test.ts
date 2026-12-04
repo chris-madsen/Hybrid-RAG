@@ -5,7 +5,7 @@ import { Effect } from 'effect';
 import { makeGatewayAttemptAuthorizationService } from '../src/application/gateway-attempt-authorization-service.js';
 import { validateNativeResponsesStreamingRoutes } from '../src/application/gateway-security-contract.js';
 import { makeResponsesProjectionService } from '../src/application/responses-projection-service.js';
-import { verifyProjectionReceipt } from '../src/application/projection-receipt.js';
+import { verifyGatewayReceipt, verifyProjectionReceipt } from '../src/application/projection-receipt.js';
 import { handleContextRpcHttp, createContextRpcServer } from '../src/transport/context-rpc-http.js';
 import { makeContextTransformService, type ContextTransformService, type AceTransformResult } from '../src/application/context-transform-service.js';
 import type { ResponsesProjectionRequest } from '../src/domain/responses-projection.js';
@@ -827,3 +827,90 @@ test('end-to-end native projection keeps Hermes input and sends only references 
   }
 });
 
+
+test('native policy-only preparation is query-free, byte-exact and gated by independently verified source access', async () => {
+  const requestId = 'ace-' + 'e'.repeat(32);
+  const original = req({ requestId, attemptGroupId: requestId }, {
+    ...native, input: [{ type: 'function_call_output', call_id: 'call-1', output: 'native tool result' }],
+  });
+  const { query, ...binding } = original;
+  assert.equal(query, 'entrypoint here');
+  const bodyText = decodeBase64Utf8(original.bodyBase64).replace('"model":', '"opaque":9007199254740993, "model":');
+  const request = {
+    ...binding, projectionMode: 'native_policy_only' as const,
+    bodyBase64: encodeBase64Utf8(bodyText), bodySha256: hash(bodyText),
+  };
+  let transforms = 0;
+  let projections = 0;
+  const context: ContextTransformService = { transform: () => {
+    transforms += 1;
+    return Effect.succeed(err(domainError('NOT_READY', 'context', 'legacy retrieval must not run')));
+  } };
+  const security = makeSecurity({
+    allowedDataClasses: ['private_source', 'private_conversation'],
+    allowedStreamingRoutes: [{ provider: 'openai', model: native.model, destination: subscriptionResponsesUrl }],
+  });
+  const service = (policy: GatewayProjectionSecurity) =>
+    makeResponsesProjectionService(context, policy, () => { projections += 1; });
+  const missing = await Effect.runPromise(service(security).projectResponses(request));
+  assert.deepEqual(missing, ok({ kind: 'BLOCK', reasonCode: 'NATIVE_SOURCE_ACCESS_UNVERIFIED', baseBodySha256: request.bodySha256 }));
+
+  const sourceProof = { scopeSha256: hash('authorized fixture scope'), paths: ['src/main.ts'] };
+  const trusted: GatewayProjectionSecurity = {
+    ...security,
+    nativeSourceAccess: (input) => {
+      assert.equal(input.workspaceId, request.workspaceId);
+      assert.equal(input.agentSessionId, request.agentSessionId);
+      assert.equal(input.bodySha256, request.bodySha256);
+      assert.equal(input.bodyBase64, request.bodyBase64);
+      return Effect.succeed(ok(sourceProof));
+    },
+  };
+  const forged = await Effect.runPromise(service(security).projectResponses({ ...request, sourceProofSha256: hash('forged') }));
+  assert.equal(forged._tag, 'Err');
+  const queryInjected = await Effect.runPromise(service(trusted).projectResponses({ ...request, query: 'dummy' }));
+  assert.equal(queryInjected._tag, 'Err');
+  const deniedPath = await Effect.runPromise(service({
+    ...trusted, nativeSourceAccess: () => Effect.succeed(ok({ ...sourceProof, paths: ['secrets/config.ts'] })),
+  }).projectResponses(request));
+  assert.deepEqual(deniedPath, ok({ kind: 'BLOCK', reasonCode: 'PATH_DENIED', baseBodySha256: request.bodySha256 }));
+  const prepared = await Effect.runPromise(service(trusted).projectResponses(request));
+  assert.ok(prepared._tag === 'Ok' && prepared.value.kind === 'PREPARED');
+  const decision = prepared.value;
+  assert.equal(decision.reasonCode, 'POLICY_ONLY_PREPARED');
+  assert.equal(decision.bodyBase64, request.bodyBase64);
+  assert.equal(decision.projectedBodySha256, request.bodySha256);
+  const claims = verifyGatewayReceipt(decision.projectionReceipt, trusted.receiptSigningKey, Date.now());
+  assert.ok(claims._tag === 'Ok' && claims.value.version === 2);
+  assert.equal(claims.value.purpose, 'native_policy_only');
+  assert.equal(Object.hasOwn(claims.value, 'evidenceIdsSha256'), false);
+  assert.equal(verifyProjectionReceipt(decision.projectionReceipt, trusted.receiptSigningKey, Date.now())._tag, 'Err');
+
+  const send = {
+    schemaVersion: 'ace.context.v3', requestId, attemptGroupId: requestId,
+    agentSessionId: request.agentSessionId, workspaceId: request.workspaceId,
+    dataClass: request.dataClass, provider: request.provider, model: request.model,
+    attemptId: 'bf-attempt-' + 'c'.repeat(32), method: 'POST', destination: subscriptionResponsesUrl,
+    bodyBase64: request.bodyBase64, bodySha256: request.bodySha256,
+    preparedBodySha256: request.bodySha256, projectionReceipt: decision.projectionReceipt,
+    deadlineEpochMs: request.deadlineEpochMs,
+  };
+  const authorized = await Effect.runPromise(makeGatewayAttemptAuthorizationService(trusted).authorizePhysicalSend(send));
+  assert.ok(authorized._tag === 'Ok' && authorized.value.kind === 'ALLOW');
+  const noProofAtSend = await Effect.runPromise(makeGatewayAttemptAuthorizationService(security).authorizePhysicalSend(send));
+  assert.ok(noProofAtSend._tag === 'Ok' && noProofAtSend.value.kind === 'BLOCK');
+  assert.equal(noProofAtSend.value.reasonCode, 'NATIVE_SOURCE_ACCESS_UNVERIFIED');
+  const changedSource = await Effect.runPromise(makeGatewayAttemptAuthorizationService({
+    ...trusted, nativeSourceAccess: () => Effect.succeed(ok({ ...sourceProof, scopeSha256: hash('changed scope') })),
+  }).authorizePhysicalSend(send));
+  assert.ok(changedSource._tag === 'Ok' && changedSource.value.kind === 'BLOCK');
+  assert.equal(changedSource.value.reasonCode, 'NATIVE_SOURCE_ACCESS_UNVERIFIED');
+  const changedBody = bodyText.replace('native tool result', 'different tool result');
+  const changed = await Effect.runPromise(makeGatewayAttemptAuthorizationService(trusted).authorizePhysicalSend({
+    ...send, bodyBase64: encodeBase64Utf8(changedBody), bodySha256: hash(changedBody),
+  }));
+  assert.ok(changed._tag === 'Ok' && changed.value.kind === 'BLOCK');
+  assert.equal(changed.value.reasonCode, 'NATIVE_ADMISSION_BODY_CHANGED');
+  assert.equal(transforms, 0);
+  assert.equal(projections, 0, 'policy-only admission is not a legacy retrieval evidence event');
+});

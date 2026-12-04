@@ -153,3 +153,34 @@ func TestNativeResponsesV2ProjectionRejectsOutboundURLBeforeHTTP(t *testing.T) {
 		t.Fatal("must reject nonloopback before any network")
 	}
 }
+
+func TestPolicyOnlyPreparationUsesNoQueryAndRejectsLegacyDecision(t *testing.T) {
+	original := []byte(`{"model":"openai/test","store":false,"input":[{"type":"function_call_output","call_id":"c","output":"native result"}],"opaque":9007199254740993}`)
+	for _, responseReason := range []string{"POLICY_ONLY_PREPARED", "VERIFIED_NO_CONTEXT_NEEDED"} {
+		t.Run(responseReason, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var envelope map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&envelope); err != nil { t.Error(err); return }
+				if string(envelope["projectionMode"]) != `"native_policy_only"` { t.Error("wrong preparation mode") }
+				if _, exists := envelope["query"]; exists { t.Error("policy-only request must omit query") }
+				_ = json.NewEncoder(w).Encode(ResponsesV2Decision{
+					Kind: "PREPARED", ReasonCode: responseReason, BaseBodySHA256: digest(original),
+					ProjectedBodySHA256: digest(original), BodyBase64: base64.StdEncoding.EncodeToString(original),
+					ProjectionReceipt: "test-receipt",
+				})
+			}))
+			defer server.Close()
+			client := Client{Endpoint: server.URL + "/internal/ace-context/v3/project", AuthToken: "test"}
+			id := "ace-" + strings.Repeat("a", 32)
+			_, body, err := client.ProjectNativeResponsesAndApply(context.Background(), ResponsesV2Request{
+				RequestID: id, AttemptGroupID: id, AgentSessionID: "s", WorkspaceID: "w",
+				Provider: "openai", Model: "openai/test", DataClass: "private", PolicyOnly: true,
+				DeadlineEpochMs: time.Now().Add(time.Minute).UnixMilli(), Body: original,
+				Attestation: validHostAttestation(t, 0),
+			})
+			if responseReason == "POLICY_ONLY_PREPARED" {
+				if err != nil || string(body) != string(original) { t.Fatalf("policy-only preparation failed: %v", err) }
+			} else if err == nil { t.Fatal("legacy receipt reason must not satisfy policy-only mode") }
+		})
+	}
+}

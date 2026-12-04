@@ -29,6 +29,7 @@ type ResponsesV2Request struct {
 	Provider        string
 	Model           string
 	Query           string
+	PolicyOnly      bool // Explicit local mode; never inferred from provider content.
 	DeadlineEpochMs int64
 	Body            []byte
 	Attestation     json.RawMessage
@@ -73,7 +74,8 @@ type PhysicalSendV2Request struct {
 	PreparedBodySHA256         string `json:"preparedBodySha256"`
 	PreparedBodySemanticSHA256 string `json:"-"`
 	ProjectionReceipt          string `json:"projectionReceipt"`
-	NoContextNeeded            bool   `json:"-"` // Trusted local projection decision; never supplied by caller on the wire.
+	NoContextNeeded            bool   `json:"-"` // Trusted local legacy decision.
+	PolicyOnly                 bool   `json:"-"` // Trusted local policy-only decision.
 	DeadlineEpochMs            int64  `json:"deadlineEpochMs"`
 }
 
@@ -168,7 +170,7 @@ func ApplyNativeResponses(original []byte, decision ResponsesV2Decision) ([]byte
 		return nil, errors.New("native Responses base digest mismatch")
 	}
 	if decision.Kind != "PREPARED" || (decision.ReasonCode != "VERIFIED_CONTEXT_ADDED" &&
-		decision.ReasonCode != "VERIFIED_NO_CONTEXT_NEEDED") {
+		decision.ReasonCode != "VERIFIED_NO_CONTEXT_NEEDED" && decision.ReasonCode != "POLICY_ONLY_PREPARED") {
 		return nil, errors.New("native Responses projection is not prepared")
 	}
 	if strings.TrimSpace(decision.ProjectionReceipt) == "" || len(decision.ProjectionReceipt) > 16*1024 {
@@ -185,13 +187,18 @@ func ApplyNativeResponses(original []byte, decision ResponsesV2Decision) ([]byte
 	if decision.ProjectedBodySHA256 != hex.EncodeToString(out[:]) {
 		return nil, errors.New("native projected digest mismatch")
 	}
-	if decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED" {
+	if decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED" || decision.ReasonCode == "POLICY_ONLY_PREPARED" {
 		if !bytes.Equal(original, body) {
 			return nil, errors.New("no-addition projection changed native body bytes")
 		}
 		decoded, err := normalizedJSON(body)
 		if err != nil || decoded["store"] != false {
 			return nil, errors.New("no-addition projection requires explicit store:false")
+		}
+		if decision.ReasonCode == "POLICY_ONLY_PREPARED" {
+			model, ok := decoded["model"].(string)
+			if !ok || model == "" { return nil, errors.New("policy-only native model missing") }
+			if err := validatePreparedNativeResponsesForDecision(body, model, true); err != nil { return nil, err }
 		}
 		return body, nil
 	}
@@ -222,7 +229,7 @@ func validatePreparedNativeResponsesForDecision(projected []byte, model string, 
 		}
 	}
 	for _, field := range []string{"previous_response_id", "conversation", "conversation_id", "thread_id"} {
-		if after[field] != nil {
+		if _, present := after[field]; present {
 			return errors.New("physical-send body contains uncertified provider state")
 		}
 	}
@@ -311,7 +318,8 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 	}
 	if len(req.Body) == 0 || int64(len(req.Body)) > maxBody ||
 		req.AgentSessionID == "" || req.WorkspaceID == "" || req.RequestID == "" ||
-		req.AttemptGroupID == "" || req.Provider == "" || req.Model == "" || req.Query == "" {
+		req.AttemptGroupID == "" || req.Provider == "" || req.Model == "" ||
+		(req.PolicyOnly && req.Query != "") || (!req.PolicyOnly && req.Query == "") {
 		return invalid, nil, errors.New("invalid native Responses projection identity or bounds")
 	}
 	if req.DeadlineEpochMs <= time.Now().UnixMilli() {
@@ -334,9 +342,14 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 		"agentSessionId": req.AgentSessionID, "workspaceId": req.WorkspaceID,
 		"dataClass": req.DataClass, "provider": req.Provider, "model": req.Model,
 		"bodyBase64": base64.StdEncoding.EncodeToString(req.Body),
-		"bodySha256": hex.EncodeToString(sum[:]), "query": req.Query,
+		"bodySha256": hex.EncodeToString(sum[:]),
 		"projectionMode": "bifrost_hook", "deadlineEpochMs": req.DeadlineEpochMs,
 		"attestation": req.Attestation,
+	}
+	if req.PolicyOnly {
+		envelope["projectionMode"] = "native_policy_only"
+	} else {
+		envelope["query"] = req.Query
 	}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
@@ -392,6 +405,9 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 			return invalid, nil, errors.New("native Responses BLOCK is missing a bounded reason")
 		}
 		return invalid, nil, &ProjectionDeniedError{ReasonCode: decision.ReasonCode}
+	}
+	if req.PolicyOnly != (decision.ReasonCode == "POLICY_ONLY_PREPARED") {
+		return invalid, nil, errors.New("native Responses preparation mode mismatch")
 	}
 	projected, err := ApplyNativeResponses(req.Body, decision)
 	if err != nil { return invalid, nil, err }
@@ -456,7 +472,10 @@ func (c Client) AuthorizeNativeResponsesAttempt(ctx context.Context, req Physica
 		return invalid, errors.New("physical-send attempt body is not the authorized stateless Responses body")
 	}
 	if !routeChanged {
-		if err := validatePreparedNativeResponsesForDecision(req.Body, req.Model, req.NoContextNeeded); err != nil {
+		if req.PolicyOnly && req.BodySHA256 != req.PreparedBodySHA256 {
+			return invalid, errors.New("policy-only physical body changed")
+		}
+		if err := validatePreparedNativeResponsesForDecision(req.Body, req.Model, req.NoContextNeeded || req.PolicyOnly); err != nil {
 			return invalid, fmt.Errorf("physical-send body validation failed: %w", err)
 		}
 		semanticDigest, err := SemanticBodySHA256(req.Body)

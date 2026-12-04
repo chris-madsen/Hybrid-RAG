@@ -29,8 +29,18 @@ export const validateResponsesProjectionRequest = (value: unknown): Result<Respo
   if (value.schemaVersion !== 'ace.context.v3' || value.protocol !== 'openai.responses') {
     return rejected('protocol', 'native Responses v2 only; alternate provider protocols are rejected');
   }
-  if (value.projectionMode !== 'bifrost_hook') return rejected('projectionMode', 'only automatic Bifröst hook projection is supported');
-  for (const key of ['requestId', 'attemptGroupId', 'agentSessionId', 'workspaceId', 'provider', 'model', 'bodyBase64', 'bodySha256', 'query']) {
+  if (value.projectionMode !== 'bifrost_hook' && value.projectionMode !== 'native_policy_only') {
+    return rejected('projectionMode', 'unsupported native Responses preparation mode');
+  }
+  if (value.projectionMode === 'bifrost_hook' && !nonempty(value.query)) {
+    return rejected('query', 'legacy projection requires a body-bound query');
+  }
+  if (value.projectionMode === 'native_policy_only'
+    && ('query' in value || typeof value.requestId !== 'string'
+      || !/^ace-[a-f0-9]{32}$/u.test(value.requestId) || value.attemptGroupId !== value.requestId)) {
+    return rejected('request', 'policy-only preparation requires native request identity and no retrieval query');
+  }
+  for (const key of ['requestId', 'attemptGroupId', 'agentSessionId', 'workspaceId', 'provider', 'model', 'bodyBase64', 'bodySha256']) {
     if (!nonempty(value[key])) return rejected(key, 'missing required Responses identity');
   }
   if (value.dataClass !== 'private' && value.dataClass !== 'project_document' && value.dataClass !== 'public') {
@@ -63,7 +73,7 @@ export const validateResponsesProjectionRequest = (value: unknown): Result<Respo
 // objects. We never interpret or convert them. Only the additive developer
 // message is inserted; all existing input items stay identical and in order.
 export const decodeNativeResponsesBody = (
-  request: ResponsesProjectionRequest,
+  request: Pick<ResponsesProjectionRequest, 'bodyBase64' | 'model'>,
 ): Result<Record<string, unknown>, DomainError> => {
   let value: unknown;
   try {
@@ -116,8 +126,8 @@ const visibleQuery = (body: Record<string, unknown>): string | null => {
   return null;
 };
 
-export const bodyQueryMatches = (body: Record<string, unknown>, query: string): boolean =>
-  visibleQuery(body) === query;
+export const bodyQueryMatches = (body: Record<string, unknown>, query: string | undefined): boolean =>
+  query !== undefined && visibleQuery(body) === query;
 
 /**
  * Only text actually visible in this native Responses input. Never infer

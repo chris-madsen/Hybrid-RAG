@@ -39,8 +39,8 @@ namespace ACE.ContextV3 {
     @maxLength(5592408)
     bodyBase64: string;
     @pattern("^[a-f0-9]{64}$") bodySha256: string;
-    @minLength(1) query: string;
-    projectionMode: "bifrost_hook";
+    @minLength(1) query?: string;
+    projectionMode: "bifrost_hook" | "native_policy_only";
     @minValue(1) deadlineEpochMs: int64;
     attestation: HostCompactionAttestation;
   }
@@ -61,7 +61,7 @@ namespace ACE.ContextV3 {
     @minLength(1)
     @maxLength(16384)
     projectionReceipt: string;
-    reasonCode: "VERIFIED_CONTEXT_ADDED" | "VERIFIED_NO_CONTEXT_NEEDED";
+    reasonCode: "VERIFIED_CONTEXT_ADDED" | "VERIFIED_NO_CONTEXT_NEEDED" | "POLICY_ONLY_PREPARED";
   }
 
   @jsonSchema

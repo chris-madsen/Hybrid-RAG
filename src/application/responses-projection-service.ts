@@ -11,9 +11,9 @@ import {
 } from '../domain/responses-projection.js';
 import type { ContextTransformService } from './context-transform-service.js';
 import { authorizeAndAudit } from './policy-service.js';
-import type { GatewayProjectionSecurity } from './gateway-security-contract.js';
+import { verifyNativeSourceAccess, type GatewayProjectionSecurity } from './gateway-security-contract.js';
 import { sha256Base64 } from '../domain/gateway-request-binding.js';
-import { makeProjectionReceiptClaims, signProjectionReceipt } from './projection-receipt.js';
+import { makePolicyOnlyReceiptClaims, makeProjectionReceiptClaims, signProjectionReceipt } from './projection-receipt.js';
 import { sha256, type BenchmarkProjectionBinding } from '../domain/retrieval-benchmark.js';
 
 // This service prepares an additive native Responses input, not a provider
@@ -25,7 +25,8 @@ const block = (req: ResponsesProjectionRequest, reasonCode: string): Result<Resp
   ok({ kind: 'BLOCK', reasonCode, baseBodySha256: req.bodySha256 });
 const classify = (req: ResponsesProjectionRequest): readonly DataClass[] => {
   const base: DataClass = req.dataClass === 'private' ? 'private_source' : req.dataClass;
-  return base === 'private_source' ? ['private_source'] : [base, 'private_source'];
+  const sourceClasses: DataClass[] = base === 'private_source' ? ['private_source'] : [base, 'private_source'];
+  return req.projectionMode === 'native_policy_only' ? [...sourceClasses, 'private_conversation'] : sourceClasses;
 };
 
 const permitProjection = (
@@ -33,6 +34,7 @@ const permitProjection = (
   security: GatewayProjectionSecurity,
   secretDetected: boolean,
   secretDetection?: SafeSecretDetectionAuditDetails,
+  paths: readonly string[] = [],
 ): Effect.Effect<Result<{ allowed: boolean; reasonCode: string }, DomainError>> =>
   Effect.gen(function* () {
     const workspace = makeWorkspaceId(req.workspaceId);
@@ -60,9 +62,10 @@ const permitProjection = (
       return ok({ allowed: false, reasonCode: 'MODEL_NOT_ALLOWED' });
     }
     const authorized = yield* authorizeAndAudit(security.policy, {
-      workspaceId: workspace.value, operation: 'gateway_llm_projection',
+      workspaceId: workspace.value, operation: req.projectionMode === 'native_policy_only'
+        ? 'gateway_llm_native_admission' : 'gateway_llm_projection',
       destination: 'other_external', dataClasses: classify(req),
-      paths: [], secretDetected,
+      paths, secretDetected,
     }, req.requestId, {
       clock: security.clock,
       audit: security.audit,
@@ -70,6 +73,50 @@ const permitProjection = (
     });
     if (authorized._tag === 'Err') return authorized;
     return ok({ allowed: authorized.value.decision.outcome === 'allowed', reasonCode: authorized.value.decision.reasonCode });
+  });
+
+const prepareNativePolicyOnly = (
+  request: ResponsesProjectionRequest,
+  body: Readonly<Record<string, unknown>>,
+  security: GatewayProjectionSecurity,
+): Effect.Effect<Result<ResponsesProjectionDecision, DomainError>> =>
+  Effect.gen(function* () {
+    if ((typeof body.input === 'string' && !body.input.trim())
+      || (body.stream !== undefined && typeof body.stream !== 'boolean')) {
+      return block(request, 'NATIVE_BODY_NOT_CERTIFIED');
+    }
+    const secretDetected = containsLikelySecret(JSON.stringify(body));
+    if (secretDetected) {
+      const denied = yield* permitProjection(request, security, true);
+      return denied._tag === 'Err' ? denied : block(request, denied.value.reasonCode);
+    }
+    const source = yield* verifyNativeSourceAccess(request, security);
+    if (source._tag === 'Err') {
+      const written = yield* security.audit.append({
+        occurredAtMs: security.clock.nowMs(), correlationId: request.requestId,
+        component: 'gateway-native-admission', category: 'policy',
+        policyVersion: security.policy.policyVersion, outcome: 'denied', reasonCode: 'NATIVE_SOURCE_ACCESS_UNVERIFIED',
+      });
+      return written._tag === 'Err' ? written : block(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED');
+    }
+    const allowed = yield* permitProjection(request, security, false, undefined, source.value.paths);
+    if (allowed._tag === 'Err') return allowed;
+    if (!allowed.value.allowed) return block(request, allowed.value.reasonCode);
+    if (request.deadlineEpochMs <= security.clock.nowMs()) return block(request, 'DEADLINE_EXCEEDED');
+    if (!security.receiptSigningKey.trim()) return block(request, 'PROJECTION_RECEIPT_NOT_READY');
+    const projectionReceipt = signProjectionReceipt(makePolicyOnlyReceiptClaims({
+      requestId: request.requestId, attemptGroupId: request.attemptGroupId,
+      agentSessionId: request.agentSessionId, workspaceId: request.workspaceId,
+      dataClass: request.dataClass === 'private' ? 'private_source' : request.dataClass,
+      provider: request.provider.toLowerCase(), model: request.model,
+      baseBodySha256: request.bodySha256, sourceProofSha256: source.value.proofSha256,
+      policyVersion: security.policy.policyVersion, deadlineEpochMs: request.deadlineEpochMs,
+    }), security.receiptSigningKey);
+    return ok({
+      kind: 'PREPARED', reasonCode: 'POLICY_ONLY_PREPARED',
+      bodyBase64: request.bodyBase64, baseBodySha256: request.bodySha256,
+      projectedBodySha256: request.bodySha256, projectionReceipt,
+    });
   });
 
 export const makeResponsesProjectionService = (
@@ -97,7 +144,11 @@ export const makeResponsesProjectionService = (
     }
     const body = decodeNativeResponsesBody(request);
     if (body._tag === 'Err') return body;
-    if (!bodyQueryMatches(body.value, request.query)) return block(request, 'BODY_QUERY_MISMATCH');
+    if (request.projectionMode === 'native_policy_only') {
+      return yield* prepareNativePolicyOnly(request, body.value, security);
+    }
+    const query = request.query;
+    if (typeof query !== 'string' || !bodyQueryMatches(body.value, query)) return block(request, 'BODY_QUERY_MISMATCH');
 
     // Deny secrets in original agent input before retrieval, not only in the
     // new evidence. Do not infer provider authorization from this check.
@@ -113,7 +164,7 @@ export const makeResponsesProjectionService = (
     const timed = yield* Effect.timeoutOption(context.transform({
       schemaVersion: 1, requestId: request.requestId, sessionId: request.agentSessionId,
       turnId: request.attemptGroupId, workspaceId: request.workspaceId,
-      query: request.query, budgetTokens: Number.MAX_SAFE_INTEGER,
+      query, budgetTokens: Number.MAX_SAFE_INTEGER,
       sourceObligations: { required: ['code'] },
       visibleNativeInputText: nativeResponsesVisibleText(body.value),
     }), Math.min(remainingMs, 2_147_483_647));
