@@ -14,8 +14,7 @@ import { exactUtf8Span } from '../src/domain/utf8-range.js';
 import type { Result } from '../src/domain/result.js';
 
 const mustOk = <Value, Error>(result: Result<Value, Error>): Value => {
-  assert.equal(result._tag, 'Ok');
-  if (result._tag === 'Err') throw new Error(String(result.error));
+  if (result._tag === 'Err') throw new Error(JSON.stringify(result.error));
   return result.value;
 };
 
@@ -91,24 +90,24 @@ try {
   closeLsp = semantics.close;
   const userCall = queryAt(source, 'save', 2);
   const auditCall = queryAt(source, 'save', 3);
-  const userDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', ...userCall })));
-  const auditDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', ...auditCall })));
+  const userDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...userCall })));
+  const auditDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...auditCall })));
   assert.equal(userDefinition.length, 1);
   assert.equal(auditDefinition.length, 1);
   assert.equal(userDefinition[0]?.location.startLine, 2);
   assert.equal(auditDefinition[0]?.location.startLine, 5);
   assert.notEqual(userDefinition[0]?.location.startLine, auditDefinition[0]?.location.startLine);
 
-  const userReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 2, column: 3 })));
-  const auditReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 5, column: 3 })));
+  const userReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 2, column: 3 })));
+  const auditReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 5, column: 3 })));
   assert.ok(userReferences.some((reference) => reference.location.startLine === userCall.line && !reference.isDefinition));
   assert.ok(auditReferences.some((reference) => reference.location.startLine === auditCall.line && !reference.isDefinition));
   assert.ok(!userReferences.some((reference) => reference.location.startLine === auditCall.line));
   assert.ok(!auditReferences.some((reference) => reference.location.startLine === userCall.line));
 
-  const userType = mustOk(await Effect.runPromise(semantics.typeInfo({ repoPath: 'repositories.ts', ...queryAt(source, 'value', 0) })));
+  const userType = mustOk(await Effect.runPromise(semantics.typeInfo({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, ...queryAt(source, 'value', 0) })));
   assert.match(userType?.display ?? '', /string/u);
-  const writeReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', line: 10, column: 7 })));
+  const writeReferences = mustOk(await Effect.runPromise(semantics.references({ repoPath: 'repositories.ts', snapshotIdentity: sourceDigest, line: 10, column: 7 })));
   assert.equal(writeReferences.filter((reference) => reference.isDefinition).length, 1);
   assert.ok(writeReferences.some((reference) => reference.location.startLine === 11 && !reference.isDefinition));
 
