@@ -1,96 +1,23 @@
 import { Effect } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
-import type { CandidateId, RankedCandidate } from '../domain/retrieval.js';
 import type { WorkspaceChangeBaseline, WorkspaceFilePort } from './ports.js';
 import {
   diffWorkspaceManifests,
-  workspaceManifestEqual,
   workspaceManifestFromFiles,
   type WorkspaceManifest,
   type WorkspaceManifestDelta,
 } from '../domain/workspace-manifest.js';
-import type { FileState, RepoPath, WorkingContext, WorkspaceId, WorkspaceSnapshot } from '../domain/workspace.js';
-
-export interface WorkspaceSyncState {
-  readonly workspaceId: WorkspaceId;
-  readonly workspaceManifest: WorkspaceManifest;
-  readonly generation: number;
-  readonly indexKey: string;
-  readonly candidateIdsByPath: ReadonlyMap<RepoPath, readonly CandidateId[]>;
-}
-
-export type WorkspaceSyncDelta = WorkspaceManifestDelta;
-
-export interface WorkspaceSyncRefreshResult {
-  readonly state: WorkspaceSyncState;
-  readonly delta: WorkspaceSyncDelta;
-  readonly refreshed: boolean;
-  readonly workingContext?: WorkingContext;
-}
-
-export interface WorkspaceSyncRebuildInput {
-  readonly previous: WorkspaceSyncState;
-  readonly nextManifest: WorkspaceManifest;
-  readonly delta: WorkspaceSyncDelta;
-  readonly sourceSnapshot?: WorkspaceSnapshot;
-}
-
-export interface WorkspaceSyncOptions {
-  readonly initial: WorkspaceSyncState;
-  /** Provider loss invalidates a publication even when source bytes did not change. */
-  readonly isPublished?: () => boolean;
-  readonly observeChanges: (
-    current: WorkspaceSyncState,
-    forceExactPaths?: ReadonlySet<RepoPath>,
-  ) => Effect.Effect<Result<WorkspaceSyncProbe, DomainError>>;
-  readonly rebuild: (
-    input: WorkspaceSyncRebuildInput,
-  ) => Effect.Effect<Result<WorkspaceSyncState, DomainError>>;
-}
+import type { FileState, RepoPath, WorkingContext } from '../domain/workspace.js';
 
 export interface WorkspaceSyncProbe {
   readonly changed: boolean;
   readonly manifest?: WorkspaceManifest;
-  readonly sourceSnapshot?: WorkspaceSnapshot;
-  readonly delta?: WorkspaceSyncDelta;
+  readonly delta?: WorkspaceManifestDelta;
   readonly workingContext?: WorkingContext;
 }
 
-export interface WorkspaceSyncObservedManifest {
-  readonly manifest: WorkspaceManifest;
-  readonly delta?: WorkspaceSyncDelta;
-}
-
-export interface WorkspaceSync {
-  readonly initialize: () => Effect.Effect<Result<WorkspaceSyncState, DomainError>>;
-  readonly refresh: (observed?: WorkspaceSyncObservedManifest) => Effect.Effect<Result<WorkspaceSyncRefreshResult, DomainError>>;
-  /**
-   * Run the normal full workspace observation and additionally exact-read the
-   * supplied paths even when cheap metadata did not flag them.
-   */
-  readonly refreshExact: (paths: readonly RepoPath[]) => Effect.Effect<Result<WorkspaceSyncRefreshResult, DomainError>>;
-}
-
-const candidateIdsByPath = (
-  candidates: readonly RankedCandidate[],
-): ReadonlyMap<RepoPath, readonly CandidateId[]> => {
-  const result = new Map<RepoPath, CandidateId[]>();
-  for (const ranked of candidates) {
-    const current = result.get(ranked.candidate.repoPath) ?? [];
-    result.set(ranked.candidate.repoPath, [...current, ranked.candidate.candidateId]);
-  }
-  return result;
-};
-
-export const candidateMembershipByPath = candidateIdsByPath;
-
-
-const emptyDelta = (): WorkspaceSyncDelta => ({
-  changed: [], added: [], deleted: [], renamed: [], scopeChanged: false,
-});
-
-const deltaHasChanges = (delta: WorkspaceSyncDelta): boolean =>
+const deltaHasChanges = (delta: WorkspaceManifestDelta): boolean =>
   delta.scopeChanged || delta.changed.length > 0 || delta.added.length > 0
   || delta.deleted.length > 0 || delta.renamed.length > 0;
 
@@ -179,92 +106,3 @@ export const observeWorkspaceManifest = (
     },
   });
 });
-
-export const makeWorkspaceSync = (options: WorkspaceSyncOptions): WorkspaceSync => {
-  let active = options.initial;
-  let queue = Promise.resolve();
-
-  const enqueue = <Value>(operation: () => Promise<Result<Value, DomainError>>): Promise<Result<Value, DomainError>> => {
-    const run = queue.then(operation, operation);
-    queue = run.then(() => undefined, () => undefined);
-    return run;
-  };
-
-  const refreshInternal = (
-    provided: WorkspaceSyncObservedManifest | undefined,
-    forceExactPaths?: ReadonlySet<RepoPath>,
-  ): Effect.Effect<Result<WorkspaceSyncRefreshResult, DomainError>> => Effect.promise(() => enqueue<WorkspaceSyncRefreshResult>(async () => {
-    const probe: Result<WorkspaceSyncProbe, DomainError> = provided === undefined
-      ? await Effect.runPromise(options.observeChanges(active, forceExactPaths))
-      : ok<WorkspaceSyncProbe>({
-        changed: true,
-        manifest: provided.manifest,
-        ...(provided.delta === undefined ? {} : { delta: provided.delta }),
-      });
-    if (probe._tag === 'Err') return probe;
-    const publicationCurrent = options.isPublished?.() !== false;
-    if (!probe.value.changed && probe.value.manifest !== undefined
-      && !workspaceManifestEqual(active.workspaceManifest, probe.value.manifest)) {
-      return err(domainError(
-        'WORKTREE_RACED', 'workspace_manifest',
-        'workspace observer reported no change with a different source identity',
-      ));
-    }
-    if (!probe.value.changed && publicationCurrent) {
-      if (probe.value.manifest !== undefined) {
-        // Advance cheap mtime/size/state observation metadata without rebuilding.
-        active = { ...active, workspaceManifest: probe.value.manifest };
-      }
-      return ok({
-        state: active,
-        delta: emptyDelta(),
-        refreshed: false,
-        ...(probe.value.workingContext === undefined ? {} : { workingContext: probe.value.workingContext }),
-      });
-    }
-    if (probe.value.manifest === undefined) {
-      return err(domainError('NOT_READY', 'workspace_manifest', 'changed workspace has no authoritative manifest'));
-    }
-    const manifest = probe.value.manifest;
-    const delta = probe.value.delta ?? diffWorkspaceManifests(active.workspaceManifest, manifest);
-    if (workspaceManifestEqual(active.workspaceManifest, manifest) && publicationCurrent) {
-      // Source identity is unchanged. Always advance cheap observation metadata
-      // (HEAD, mtime/size and tracked/untracked state) so the next refresh does
-      // not rediscover the same metadata-only transition.
-      active = { ...active, workspaceManifest: manifest };
-      return ok({
-        state: active,
-        delta,
-        refreshed: false,
-        ...(probe.value.workingContext === undefined ? {} : { workingContext: probe.value.workingContext }),
-      });
-    }
-    const rebuilt = await Effect.runPromise(options.rebuild({
-      previous: active,
-      nextManifest: manifest,
-      delta,
-      ...(probe.value.sourceSnapshot === undefined ? {} : { sourceSnapshot: probe.value.sourceSnapshot }),
-    }));
-    if (rebuilt._tag === 'Err') return rebuilt;
-    if (!workspaceManifestEqual(rebuilt.value.workspaceManifest, manifest)) {
-      return err(domainError(
-        'WORKTREE_RACED',
-        'workspace_manifest',
-        'workspace changed while rebuilding synchronized context',
-      ));
-    }
-    active = rebuilt.value;
-    return ok({
-      state: active,
-      delta,
-      refreshed: true,
-      ...(probe.value.workingContext === undefined ? {} : { workingContext: probe.value.workingContext }),
-    });
-  }));
-
-  return {
-    initialize: () => Effect.succeed(ok(active)),
-    refresh: (provided) => refreshInternal(provided),
-    refreshExact: (paths) => refreshInternal(undefined, new Set(paths)),
-  };
-};

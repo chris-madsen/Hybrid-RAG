@@ -41,3 +41,9 @@ test('no secondary code index or executable context packer survives', async () =
   const graph = await readFile('src/adapters/codebase-memory-graph.ts', 'utf8');
   assert.doesNotMatch(graph, /\b(?:searchRows|candidatesByFile|maxNativeRows)\b/u);
 });
+
+test('workspace observation retains no secondary index publication state', async () => {
+  const sync = await readFile('src/application/workspace-sync.ts', 'utf8');
+  assert.doesNotMatch(sync, /\b(?:makeWorkspaceSync|candidateIdsByPath|indexKey)\b/u);
+  assert.match(sync, /export const observeWorkspaceManifest/u);
+});
