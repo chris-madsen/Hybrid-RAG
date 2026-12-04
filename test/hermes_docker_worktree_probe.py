@@ -41,7 +41,11 @@ def main():
             directory.mkdir(mode=0o700)
         shutil.copy2(args.node.resolve(strict=True), toolchain / "node")
         shutil.copytree(args.pnpm_dir.resolve(strict=True), toolchain / "pnpm")
-        pnpm = [str(toolchain / "node"), str(toolchain / "pnpm/bin/pnpm.cjs")]
+        manifest = json.loads((toolchain / "pnpm/package.json").read_text())
+        assert manifest["version"] == "11.29.0"
+        entry = (toolchain / "pnpm" / manifest["bin"]["pnpm"]).resolve(strict=True)
+        assert entry.is_relative_to(toolchain / "pnpm")
+        pnpm = [str(toolchain / "node"), str(entry)]
         path = os.environ["PATH"]
         os.environ.clear()
         os.environ.update({
@@ -264,7 +268,16 @@ def main():
             command(new_task, install)
             command(new_task, use)
             assert shared_package.read_bytes() == package_bytes
-            print(json.dumps({"pnpm_store_survived_container_removal": "PASS",
+            # A brand-new worktree has no links yet. Verify that a new agent
+            # can populate them from the old store without any network.
+            fresh = seed(new_task, "fresh-pnpm-child")
+            assert not Path(fresh["path"], "node_modules").exists()
+            command("fresh-pnpm-child", install)
+            command("fresh-pnpm-child", use)
+            assert command("fresh-pnpm-child", resolve).strip() == str(shared_package)
+            assert shared_package.read_bytes() == package_bytes
+            print(json.dumps({"pnpm_fresh_worktree_offline_install": "PASS",
+                              "pnpm_store_survived_container_removal": "PASS",
                               "pnpm_reused_by_new_agent": "PASS",
                               "ephemeral_container_worktree_persistence": "PASS",
                               "old_container_removed": True, "new_container": True,
