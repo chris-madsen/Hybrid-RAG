@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readNativeAdmissionAudit } from '../src/adapters/harbor-four-arm-trial-evidence.js';
 import { summarizeHermesSessionExport, observeNativeToolVisibility } from '../scripts/real-provider-evidence.mjs';
 import type { NativeAdmissionAudit, NativeAdmissionAttemptObservation } from '../src/adapters/harbor-four-arm-trial-evidence.js';
 
@@ -51,4 +55,30 @@ test('native observations use existing session export and never certify executio
   assert.equal(observeNativeToolVisibility(a, { ...observed, visibleHistoryPartial: true }).matchingGatewayVisibleCalls, null);
   assert.equal(JSON.stringify(a).includes('private args'), false);
   assert.equal(JSON.stringify(a).includes('private result'), false);
+});
+
+test('historical audit is not a native-mode marker; mixed and unbound journals are not accepted as evidence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-native-audit-'));
+  try {
+    await mkdir(join(root, 'agent'));
+    const path = join(root, 'agent', 'gateway-policy-audit.jsonl');
+    const attemptId = 'bf-attempt-' + 'a'.repeat(32);
+    const legacy = { component: 'gateway-physical-send', correlationId: attemptId, outcome: 'allowed', physicalSend: {} };
+    const native = { ...legacy, physicalSend: {
+      attemptId, requestId: 'ace-' + 'a'.repeat(32), workspaceId: 'workspace',
+      bodySha256: hash('body'), nativeInput: { receiptPurpose: 'native_policy_only', sessionIdSha256: hash('session'),
+        functionHistoryStatus: 'PARTIAL' },
+    } };
+    const write = async (rows: readonly unknown[]) => writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    await write([legacy]);
+    assert.equal(await readNativeAdmissionAudit(root), undefined);
+    await write([native]);
+    const diagnostic = await readNativeAdmissionAudit(root);
+    assert.equal(diagnostic?.status, 'DIAGNOSTIC_ONLY');
+    await write([legacy, native]);
+    await assert.rejects(() => readNativeAdmissionAudit(root), /mixed legacy projection and native admission journals/u);
+    await write([{ ...native, physicalSend: { ...native.physicalSend, nativeInput: { receiptPurpose: 'unknown' } } }]);
+    const unknown = await readNativeAdmissionAudit(root);
+    assert.equal(unknown?.status, 'UNKNOWN');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

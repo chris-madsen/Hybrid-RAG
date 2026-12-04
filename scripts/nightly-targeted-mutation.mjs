@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -68,11 +68,13 @@ const mutations = [
 try {
   await cp(resolve(root, 'src'), resolve(sandbox, 'src'), { recursive: true });
   await cp(resolve(root, 'test'), resolve(sandbox, 'test'), { recursive: true });
+  await mkdir(resolve(sandbox, 'scripts'));
+  await copyFile(resolve(root, 'scripts/real-provider-evidence.mjs'), resolve(sandbox, 'scripts/real-provider-evidence.mjs'));
   await copyFile(resolve(root, 'package.json'), resolve(sandbox, 'package.json'));
   await copyFile(resolve(root, 'tsconfig.json'), resolve(sandbox, 'tsconfig.json'));
   await symlink(nodeModules, resolve(sandbox, 'node_modules'), 'dir');
 
-  const baselineTests = [...new Set(mutations.map(({ test }) => test))];
+  const baselineTests = [...new Set([...mutations.map(({ test }) => test), 'test/native-execution-attribution.contracts.test.ts'])];
   let baselineFailed = false;
   for (const testFile of baselineTests) {
     const baseline = runTest(testFile);

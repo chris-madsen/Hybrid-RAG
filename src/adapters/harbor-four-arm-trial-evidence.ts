@@ -90,6 +90,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
   const hex = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
   const requestIds = new Set<string>();
   let partialHistory = false;
+  let legacySeen = false;
   try {
     {
       const bytes = await readFile(path);
@@ -101,7 +102,15 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
         if (record.component !== 'gateway-physical-send') continue;
         const physical = object(record.physicalSend);
         const native = object(physical?.nativeInput);
-        if (native?.receiptPurpose !== 'native_policy_only') continue;
+        if (native === undefined || native.receiptPurpose === 'legacy_projection') {
+          legacySeen = true;
+          continue;
+        }
+        if (native.receiptPurpose !== 'native_policy_only') {
+          // Invalid/expired/unbound receipts are not evidence of delivery.
+          partialHistory = true;
+          continue;
+        }
         const attemptId = physical?.attemptId;
         if (typeof attemptId !== 'string' || !/^bf-attempt-[a-f0-9]{32}$/u.test(attemptId)
           || record.correlationId !== attemptId || typeof physical?.requestId !== 'string'
@@ -156,7 +165,12 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
   } catch {
     return { status: 'UNKNOWN', reasonCode: 'GATEWAY_AUDIT_INVALID', requestIds: [] };
   }
-  if (attempts.size === 0) return { status: 'UNKNOWN', reasonCode: 'NATIVE_ADMISSION_NOT_OBSERVED', requestIds: [] };
+  if (legacySeen && attempts.size > 0) throw new Error('BLOCKED: mixed legacy projection and native admission journals');
+  if (attempts.size === 0) {
+    // A genuinely historical journal is not a native-mode marker.
+    if (legacySeen && !partialHistory) return undefined;
+    return { status: 'UNKNOWN', reasonCode: 'NATIVE_ADMISSION_NOT_OBSERVED', requestIds: [] };
+  }
   return {
     status: 'DIAGNOSTIC_ONLY',
     requestIds: [...requestIds].sort(),

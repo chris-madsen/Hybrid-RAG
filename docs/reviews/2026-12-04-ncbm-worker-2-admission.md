@@ -38,3 +38,5 @@ Use only the existing Hermes session export and the existing Gateway authorizati
 
 
 The review also removed the redundant live Go semantic hash: exact admitted bytes are already checked at the connector and physical-send boundary. Historical semantic hash helpers/tests remain for independent evidence diagnostics; the active hook leaves the original request body untouched. Preparation and physical authorization now reuse the same native JSON decoder and existing secret detector on raw and decoded views; escaped text is covered by a regression. No new parser, source classification or context ceiling added.
+
+The collector now distinguishes truly historical audit records (no native purpose) from unbound or partial native observations. Mixed legacy/native records in the same journal fail closed; an old journal by itself is not a native-mode marker. The independent native visibility and journal tests are included as baselines of the existing mutation workflow, alongside real source-proof and exact-body mutations, so they can run even when the worker-3 composition is not yet integrated.

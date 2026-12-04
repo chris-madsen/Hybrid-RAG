@@ -122,6 +122,9 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
         nativeInput: { receiptPurpose: 'native_policy_only', sessionIdSha256: digest('2'), functionHistoryStatus: 'PARTIAL' },
       },
     };
+    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'), JSON.stringify({
+      component: 'gateway-physical-send', correlationId: attemptId, outcome: 'allowed', physicalSend: {},
+    }) + '\n');
     const nativeAggregate = join(nativeRoot, 'aggregate.json');
     const aceAggregate = join(aceRoot, 'aggregate.json');
     writeFileSync(nativeAggregate, JSON.stringify({ n_total_trials: 1 }));
