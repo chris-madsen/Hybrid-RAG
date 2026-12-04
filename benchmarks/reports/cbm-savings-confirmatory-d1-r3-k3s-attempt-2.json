@@ -153,8 +153,9 @@
     "aceTokensAboveBaseline": -25746,
     "aceTotalTokens": 35127,
     "baselineTotalTokens": 60873,
-    "benchmarkConclusion": "NOT_EVALUATED; this is one paired row, not the full D1-D5/Harbor result",
-    "eligibleForConfirmatoryEconomics": true,
+    "benchmarkConclusion": "NOT_EVALUATED; one paired row is not a D1-D5/Harbor conclusion",
+    "eligibleForConfirmatoryEconomics": false,
+    "observationStatus": "valid paired usage observation; accepted-task economics pending blind quality assessment",
     "quality": "PASS in both arms against the pinned D1 source oracle"
   },
   "costLedger": {
@@ -162,7 +163,7 @@
     "indexAndInfrastructureCost": "unknown",
     "subscriptionBilling": "included"
   },
-  "executionStatus": "valid_confirmatory_paired_row",
+  "executionStatus": "valid_paired_observation_quality_review_unblinded",
   "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
   "hermesIntegrationSourceCommit": "4b37dd6f85e1f7efab681ebcfb1b7a76086f66a7",
   "limitations": [
@@ -170,7 +171,9 @@
     "The upstream published 120x report is not an exact reproduction because its original prompts and raw artifacts are unavailable.",
     "Subscription usage is reported as included; no cash price is inferred from the usage response.",
     "Gateway request and response content logging was disabled; only usage metadata, content-hidden indicators, receipts, hashes and redacted terminal results are retained.",
-    "D1-D5 repetitions beyond this row and the ten paired Harbor tasks remain open."
+    "D1-D5 repetitions beyond this row and the ten paired Harbor tasks remain open.",
+    "Quality scoring was unblinded and is preliminary; this row is not yet eligible for accepted-task economics.",
+    "Quality scoring was unblinded and is preliminary; this row is not yet eligible for accepted-task economics."
   ],
   "order": [
     "baseline",
@@ -184,6 +187,20 @@
     "previousReportPath": "benchmarks/reports/cbm-savings-confirmatory-d1-r3.json",
     "reason": "The local-shell isolation marker was not bound to each Hermes terminal call.",
     "status": "excluded_from_paired_metrics"
+  },
+  "qualityAssessment": {
+    "ace": {
+      "grade": "PASS",
+      "score": 1.0
+    },
+    "baseline": {
+      "grade": "PASS",
+      "score": 1.0
+    },
+    "blindArmLabels": false,
+    "method": "source-oracle review after unblinding arm labels",
+    "note": "Both answers appear factually complete against the D1 oracle; this is not the plan-required blind quality assessment.",
+    "status": "PRELIMINARY_NOT_ACCEPTED"
   },
   "question": {
     "dimension": "Definition/API discovery",
@@ -257,5 +274,5 @@
     "workspaceReadOnly": true
   },
   "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
-  "title": "Codebase Memory savings evaluation: confirmatory D1-r3 paired row (K3s task shell)"
+  "title": "Codebase Memory savings evaluation: D1-r3 paired observation (preliminary unblinded quality review)"
 }
