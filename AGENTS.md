@@ -124,10 +124,14 @@ Evidence used to close a gate must identify, as applicable, the **source commit,
 `docs/research/sdlc/PROMPTS-ACE.md` and read the complete stage command.
 For material T2 changes, reuse the G02 Design Consistency crosswalk and explicit owner instruction for an existing phase; obtain a fresh G02 owner decision only before an edit introducing a **new unresolved material architecture choice**. For implementation perform
 four distinct BUILD/ARCH/SEC/PLAN reviews backed by observed evidence.
-This is the established one-agent process, not a new orchestrator or authority
-over accepted ADR/OpenSpec. The optional local diagnostic
+This is a parallel-first, harness-neutral process, not a second orchestrator or authority
+over accepted ADR/OpenSpec. Hermes owns its native execution and dispatch; the ACE system includes Bifröst and its internal policy boundary. The optional local diagnostic
 `pnpm run sdlc:preflight` records facts and possible blockers only;
 it never certifies G02 approval, tests, CI or production readiness.
+
+**Parallel execution policy:** Plan T1/T2 and hotfix work as dependency-aware, independently verifiable chunks; maximize safe parallelism, not chunk count. A single chunk is valid when splitting is unsafe or wasteful. One phase/claim per worker, separate worktrees and fresh contexts, one writer for shared contracts and canonical artifacts. Native Hermes Kanban is the target dispatcher; refill any freed eligible slot with the next ready unclaimed chunk without waiting for unrelated work. Distinguish code dependencies from integration/acceptance dependencies; serialize conflicting writes. Keep OpenSpec as the sole acceptance ledger and use an integration worker and combined-head verification. Owner stage/phase scope, G02, egress, PR and merge rules still bind every worker. All model generation, including reviewers and supported auxiliary calls, stays on the authorized native Responses/Bifröst route. No second scheduler, generic ACE model tool, automatic merge or fallback. Parallel A/B candidates must use identical pinned inputs and no cross-access; C alone owns canonical synthesis.
+
+**Mandatory routes:** T0 Inspect/Edit/Verify; T1 focused Research/Plan (minimal requirements/design)/Implement/Verify; material T2 R/S/A/P/X/I/V with G02 where needed. Hotfix is an expedited execution mode, not a risk downgrade: Plan/Implement/Verify for bounded repairs, preserving RED/GREEN, applicable reviews and required safety gates; escalate unresolved material T2. Reuse verified prerequisites and honor explicit stage-only requests. The target is protected programmatic stage admission, not discretionary skill invocation. Until qualified, use existing reviewable procedures and report enforcement/parallel runtime as unverified.
 
 Before changing code:
 
