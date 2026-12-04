@@ -46,3 +46,7 @@ Hosted checks passed on intermediate commit `7b1a5b92332bbb77a20a7ab97de9bd0d30a
 Historical evidence review: the old holdout reader previously delegated to the active request validator. #441 rejects the old wire mode, so that would break validation of every historical capture after integration. The reader now verifies only the frozen mock text-envelope and recorded receipt/body layouts; it cannot sign, send, or authorize a request. Old acceptance results remain historical, not evidence for the new route.
 
 Exact-byte review: consolidate optional-column source extraction on the same validated UTF-8 range helper. Preserve BOM bytes in exact source slices; reject absolute offsets that split UTF-8 codepoints or CRLF and cannot round-trip. This is source verification, not a new retrieval algorithm. The previous historical mapping label policy remains unchanged.
+
+## Cross-PR forward port
+
+Do not merge #410 wholesale: its old test imports the removed candidate inventory and its script uses an obsolete graph constructor. The independently valuable real same-name/alias/Unicode exact-source test and provider fingerprint/snapshot reporting are ported to the current native-only conformance adapter here. #423's range/pagination validation and generation-fencing tests are already retained above, without restoring a 4,000-row cap or automatic ranking. Preserve their historical reviews and upstream limitation findings; neither old runtime branch is a standalone cutover dependency. New exact-head native/LSP CI required.

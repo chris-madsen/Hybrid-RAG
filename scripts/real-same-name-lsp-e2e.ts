@@ -121,6 +121,8 @@ try {
     provider: `${structuralIdentity} + ${lspIdentity.server} ${lspIdentity.version}`,
     source: 'repositories.ts',
     sourceDigest,
+    semanticSnapshotIdentity: sourceDigest,
+    semanticProviderFingerprint: lspIdentity.fingerprint,
     structuralSaveSpans: saves.map(({ startLine, startColumn, endLine, endColumn }) => ({ startLine, startColumn, endLine, endColumn })),
     userDefinition: userDefinition[0]?.location,
     auditDefinition: auditDefinition[0]?.location,

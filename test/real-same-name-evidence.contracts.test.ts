@@ -58,8 +58,11 @@ test('same-name evidence records the executed LSP version instead of a manifest 
     const report = JSON.parse(await readFile(
       join(temporaryRoot, 'benchmarks/reports/real-same-name-lsp-e2e.json'),
       'utf8',
-    )) as { readonly provider?: unknown };
+    )) as { readonly provider?: unknown; readonly sourceDigest?: unknown;
+      readonly semanticSnapshotIdentity?: unknown; readonly semanticProviderFingerprint?: unknown };
     assert.equal(typeof report.provider, 'string');
+    assert.equal(report.semanticSnapshotIdentity, report.sourceDigest);
+    assert.match(String(report.semanticProviderFingerprint), /^[a-f0-9]{64}$/u);
     assert.match(
       report.provider,
       /^codebase-memory-\S+ \S+ \+ typescript-language-server 9\.9\.9$/u,
