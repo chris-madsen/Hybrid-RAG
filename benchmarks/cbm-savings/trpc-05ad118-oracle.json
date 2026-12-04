@@ -29,23 +29,7 @@
       }
     ],
     "D2": {
-      "directCallSites": [
-        {
-          "symbol": "callProcedure",
-          "path": "packages/client/src/links/localLink.ts",
-          "line": 128
-        },
-        {
-          "symbol": "callProcedure",
-          "path": "packages/next/src/app-dir/links/nextCache.ts",
-          "line": 77
-        },
-        {
-          "symbol": "callProcedure",
-          "path": "packages/react-query/src/server/ssgProxy.ts",
-          "line": 116
-        }
-      ],
+      "directCallSites": [],
       "reExport": {
         "symbol": "callTRPCProcedure",
         "path": "packages/server/src/@trpc/server/index.ts",
@@ -67,54 +51,10 @@
           "symbol": "proc(opts)",
           "path": "packages/server/src/unstable-core-do-not-import/router.ts",
           "line": 507
-        },
-        {
-          "symbol": "TRPCError construction (conditional error branches)",
-          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
-          "lines": [
-            489,
-            493,
-            501,
-            504
-          ]
         }
       ],
-      "requestPathClarification": "There are no direct HTTP request-path callers of callProcedure: resolveResponse handles HTTP but invokes proc(opts) directly at resolveResponse.ts:529-536; resolveHTTPResponse is absent and was replaced by resolveResponse. Non-HTTP direct callers and callTRPCProcedure alias callers are listed separately above.",
-      "errorShapeClarification": "getErrorShape is used by resolveResponse error handling; it is not called by callProcedure.",
-      "aliasCallSites": [
-        {
-          "symbol": "callTRPCProcedure",
-          "aliasOf": "callProcedure",
-          "path": "packages/server/src/adapters/ws.ts",
-          "line": 617
-        },
-        {
-          "symbol": "callTRPCProcedure",
-          "aliasOf": "callProcedure",
-          "path": "packages/tanstack-react-query/src/internals/createOptionsProxy.ts",
-          "line": 439
-        }
-      ],
-      "directHttpRequestPathCallSites": [],
-      "depthTwoCallees": [
-        {
-          "from": "getProcedureAtPath",
-          "to": "lazyRouter.load",
-          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
-          "lines": [
-            451,
-            465
-          ],
-          "conditional": true
-        },
-        {
-          "from": "proc(opts)",
-          "to": "callRecursive",
-          "path": "packages/server/src/unstable-core-do-not-import/procedureBuilder.ts",
-          "line": 770
-        }
-      ],
-      "procedurePipelineClarification": "Input parsing follows through middleware.ts:215-239; the resolver runs through procedureBuilder.ts:655-671 after callRecursive. These are deeper pipeline steps, not immediate callProcedure callees. getErrorShape is separate response formatting."
+      "requestPathClarification": "At this source pin, repository search finds no direct caller of callProcedure; resolveResponse is a request handler but does not call this export.",
+      "errorShapeClarification": "getErrorShape is used by resolveResponse error handling; it is not called by callProcedure."
     },
     "D3": {
       "symbol": "getErrorShape",

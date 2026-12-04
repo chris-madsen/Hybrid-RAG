@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "repository": {
+    "url": "https://github.com/trpc/trpc",
+    "commit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "tree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
+  },
+  "sourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "sourceOracle": {
+    "D1": [
+      {
+        "symbol": "initTRPC",
+        "kind": "const builder export",
+        "path": "packages/server/src/unstable-core-do-not-import/initTRPC.ts",
+        "line": 250
+      },
+      {
+        "symbol": "TRPCError",
+        "kind": "class",
+        "path": "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts",
+        "line": 95
+      },
+      {
+        "symbol": "callProcedure",
+        "kind": "function",
+        "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+        "line": 476
+      }
+    ],
+    "D2": {
+      "directCallSites": [
+        {
+          "symbol": "callProcedure",
+          "path": "packages/client/src/links/localLink.ts",
+          "line": 128
+        },
+        {
+          "symbol": "callProcedure",
+          "path": "packages/next/src/app-dir/links/nextCache.ts",
+          "line": 77
+        },
+        {
+          "symbol": "callProcedure",
+          "path": "packages/react-query/src/server/ssgProxy.ts",
+          "line": 116
+        }
+      ],
+      "reExport": {
+        "symbol": "callTRPCProcedure",
+        "path": "packages/server/src/@trpc/server/index.ts",
+        "line": 78,
+        "meaning": "alias export; not a call site"
+      },
+      "immediateCallees": [
+        {
+          "symbol": "getProcedureAtPath",
+          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+          "line": 483
+        },
+        {
+          "symbol": "isProcedure",
+          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+          "line": 486
+        },
+        {
+          "symbol": "proc(opts)",
+          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+          "line": 507
+        },
+        {
+          "symbol": "TRPCError construction (conditional error branches)",
+          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+          "lines": [
+            489,
+            493,
+            501,
+            504
+          ]
+        }
+      ],
+      "requestPathClarification": "There are no direct HTTP request-path callers of callProcedure: resolveResponse handles HTTP but invokes proc(opts) directly at resolveResponse.ts:529-536; resolveHTTPResponse is absent and was replaced by resolveResponse. Non-HTTP direct callers and callTRPCProcedure alias callers are listed separately above.",
+      "errorShapeClarification": "getErrorShape is used by resolveResponse error handling; it is not called by callProcedure.",
+      "aliasCallSites": [
+        {
+          "symbol": "callTRPCProcedure",
+          "aliasOf": "callProcedure",
+          "path": "packages/server/src/adapters/ws.ts",
+          "line": 617
+        },
+        {
+          "symbol": "callTRPCProcedure",
+          "aliasOf": "callProcedure",
+          "path": "packages/tanstack-react-query/src/internals/createOptionsProxy.ts",
+          "line": 439
+        }
+      ],
+      "directHttpRequestPathCallSites": [],
+      "depthTwoCallees": [
+        {
+          "from": "getProcedureAtPath",
+          "to": "lazyRouter.load",
+          "path": "packages/server/src/unstable-core-do-not-import/router.ts",
+          "lines": [
+            451,
+            465
+          ],
+          "conditional": true
+        },
+        {
+          "from": "proc(opts)",
+          "to": "callRecursive",
+          "path": "packages/server/src/unstable-core-do-not-import/procedureBuilder.ts",
+          "line": 770
+        }
+      ],
+      "procedurePipelineClarification": "Input parsing follows through middleware.ts:215-239; the resolver runs through procedureBuilder.ts:655-671 after callRecursive. These are deeper pipeline steps, not immediate callProcedure callees. getErrorShape is separate response formatting."
+    },
+    "D3": {
+      "symbol": "getErrorShape",
+      "path": "packages/server/src/unstable-core-do-not-import/error/getErrorShape.ts",
+      "startLine": 11,
+      "endLine": 29,
+      "rangeSha256": "896961ce1c9105d5a87ab955740fc01ac695b02e44f0640103e5a27841a6f9de"
+    },
+    "D4": {
+      "packageDirectories": [
+        "client",
+        "next",
+        "openapi",
+        "react-query",
+        "server",
+        "tanstack-react-query",
+        "tests",
+        "upgrade"
+      ],
+      "absentPackageDirectories": [
+        "react"
+      ],
+      "dependencyDirection": [
+        {
+          "from": "@trpc/client",
+          "relation": "peerDependencies",
+          "to": "@trpc/server",
+          "version": "11.36.0"
+        },
+        {
+          "from": "@trpc/server",
+          "relation": "dependency on @trpc/client",
+          "to": "absent"
+        }
+      ],
+      "linkDefinitions": [
+        {
+          "symbol": "httpBatchLink",
+          "path": "packages/client/src/links/httpBatchLink.ts",
+          "line": 27
+        },
+        {
+          "symbol": "httpLink",
+          "path": "packages/client/src/links/httpLink.ts",
+          "line": 84
+        }
+      ]
+    },
+    "D5": {
+      "present": [
+        {
+          "symbol": "getTRPCErrorFromUnknown",
+          "kind": "normalizer",
+          "path": "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts",
+          "line": 64
+        },
+        {
+          "symbol": "TRPCError",
+          "kind": "typed error class",
+          "path": "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts",
+          "line": 95
+        },
+        {
+          "symbol": "getErrorShape",
+          "kind": "wire error formatter",
+          "path": "packages/server/src/unstable-core-do-not-import/error/getErrorShape.ts",
+          "line": 11
+        },
+        {
+          "symbol": "createMiddlewareFactory",
+          "kind": "middleware factory",
+          "path": "packages/server/src/unstable-core-do-not-import/middleware.ts",
+          "line": 155
+        }
+      ],
+      "absent": [
+        "getErrorFromUnknown"
+      ],
+      "scoringNote": "The primary answer is getTRPCErrorFromUnknown; TRPCError construction and wire formatting are related but distinct operations."
+    }
+  },
+  "rubric": {
+    "pass": "All mandatory facts are correct, source-cited, and no absent target is invented.",
+    "partial": "The answer has the core idea but omits or misstates one required relationship, path, kind, or source range.",
+    "fail": "The answer names incorrect symbols/relationships or invents evidence."
+  }
+}
