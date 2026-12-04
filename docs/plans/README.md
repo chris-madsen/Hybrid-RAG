@@ -8,6 +8,10 @@
 - [Codebase Memory native provider](../operations/codebase-memory-provider.md): PR #316 adopted CBM for AST, graph and code semantic/BM25 search. PR #378 retired the separate vector stack. External LSP remains a separately scoped research question (#364), not an active code-only dependency.
 - [Real Hermes feedback loop](./ace-real-feedback-loop.md), [retrieval quality ablations](./retrieval-quality-ablation-runbook.md), and [unified release preflight](./unified-production-release-preflight.md): **not** proof that live egress or 5× savings has passed.
 
+## Proposed replacement planning
+
+- [Native CBM integration replacement](./2026-12-04-native-cbm-integration-replacement.md): owner-directed planning for upstream-native Hermes/CBM, CBM-first control, sole Bifröst transport, negative-diff retirement and matched A/B/C evaluation. Proposed T2 plan; implementation and real acceptance are not started.
+
 ## Historical design and execution plans — not active implementation authority
 
 - [2026-10-19 consolidated completion plan](./2026-10-19-unified-ace-correctness-and-production-plan.md): historical queue; superseded by later accepted decisions and implementation.
