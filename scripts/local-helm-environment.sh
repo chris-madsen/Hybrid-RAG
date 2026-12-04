@@ -4,35 +4,41 @@ set -euo pipefail
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
 readonly action="${1:-}"
-workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
-[[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
-  || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must be an absolute, existing non-symlink directory.' >&2; exit 2; }
-ACE_LOCAL_WORKSPACE_ROOT="$(realpath -e -- "$workspace_root_input")"
-[[ -d "$ACE_LOCAL_WORKSPACE_ROOT" && -O "$ACE_LOCAL_WORKSPACE_ROOT" ]] \
-  || { printf '%s\n' 'ACE local workspace root must be a real directory owned by the operator.' >&2; exit 2; }
-workspace_git_root="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --show-toplevel 2>/dev/null || true)"
-[[ -n "$workspace_git_root" && "$(realpath -e -- "$workspace_git_root")" == "$ACE_LOCAL_WORKSPACE_ROOT" ]] \
-  || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must name a Git checkout root.' >&2; exit 2; }
-workspace_id_override="${ACE_LOCAL_WORKSPACE_ID:-}"
-if [[ "$action" == 'install' && "$ACE_LOCAL_WORKSPACE_ROOT" != "$repository_root" \
-  && ( -z "$workspace_id_override" || "$workspace_id_override" == 'ace-local-workspace-v2' ) ]]; then
-  printf '%s\n' 'Set ACE_LOCAL_WORKSPACE_ID to a new stable ID when overriding the workspace root.' >&2
-  exit 2
+if [[ "$action" == 'install' ]]; then
+  native_trusted_workspace="${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false}"
+  [[ "$native_trusted_workspace" == true || "$native_trusted_workspace" == false ]] \
+    || { printf '%s\n' 'ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false.' >&2; exit 2; }
+  workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
+  [[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
+    || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must be an absolute, existing non-symlink directory.' >&2; exit 2; }
+  ACE_LOCAL_WORKSPACE_ROOT="$(realpath -e -- "$workspace_root_input")"
+  [[ -d "$ACE_LOCAL_WORKSPACE_ROOT" && -O "$ACE_LOCAL_WORKSPACE_ROOT" ]] \
+    || { printf '%s\n' 'ACE local workspace root must be a real directory owned by the operator.' >&2; exit 2; }
+  workspace_git_root="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --show-toplevel 2>/dev/null || true)"
+  [[ -n "$workspace_git_root" && "$(realpath -e -- "$workspace_git_root")" == "$ACE_LOCAL_WORKSPACE_ROOT" ]] \
+    || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must name a Git checkout root.' >&2; exit 2; }
+  workspace_id_override="${ACE_LOCAL_WORKSPACE_ID:-}"
+  if [[ "$ACE_LOCAL_WORKSPACE_ROOT" != "$repository_root" \
+    && ( -z "$workspace_id_override" || "$workspace_id_override" == 'ace-local-workspace-v2' ) ]]; then
+    printf '%s\n' 'Set ACE_LOCAL_WORKSPACE_ID to a new stable ID when overriding the workspace root.' >&2
+    exit 2
+  fi
+  ACE_LOCAL_WORKSPACE_ID="${workspace_id_override:-ace-local-workspace-v2}"
+  [[ "$ACE_LOCAL_WORKSPACE_ID" =~ ^[A-Za-z0-9._-]{1,128}$ ]] \
+    || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ID must be 1-128 ASCII letters, digits, dots, underscores or hyphens.' >&2; exit 2; }
+  if [[ "$ACE_LOCAL_WORKSPACE_ID" == 'ace-local-workspace-v2' ]]; then
+    ACE_LOCAL_WORKSPACE_CONTAINER_ROOT='/workspace/Hybrid-RAG'
+  else
+    workspace_root_digest="$(printf '%s' "$ACE_LOCAL_WORKSPACE_ROOT" | sha256sum | cut -d ' ' -f1)"
+    ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="/workspace/ace-$ACE_LOCAL_WORKSPACE_ID-$workspace_root_digest"
+  fi
+  readonly ACE_LOCAL_WORKSPACE_ROOT ACE_LOCAL_WORKSPACE_ID ACE_LOCAL_WORKSPACE_CONTAINER_ROOT
+  ACE_LOCAL_GIT_COMMON_DIR="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir)"
+  ACE_LOCAL_GIT_COMMON_DIR="$(realpath -e -- "$ACE_LOCAL_GIT_COMMON_DIR")"
+  [[ -d "$ACE_LOCAL_GIT_COMMON_DIR" && ! -L "$ACE_LOCAL_GIT_COMMON_DIR" && -O "$ACE_LOCAL_GIT_COMMON_DIR" ]] \
+    || { printf '%s\n' 'ACE Git common directory must be an owned, non-symlink directory.' >&2; exit 2; }
+  readonly ACE_LOCAL_GIT_COMMON_DIR
 fi
-ACE_LOCAL_WORKSPACE_ID="${workspace_id_override:-ace-local-workspace-v2}"
-[[ "$ACE_LOCAL_WORKSPACE_ID" =~ ^[A-Za-z0-9._-]{1,128}$ ]] \
-  || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ID must be 1-128 ASCII letters, digits, dots, underscores or hyphens.' >&2; exit 2; }
-if [[ "$ACE_LOCAL_WORKSPACE_ID" == 'ace-local-workspace-v2' ]]; then
-  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT='/workspace/Hybrid-RAG'
-else
-  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="/workspace/ace-$ACE_LOCAL_WORKSPACE_ID"
-fi
-readonly ACE_LOCAL_WORKSPACE_ROOT ACE_LOCAL_WORKSPACE_ID ACE_LOCAL_WORKSPACE_CONTAINER_ROOT
-ACE_LOCAL_GIT_COMMON_DIR="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir)"
-ACE_LOCAL_GIT_COMMON_DIR="$(realpath -e -- "$ACE_LOCAL_GIT_COMMON_DIR")"
-[[ -d "$ACE_LOCAL_GIT_COMMON_DIR" && ! -L "$ACE_LOCAL_GIT_COMMON_DIR" && -O "$ACE_LOCAL_GIT_COMMON_DIR" ]] \
-  || { printf '%s\n' 'ACE Git common directory must be an owned, non-symlink directory.' >&2; exit 2; }
-readonly ACE_LOCAL_GIT_COMMON_DIR
 readonly namespace="${ACE_LOCAL_KUBERNETES_NAMESPACE:-ace-local}"
 readonly kubeconfig_source="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
 readonly config_directory="$HOME/.config/ace"
@@ -265,13 +271,19 @@ install_local_helm_environment() {
   else
     image_tag="$(git -C "$repository_root" rev-parse --short=12 HEAD)"
   fi
+  # JSON string escapes are valid in YAML double-quoted scalars. Keep the
+  # canonical filesystem identity unchanged and escape only at rendering.
+  local yaml_workspace_root yaml_git_common_dir
+  yaml_workspace_root="$(jq -rn --arg path "$ACE_LOCAL_WORKSPACE_ROOT" '$path | @json | .[1:-1]')"
+  yaml_git_common_dir="$(jq -rn --arg path "$ACE_LOCAL_GIT_COMMON_DIR" '$path | @json | .[1:-1]')"
   env \
     ACE_LOCAL_IMAGE_TAG="$image_tag" \
-    ACE_LOCAL_WORKSPACE_ROOT="$ACE_LOCAL_WORKSPACE_ROOT" \
+    ACE_LOCAL_WORKSPACE_ROOT="$yaml_workspace_root" \
     ACE_LOCAL_WORKSPACE_ID="$ACE_LOCAL_WORKSPACE_ID" \
     ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT" \
-    ACE_LOCAL_GIT_COMMON_DIR="$ACE_LOCAL_GIT_COMMON_DIR" \
-    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR" \
+    ACE_LOCAL_GIT_COMMON_DIR="$yaml_git_common_dir" \
+    ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE="$native_trusted_workspace" \
+    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE" \
       <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts

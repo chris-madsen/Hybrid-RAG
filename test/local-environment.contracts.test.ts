@@ -487,7 +487,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
   assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
   assert.match(bifrostValues, /placement: post_builtin/u);
-  assert.match(bifrostValues, /enableLogging: false/u);
+  assert.match(bifrostValues, /enableLogging: true/u);
   assert.match(bifrostValues, /disableContentLogging: true/u);
   assert.doesNotMatch(bifrostValues, /tcpSocket:/u);
   assert.equal((bifrostValues.match(/fetch\("http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/health"/gu) ?? []).length, 3);
@@ -566,4 +566,14 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.doesNotMatch(rootless, /bash scripts\/build-harbor-runner-image\.sh/u);
   assert.match(rootless, /harbor-runner-oci\/image\.txt/u);
   assert.match(rootless, /if docker info[^\n]*then exit 1/u);
+});
+
+
+test('native workspace trust is an explicit fail-closed Helm input', () => {
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false'));
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false'));
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE="$native_trusted_workspace"'));
+  assert.ok(values.includes('name: ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE\n        value: "${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE}"'));
 });

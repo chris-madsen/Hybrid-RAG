@@ -12,6 +12,27 @@ const lockEntries = Object.entries(locked.packages).filter(([path, p]) => path &
 const lockVersions = new Set(lockEntries.map(([id]) => id));
 const optionalVersions = new Set(lockEntries.filter(([, p]) => p.optional === true).map(([id]) => id));
 const requiredVersions = new Set(lockEntries.filter(([, p]) => p.optional !== true).map(([id]) => id));
+// The native lockfile was decoded by pinned Nix yq, not a local resolver.
+const pnpmLock = read(join(output, 'pnpm-lock.json'));
+const platform = (value) => [...(value ?? [])].sort();
+assert.equal(String(pnpmLock.lockfileVersion), '9.0', 'unexpected pnpm lock format');
+assert.deepEqual(Object.keys(pnpmLock.packages).sort(), [...lockVersions].sort(),
+  'pnpm and npm lock package identities differ');
+const libcMetadataDifferences = [];
+for (const [id, entry] of lockEntries) {
+  const native = pnpmLock.packages[id];
+  assert.ok(typeof entry.integrity === 'string' && entry.integrity.startsWith('sha512-'),
+    'npm lock is missing SHA-512: ' + id);
+  assert.equal(native.resolution?.integrity, entry.integrity, 'lock integrity drift: ' + id);
+  for (const field of ['os', 'cpu']) {
+    assert.deepEqual(platform(native[field]), platform(entry[field]), 'platform metadata drift: ' + id + ' ' + field);
+  }
+  if (JSON.stringify(platform(native.libc)) !== JSON.stringify(platform(entry.libc))) {
+    // npm's historical lock omits libc for some platform packages. Report
+    // this difference, never promote it to all-platform migration parity.
+    libcMetadataDifferences.push(id);
+  }
+}
 const direct = Object.entries({ ...manifest.dependencies, ...manifest.devDependencies });
 const storeRoot = realpathSync(store) + sep;
 const targets = { a: {}, b: {} };
@@ -64,6 +85,23 @@ function inventory(label) {
   assert.ok(ids.size >= direct.length, 'incomplete installed dependency inventory');
   return { ids, absentOptional };
 }
+// Compare the native list's complete logical tree, not just package IDs.
+// Preserve dependency names, kinds, aliases, versions and nesting, including
+// repeated/peer contexts. Only paths and presentation metadata are discarded.
+const normalizeGraph = (item) => {
+  const groups = {};
+  for (const group of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+    groups[group] = Object.fromEntries(Object.entries(item[group] ?? {}).sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, dep]) => [name, {
+        from: dep.from ?? name, version: dep.version, ...normalizeGraph(dep),
+      }]));
+  }
+  return groups;
+};
+const normalized = (label) => read(join(output, `graph-${label}.json`)).map(normalizeGraph);
+const graphA = normalized('a');
+assert.deepEqual(graphA, normalized('b'), 'native dependency edges differ across linked worktrees');
+writeFileSync(join(output, 'graph-normalized.json'), JSON.stringify(graphA, null, 2) + '\n');
 const one = inventory('a'), two = inventory('b');
 assert.deepEqual([...one.ids].sort(), [...two.ids].sort(), 'installed graph inventories differ');
 assert.deepEqual([...one.absentOptional].sort(), [...two.absentOptional].sort(), 'optional inventory differs');
@@ -94,10 +132,10 @@ function compareDirectories(left, right) {
   }
 }
 for (const [name] of direct) compareDirectories(targets.a[name], targets.b[name]);
-const report = { mode, fstype, packageVersionInventory: { installed: one.ids.size, npmLock: lockVersions.size, introduced, notObserved, missingRequired, absentOptional: [...one.absentOptional].sort() }, storage: {
+const report = { mode, fstype, lockIntegrity: { matched: lockVersions.size, sha512: true, osCpuMatched: true, libcMetadataDifferences: [...new Set(libcMetadataDifferences)].sort() }, nativeGraphEdgesMatched: true, packageVersionInventory: { installed: one.ids.size, npmLock: lockVersions.size, introduced, notObserved, missingRequired, absentOptional: [...one.absentOptional].sort() }, storage: {
   comparedFiles, sameInodeFiles, sameInodeLogicalBytes: sameInodeBytes,
   interpretation: 'same inode proves reuse; distinct inode may be CoW or a copy; this is not extent accounting',
-}, migrationParity: introduced.length || missingRequired.length ? 'BLOCKED_VERSION_DRIFT' : 'NOT_CERTIFIED_EDGES_INTEGRITY_PLATFORM' };
+}, migrationParity: introduced.length || missingRequired.length ? 'BLOCKED_VERSION_DRIFT' : 'NOT_CERTIFIED_NPM_EDGES_AND_ALL_PLATFORMS' };
 writeFileSync(join(output, 'qualification-report.json'), JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report));
 assert.equal(introduced.length, 0, 'pnpm installed versions absent from the source npm lock; review candidate, do not migrate');

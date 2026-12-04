@@ -148,7 +148,8 @@ test('gateway allows Base64 and JSON framing beyond the raw four MiB body limit'
   const rawBytes = 4 * 1024 * 1024;
   const encodedBytes = Buffer.alloc(rawBytes).toString('base64').length;
   assert.ok(encodedBytes > rawBytes);
-  assert.ok(maxEnvelopeBytesFor(rawBytes) >= encodedBytes + rawBytes + 1024, 'query duplicates the user message outside Base64');
+  assert.ok(maxEnvelopeBytesFor(rawBytes) >= encodedBytes + 1024, 'Base64 and envelope metadata must fit');
+  assert.ok(maxEnvelopeBytesFor(rawBytes) < encodedBytes + rawBytes, 'native admission no longer duplicates the user query');
 });
 
 test('disconnect interrupts a long-running local projection instead of leaving retrieval running', { timeout: 10_000 }, async () => {

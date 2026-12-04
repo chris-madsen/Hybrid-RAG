@@ -1,7 +1,7 @@
 """ACE workspace routing for the pinned native Hermes agent.
 
 Only request-local routing headers are added. Hermes still owns delegation,
-Git, OAuth, the native Responses loop and compaction. No context tool is exposed.
+Git, OAuth, the native Responses loop and compaction. No ACE context tool is exposed; original CBM registration is optional.
 The execution seams are deliberately pinned: observer hooks are fail-open and
 the main LLM middleware does not cover auxiliary/compression calls.
 """
@@ -11,11 +11,13 @@ import contextvars
 import functools
 import hashlib
 import hmac
+import importlib.util
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import time
@@ -27,6 +29,13 @@ PINNED_BLOBS = {
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
     "agent/auxiliary_client.py": "88f1fa59b52e374382666b5258c7348a9e32d62e",
     "agent/turn_facade.py": "3830058dce47b13f1846a6805e994f0a468a02de",
+    "tools/environments/ssh.py": "1ece284eb5bac384c10277e9dc540c1a5c693129",
+    "agent/shell_hooks.py": "f3ac817de7aa39eeef0e63d66736ed240afbe8ca",
+    "tools/delegate_tool_child_run.py": "4ee0b12bc33df95c642759e54efa4e91e8db6c48",
+    "tools/subagent_worktree.py": "684f9fbf235b2c996832cc20b6fe4cae648e1987",
+    "tools/terminal_tool.py": "f1624611b6b986b989d3971f21c61518255c7b41",
+    "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
+    "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
@@ -35,8 +44,7 @@ _SCOPE = contextvars.ContextVar("ace_hermes_workspace_scope", default=None)
 
 
 def git(root, *args):
-    env = {k: v for k, v in os.environ.items()
-           if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.check_output(
         ["git", "--no-optional-locks", "-C", str(root), *args],
         env=env, text=True, timeout=5, stderr=subprocess.DEVNULL,
@@ -71,6 +79,17 @@ def read_key(path):
     if not re.fullmatch(rb"[0-9a-f]{64}", value):
         raise RuntimeError("ACE_HERMES_ROUTING_KEY_INVALID")
     return bytes.fromhex(value.decode("ascii"))
+
+
+def workspace_routing_key(key, workspace_id, root):
+    """Derive a capability that cannot be replayed against a different host workspace."""
+    if not isinstance(workspace_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", workspace_id):
+        raise RuntimeError("ACE_HERMES_WORKSPACE_ID_INVALID")
+    root = str(Path(root).resolve(strict=True))
+    if "\n" in root or "\r" in root:
+        raise RuntimeError("ACE_HERMES_WORKSPACE_ROOT_INVALID")
+    message = "\n".join(("ace-hermes-workspace-key-v1", workspace_id, root)).encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).digest()
 
 
 def session_workspace_cwd(task_id, child):
@@ -156,18 +175,156 @@ def validate_endpoint(endpoint):
     return endpoint
 
 
-def active_terminal_backend(child):
-    from tools.subagent_worktree import local_backend_active
+def docker_worktree_settings(root, terminal):
+    """Stock Hermes Docker config with writable linked Git worktrees.
 
-    if local_backend_active():
-        return "local"
-    if child:
-        raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
+    Mount the repository at /workspace for native terminal/file cwd translation
+    and also at its original absolute path for Git's linked .git pointers.
+    Hermes owns the image, container lifecycle, worktree allocator and cleanup.
+    """
+    root = Path(root).resolve(strict=True)
+    if ":" in str(root) or root.is_relative_to("/workspace") or root.is_relative_to("/root"):
+        raise RuntimeError("ACE_HERMES_DOCKER_WORKSPACE_MOUNT_UNSUPPORTED")
+    required = [f"{root}:/workspace", f"{root}:{root}"]
+    extra = []
+    for value in terminal.get("docker_volumes") or []:
+        if value in required:
+            continue
+        if not isinstance(value, str) or ":" not in value:
+            raise RuntimeError("ACE_HERMES_DOCKER_VOLUME_INVALID")
+        target = value.split(":")[1]
+        if target.rstrip("/") in {"/workspace", str(root)}:
+            raise RuntimeError("ACE_HERMES_DOCKER_WORKSPACE_MOUNT_CONFLICT")
+        extra.append(value)
+    return {
+        "backend": "docker", "cwd": str(root),
+        "docker_mount_cwd_to_workspace": True,
+        "docker_volumes": required + extra,
+        "docker_run_as_host_user": True,
+        "container_persistent": False,
+        "docker_persist_across_processes": False,
+    }
+
+
+def docker_host_cwd(root, cwd):
+    candidate = Path(cwd)
+    if candidate.is_relative_to("/workspace"):
+        return Path(root) / candidate.relative_to("/workspace")
+    return candidate
+
+
+def check_docker_worktrees(root, terminal):
+    expected = docker_worktree_settings(root, terminal)
+    if any(terminal.get(name) != value for name, value in expected.items()):
+        raise RuntimeError("ACE_HERMES_DOCKER_WORKTREE_CONFIG_REQUIRED")
+
+
+def bind_docker_session_workspace(root, task):
+    """Use Hermes's native per-session mount registration, including CLI tasks.
+
+    Nonpersistent Docker does not infer a mount from the launch process cwd.
+    Register the fixed checkout root so child aliases can translate host paths
+    into /workspace. Explicit repository mounts survive container cleanup.
+    """
+    from tools.terminal_tool import (
+        get_session_cwd, record_session_cwd, register_task_env_overrides,
+        resolve_task_overrides,
+    )
+    root = str(Path(root).resolve(strict=True))
+    current = resolve_task_overrides(task)
+    if current.get("cwd") == root and current.get("cwd_source") == "session":
+        return
+    cwd = get_session_cwd(task)
+    register_task_env_overrides(task, {**current, "cwd": root, "cwd_source": "session"})
+    if cwd:
+        record_session_cwd(task, cwd)
+
+
+def native_background_command(command, cwd):
+    # The pinned registry stores cwd on ProcessSession but omits it from
+    # env.execute. Its inner login shell must enter the resolved native
+    # command directory before running any user command. No shared chdir.
+    if not isinstance(cwd, str) or not cwd.startswith("/") or "\0" in cwd:
+        raise RuntimeError("ACE_HERMES_BACKGROUND_CWD_REQUIRED")
+    return "cd -- " + shlex.quote(cwd) + " || exit $?;\n" + command
+
+
+def install_docker_background_cwd():
+    """Temporary pinned upstream cwd correction; retain native process lifecycle."""
+    from tools.process_registry import process_registry
+    from tools.environments.docker import DockerEnvironment
+    original = process_registry.spawn_via_env
+    if getattr(original, "_ace_docker_background_cwd", False):
+        return None
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def spawn(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        if isinstance(bound.arguments["env"], DockerEnvironment):
+            bound.arguments["command"] = native_background_command(
+                bound.arguments["command"], bound.arguments["cwd"])
+        return original(*bound.args, **bound.kwargs)
+
+    spawn._ace_docker_background_cwd = True
+    process_registry.spawn_via_env = spawn
+    return original
+
+
+def install_docker_worktree_binding(root):
+    """Bridge the pinned local-only allocation guard, not the allocator.
+
+    The upstream child seeding and finalize/archive code still run unchanged.
+    Docker subagents share their parent's native execution container; each
+    child uses its own native Git branch/worktree within the mounted repository.
+    """
+    from tools import delegate_tool_child_run, subagent_worktree
+    from hermes_cli.config import load_config_readonly
+
+    original = delegate_tool_child_run._create_isolated_worktree
+    if getattr(original, "_ace_docker_worktree_binding", None):
+        raise RuntimeError("ACE_HERMES_DOCKER_WORKTREE_BINDING_ALREADY_INSTALLED")
+
+    @functools.wraps(original)
+    def allocate(parent_agent, parent_task_id, subagent_id):
+        cfg = load_config_readonly()
+        terminal = cfg.get("terminal") or {}
+        if terminal.get("backend") != "docker":
+            return original(parent_agent, parent_task_id, subagent_id)
+        check_docker_worktrees(root, terminal)
+        from tools.delegate_tool import _get_worktree_isolation, _resolve_workspace_hint
+        from tools.terminal_tool import get_session_cwd
+        if not _get_worktree_isolation():
+            return original(parent_agent, parent_task_id, subagent_id)
+        cwd = get_session_cwd(parent_task_id) or _resolve_workspace_hint(parent_agent) or str(root)
+        cwd = docker_host_cwd(root, cwd)
+        selector_for(root, cwd, False)
+        return subagent_worktree.create_subagent_worktree(str(cwd), subagent_id=subagent_id)
+
+    allocate._ace_docker_worktree_binding = str(root)
+    delegate_tool_child_run._create_isolated_worktree = allocate
+    install_docker_background_cwd()
+    return original
+
+
+def active_terminal_backend(child, root=None):
     try:
+        from tools.terminal_tool import _session_scope
         from hermes_cli.config import load_config_readonly
         from agent.terminal_env_registry import get_provider
 
-        backend = str((load_config_readonly().get("terminal") or {}).get("backend") or "").strip().lower()
+        terminal = load_config_readonly().get("terminal") or {}
+        backend = _session_scope().env_type
+        if backend == "local":
+            return backend
+        if backend == "docker":
+            if root is None:
+                raise RuntimeError("ACE_HERMES_DOCKER_WORKTREE_CONFIG_REQUIRED")
+            check_docker_worktrees(root, terminal)
+            return backend
+        if child:
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
         provider = get_provider(backend) if backend == "k3s-task-shell" else None
         if provider is None or provider.name != backend or not provider.is_available():
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE")
@@ -182,19 +339,48 @@ def selector_for_backend(root, task, child, child_id, backend):
     if backend == "k3s-task-shell":
         if child:
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
-        # A K3s task pod exposes only this bound, read-only workspace. Its
-        # remote cwd is not a host path and must never select another workspace.
-        return selector_for(root, root, False)
-    return selector_for(root, session_workspace_cwd(task, child), child, child_id)
+        # Remote cwd may name only the configured task workspace; host cwd
+        # must independently resolve to the bound primary checkout.
+        from agent.terminal_env_registry import get_provider
+
+        provider = get_provider(backend)
+        binding = provider.source_binding
+        if binding["hostRoot"] != str(root) or git(root, "rev-parse", "HEAD").strip() != binding["sourceCommit"]:
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SOURCE_MISMATCH")
+        if git(root, "status", "--porcelain", "--untracked-files=all").strip():
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SOURCE_DIRTY")
+        cwd = Path(session_workspace_cwd(task, False))
+        remote = Path(binding["remoteRoot"])
+        if cwd.is_absolute() and ".." not in cwd.parts and cwd.is_relative_to(remote):
+            return selector_for(root, root, False)
+        if selector_for(root, cwd, False) != "root":
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_ROOT_REQUIRED")
+        return "root"
+    cwd = session_workspace_cwd(task, child)
+    if backend == "docker":
+        cwd = docker_host_cwd(root, cwd)
+    return selector_for(root, cwd, child, child_id)
 
 
-def install_execution_binding(root, endpoint, key):
+def load_native_bootstrap():
+    spec = importlib.util.spec_from_file_location(
+        "ace_native_bootstrap", Path(__file__).with_name("native_bootstrap.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def install_execution_binding(root, endpoint, key, *, native_binary=None):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
-    binding_id = (str(root), endpoint, hashlib.sha256(key).digest())
+    native = load_native_bootstrap() if native_binary else None
+    if native is not None:
+        native_binary = native.verify_binary(native_binary)
+    binding_id = (str(root), endpoint, hashlib.sha256(key).digest(),
+                  str(native_binary) if native_binary else None)
     existing = getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
     if existing is not None:
         if existing == binding_id:
@@ -208,7 +394,7 @@ def install_execution_binding(root, endpoint, key):
         if scope is None:
             raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
         task, session, selector, child, child_id, backend = scope
-        if active_terminal_backend(child) != backend:
+        if active_terminal_backend(child, root) != backend:
             raise RuntimeError("ACE_HERMES_TERMINAL_BACKEND_CHANGED_DURING_TURN")
         if selector_for_backend(root, task, child, child_id, backend) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
@@ -219,6 +405,17 @@ def install_execution_binding(root, endpoint, key):
             raise RuntimeError("ACE_HERMES_DIRECT_PROVIDER_ROUTE_DENIED")
         selector, session = current_scope()
         return bind_headers(request, key, selector, session)
+
+    def bound_checkout(kwargs):
+        scope = _SCOPE.get()
+        if scope is None:
+            return None
+        task, session, selector, child, child_id, backend = scope
+        if kwargs.get("task_id") != task or kwargs.get("session_id") != session:
+            return None
+        if selector_for_backend(root, task, child, child_id, backend) != selector:
+            raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
+        return root if selector == "root" else root / selector.removeprefix("hermes-worktree:")
 
     native_turn = conversation_loop.run_conversation
     signature = inspect.signature(native_turn)
@@ -232,13 +429,18 @@ def install_execution_binding(root, endpoint, key):
         child = bool(getattr(agent, "is_subagent", False) or is_delegated_child_context())
         if not task or not session:
             raise RuntimeError("ACE_HERMES_TASK_BINDING_REQUIRED")
-        backend = active_terminal_backend(child)
+        backend = active_terminal_backend(child, root)
         child_id = getattr(agent, "_subagent_id", None) if child else None
         selector = selector_for_backend(root, task, child, child_id, backend)
         if child and task != child_id:
             raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
+        if backend == "docker" and not child:
+            bind_docker_session_workspace(root, task)
         token = _SCOPE.set((task, session, selector, child, child_id, backend))
         try:
+            if native is not None:
+                checkout = bound_checkout({"task_id": task, "session_id": session})
+                native.refresh_workspace(native_binary, root, checkout)
             return native_turn(*args, **kwargs)
         finally:
             _SCOPE.reset(token)
@@ -271,6 +473,9 @@ def install_execution_binding(root, endpoint, key):
         "_relay_async_completion": async_wrapper(auxiliary_client._relay_async_completion),
         "_relay_sync_stream": sync_wrapper(auxiliary_client._relay_sync_stream),
     }
+    install_docker_worktree_binding(root)
+    if native is not None:
+        native.bind_task_hook_cwd(bound_checkout)
     conversation_loop.run_conversation = turn
     conversation_loop.perform_api_call = call
     turn_api_call.perform_api_call = call
@@ -285,4 +490,5 @@ def register(ctx):
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
     verify_source(source)
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
-    install_execution_binding(config["root"], config["endpoint"], read_key(config["keyFile"]))
+    install_execution_binding(config["root"], config["endpoint"], workspace_routing_key(read_key(config["keyFile"]), config["workspaceId"], config["root"]),
+                              native_binary=config.get("nativeCbmBinary"))

@@ -95,7 +95,8 @@ test('pinned Bifröst ACE plugin requires per-attempt native Responses authoriza
   assert.match(plugin, /ACE plugin source commit provenance is unavailable/u);
   assert.match(plugin, /ace-bifrost-plugin:" \+ aceSourceCommit/u);
   assert.match(plugin, /func HTTPTransportPreHook\(/u);
-  assert.match(plugin, /case "\/v1\/responses", chatGPTResponsesIngress:/u);
+  assert.match(plugin, /case chatGPTResponsesIngress:/u);
+  assert.doesNotMatch(plugin, /case "\/v1\/responses"/u);
   assert.match(plugin, /chatGPTResponsesIngress = "\/chatgpt_passthrough\/backend-api\/codex\/responses"/u);
   assert.match(plugin, /chatGPTModelsIngress/u);
   assert.match(plugin, /func prepareNativeResponses\(/u);
@@ -103,7 +104,8 @@ test('pinned Bifröst ACE plugin requires per-attempt native Responses authoriza
   assert.match(plugin, /AuthorizeNativeResponsesAttempt/u);
   assert.match(plugin, /ctx\.SetPhysicalSendGuard\(guard\)/u);
   assert.match(plugin, /AuthorizationDeadline:\s+time\.UnixMilli/u);
-  assert.match(plugin, /PreparedBodySemanticSHA256/u);
+  assert.match(plugin, /PreparedBodySHA256: binding\.preparedBodySHA256/u);
+  assert.doesNotMatch(plugin, /PreparedBodySemanticSHA256|req\.Body\s*=/u);
   assert.match(plugin, /Provider: string\(attempt\.Provider\), Model: attempt\.Model/u);
   assert.match(plugin, /ExpectedProvider: binding\.provider, ExpectedModel: binding\.model/u);
   assert.match(plugin, /Do not decide a route-changing fallback from normalized request fields here/u);
@@ -113,7 +115,7 @@ test('pinned Bifröst ACE plugin requires per-attempt native Responses authoriza
   assert.match(plugin, /req\.PassthroughRequest/u);
   assert.match(plugin, /p\.UpstreamURL != chatGPTProviderOrigin/u);
   assert.match(plugin, /requestBoundIdentityForProvider/u);
-  assert.match(plugin, /req\.Path == "\/v1\/responses"/u);
+  assert.match(plugin, /req\.Path != chatGPTResponsesIngress/u);
   assert.doesNotMatch(plugin, /OAuthKeyConfig|NewOAuth|refreshToken/u);
   assert.match(plugin, /LLMPluginShortCircuit/u);
   assert.match(plugin, /AllowFallbacks:\s*&allowFallbacks/u);

@@ -17,7 +17,7 @@ const DefaultMaxBodyBytes int64 = 4 * 1024 * 1024
 const maxEnvelopeOverhead int64 = 64 * 1024
 
 func maxEnvelopeBytes(bodyBytes int64) int64 {
-	return 4*((bodyBytes+2)/3) + bodyBytes + maxEnvelopeOverhead
+	return 4*((bodyBytes+2)/3) + maxEnvelopeOverhead
 }
 
 func normalizeHostCompactionEpoch(raw json.RawMessage) (string, error) {

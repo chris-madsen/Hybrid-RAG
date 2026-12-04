@@ -5,6 +5,10 @@
 **Scope:** Hermes/Codex subscription model requests; ACE+Bifröst integration
 **Amends:** ADR-017 implementation details and ADR-020's exact /v1/responses URL restriction; does not restore non-Responses generation.
 
+> **Current owner amendment (2026-12-04).** The 2026-12-04 owner-directed native CBM migration supersedes the older automatic code projection and model-tool prohibition only for original CBM tools in Hermes. Hermes chooses upstream operations; CBM owns discovery, ranking, indexing, continuation and source results. Bifröst is the sole generation route and obtains policy-only admission of the original request bytes, with distinct v2 receipt and independent final physical-send authorization. No automatic ACE code retrieval or additive code injection, generic ACE tool service, alternate provider, or hidden fallback. Preserve independent document/memory contracts and exact-source obligations. Missing source authorization, invalid receipt or policy denial blocks. Workspace trust is explicitly distinguishable from verified path proof and never certifies path isolation. The shared native source boundary and integrated evaluation are not certified. Existing acceptance IDs remain; prior projection-specific evidence does not establish native acceptance.
+>
+> The original decision and 2026-12-02 CLI amendment below are historical where they conflict with the native cutover. Retain the single subscription route, privacy and physical-send requirements.
+
 ## Problem
 
 ACE's original local v2 projection API and the Bifröst Go plugin were described as another Gateway. A hard-coded `/v1/responses` requirement in ACE intercepted the API-key-compatible route but rejected Bifröst's already shipped ChatGPT/Codex **subscription OAuth** route. A separate ACE OAuth attestation blocker and SDLC rule then made `ALLOW` unreachable even when the model request was authorized. Duplicating Bifröst's HTTP ingress, OAuth, provider routing, retries, streaming and cost accounting would increase code without improving context quality.

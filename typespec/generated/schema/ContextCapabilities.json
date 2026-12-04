@@ -21,7 +21,7 @@
             "type": "array",
             "items": {
                 "type": "string",
-                "const": "bifrost_hook"
+                "const": "native_policy_only"
             }
         },
         "providerWireCertification": {

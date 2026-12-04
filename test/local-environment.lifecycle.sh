@@ -896,7 +896,7 @@ KUBECTL
     || fail 'the default workspace ID changed during local configuration rendering'
   [[ "$(grep -Fc "/workspace/Hybrid-RAG" "$rendered_values")" -eq 3 ]] \
     || fail 'the default workspace container path changed during local configuration rendering'
-  local test_workspace_root="$test_root/trpc-workspace"
+  local test_workspace_root="$test_root/trpc-workspace\"quoted"
   local test_workspace_id='ace-cbm-trpc-test-v1'
   mkdir -p -- "$test_workspace_root"
   git -C "$test_workspace_root" init -q
@@ -905,14 +905,18 @@ KUBECTL
   rendered_workspace_ids="$(grep -n -A1 'WORKSPACE_ID' "$rendered_values" || true)"
   [[ "$(grep -Fc "value: \"$test_workspace_id\"" "$rendered_values")" -eq 2 ]] \
     || fail "ACE and Bifrost did not receive the same overridden workspace ID: $rendered_workspace_ids"
-  local expected_container_root="/workspace/ace-$test_workspace_id"
+  local workspace_root_digest
+  workspace_root_digest="$(printf '%s' "$test_workspace_root" | sha256sum | cut -d ' ' -f1)"
+  local expected_container_root="/workspace/ace-$test_workspace_id-$workspace_root_digest"
   [[ "$(grep -Fc "$expected_container_root" "$rendered_values")" -eq 3 ]] \
     || fail 'ACE workspace root, allowed roots, and volume mount do not use the identity-specific container path'
-  grep -Fq "path: \"$test_workspace_root\"" "$rendered_values" \
-    || fail 'ACE workspace hostPath did not use the pinned task source'
-  grep -Fq "mountPath: \"$test_workspace_root\"" "$rendered_values" \
+  local escaped_workspace_root
+  escaped_workspace_root="$(printf '%s' "$test_workspace_root" | sed 's/"/\\"/g')"
+  grep -Fq "path: \"$escaped_workspace_root\"" "$rendered_values" \
+    || fail 'ACE workspace hostPath did not use the escaped pinned task source'
+  grep -Fq "mountPath: \"$escaped_workspace_root\"" "$rendered_values" \
     || fail 'Hermes Git root was not mounted read-only at its pinned host path'
-  grep -Fq "path: \"$test_workspace_root/.git\"" "$rendered_values" \
+  grep -Fq "path: \"$escaped_workspace_root/.git\"" "$rendered_values" \
     || fail 'ACE Git common directory did not follow the selected workspace'
   local token_hash
   token_hash="$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')"
@@ -961,7 +965,9 @@ KUBECTL
   assert_file "$release_state_dir/bifrost"
   assert_file "$home_path/.config/ace/local-bifrost-context-token"
 
-  run_local_helm uninstall
+  # Teardown owns the namespace/releases, not the previously selected checkout.
+  rm -rf -- "$test_workspace_root"
+  run_local_helm_with_workspace "$test_workspace_root" "$test_workspace_id" uninstall
   run_local_helm uninstall
   for release in ace-local-state falkordb bifrost; do
     [[ "$(grep -c "^helm .*upgrade --install $release " "$helm_log")" -eq 3 ]] \

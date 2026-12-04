@@ -3,19 +3,11 @@
 The Linux-only local stack runs the ACE context RPC process as a sidecar in the
 pinned upstream Bifrost pod. Both containers share a pod network namespace, so
 the context RPC listens only on loopback and has no Kubernetes Service. The ACE
-workspace is mounted read-only at `/workspace/Hybrid-RAG`, so the pinned
-Codebase Memory runtime receives a project-depth path. Before either application
-container starts, a bounded init container normalizes the retained `ace-local-state`
-PVC root to mode 0755 and prepares owner-private ACE directories. This is required
-because the local-path PVC root is world-writable, which Codebase Memory refuses
-as an ancestor of its private runtime data. The main ACE container remains non-root.
-Its private index cache lives on the PVC at `/var/lib/ace/cbm-cache`, with mode
-0700, so the full graph does not depend on the container's 64 MiB
-`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated by CBM itself
-at sidecar startup. The upstream daemon bootstrap creates and validates its
-own private `cbm-daemon-<uid>` directory under the configured runtime
-parent; ACE does not create an unused sibling. The persisted index can be
-reused and updated after a restart.
+workspace is mounted read-only for workspace binding and policy admission.
+The sidecar does not start CBM, build a graph, or inject source into requests.
+The original native CBM runs with host Hermes and its native cache. Retained
+sidecar state is preserved across upgrades; the init container prepares
+owner-private state directories and the main ACE container remains non-root.
 
 The default registration uses the stable ID `ace-local-workspace-v2` and
 mounts the ACE checkout read-only at `/workspace/Hybrid-RAG`. For another local
@@ -23,10 +15,28 @@ Git checkout, set `ACE_LOCAL_WORKSPACE_ROOT` to its canonical host path and
 `ACE_LOCAL_WORKSPACE_ID` to a new stable ID before `make install-local`. The
 selected host checkout remains read-only, and the same workspace ID is rendered
 into Bifrost and ACE. The default ID keeps its existing /workspace/Hybrid-RAG
-container root; another ID receives an isolated /workspace/ace-<id> root so
-persistent workspace records retain their original root binding. Reuse an ID
+container root; another ID receives an isolated /workspace/ace-<id>-<host-root-sha256> root so
+persistent workspace records retain their original root binding. An existing
+custom ID registered with the previous unscoped container root cannot be reused
+under the new root: choose a new stable ID and retain its old state. Reuse an ID
 only for the same source root; retained workspace records are not reassigned or
-deleted.
+deleted. Hermes activation consumes the same root and ID overrides. Routing
+capabilities are derived from the dedicated local key, canonical host root and
+primary workspace ID; switching workspaces rejects stale Hermes session proofs.
+Reinstall the routing plugin and restart Hermes after deploying this change.
+An old unscoped proof is deliberately rejected; no provider fallback is allowed.
+The root-only K3s task-shell backend does not create isolated pods per session.
+It retains command guards and does not forward profile/skill environment,
+SSH agents, user SSH configuration or existing multiplexed connections.
+For the root-only frozen benchmark shell, installation records the selected
+host checkout, remote root and Git HEAD. The router rejects a dirty or moved
+host checkout; each SSH command checks the remote root, HEAD and ordinary Git
+worktree cleanliness before executing. The operator must provision the verified
+SSH host key in known_hosts; unknown or changed host keys fail closed.
+These checks are not a complete filesystem attestation (ignored files and
+mount identity are not proved by Git status). Read-only/no-egress guarantees
+and exact mounted-source identity must still be verified against the actual
+task pod before accepting any new live trial.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration
@@ -97,7 +107,7 @@ subscription-only passthrough, disables content logging, and uses the same
 workspace ID on both sides of Context RPC. The sidecar probes authenticated
 loopback HTTP from inside the container (kubelet TCP probes use the pod IP).
 These probes establish RPC liveness only, not provider or task certification.
-The startup probe allows up to 10 minutes for the native CBM initial index to finish before liveness checks begin; otherwise Kubernetes can restart the sidecar while its RPC listener is still initializing.
+The startup probe bounds RPC initialization; native CBM indexing is no longer a sidecar readiness dependency.
 
 A retained workspace registry from another deployment must not silently be
 reassigned; investigate any identity mismatch before real acceptance.
@@ -126,3 +136,22 @@ single-operator worktree isolation, not hostile multi-tenant isolation.
 Harbor remains optional and may use a separate single-workspace gateway for
 frozen evaluation. Local mock and contract tests do not establish live provider
 or delegated-agent economics certification.
+
+
+## Native CBM activation and workspace authorization
+
+The routing installer alone is not native CBM activation. Run the existing
+installer with `--native-cbm /absolute/path/to/the/pinned-executable` (or
+`make enable-hermes-workspaces ARGS="--native-cbm /absolute/path/to/the/pinned-executable"`).
+The installer verifies the executable, installs the original skill and hook,
+and selects ephemeral Docker terminal execution by default; Docker must be
+available on the Hermes host, or explicitly select `--terminal-backend local`.
+This does not change the k3s image builder.
+
+For a deliberately trusted shared checkout, set
+`ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE=true` before `make install-local`.
+The default is false and absence of an authorized source view denies admission.
+This approval is not independent path isolation or source-history proof.
+Provider, model, destination, data-class and streaming-route allowlists and
+external-LLM opt-in must still be configured separately on the ACE sidecar.
+Trust alone never permits outbound delivery. Health is not provider acceptance.

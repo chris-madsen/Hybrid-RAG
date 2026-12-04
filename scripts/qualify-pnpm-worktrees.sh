@@ -18,6 +18,7 @@ root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
 # Do not reuse the operator's pnpm configuration/cache or expose its auth file.
 # This qualification only downloads the public dependency set from npmjs.
+unset PNPM_CONFIG_STORE_DIR PNPM_CONFIG_CACHE_DIR
 export CI=true XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data" PNPM_HOME="$root/pnpm-home" NPM_CONFIG_USERCONFIG=/dev/null
 git clone -q --no-hardlinks --no-checkout "$source_root" "$root/repo"
 for checkout in a b; do
@@ -25,11 +26,9 @@ for checkout in a b; do
   test "$(git -C "$root/$checkout" rev-parse HEAD)" = "$source_sha"
   test ! -e "$root/$checkout/node_modules"
   printf '\nstoreDir: "%s"\n' "$root/store" >> "$root/$checkout/pnpm-workspace.yaml"
-  if [[ "$mode" == global ]]; then
-    # Change only the disposable qualification copies, not the repository default.
-    sed -i 's/^enableGlobalVirtualStore: false$/virtualStoreType: global/' "$root/$checkout/pnpm-workspace.yaml"
-    grep -qx 'virtualStoreType: global' "$root/$checkout/pnpm-workspace.yaml"
-  fi
+  # Exercise both native layouts. The repository/agent default is now global.
+  sed -i "s/^virtualStoreType: global$/virtualStoreType: $mode/" "$root/$checkout/pnpm-workspace.yaml"
+  grep -qx "virtualStoreType: $mode" "$root/$checkout/pnpm-workspace.yaml"
 done
 mkdir -p "$output"
 # Registry packument data can disagree with the published, integrity-locked
@@ -76,6 +75,8 @@ fi
 test -s pnpm-lock.yaml
 cp pnpm-lock.yaml "$root/b/pnpm-lock.yaml"
 cp pnpm-lock.yaml "$output/pnpm-lock.yaml"
+# Decode the exact committed lock with the pinned standard YAML parser.
+yq -o=json '.' pnpm-lock.yaml > "$output/pnpm-lock.json"
 sha256sum package-lock.json pnpm-lock.yaml > "$output/lockfile-sha256.txt"
 # On ext4, hardlinks demonstrate actual physical file reuse, not just
 # downloaded=0. Other filesystems may choose native CoW via auto.
@@ -100,6 +101,11 @@ done
 # This report separates same-file hardlinks from distinct inodes (which may
 # still share CoW extents). Do not mislabel downloads avoided as bytes saved.
 node "$source_root/scripts/qualify-pnpm-layout.mjs" "$root/a" "$root/b" "$root/store" "$output" "$mode" "$fstype"
+if [[ "$mode" == global && -n "${3:-}" ]]; then
+  # The project-mode run must have completed its checks against the same lock.
+  test -s "$(dirname "$3")/result.txt"
+  cmp "$(dirname "$3")/graph-normalized.json" "$output/graph-normalized.json"
+fi
 # Do not invoke the npm-lock-based production provenance generator against a
 # pnpm installation. Compile A once, check B, then use a bounded test set.
 cd "$root/b"
@@ -110,5 +116,10 @@ node node_modules/typescript-native/bin/tsc -p tsconfig.json
 test -d dist
 test ! -e dist/runtime-provenance.json
 pnpm exec tsx --test test/git-worktree-lifecycle.contracts.test.ts
+# Exercise the complete maintained TypeScript suite on the shared virtual store.
+# This intentionally does not generate npm-based release provenance.
+if [[ "$mode" == global ]]; then
+  pnpm test
+fi
 test ! -e "$root/b/dist"
 printf '%s\n' 'storage-and-smoke-qualified; migration-not-certified' > "$output/result.txt"

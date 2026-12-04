@@ -141,7 +141,8 @@ const sessionToolCalls = (message) => {
     if (!jsonObject(call) || !safeIdentifier(call.id)) {
       throw new Error('Hermes session export contains a tool call without a stable ID');
     }
-    return call.id;
+    const name = jsonObject(call.function) && safeIdentifier(call.function.name) ? call.function.name : undefined;
+    return { id: call.id, name };
   });
 };
 
@@ -172,6 +173,8 @@ export const summarizeHermesSessionExport = (rawBytes) => {
   const messageCounts = { user: 0, assistant: 0, tool: 0, system: 0, other: 0 };
   const toolCallIds = [];
   const toolResultIds = [];
+  const namesByCall = new Map();
+  const ambiguousNames = new Set();
   const pendingToolCalls = new Set();
   let validToolEventOrder = true;
   let lastCompletedToolResultAt = -1;
@@ -204,7 +207,9 @@ export const summarizeHermesSessionExport = (rawBytes) => {
         || message.reasoning_details !== undefined || message.codex_reasoning_items !== undefined) reasoningMessages += 1;
       lastAssistantAt = messageIndex;
       const calls = sessionToolCalls(message);
-      for (const id of calls) {
+      for (const { id, name } of calls) {
+        if (namesByCall.has(id) && namesByCall.get(id) !== name) ambiguousNames.add(id);
+        namesByCall.set(id, name);
         if (pendingToolCalls.has(id) || toolCallIds.includes(id)) validToolEventOrder = false;
         pendingToolCalls.add(id);
         toolCallIds.push(id);
@@ -235,9 +240,19 @@ export const summarizeHermesSessionExport = (rawBytes) => {
     && lastAssistantAt > lastCompletedToolResultAt
     ? 'complete' : 'incomplete';
 
+  const exactDigest = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
+  // Pinned Hermes native registration name from worker 1. Observe names,
+  // never infer that a named call ran, succeeded or searched any source.
+  const nativeNames = 'mcp__codebase_memory_mcp__';
+  const namedNativeCalls = [...namesByCall].filter(([id, name]) =>
+    !ambiguousNames.has(id) && typeof name === 'string' && name.startsWith(nativeNames))
+    .map(([id, name]) => ({ callIdSha256: exactDigest(id), nameSha256: exactDigest(name),
+      resultVisible: uniqueToolResults.has(id) }));
   return {
     schemaVersion: 1,
     evidenceKind: 'hermes-session-export-unattested',
+    nativeVisibility: { sessionIdSha256: exactDigest(sessionId), namedNativeCalls,
+      namesComplete: [...namesByCall].every(([id, name]) => typeof name === 'string' && !ambiguousNames.has(id)) },
     rawTraceSha256: createHash('sha256').update(bytes).digest('hex'),
     rawTraceBytes: bytes.length,
     sessionIdSha256: digestIdentifier(sessionId),
@@ -412,5 +427,34 @@ export const evaluateHermesAgentLoopEvidence = (input) => {
     taskOutcomeObserved: input?.taskOutcome === 'pass' || input?.taskOutcome === 'fail',
     hostTranscriptAttested: false,
     reasonCodes: [...reasonCodes].sort(),
+  };
+};
+
+/** Unattested visibility only, not host execution or provider delivery. */
+export const observeNativeToolVisibility = (summary, admission) => {
+  const view = summary?.nativeVisibility;
+  const calls = view?.namedNativeCalls;
+  const hasNames = Array.isArray(calls) && view.namesComplete === true
+    && summary.toolLoopStatus === 'complete' && summary.hiddenProviderState !== 'present';
+  const attempts = admission?.status === 'DIAGNOSTIC_ONLY' ? admission.allowedVisibleAttempts : [];
+  const matched = new Set();
+  for (const attempt of attempts ?? []) {
+    if (attempt.sessionIdSha256 !== view?.sessionIdSha256) continue;
+    const visible = new Map(attempt.calls.map((call) => [call.callIdSha256, call.nameSha256]));
+    const outputs = new Set(attempt.outputs);
+    for (const call of calls ?? []) {
+      if (call.resultVisible && visible.get(call.callIdSha256) === call.nameSha256
+        && outputs.has(call.callIdSha256)) matched.add(call.callIdSha256);
+    }
+  }
+  return {
+    schemaVersion: 1, status: 'NOT_RUN',
+    reasonCodes: ['NATIVE_HOST_EXECUTION_ATTESTATION_NOT_OBSERVED', 'NATIVE_FINAL_WIRE_NOT_CERTIFIED'],
+    nativeExecutionAttribution: 'UNKNOWN', providerDelivery: 'UNKNOWN',
+    nativeNamedCalls: hasNames ? calls.length : null,
+    nativeNamedCallsWithVisibleResult: hasNames ? calls.filter((call) => call.resultVisible).length : null,
+    matchingGatewayVisibleCalls: hasNames && admission?.status === 'DIAGNOSTIC_ONLY'
+      && admission.visibleHistoryPartial === false
+      && attempts.some((attempt) => attempt.sessionIdSha256 === view.sessionIdSha256) ? matched.size : null,
   };
 };

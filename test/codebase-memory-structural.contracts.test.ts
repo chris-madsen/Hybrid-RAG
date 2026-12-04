@@ -122,3 +122,15 @@ test('native CBM maps frozen RepoBench source and refuses a dirty checkout', {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test('native outline with valid start and impossible end must not be clipped to EOF', () => {
+  const source = Buffer.from('export const marker = 913;\nexport const other = 914;\n');
+  for (const endLine of [999, 0, 1.5, Number.NaN]) {
+    const result = cbmOutlineToAnalysis('src/marker.ts' as never, source, [{
+      name: 'marker', label: 'Variable', startLine: 1, endLine, qualifiedName: 'fixture.marker',
+    }]);
+    assert.equal(result._tag, 'Err', String(endLine));
+    if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
+  }
+});

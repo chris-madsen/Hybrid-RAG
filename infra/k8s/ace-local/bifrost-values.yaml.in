@@ -21,7 +21,8 @@ bifrost:
           enabled: false
           models: [gpt-6-luna]
   client:
-    enableLogging: false
+    # Keep request metadata for usage reconciliation; request/response content stays disabled below.
+    enableLogging: true
     disableContentLogging: true
     retainContentInObjectStorage: false
     # Local operator port-forward; the ACE state release denies pod-network ingress.
@@ -57,6 +58,8 @@ env:
         key: workspace-routing-key
   - name: ACE_BIFROST_WORKSPACE_ID
     value: "${ACE_LOCAL_WORKSPACE_ID}"
+  - name: ACE_BIFROST_WORKSPACE_ROOT
+    value: "${ACE_LOCAL_WORKSPACE_ROOT}"
 storage:
   mode: sqlite
   persistence:
@@ -86,15 +89,15 @@ initContainers:
         set -eu
         test ! -L /var/lib/ace
         chmod 0755 /var/lib/ace
-        for directory in state artifacts cbm-cache native-home; do
+        for directory in state artifacts native-home; do
           path="/var/lib/ace/$directory"
           test ! -L "$path"
           mkdir -p -- "$path"
           test -d "$path"
         done
-        chown --no-dereference 1000:1000 /var/lib/ace/state /var/lib/ace/artifacts /var/lib/ace/cbm-cache /var/lib/ace/native-home
+        chown --no-dereference 1000:1000 /var/lib/ace/state /var/lib/ace/artifacts /var/lib/ace/native-home
         chmod 0750 /var/lib/ace/state /var/lib/ace/artifacts
-        chmod 0700 /var/lib/ace/cbm-cache /var/lib/ace/native-home
+        chmod 0700 /var/lib/ace/native-home
     volumeMounts:
       - name: ace-state
         mountPath: /var/lib/ace
@@ -127,11 +130,6 @@ extraContainers:
     args:
       - |
         umask 077
-        mkdir -p /var/lib/ace/cbm-cache
-        chmod 700 /var/lib/ace/cbm-cache
-        # The dedicated ACE container owns the native daemon lifetime.
-        # Workspace clients only use upstream one-shot leases.
-        codebase-memory-mcp daemon start
         exec node /opt/ace/dist/bin/ace-context-rpc.js
     env:
       - name: ACE_WORKSPACE_ROOT
@@ -143,10 +141,8 @@ extraContainers:
       # Preserve host Git administrative paths for linked Hermes worktrees.
       - name: ACE_HERMES_WORKTREE_ROOT
         value: "${ACE_LOCAL_WORKSPACE_ROOT}"
-      - name: CBM_CACHE_DIR
-        value: /var/lib/ace/cbm-cache
-      - name: CBM_RUNTIME_DIR
-        value: /dev/shm
+      - name: ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE
+        value: "${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE}"
       - name: ACE_CONTEXT_RPC_HOST
         value: 127.0.0.1
       - name: ACE_CONTEXT_RPC_PORT

@@ -114,6 +114,17 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
       cost_usd: 0.005,
     }, projectionRequestId);
     writeHermesSession(aceTrialDirectory, 4);
+    const attemptId = 'bf-attempt-' + 'b'.repeat(32);
+    const auditRecord = {
+      component: 'gateway-physical-send', correlationId: attemptId, outcome: 'allowed',
+      physicalSend: {
+        attemptId, requestId: projectionRequestId, workspaceId: 'ws-one', bodySha256: digest('1'),
+        nativeInput: { receiptPurpose: 'native_policy_only', sessionIdSha256: digest('2'), functionHistoryStatus: 'PARTIAL' },
+      },
+    };
+    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'), JSON.stringify({
+      component: 'gateway-physical-send', correlationId: attemptId, outcome: 'allowed', physicalSend: {},
+    }) + '\n');
     const nativeAggregate = join(nativeRoot, 'aggregate.json');
     const aceAggregate = join(aceRoot, 'aggregate.json');
     writeFileSync(nativeAggregate, JSON.stringify({ n_total_trials: 1 }));
@@ -199,6 +210,44 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     assert.notEqual(forgedRender.status, 0);
     assert.match(forgedRender.stderr, /does not match independently recomputed evidence/u);
 
+    // Native admission has no legacy projection journal. It remains diagnostic
+    // even when an authorization attempt was observed and the task passed.
+    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'),
+      [auditRecord, auditRecord, { ...auditRecord, outcome: 'denied' }].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const mixed = spawnSync(process.execPath, [
+      '--import', 'tsx', 'scripts/collect-feedback-loop.ts', taskManifestPath,
+      experimentPath, nativeAggregate, aceAggregate, join(root, 'mixed-run'),
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60_000 });
+    assert.notEqual(mixed.status, 0);
+    assert.match(mixed.stderr, /mixed legacy projection and native admission journals/u);
+    rmSync(join(aceTrialDirectory, 'agent', 'ace-responses-projection.jsonl'));
+    const nativeAdmissionRun = join(root, 'native-admission-run');
+    const nativeAdmissionCollect = spawnSync(process.execPath, [
+      '--import', 'tsx',
+      'scripts/collect-feedback-loop.ts',
+      taskManifestPath,
+      experimentPath,
+      nativeAggregate,
+      aceAggregate,
+      nativeAdmissionRun,
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60_000 });
+    assert.equal(nativeAdmissionCollect.status, 0, nativeAdmissionCollect.stderr);
+    assert.match(nativeAdmissionCollect.stdout, /"acceptance":"diagnostic-only"/u);
+    assert.match(nativeAdmissionCollect.stdout, /"fiveXClaimAllowed":false/u);
+    const nativeAdmissionMetrics = JSON.parse(readFileSync(join(nativeAdmissionRun, 'metrics.json'), 'utf8')) as Record<string, unknown>;
+    assert.equal(nativeAdmissionMetrics.status, 'UNKNOWN');
+    assert.equal(nativeAdmissionMetrics.tokenRatio, null);
+    assert.equal(nativeAdmissionMetrics.aceCorrelatedCalls, 0);
+    const nativeSessionUsage = JSON.parse(readFileSync(join(nativeAdmissionRun, 'hermes-session-usage.json'), 'utf8')) as typeof sessionUsage;
+    const diagnostic = (nativeSessionUsage.trials[1] as unknown as { nativeAdmissionAudit: Record<string, unknown> }).nativeAdmissionAudit;
+    assert.equal(diagnostic.status, 'DIAGNOSTIC_ONLY');
+    assert.equal(diagnostic.observedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.allowedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.deniedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.visibleHistoryPartial, true);
+    assert.equal(diagnostic.nativeExecutionAttribution, 'UNKNOWN');
+    assert.equal(diagnostic.providerDelivery, 'UNKNOWN');
+
     writeFileSync(join(aceRoot, 'ace-trial', 'result.json'), JSON.stringify({
       trial_id: 'ace-trial-trial',
       task_name: 'task-1',
@@ -231,3 +280,4 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     rmSync(root, { recursive: true, force: true });
   }
 });
+

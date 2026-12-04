@@ -53,18 +53,154 @@ export const readHarborFourArmTrialDirectories = async (aggregatePath: string): 
   return dirs;
 };
 
+export interface NativeAdmissionAttemptObservation {
+  readonly requestId: string;
+  readonly attemptId: string;
+  readonly workspaceIdSha256: string;
+  readonly sessionIdSha256: string;
+  readonly bodySha256: string;
+  readonly bodyBytes: number;
+  readonly dataClass: 'private' | 'project_document' | 'public';
+  readonly sourceScopeSha256: string;
+  readonly occurredAtMs: number;
+  readonly provider: string;
+  readonly model: string;
+  readonly destinationSha256: string;
+  readonly calls: readonly { readonly callIdSha256: string; readonly nameSha256: string }[];
+  readonly outputs: readonly string[];
+}
+
+export type NativeAdmissionAudit =
+  | { readonly status: 'UNKNOWN'; readonly reasonCode: string; readonly requestIds: readonly string[] }
+  | { readonly status: 'DIAGNOSTIC_ONLY'; readonly requestIds: readonly string[];
+    readonly journalSha256: readonly string[]; readonly observedAuthorizationAttempts: number;
+    readonly allowedAuthorizationAttempts: number; readonly deniedAuthorizationAttempts: number;
+    readonly visibleHistoryPartial: boolean; readonly nativeExecutionAttribution: 'UNKNOWN';
+    readonly allowedVisibleAttempts: readonly NativeAdmissionAttemptObservation[];
+    readonly providerDelivery: 'UNKNOWN' };
+
+// This is a trial-local, untrusted diagnostic journal, not a signed execution receipt.
+export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<NativeAdmissionAudit | undefined> => {
+  const path = join(trialDirectory, 'agent', 'gateway-policy-audit.jsonl');
+  if (!existsSync(path)) return undefined;
+  const attempts = new Map<string, { readonly binding: string; readonly allowed: boolean; readonly denied: boolean }>();
+  const journals: string[] = [];
+  const visible = new Map<string, NativeAdmissionAttemptObservation>();
+  const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+  const hex = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+  const requestIds = new Set<string>();
+  let partialHistory = false;
+  let legacySeen = false;
+  try {
+    {
+      const bytes = await readFile(path);
+      journals.push(createHash('sha256').update(bytes).digest('hex'));
+      for (const line of bytes.toString('utf8').split(/\r?\n/u)) {
+        if (!line.trim()) continue;
+        const record = object(JSON.parse(line) as unknown);
+        if (record === undefined) throw new Error('invalid audit record');
+        if (record.component !== 'gateway-physical-send') continue;
+        const physical = object(record.physicalSend);
+        const native = object(physical?.nativeInput);
+        if (native === undefined || native.receiptPurpose === 'legacy_projection') {
+          legacySeen = true;
+          continue;
+        }
+        if (native.receiptPurpose !== 'native_policy_only') {
+          // Invalid/expired/unbound receipts are not evidence of delivery.
+          partialHistory = true;
+          continue;
+        }
+        const attemptId = physical?.attemptId;
+        if (typeof attemptId !== 'string' || !/^bf-attempt-[a-f0-9]{32}$/u.test(attemptId)
+          || record.correlationId !== attemptId || typeof physical?.requestId !== 'string'
+          || !/^ace-[a-f0-9]{32}$/u.test(physical.requestId) || nonEmpty(physical.workspaceId) === undefined
+          || typeof native.sessionIdSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(native.sessionIdSha256)
+          || typeof physical.bodySha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(physical.bodySha256)
+          || (record.outcome !== 'allowed' && record.outcome !== 'denied')) {
+          throw new Error('invalid native attempt binding');
+        }
+        requestIds.add(physical.requestId);
+        const binding = JSON.stringify([physical.requestId, physical.workspaceId, native.sessionIdSha256, physical.bodySha256]);
+        const prior = attempts.get(attemptId);
+        if (prior !== undefined && prior.binding !== binding) throw new Error('conflicting native attempt identity');
+        if (record.outcome === 'allowed') {
+          const calls = Array.isArray(native.calls) ? native.calls.map(object) : [];
+          const outputs: unknown[] = Array.isArray(native.outputs) ? native.outputs : [];
+          if (native.functionHistoryStatus !== 'VISIBLE_ONLY' || !hex(native.sourceScopeSha256)
+            || typeof record.occurredAtMs !== 'number' || !Number.isSafeInteger(record.occurredAtMs) || record.occurredAtMs < 0
+            || typeof physical.provider !== 'string' || typeof physical.model !== 'string' || !hex(physical.destinationSha256)
+            || (native.dataClass !== 'private' && native.dataClass !== 'project_document' && native.dataClass !== 'public')
+            || typeof native.bodyBytes !== 'number' || !Number.isSafeInteger(native.bodyBytes) || native.bodyBytes <= 0
+            || physical.preparedBodySha256 !== physical.bodySha256
+            || !Array.isArray(native.calls) || !Array.isArray(native.outputs)
+            || calls.some((call) => !hex(call?.callIdSha256) || !hex(call?.nameSha256))
+            || outputs.some((id) => !hex(id))) {
+            partialHistory = true;
+          } else {
+            const safeCalls = calls.map((call) => ({ callIdSha256: call!.callIdSha256 as string, nameSha256: call!.nameSha256 as string }));
+            const safeOutputs = outputs as string[];
+            if (new Set(safeCalls.map((call) => call.callIdSha256)).size !== safeCalls.length
+              || new Set(safeOutputs).size !== safeOutputs.length) throw new Error('ambiguous function history');
+            const entry: NativeAdmissionAttemptObservation = {
+              requestId: physical.requestId, attemptId, workspaceIdSha256: digest(physical.workspaceId as string),
+              sessionIdSha256: native.sessionIdSha256, bodySha256: physical.bodySha256, bodyBytes: native.bodyBytes,
+              sourceScopeSha256: native.sourceScopeSha256, dataClass: native.dataClass, occurredAtMs: record.occurredAtMs,
+              provider: physical.provider, model: physical.model, destinationSha256: physical.destinationSha256,
+              calls: safeCalls, outputs: safeOutputs,
+            };
+            const previous = visible.get(attemptId);
+            if (previous !== undefined && JSON.stringify(previous) !== JSON.stringify(entry)) {
+              throw new Error('conflicting allowed native observation');
+            }
+            visible.set(attemptId, entry);
+          }
+        }
+        attempts.set(attemptId, {
+          binding, allowed: prior?.allowed === true || record.outcome === 'allowed',
+          denied: prior?.denied === true || record.outcome === 'denied',
+        });
+      }
+    }
+  } catch {
+    return { status: 'UNKNOWN', reasonCode: 'GATEWAY_AUDIT_INVALID', requestIds: [] };
+  }
+  if (legacySeen && attempts.size > 0) throw new Error('BLOCKED: mixed legacy projection and native admission journals');
+  if (attempts.size === 0) {
+    // A genuinely historical journal is not a native-mode marker.
+    if (legacySeen && !partialHistory) return undefined;
+    return { status: 'UNKNOWN', reasonCode: 'NATIVE_ADMISSION_NOT_OBSERVED', requestIds: [] };
+  }
+  return {
+    status: 'DIAGNOSTIC_ONLY',
+    requestIds: [...requestIds].sort(),
+    journalSha256: journals.sort(),
+    observedAuthorizationAttempts: attempts.size,
+    allowedAuthorizationAttempts: [...attempts.values()].filter((item) => item.allowed).length,
+    deniedAuthorizationAttempts: [...attempts.values()].filter((item) => item.denied).length,
+    visibleHistoryPartial: partialHistory,
+    allowedVisibleAttempts: [...visible.values()].sort((a, b) => a.attemptId.localeCompare(b.attemptId)),
+    nativeExecutionAttribution: 'UNKNOWN',
+    providerDelivery: 'UNKNOWN',
+  };
+};
+
 const readResponsesProjections = async (
   arm: HarborFourArmName,
   directory: string,
+  nativeAdmission: NativeAdmissionAudit | undefined,
 ): Promise<readonly JsonRecord[]> => {
   const path = join(directory, 'agent', 'ace-responses-projection.jsonl');
   if (!existsSync(path)) {
-    if (arm === 'native') return [];
+    if (arm === 'native' || nativeAdmission !== undefined) return [];
     throw new Error(`BLOCKED: missing native Responses projection evidence at ${path}; do not infer ACE delivery`);
   }
   const lines = (await readFile(path, 'utf8')).split(/\r?\n/u).filter((line) => line.trim().length > 0);
   if (arm === 'native' && lines.length > 0) {
     throw new Error('BLOCKED: native baseline contains ACE projection evidence');
+  }
+  if (nativeAdmission !== undefined && lines.length > 0) {
+    throw new Error('BLOCKED: mixed legacy projection and native admission journals');
   }
   const requests = new Set<string>();
   return lines.map((line, index) => {
@@ -75,6 +211,10 @@ const readResponsesProjections = async (
     if (!parsed || parsed.schemaVersion !== 'ace.context.v3'
       || !decision || !['PREPARED', 'BLOCK'].includes(String(kind)) || requestId === undefined) {
       throw new Error(`BLOCKED: malformed native Responses projection evidence ${index + 1}`);
+    }
+    if (parsed.projectionMode === 'native_policy_only' || decision.reasonCode === 'POLICY_ONLY_PREPARED'
+      || parsed.reasonCode === 'POLICY_ONLY_PREPARED') {
+      throw new Error('BLOCKED: native policy-only admission requires native execution attribution; legacy projection ledger is not evidence');
     }
     if (requests.has(requestId)) throw new Error('BLOCKED: duplicate native Responses projection request identity');
     requests.add(requestId);
@@ -102,7 +242,8 @@ const readTrial = async (
   const agent = object(record.agent_result);
   const began = typeof record.started_at === 'string' ? Date.parse(record.started_at) : NaN;
   const finished = typeof record.finished_at === 'string' ? Date.parse(record.finished_at) : NaN;
-  const projections = await readResponsesProjections(arm, directory);
+  const nativeAdmission = await readNativeAdmissionAudit(directory);
+  const projections = await readResponsesProjections(arm, directory, nativeAdmission);
   return {
     arm,
     trialId: nonEmpty(record.trial_id) ?? basename(directory),
@@ -116,6 +257,7 @@ const readTrial = async (
     observedAceToolCalls: 0,
     successfulAceToolCalls: 0,
     gatewayProjectionRequestIds: projections.map((projection) => String(projection.requestId)),
+    ...(nativeAdmission === undefined ? {} : { nativeAdmissionRequestIds: nativeAdmission.requestIds }),
     rawInputTokens: integer(agent?.n_input_tokens),
     rawOutputTokens: integer(agent?.n_output_tokens),
     cachedInputTokens: integer(agent?.n_cache_tokens),

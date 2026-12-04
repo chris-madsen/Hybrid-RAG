@@ -45,6 +45,10 @@ export const cbmOutlineToAnalysis = (
   const symbols: StructuralSymbol[] = [];
   const seen = new Set<string>();
   for (const entry of outline) {
+    if (!Number.isSafeInteger(entry.startLine) || !Number.isSafeInteger(entry.endLine)
+      || entry.startLine < 1 || entry.endLine < entry.startLine || entry.endLine > starts.length) {
+      return err(domainError('INVALID_EXTERNAL_RESPONSE', repoPath, 'native CBM outline references lines outside verified source'));
+    }
     const start = starts[entry.startLine - 1];
     const end = starts[entry.endLine] ?? source.byteLength;
     if (start === undefined || !Number.isSafeInteger(end) || end <= start

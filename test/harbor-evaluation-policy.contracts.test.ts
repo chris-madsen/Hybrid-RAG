@@ -153,6 +153,8 @@ test('automatic Gateway delivery is not rejected as ACE-unused when optional too
     rows: report.rows.map((row) => ({ ...row, aceCalled: true, aceCorrelation: 'UNKNOWN', tokenRatio: null, status: 'UNKNOWN' })),
   };
   assert.equal(assessHarborAcceptance(evidence({ report: gatewayOnlyReport })), 'diagnostic-only');
+  const nativeUnknown = { ...gatewayOnlyReport, rows: gatewayOnlyReport.rows.map((row) => ({ ...row, aceCalled: null })) };
+  assert.equal(assessHarborAcceptance(evidence({ report: nativeUnknown })), 'diagnostic-only');
 });
 
 test('DBC-12 source identity mismatch is rejected before economics are evaluated', () => {

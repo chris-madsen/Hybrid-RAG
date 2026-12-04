@@ -8,6 +8,11 @@ on:
       - 'integrations/hermes/**'
       - 'test/hermes_worktree_routing_test.py'
       - 'test/hermes_worktree_plugin_probe.py'
+      - 'test/hermes_native_cbm_probe.py'
+      - 'test/hermes_docker_worktree_probe.py'
+      - 'test/hermes_native_cbm_source_view.py'
+      - 'test/hermes_native_cbm_source_view.sh'
+      - 'test/hermes_cbm_policy_test.py'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'
@@ -37,7 +42,7 @@ jobs:
         working-directory: .cache/hermes-probe
         run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; upstream uv.lock owns dependency resolution
           python -m pip install --disable-pip-version-check uv==0.12.3
-          uv sync --locked --no-dev --python "$(command -v python)"
+          uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
       - name: Observe actual installed Hermes adapter without external network
         run: |
           endpoint=http://127.0.0.1:8765/chatgpt_passthrough/backend-api/codex
@@ -49,8 +54,73 @@ jobs:
         run: |
           python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
           python test/hermes_worktree_routing_test.py
+          python test/hermes_cbm_policy_test.py
       - name: Install and load ACE plugin with actual pinned Hermes profile
         run: |
           sudo unshare --net -- runuser -u "$(id -un)" -- env \
             PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
             "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_worktree_plugin_probe.py" "$PWD/.cache/hermes-probe"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned native CBM for disposable Hermes qualification
+        id: native-binary
+        run: | # zizmor: ignore[adhoc-packages] pinned v0.12.1 verifies native archive checksum
+          npm install --global codebase-memory-mcp@0.12.1
+          native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
+          test -x "$native"
+          "$native" --version
+          printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
+      - name: Exercise upstream installer, native skill and hook on synthetic worktrees without model egress
+        run: |
+          sudo unshare --net --pid --fork --mount-proc --kill-child -- \
+            runuser -u "$(id -un)" -- \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
+            "$PWD/test/hermes_native_cbm_probe.py" --isolated-fixture \
+            --upstream "$PWD/.cache/hermes-probe" --native "$ACE_CBM_NATIVE_PROBE_BINARY"
+
+      - name: Qualify two separate native source views without model egress
+        if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d /tmp/ace-cbm-view.XXXXXXXX)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          for side in left right; do
+            mkdir -p "$fixture/jail-$side" "$fixture/state-$side" "$fixture/source-$side/secrets" "$fixture/source-$side/.git/objects"
+            printf 'def ace_view_%s_only():\n    return 1\n' "$side" > "$fixture/source-$side/fixture.py"
+            printf 'fixture_denied_content\n' > "$fixture/source-$side/.env"
+            printf 'fixture_denied_content\n' > "$fixture/source-$side/secrets/private.py"
+          done
+          view() {
+            local side="$1"; shift
+            sudo unshare --mount --pid --net --fork --mount-proc --kill-child -- \
+              bash "$PWD/test/hermes_native_cbm_source_view.sh" \
+              "$fixture/jail-$side" "$fixture/state-$side" "$fixture/source-$side" \
+              "$PWD/.cache/hermes-probe" "$ACE_CBM_NATIVE_PROBE_BINARY" "$PWD/test" \
+              "$(id -u)" "$(id -g)" "$side" "$@"
+          }
+          view left --phase index
+          view right --phase index
+          left="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-left/project.json")"
+          right="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-right/project.json")"
+          test "$left" != "$right"
+          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache"
+          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache"
+
+      - name: Exercise stock Hermes Docker execution with writable native worktrees
+        if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          # Public test fixture only, no agent credentials or provider requests.
+          image=mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+          docker pull "$image"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
+          # Same pnpm version and tarball digest as nix/pnpm.nix. No global install.
+          archive="$RUNNER_TEMP/ace-pnpm-11.29.0.tgz"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+            https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz -o "$archive"
+          test "$(openssl dgst -sha256 -binary "$archive" | openssl base64 -A)" = 'KRC2QNZQT2gqEbSzvKlmj/gS1B3XojzRWWlExEIU23E='
+          "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
+            "$PWD/test/hermes_docker_worktree_probe.py" --upstream "$PWD/.cache/hermes-probe" \
+            --image "$digest" --node "$(command -v node)" --pnpm-archive "$archive"

@@ -1,3 +1,4 @@
+import { readNativeAdmissionAudit } from '../src/adapters/harbor-four-arm-trial-evidence.js';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
@@ -18,6 +19,7 @@ import {
 } from '../src/domain/feedback-loop-experiment.js';
 import {
   evaluateHermesAgentLoopEvidence,
+  observeNativeToolVisibility,
   summarizeHermesSessionExport,
   verifyFinalWireEvidenceEnvelope,
   type VerifiedFinalWireReceipt,
@@ -35,6 +37,8 @@ const privateAgentArtifactBasenames = new Set([
   'ace-responses-projection.jsonl',
   'hermes-context-receipts.jsonl',
   'ace-final-wire-evidence.jsonl',
+  // Retain only the redacted summary/digest from the runtime audit, not the journal.
+  'gateway-policy-audit.jsonl',
 ]);
 
 const usage = (): never => {
@@ -407,6 +411,10 @@ const observationsFor = async (
     const result = await readJson(join(directory, 'result.json'));
     const task = resolveHarborFeedbackTask(taskManifest, frozenRoot, trial.taskName, result);
     const sessionSummary = await hermesSessionSummaryFor(directory);
+    const nativeAdmission = await readNativeAdmissionAudit(directory);
+    const nativeVisibility = observeNativeToolVisibility(sessionSummary, nativeAdmission);
+    const diagnosticAdmission = nativeAdmission?.status === 'DIAGNOSTIC_ONLY'
+      ? { ...nativeAdmission, allowedVisibleAttempts: undefined } : nativeAdmission;
     agentSessionUsage.push({
       arm,
       taskId: task.id,
@@ -416,9 +424,13 @@ const observationsFor = async (
       toolLoopStatus: sessionSummary?.toolLoopStatus ?? 'unknown',
       rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
+      nativeVisibility,
+      ...(diagnosticAdmission !== undefined ? { nativeAdmissionAudit: diagnosticAdmission } : {}),
     });
     const trialAgentLoopEvidence = arm === 'ace_optional'
-      ? await agentLoopEvidenceFor(
+      ? nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
+        ? nativeVisibility
+        : await agentLoopEvidenceFor(
         directory,
         trial.success ? 'pass' : 'fail',
         verificationPublicKeyPem,
@@ -467,11 +479,12 @@ const observationsFor = async (
       observedAceContextCalls: arm === 'native' ? 0 : trial.observedAceContextCalls,
       observedAceRequestIds: arm === 'native' ? [] : observedRequestIds,
       gatewayProjectionRequestIds: arm === 'native' ? [] : trial.gatewayProjectionRequestIds ?? [],
+      ...(trial.nativeAdmissionRequestIds === undefined ? {} : { nativeAdmissionRequestIds: trial.nativeAdmissionRequestIds }),
       finalWireAttemptBindings: arm === 'native' ? [] : finalWireAttemptBindings,
       ...(arm === 'native' || contextTransformRequestIds.length === 0 ? {} : { contextTransformRequestIds }),
       ...(arm === 'native' || hermesContextEvidence.length === 0 ? {} : { hermesContextEvidence }),
       providerTraceRequestIds: arm === 'native' ? [] : await providerTraceRequestIds(directory),
-      nativeResponsesStreamReceipts: arm === 'native' ? [] : trial.nativeResponsesStreamReceipts,
+      nativeResponsesStreamReceipts: trial.nativeResponsesStreamReceipts,
       rawArtifactHashes: artifacts,
     });
   }
@@ -599,7 +612,7 @@ const main = async (): Promise<void> => {
       trials: ace.agentLoopEvidence,
       limitations: [
         'Original Hermes session exports remain outside the collection output; only their SHA-256 and redacted structural index are retained.',
-        'Caller session IDs are correlation only; no host transcript or compaction attestation is present.',
+        'Caller session IDs and named tool observations are diagnostic only; no host execution, source history or compaction attestation is present.',
         'A candidate final-wire receipt is not real-agent acceptance or owner approval.',
       ],
     };

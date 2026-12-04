@@ -1,4 +1,4 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current scope (2026-12-04):** The old ACE bundle/expansion protocol is retired. The original CBM tool surface, native continuation and Hermes lossless artifact handling replace automatic code packing. All exact-source, long-patch and no-fixed-cap obligations below remain binding; bundle-specific mechanisms are historical, not instructions to recreate them.
 
 # ADR-006 — Relevance-first Context Bundles without losing long generated code
 

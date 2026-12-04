@@ -219,7 +219,7 @@ const harborJobIdentity = async (
     const checked = validateMatchingFeedbackHarborJobs(nativeJob, aceJob);
     if (checked._tag === 'Err') return { check: { status: 'not_ready', reason: checked.error.message } };
     return {
-      check: { status: 'ready', reason: 'native and ACE optional jobs pin the same serial Hermes/model/reasoning/Bifröst endpoint identity', identity: checked.value.model },
+      check: { status: 'not_ready', reason: 'NCBM-A10: the legacy paired jobs do not establish distinct baseline and upstream-native CBM treatments; native-agent evaluation requires a qualified treatment runner', identity: checked.value.model },
       identity: checked.value,
     };
   } catch (error) {

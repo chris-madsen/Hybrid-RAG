@@ -116,6 +116,8 @@ export interface FeedbackTrialObservation {
   readonly hermesContextEvidence?: readonly HermesContextEvidence[];
   /** Automatic Bifröst/Gateway request IDs, distinct from model-invoked ACE tools. */
   readonly gatewayProjectionRequestIds?: readonly string[];
+  /** Present for native admission diagnostics, including missing/invalid attribution. */
+  readonly nativeAdmissionRequestIds?: readonly string[];
   /** Request IDs found in the ACE provider trace for this trial. */
   readonly providerTraceRequestIds: readonly string[];
   /** Request/attempt references from C07's signature-checked candidate index; not provider certification. */
@@ -545,7 +547,8 @@ const validateObservation = (observation: FeedbackTrialObservation, path: string
   const contextTransformIds = observation.contextTransformRequestIds ?? [];
   if ((observation.arm === 'native' && (contextTransformIds.length > 0 || (observation.hermesContextEvidence?.length ?? 0) > 0))
     || !uniqueStrings(contextTransformIds)
-    || !uniqueStrings(observation.gatewayProjectionRequestIds ?? [])) {
+    || !uniqueStrings(observation.gatewayProjectionRequestIds ?? [])
+    || !uniqueStrings(observation.nativeAdmissionRequestIds ?? [])) {
     return invalid(path, 'native arm must not contain Hermes ContextEngine evidence and context request IDs must be unique');
   }
   if (observation.hermesContextEvidence !== undefined
@@ -578,6 +581,7 @@ const validateObservation = (observation: FeedbackTrialObservation, path: string
   const projectionRequestIds = new Set([
     ...observation.observedAceRequestIds,
     ...(observation.gatewayProjectionRequestIds ?? []),
+    ...(observation.nativeAdmissionRequestIds ?? []),
   ]);
   if (finalWireAttempts.some((attempt) => !projectionRequestIds.has(attempt.requestId))) {
     return invalid(`${path}.finalWireAttemptBindings`, 'final-wire attempt request IDs must match an observed Gateway projection');
@@ -588,7 +592,7 @@ const validateObservation = (observation: FeedbackTrialObservation, path: string
   if (observation.arm === 'native' && (observation.observedAceCalls !== 0 || observedContextCalls !== 0
     || observation.observedAceRequestIds.length > 0 || observation.providerTraceRequestIds.length > 0
     || (observation.gatewayProjectionRequestIds?.length ?? 0) > 0
-    || finalWireAttempts.length > 0 || streams.length > 0)) {
+    || finalWireAttempts.length > 0 || (observation.nativeAdmissionRequestIds === undefined && streams.length > 0))) {
     return invalid(path, 'native arm must not contain ACE calls or provider trace requests');
   }
   const artifacts = validateFeedbackArtifactHashes(observation.rawArtifactHashes, `${path}.rawArtifactHashes`);
@@ -614,6 +618,7 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
       ...observation.observedAceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
+      ...(observation.nativeAdmissionRequestIds ?? []),
     ]);
     for (const requestId of trialRequestIds) {
       if (requestIds.has(requestId)) return invalid(`${arm}.observations[${index}].requestIds`, 'ACE request IDs must not be reused across trials');
@@ -643,6 +648,7 @@ const sumOptional = (values: readonly (number | undefined)[]): number | null => 
   : null;
 
 const correlationFor = (observation: FeedbackTrialObservation): 'correlated' | 'ACE_NOT_USED' | 'UNKNOWN' => {
+  if (observation.nativeAdmissionRequestIds !== undefined) return 'UNKNOWN';
   const transformIds = observation.contextTransformRequestIds ?? [];
   const gatewayProjectionIds = observation.gatewayProjectionRequestIds ?? [];
   if (transformIds.length > 0) {
@@ -702,8 +708,9 @@ const rowFor = (task: FeedbackTaskIdentity, native: FeedbackTrialObservation, ac
     aceToolResults: ace.agentToolResults ?? null,
     nativeQuality: native.quality,
     aceQuality: ace.quality,
-    aceCalled: ace.observedAceCalls > 0 || (ace.contextTransformRequestIds?.length ?? 0) > 0
-      || (ace.gatewayProjectionRequestIds?.length ?? 0) > 0,
+    aceCalled: ace.nativeAdmissionRequestIds !== undefined && (ace.gatewayProjectionRequestIds?.length ?? 0) === 0
+      ? null : ace.observedAceCalls > 0 || (ace.contextTransformRequestIds?.length ?? 0) > 0
+        || (ace.gatewayProjectionRequestIds?.length ?? 0) > 0,
     aceCorrelation: correlation,
     nativeInputTokens: tokenValue(native.usage, 'inputTokens'),
     nativeCachedInputTokens: tokenValue(native.usage, 'cachedInputTokens'),
@@ -758,6 +765,7 @@ export const reconcileFeedbackTrials = (input: {
       ...observation.observedAceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
+      ...(observation.nativeAdmissionRequestIds ?? []),
     ]);
     for (const requestId of trialRequestIds) {
       if (globalRequestIds.has(requestId)) return invalid('trials.requestId', 'ACE request IDs must be unique across trials and arms');

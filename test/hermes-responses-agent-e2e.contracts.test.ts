@@ -253,6 +253,64 @@ agent = module.HermesCodexOAuth()
 asyncio.run(agent.install(None))
 assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
+
+# Exercise the real run lifecycle, including partial credential upload failure.
+async def exercise_run(failure):
+    runner = module.HermesCodexOAuth()
+    runner._resume = False
+    runner.model_name = "openai-codex/test-model"
+    runner.options = types.SimpleNamespace(
+        ace_context_enabled=False, bifrost_endpoint_sha256=pin,
+        max_turns=1, reasoning_effort="high", toolsets=None,
+        ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
+    )
+    runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
+    runner._build_config_yaml = lambda *args: "{}"
+    runner._build_register_skills_command = lambda: ""
+    events = []
+    async def stage(environment):
+        events.append("stage")
+        if failure == "stage":
+            raise RuntimeError("stage failed after upload")
+    async def export(environment):
+        events.append("export")
+        if failure == "export":
+            raise RuntimeError("export failed")
+    async def sync(environment):
+        events.append("sync")
+        if failure == "sync":
+            raise RuntimeError("sync failed")
+    async def execute(environment, command, **kwargs):
+        if "config.yaml" in command:
+            events.append("config")
+            if failure == "config":
+                raise RuntimeError("config failed")
+        elif command == "rm -f /tmp/hermes/auth.json":
+            events.append("cleanup")
+        elif "hermes --yolo chat" in command:
+            events.append("run")
+            if failure == "run":
+                raise RuntimeError("run failed")
+        else:
+            raise AssertionError("unexpected command")
+    runner._stage_hermes_auth = stage
+    runner._export_session = export
+    runner._sync_hermes_auth = sync
+    runner.exec_as_agent = execute
+    try:
+        await runner.run("fixture task", None, None)
+    except RuntimeError:
+        assert failure is not None
+    else:
+        assert failure is None
+    expected = {
+        "config": ["config"],
+        "stage": ["config", "stage", "cleanup"],
+    }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
+    assert events == expected, (failure, events)
+
+for failure in ("config", "stage", "run", "export", "sync", None):
+    asyncio.run(exercise_run(failure))
 `;
   const run = spawnSync('python3', ['-c', script, 'scripts/harbor_hermes_codex_oauth.py'], {
     cwd: resolve('.'),

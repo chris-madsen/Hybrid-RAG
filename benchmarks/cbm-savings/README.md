@@ -4,11 +4,35 @@ This directory contains the pinned upstream Codebase Memory v0.12.1 TypeScript D
 
 The question wording comes from Codebase Memory v0.12.1's working TypeScript evaluation-plan section. That document is a plan rather than a completed result set. The original published 120x five-query report does not include its original questions or raw artifacts, so these tasks must not be presented as an exact reproduction.
 
-The treatment arm uses the normal agent-facing Bifrost route. ACE fetches source context internally through the pinned Codebase Memory CLI. The baseline uses the same Hermes model, tools, task source and Bifrost endpoint with ACE context disabled. No CBM command is exposed to Hermes.
+The historical paired observations used ACE internal CLI retrieval. For the native migration, all arms use the same Bifröst admission and final-send policy. A uses unrestricted native Hermes without CBM; B adds the original CBM tools, skill and hook; C is a separate treatment only if the additional factual control is actually enabled. The native treatment runner and live matched evaluation are not yet qualified. Never run the retired automatic projector to simulate B or C.
 
 The experiment uses three fresh paired sessions per question, the fixed model/reasoning identity in the question manifest, and source-oracle scoring with the upstream PASS/PARTIAL/FAIL rubric. Provider usage and every Hermes tool invocation are captured directly from session exports. Cached and reasoning counts remain subsets. Observed token ratios stay separate from causal attribution and general route certification.
 
 `trpc-05ad118-oracle.json` records verified facts at the pinned source commit, including absent symbols and workspaces, so graders do not assume placeholders in the upstream questions are true.
+
+## Post-merge evidence review of #435
+
+The D1-r3 attempt 2 and D5-r1 attempt 4 reports retain observed usage,
+answers, receipt counts and original reported isolation flags under
+`reviewDisposition`. Their reviewed disposition is blocked pending source
+and isolation evidence, not an accepted paired experiment. The older runtime's
+default workspace identity does not establish that the ACE index used the
+pinned tRPC corpus. Distinct local Gateway endpoints require configuration
+parity evidence; SSH session counts do not prove a fresh task pod, source
+identity or denied network egress. Do not mix the original descriptive
+observations with the confirmatory denominator as accepted tasks. Retain all
+attempts and re-establish source/receipt binding, isolated fresh environments,
+matched settings and blind quality before accepting a paired result.
+
+Queued CBM trace records are not completed provider operations. D1 has 43
+completed operations plus 4 queue records, D5 has 171 plus 21. D1 total
+tokens fell from 60,873 to 35,127, while uncached prompt tokens fell from
+24,662 to 24,240 (about 1.7%). D5 uncached prompt tokens rose from 63,326 to
+1,139,424. Neither ratio is a cash-cost estimate. Subscription inclusion,
+cached token counts and unknown infrastructure costs remain separate.
+
+
+**Versioned D2 source-oracle correction.** The original frozen oracle remains byte-for-byte at `trpc-05ad118-oracle.json`; the corrected oracle is `trpc-05ad118-oracle-v2.json`. Pin its file hash in any new evaluation manifest before running trials. Do not silently regrade historical observations against v2. At the pinned tRPC source, callProcedure has three direct non-HTTP call sites (localLink.ts:128, nextCache.ts:77, ssgProxy.ts:116) and two callers through its callTRPCProcedure alias (ws.ts:617, createOptionsProxy.ts:439). The HTTP request handler resolveResponse does not call callProcedure; it invokes proc(opts) directly. The previous empty directCallSites entry overstated the absence of repository callers. Question bytes and existing raw trials are unchanged.
 
 Upstream references: [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md), [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md).
 ## Frozen SWE-bench Verified input

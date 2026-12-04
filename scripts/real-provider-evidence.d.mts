@@ -24,6 +24,11 @@ export declare function summarizeHermesSessionExport(rawBytes: Uint8Array): Read
   hiddenProviderState: 'present' | 'not_observable';
   hostTranscriptAttested: false;
   streamingTerminalObserved: false;
+  nativeVisibility: Readonly<{
+    sessionIdSha256: string;
+    namesComplete: boolean;
+    namedNativeCalls: readonly Readonly<{ callIdSha256: string; nameSha256: string; resultVisible: boolean }>[];
+  }>;
 }>;
 
 export declare function evaluateHermesAgentLoopEvidence(input: Readonly<{
@@ -72,4 +77,11 @@ export declare function verifyFinalWireEvidenceEnvelope(
   payload: unknown;
   proof: NativeResponsesFinalWireProof;
   receipt: VerifiedFinalWireReceipt;
+}>;
+
+export declare function observeNativeToolVisibility(summary: ReturnType<typeof summarizeHermesSessionExport> | undefined,
+  admission: import('../src/adapters/harbor-four-arm-trial-evidence.js').NativeAdmissionAudit | undefined): Readonly<{
+  schemaVersion: 1; status: 'NOT_RUN'; reasonCodes: readonly string[];
+  nativeExecutionAttribution: 'UNKNOWN'; providerDelivery: 'UNKNOWN';
+  nativeNamedCalls: number | null; nativeNamedCallsWithVisibleResult: number | null; matchingGatewayVisibleCalls: number | null;
 }>;

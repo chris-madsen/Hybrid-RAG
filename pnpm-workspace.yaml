@@ -1,7 +1,7 @@
-# Qualification settings; npm remains the supported build/CI contract until the
-# generated pnpm lockfile and dependency/runtime compatibility are reviewed.
+# Default agent development layout. Legacy release/CI provenance remains npm-based
+# until the independent packaging migration is accepted.
 nodeLinker: isolated
-enableGlobalVirtualStore: false
+virtualStoreType: global
 packageImportMethod: auto
 verifyStoreIntegrity: true
 overrides:

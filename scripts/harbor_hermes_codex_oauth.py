@@ -280,7 +280,6 @@ class HermesCodexOAuth(Hermes):
             self.options.reasoning_effort,
             self.options.ace_context_enabled,
         )
-        await self._stage_hermes_auth(environment)
         env = {
             "HERMES_HOME": "/tmp/hermes",
             **self._hermes_provider_environment(bifrost_endpoint),
@@ -322,31 +321,41 @@ class HermesCodexOAuth(Hermes):
             'status=$?; cat /logs/agent/hermes.txt; exit "$status"'
         )
 
+        # Stage credentials only after all profile and command validation. A
+        # failed upload/chmod can already have created auth.json; cleanup must
+        # cover staging itself, and an incomplete store must never sync back.
+        staged = False
         try:
+            await self._stage_hermes_auth(environment)
+            staged = True
             await self.exec_as_agent(environment, command=run_cmd, env=env)
         finally:
             try:
-                export_result = await self.exec_as_agent(
-                    environment,
-                    command=(
-                        'export PATH="$HOME/.local/bin:$PATH" && '
-                        "(hermes sessions export /logs/agent/hermes-session.jsonl --source oneshot 2>/dev/null; "
-                        "[ -s /logs/agent/hermes-session.jsonl ] || "
-                        "hermes sessions export /logs/agent/hermes-session.jsonl --source cli 2>/dev/null) && "
-                        "head -n 1 /logs/agent/hermes-session.jsonl || true"
-                    ),
-                    env={"HERMES_HOME": "/tmp/hermes"},
-                    timeout_sec=30,
-                )
-                native_session_id = self._extract_native_session_id(export_result.stdout)
-                if native_session_id:
-                    self._native_session_id = native_session_id
+                if staged:
+                    try:
+                        await self._export_session(environment)
+                    finally:
+                        await self._sync_hermes_auth(environment)
             finally:
-                try:
-                    await self._sync_hermes_auth(environment)
-                finally:
-                    await self.exec_as_agent(
-                        environment,
-                        command="rm -f /tmp/hermes/auth.json",
-                        timeout_sec=10,
-                    )
+                await self.exec_as_agent(
+                    environment,
+                    command="rm -f /tmp/hermes/auth.json",
+                    timeout_sec=10,
+                )
+
+    async def _export_session(self, environment: BaseEnvironment) -> None:
+        export_result = await self.exec_as_agent(
+            environment,
+            command=(
+                'export PATH="$HOME/.local/bin:$PATH" && '
+                "(hermes sessions export /logs/agent/hermes-session.jsonl --source oneshot 2>/dev/null; "
+                "[ -s /logs/agent/hermes-session.jsonl ] || "
+                "hermes sessions export /logs/agent/hermes-session.jsonl --source cli 2>/dev/null) && "
+                "head -n 1 /logs/agent/hermes-session.jsonl || true"
+            ),
+            env={"HERMES_HOME": "/tmp/hermes"},
+            timeout_sec=30,
+        )
+        native_session_id = self._extract_native_session_id(export_result.stdout)
+        if native_session_id:
+            self._native_session_id = native_session_id

@@ -56,9 +56,9 @@ type projectionBinding struct {
 	provider                   string
 	model                      string
 	preparedBodySHA256         string
-	preparedBodySemanticSHA256 string
 	projectionReceipt          string
-	noContextNeeded            bool
+
+
 	deadlineEpochMs            int64
 	ingressPath                string
 }
@@ -79,6 +79,9 @@ func Init(config any) error {
 	if values, ok := config.(map[string]any); ok {
 		if _, deprecated := values["responses_projection_url"]; deprecated {
 			return errors.New("deprecated responses_projection_url is unsupported; configure context_rpc_url for the v3 ACE context contract")
+		}
+		if _, present := values["preparation_mode"]; present {
+			return errors.New("retired ACE preparation_mode is unsupported; native policy admission is the only mode")
 		}
 		if configured, present := values["context_rpc_url"]; present {
 			value, ok := configured.(string)
@@ -118,8 +121,23 @@ func Init(config any) error {
 	if defaultWorkspaceID == "" || hermesWorkspaceSelector.MatchString(defaultWorkspaceID) {
 		return errors.New("ACE_BIFROST_WORKSPACE_ID must identify the primary workspace")
 	}
+	if len(routingKey) != 0 {
+		root := os.Getenv("ACE_BIFROST_WORKSPACE_ROOT")
+		if !strings.HasPrefix(root, "/") || strings.ContainsAny(root, "\r\n") ||
+			!regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`).MatchString(defaultWorkspaceID) {
+			return errors.New("ACE Hermes routing requires an exact primary workspace ID and canonical host root")
+		}
+		routingKey = scopedWorkspaceRoutingKey(routingKey, defaultWorkspaceID, root)
+	}
 	workspaceRoutingKey = routingKey
 	return nil
+}
+
+// The root selector is only relative to the installed primary workspace.
+func scopedWorkspaceRoutingKey(key []byte, workspaceID, root string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("ace-hermes-workspace-key-v1\n" + workspaceID + "\n" + root))
+	return mac.Sum(nil)
 }
 
 func GetName() string { return "ace-bifrost-context" }
@@ -332,7 +350,7 @@ func HTTPTransportPreHook(ctx *schemas.BifrostContext, req *schemas.HTTPRequest)
 			return errorResponse(405, "ACE non-generation endpoint requires GET or HEAD"), nil
 		}
 		return nil, nil // model catalog/health: no LLM generation
-	case "/v1/responses", chatGPTResponsesIngress:
+	case chatGPTResponsesIngress:
 		if req.Method != http.MethodPost {
 			return errorResponse(405, "native Responses generation requires POST"), nil
 		}
@@ -347,6 +365,9 @@ func HTTPTransportPreHook(ctx *schemas.BifrostContext, req *schemas.HTTPRequest)
 // request missing that guard. Terminal transport invokes the guard on each
 // serialized provider attempt; PREPARED alone is never authorization.
 func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPRequest) (*schemas.HTTPResponse, error) {
+	if req == nil || req.Path != chatGPTResponsesIngress {
+		return errorResponse(404, "native subscription route required"), nil
+	}
 	if req == nil || len(req.Body) == 0 || len(req.Body) > int(connector.DefaultMaxBodyBytes) {
 		return errorResponse(400, "native Responses body is missing or too large"), nil
 	}
@@ -358,10 +379,6 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if err := json.Unmarshal(body["model"], &rawModel); err != nil || rawModel == "" {
 		return errorResponse(400, "native Responses model must be explicitly specified"), nil
 	}
-	query, ok := nativeResponsesQuery(body["input"])
-	if !ok {
-		return errorResponse(422, "native Responses input contains no visible query"), nil
-	}
 	if defaultWorkspaceID == "" {
 		return errorResponse(503, "ACE workspace identity is unavailable"), nil
 	}
@@ -369,11 +386,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if !workspaceOK {
 		return errorResponse(403, "ACE workspace binding is missing, invalid or unauthorized"), nil
 	}
-	var expectedProvider schemas.ModelProvider
-	if req.Path == chatGPTResponsesIngress {
-		expectedProvider = schemas.OpenAI
-	}
-	requestID, session, provider, normalizedModel, attestation, err := requestBoundIdentityForProvider(req, req.Body, rawModel, expectedProvider)
+	requestID, session, provider, normalizedModel, attestation, err := requestBoundIdentityForProvider(req, req.Body, rawModel, schemas.OpenAI)
 	if err != nil {
 		return errorResponse(409, "native Responses request identity is unavailable"), nil
 	}
@@ -382,32 +395,18 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if ctx == nil {
 		return errorResponse(503, "native Responses request context is unavailable"), nil
 	}
-	// Bare Codex models already have the wire identity. Do not rewrite their
-	// original bytes: the SDK ingress digest must match the projection receipt.
-	normalizedBody := req.Body
+	// The Codex passthrough must retain the original native provider bytes.
 	if rawModel != normalizedModel {
-		normalizedModelJSON, err := json.Marshal(normalizedModel)
-		if err != nil {
-			return errorResponse(400, "native Responses model could not be normalized"), nil
-		}
-		normalizedBody, err = providerUtils.SetRawJSONField(req.Body, "model", normalizedModelJSON)
-		if err != nil {
-			return errorResponse(400, "native Responses model normalization failed"), nil
-		}
+		return errorResponse(400, "native subscription model changed during routing"), nil
 	}
 	var requestCtx context.Context = ctx
 	client := projectionClient
-	projectionTimeout := 30 * time.Second
-	if strings.HasPrefix(workspaceID, "hermes-worktree:") {
-		projectionTimeout = 180 * time.Second
-		client.ProjectionTimeout = projectionTimeout
-	}
-	deadline := time.Now().Add(projectionTimeout).UnixMilli()
-	decision, projected, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
+	deadline := time.Now().Add(30 * time.Second).UnixMilli()
+	decision, _, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
 		RequestID: requestID, AttemptGroupID: requestID, AgentSessionID: session,
 		WorkspaceID: workspaceID, DataClass: "private",
-		Provider: provider, Model: normalizedModel, Query: query, DeadlineEpochMs: deadline,
-		Body: normalizedBody, Attestation: attestation,
+		Provider: provider, Model: normalizedModel, DeadlineEpochMs: deadline,
+		Body: req.Body, Attestation: attestation,
 	})
 	if err != nil {
 		var denied *connector.ProjectionDeniedError
@@ -419,16 +418,11 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if decision.Kind != "PREPARED" {
 		return errorResponse(409, "native Responses projection is not prepared"), nil
 	}
-	semanticDigest, err := connector.SemanticBodySHA256(projected)
-	if err != nil {
-		return errorResponse(409, "native Responses projection could not be bound to provider semantics"), nil
-	}
 	binding := projectionBinding{
 		requestID: requestID, attemptGroupID: requestID, sessionID: session,
 		workspaceID: workspaceID, dataClass: "private", provider: provider,
 		model: normalizedModel, preparedBodySHA256: decision.ProjectedBodySHA256,
-		preparedBodySemanticSHA256: semanticDigest, projectionReceipt: decision.ProjectionReceipt,
-		noContextNeeded: decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED",
+		projectionReceipt: decision.ProjectionReceipt,
 		deadlineEpochMs: deadline, ingressPath: req.Path,
 	}
 	guard := schemas.PhysicalSendGuard{
@@ -450,9 +444,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 				AttemptID: attempt.AttemptID,
 				Method:    attempt.Method, Destination: attempt.Destination, Body: attempt.Body,
 				BodySHA256: attempt.BodySHA256, PreparedBodySHA256: binding.preparedBodySHA256,
-				PreparedBodySemanticSHA256: binding.preparedBodySemanticSHA256,
 				ProjectionReceipt:          binding.projectionReceipt, DeadlineEpochMs: binding.deadlineEpochMs,
-				NoContextNeeded: binding.noContextNeeded,
 			})
 			if authorizeErr != nil {
 				return providerUtils.NewPhysicalSendAuthorizationError(503, "AUTHORIZATION_UNAVAILABLE", authorizeErr)
@@ -467,69 +459,8 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 		return errorResponse(409, "native Responses physical-send guard could not be installed"), nil
 	}
 	ctx.SetTrustedValue(projectionBindingKey{}, binding)
-	if req.Path == "/v1/responses" {
-		// Native Bifröst OpenAI-compatible route uses the provider query selector.
-		// The ChatGPT subscription passthrough does NOT: adding ?provider=openai
-		// would leak an invented query parameter into the upstream Codex call.
-		if req.Query == nil {
-			req.Query = make(map[string]string)
-		}
-		for key := range req.Query {
-			if strings.EqualFold(key, "provider") {
-				delete(req.Query, key)
-			}
-		}
-		req.Query["provider"] = provider
-	}
-	req.Body = projected
+	// The connector already compared exact bytes; leave the original ingress body untouched.
 	return nil, nil
-}
-
-func nativeResponsesQuery(raw json.RawMessage) (string, bool) {
-	var direct string
-	if err := json.Unmarshal(raw, &direct); err == nil {
-		return direct, strings.TrimSpace(direct) != ""
-	}
-	var items []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil || len(items) == 0 {
-		return "", false
-	}
-	for i := len(items) - 1; i >= 0; i-- {
-		var kind string
-		_ = json.Unmarshal(items[i]["type"], &kind)
-		if kind == "function_call_output" {
-			var output string
-			if json.Unmarshal(items[i]["output"], &output) == nil && strings.TrimSpace(output) != "" {
-				return output, true
-			}
-		}
-		var role string
-		_ = json.Unmarshal(items[i]["role"], &role)
-		if role != "user" {
-			continue
-		}
-		var content string
-		if json.Unmarshal(items[i]["content"], &content) == nil && strings.TrimSpace(content) != "" {
-			return content, true
-		}
-		var blocks []map[string]json.RawMessage
-		if json.Unmarshal(items[i]["content"], &blocks) != nil {
-			continue
-		}
-		var visible []string
-		for _, block := range blocks {
-			var ty, text string
-			_ = json.Unmarshal(block["type"], &ty)
-			_ = json.Unmarshal(block["text"], &text)
-			if ty == "input_text" {
-				visible = append(visible, text)
-			}
-		}
-		if out := strings.Join(visible, "\n"); strings.TrimSpace(out) != "" {
-			return out, true
-		}
-	}
-	return "", false
 }
 
 func PreRequestHook(_ *schemas.BifrostContext, _ *schemas.BifrostRequest) error { return nil }
@@ -560,10 +491,6 @@ func PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) (*sche
 		return blockProviderAttempt(req, "ACE native Responses projection receipt is unavailable")
 	}
 	switch binding.ingressPath {
-	case "/v1/responses":
-		if req.ResponsesRequest == nil || req.PassthroughRequest != nil {
-			return blockProviderAttempt(req, "ACE native Responses route changed after projection")
-		}
 	case chatGPTResponsesIngress:
 		p := req.PassthroughRequest
 		if req.ResponsesRequest != nil || p == nil ||

@@ -42,7 +42,7 @@ export const exactUtf8ByteRange = (
   if (startLine === undefined || endLine === undefined) return undefined;
   const from = startLine.start + (range.startColumn - 1);
   const until = endLine.start + (range.endColumn - 1);
-  if (from < startLine.start || from >= startLine.end || until < endLine.start || until > endLine.end || until <= from) {
+  if (from < startLine.start || from > startLine.end || until < endLine.start || until > endLine.end || until <= from) {
     return undefined;
   }
   try {
@@ -79,7 +79,7 @@ export const exactUtf8Span = (
   const resolved = exactUtf8ByteRange(bytes, range);
   return resolved === undefined
     ? undefined
-    : new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(resolved.offset, resolved.offset + resolved.length));
+    : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(resolved.offset, resolved.offset + resolved.length));
 };
 
 /**
@@ -92,18 +92,61 @@ export const exactUtf8SourceSpan = (
   bytes: Uint8Array,
   range: Utf8ByteRange,
 ): string | undefined => {
-  const first = lineBounds(bytes, range.startLine);
   const last = lineBounds(bytes, range.endLine);
-  if (first === undefined || last === undefined || range.startLine > range.endLine) return undefined;
-  const startColumn = range.startColumn ?? 1;
-  const endColumn = range.endColumn ?? last.end - last.start + 1;
-  if (!validPoint(startColumn) || !validPoint(endColumn)) return undefined;
-  const from = first.start + startColumn - 1;
-  const to = last.start + endColumn - 1;
-  if (from < first.start || from > first.end || to < last.start || to > last.end || to <= from) return undefined;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(from, to));
-  } catch {
-    return undefined;
-  }
+  if (last === undefined) return undefined;
+  return exactUtf8Span(bytes, {
+    ...range,
+    startColumn: range.startColumn ?? 1,
+    endColumn: range.endColumn ?? last.end - last.start + 1,
+  });
 };
+
+const sourceLineStarts = (source: Uint8Array): readonly number[] => {
+  const starts = [0];
+  for (let offset = 0; offset < source.byteLength; offset += 1) {
+    if (source[offset] === 10) starts.push(offset + 1);
+  }
+  return starts;
+};
+
+const sourceRangeWithLineStarts = (
+  lineStarts: readonly number[], sourceBytes: number,
+  startOffset: number, endOffset: number,
+): Utf8ByteRange | undefined => {
+  if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset)
+    || startOffset < 0 || endOffset <= startOffset || endOffset > sourceBytes) return undefined;
+  const lineForOffset = (offset: number): number => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (low < high) {
+      const mid = low + Math.floor((high - low) / 2);
+      if ((lineStarts[mid] ?? Number.POSITIVE_INFINITY) <= offset) low = mid + 1;
+      else high = mid;
+    }
+    return low; // one-based line index; EOF after a trailing LF starts its own line
+  };
+  const startLine = lineForOffset(startOffset);
+  const endLine = lineForOffset(endOffset);
+  const startLineOffset = lineStarts[startLine - 1];
+  const endLineOffset = lineStarts[endLine - 1];
+  if (startLineOffset === undefined || endLineOffset === undefined) return undefined;
+  return {
+    startLine,
+    startColumn: startOffset - startLineOffset + 1,
+    endLine,
+    endColumn: endOffset - endLineOffset + 1,
+  };
+};
+
+/** Convert an authoritative absolute UTF-8 byte range to the source range. */
+export const sourceRangeFromByteOffsets = (
+  source: Uint8Array, startOffset: number, endOffset: number,
+): Utf8ByteRange | undefined => {
+  const range = sourceRangeWithLineStarts(sourceLineStarts(source), source.byteLength, startOffset, endOffset);
+  if (range === undefined) return undefined;
+  const verified = exactUtf8ByteRange(source, range);
+  // Never publish a coordinate that cannot round-trip to the original bytes:
+  // split UTF-8 codepoints and positions inside CRLF are not source ranges.
+  return verified?.offset === startOffset && verified.length === endOffset - startOffset ? range : undefined;
+};
+

@@ -57,9 +57,8 @@ const input = {
   workspaceIdHash: createHash('sha256').update(workspaceId, 'utf8').digest('hex'),
   codeRetrieval: {
     // This describes configuration, not an observed binary or wire result.
-    enabled: (process.env.ACE_CODE_RETRIEVAL_MODE?.trim() || 'cbm') === 'cbm'
-      && (process.env.ACE_ENABLE_EXPERIMENTAL_QDRANT?.trim() || 'false') === 'false'
-      && (process.env.ACE_RERANKER_MODE?.trim() || 'disabled') === 'disabled',
+    // Gateway configuration cannot attest native agent tool execution.
+    enabled: false,
     localFallbackAllowed: false,
     codeProviderIdentity: nativeCodeRetrieval.providerIdentities.code_graph,
     semanticProvider: 'not_configured',

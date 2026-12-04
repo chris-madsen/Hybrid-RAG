@@ -67,12 +67,12 @@
       },
       "provider": "openai-codex",
       "qualityResult": "PASS against the pinned D1 source oracle",
-      "qualityScore": 1.0,
+      "qualityScore": 1,
       "reasoningEffort": "xhigh",
       "sessionExportSha256": "7d6a235c92f03d27cf1a249d1b7129b9d3116fc586fb657fe3db2afad0083905",
       "taskShellSshSessionStarts": 9,
       "terminalBackend": "k3s-task-shell",
-      "terminalIsolationVerified": true,
+      "terminalIsolationVerified": false,
       "terminalToolCalls": 2,
       "totalTokensIncludingAuxiliary": 35127,
       "unsafeTerminalIntents": [],
@@ -123,12 +123,12 @@
       },
       "provider": "openai-codex",
       "qualityResult": "PASS against the pinned D1 source oracle",
-      "qualityScore": 1.0,
+      "qualityScore": 1,
       "reasoningEffort": "xhigh",
       "sessionExportSha256": "9a330f1d2ba909f87ba4b5785ac6d0311ea6abad3cc1cea18ca4fcace3d8182f",
       "taskShellSshSessionStarts": 11,
       "terminalBackend": "k3s-task-shell",
-      "terminalIsolationVerified": true,
+      "terminalIsolationVerified": false,
       "terminalToolCalls": 4,
       "totalTokensIncludingAuxiliary": 60873,
       "unsafeTerminalIntents": [],
@@ -155,7 +155,7 @@
     "baselineTotalTokens": 60873,
     "benchmarkConclusion": "NOT_EVALUATED; one paired row is not a D1-D5/Harbor conclusion",
     "eligibleForConfirmatoryEconomics": false,
-    "observationStatus": "valid paired usage observation; accepted-task economics pending blind quality assessment",
+    "observationStatus": "descriptive paired usage only; confirmatory validity and acceptance are not established",
     "quality": "PASS in both arms against the pinned D1 source oracle"
   },
   "costLedger": {
@@ -163,7 +163,7 @@
     "indexAndInfrastructureCost": "unknown",
     "subscriptionBilling": "included"
   },
-  "executionStatus": "valid_paired_observation_quality_review_unblinded",
+  "executionStatus": "descriptive_observation_pending_source_and_isolation_verification",
   "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
   "hermesIntegrationSourceCommit": "4b37dd6f85e1f7efab681ebcfb1b7a76086f66a7",
   "limitations": [
@@ -191,11 +191,11 @@
   "qualityAssessment": {
     "ace": {
       "grade": "PASS",
-      "score": 1.0
+      "score": 1
     },
     "baseline": {
       "grade": "PASS",
-      "score": 1.0
+      "score": 1
     },
     "blindArmLabels": false,
     "method": "source-oracle review after unblinding arm labels",
@@ -274,5 +274,26 @@
     "workspaceReadOnly": true
   },
   "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
-  "title": "Codebase Memory savings evaluation: D1-r3 paired observation (preliminary unblinded quality review)"
+  "title": "Codebase Memory savings evaluation: D1-r3 paired observation (preliminary unblinded quality review)",
+  "reviewDisposition": {
+    "status": "REVIEW_BLOCKED_PENDING_SOURCE_AND_ISOLATION_EVIDENCE",
+    "originalExecutionStatus": "valid_paired_observation_quality_review_unblinded",
+    "originalTerminalIsolationVerified": {
+      "baseline": true,
+      "ace": true
+    },
+    "reasons": [
+      "The recorded runtime and root selector do not independently prove the task source was the corpus used by ACE. The earlier runtime template retained the default workspace identity; actual deployed host mount and index manifest must be checked against the pinned task revision.",
+      "The SSH session counts and preflight are transport observations, not proof of per-command source binding, fresh task-pod state or denied egress. The generic SSH provider also allowed environment forwarding before the corrective PR.",
+      "Baseline and treatment used different loopback Bifrost endpoints; matched provider/model/route and configuration parity beyond the context hook require evidence.",
+      "Quality was graded after unblinding; no accepted-task economics may be inferred."
+    ],
+    "cbmCompletedOperationCount": 43,
+    "cbmQueuedSearchRecordCount": 4,
+    "uncachedPromptTokens": {
+      "baseline": 24662,
+      "ace": 24240
+    },
+    "cashCost": "unknown"
+  }
 }

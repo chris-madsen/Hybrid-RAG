@@ -1,0 +1,840 @@
+#!/usr/bin/env python3
+"""NCBM-00/01: exercise the original installer, native hook and source scope.
+
+Public synthetic fixture only. No operator profile, live model calls or ACE
+retrieval. CLI observations are not proof of Hermes native-client isolation.
+Run in a disposable runner's private PID and network namespaces.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
+NATIVE_VERSION = "0.12.1"
+NATIVE_ID = "codebase-memory-mcp"
+
+
+def load_native_bootstrap():
+    local = Path(__file__).resolve().parents[1] / "integrations" / "hermes" / "ace-workspace-routing" / "native_bootstrap.py"
+    if not local.is_file():
+        local = Path(__file__).with_name("native_bootstrap.py")
+    spec = importlib.util.spec_from_file_location("ace_native_bootstrap", local)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run(command, *, cwd=None, input_text=None, extra_env=None, check=True, timeout=120):
+    result = subprocess.run(
+        [str(arg) for arg in command], cwd=cwd,
+        env={**os.environ, **(extra_env or {})}, input=input_text,
+        text=True, capture_output=True, timeout=timeout, check=False,
+    )
+    if check and result.returncode:
+        # Only synthetic fixtures and pinned binaries are used here.
+        print(result.stdout, file=sys.stderr)
+        print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result
+
+
+def native_call(binary, tool, args, *, allowed_root=None, check=True):
+    params = dict(args)
+    if tool != "index_repository":
+        params["format"] = "json"
+    extra = {"CBM_ALLOWED_ROOT": str(allowed_root)} if allowed_root else None
+    result = run([binary, "cli", "--quiet", tool],
+                 input_text=json.dumps(params), extra_env=extra, check=check)
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        if check:
+            raise
+        return result.returncode, None
+    if check:
+        assert isinstance(payload, dict), tool
+        assert payload.get("isError") is not True and "error" not in payload, (tool, payload)
+    return result.returncode, payload
+
+
+def fixture_worktrees(root):
+    source = root / "source"
+    source.mkdir()
+    run(["git", "init", "-q", source])
+    (source / "fixture.py").write_text("def initial_fixture():\n    return 0\n")
+    run(["git", "add", "fixture.py"], cwd=source)
+    run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+         "commit", "-qm", "base"], cwd=source)
+    results = []
+    for side in ("left", "right"):
+        checkout = root / side
+        marker = "ace_fixture_" + side + "_only"
+        run(["git", "worktree", "add", "-q", "--detach", checkout, "HEAD"], cwd=source)
+        # Each linked checkout has a distinct known graph and a long source
+        # body with exact line oracles. No generated retrieval result.
+        (checkout / "fixture.py").write_text(
+            f"def {marker}():\n    return 1\n\n"
+            f"def ace_fixture_caller():\n    return {marker}()\n\n"
+            "def ace_fixture_long():\n"
+            + "".join(f'    value_{i:03d} = "' + ("x" * 224) + '"\n' for i in range(260))
+            + "    return value_259\n"
+        )
+        run(["git", "add", "fixture.py"], cwd=checkout)
+        run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+             "commit", "-qm", side], cwd=checkout)
+        assert not run(["git", "status", "--porcelain", "--untracked-files=all"],
+                       cwd=checkout).stdout.strip()
+        results.append((checkout, marker))
+    return results
+
+
+def search(binary, project, marker, allowed_root, *, check=True):
+    return native_call(binary, "search_graph", {
+        "project": project, "name_pattern": marker, "label": "Function",
+    }, allowed_root=allowed_root, check=check)
+
+
+def contains_symbol(payload, marker):
+    # Both upstream search table layouts are native: flat rows and
+    # prefix-grouped rows. Inspect only the declared symbol column, never
+    # echoed query text, a file name or a qualified-name prefix.
+    if not isinstance(payload, dict):
+        return False
+    cols = payload.get("cols")
+    if not isinstance(cols, list) or "name" not in cols:
+        return False
+    name_index = cols.index("name")
+    tables = []
+    if isinstance(payload.get("rows"), list):
+        tables.append(payload["rows"])
+    if isinstance(payload.get("groups"), list):
+        for group in payload["groups"]:
+            if isinstance(group, dict) and isinstance(group.get("rows"), list):
+                tables.append(group["rows"])
+    return any(
+        isinstance(row, list) and len(row) > name_index and row[name_index] == marker
+        for rows in tables for row in rows
+    )
+
+
+def verify_search_table_oracle():
+    # Reproduce the actual grouped response that failed at 5a1863b.
+    marker = "ace_fixture_left_only"
+    grouped = {
+        "cols": ["name", "label", "lines", "in", "out"],
+        "groups": [{"qn_prefix": "fixture.project", "file": "fixture.py",
+                    "rows": [[marker, "Function", "1-2", 0, 0]]}],
+    }
+    assert contains_symbol(grouped, marker)
+    assert not contains_symbol(grouped, "ace_fixture_right_only")
+    assert not contains_symbol(grouped, "ace_fixture_left")
+    assert contains_symbol({"cols": ["label", "name"], "rows": [["Function", marker]]}, marker)
+    assert not contains_symbol({"cols": ["name", "file"], "rows": [["other", marker]]}, marker)
+    assert not contains_symbol({"cols": ["name"], "groups": [
+        {"qn_prefix": marker, "rows": [["other"]]},
+    ]}, marker)
+    assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
+
+
+def observe_foreign_query(binary, project, marker, allowed_root):
+    status, payload = search(binary, project, marker, allowed_root, check=False)
+    if contains_symbol(payload, marker):
+        return "FOREIGN_QUERY_VISIBLE"
+    if isinstance(payload, dict) and (payload.get("isError") is True or "error" in payload):
+        return "EXPLICIT_ERROR_NOT_AUTHORIZATION_PROOF"
+    if status != 0:
+        return "NONZERO_EXIT_NOT_AUTHORIZATION_PROOF"
+    return "UNKNOWN_NO_SENTINEL"
+
+
+def verify_native_operations(dispatch, checkout, project, marker):
+    """Known source/graph oracles through the original Hermes tool handlers."""
+    def call(tool, **args):
+        return dispatch(tool, {"project": project, "format": "json", **args})
+
+    def names(payload):
+        return {name for name in (marker, "ace_fixture_caller", "ace_fixture_long")
+                if contains_symbol(payload, name)}
+
+    # Native structural paging: prove all known rows are recovered without
+    # duplicates, and consume only the offsets returned by upstream.
+    seen = set()
+    offset = 0
+    while True:
+        page = call("search_graph", label="Function",
+                    name_pattern="^ace_fixture_.*", limit=1, offset=offset)
+        page_names = names(page)
+        assert len(page_names) == 1 and not seen.intersection(page_names), page
+        seen.update(page_names)
+        if not page.get("has_more"):
+            break
+        next_offset = page["next_offset"]
+        assert next_offset > offset and len(seen) < 4, page
+        offset = next_offset
+    assert seen == {marker, "ace_fixture_caller", "ace_fixture_long"}, seen
+
+    # Independent ranked search and native semantic search. Do not equate
+    # graph hints with exact source. Semantic scoring is upstream-owned.
+    bm25 = call("search_graph", query=marker, label="Function", limit=20)
+    assert bm25.get("search_mode") == "bm25", bm25
+    qn_index = bm25["cols"].index("qn")
+    assert any(row[qn_index].endswith("." + marker) for row in bm25["rows"]), bm25
+    semantic = call("search_graph", semantic_query=[marker], semantic_limit=20)
+    sem = semantic["semantic"]
+    qn_index = sem["cols"].index("qn")
+    assert any(row[qn_index].endswith("." + marker) for row in sem["rows"]), semantic
+
+    grep = call("search_code", pattern=marker, mode="full")
+    assert "fixture.py" in json.dumps(grep) and marker in json.dumps(grep), grep
+    trace = call("trace_path", function_name="ace_fixture_caller",
+                 direction="outbound", mode="calls", depth=1)
+    assert trace["callees_total"] > 0 and marker in json.dumps(trace["callees"]), trace
+    dataflow = call("trace_path", function_name="ace_fixture_caller",
+                    direction="outbound", mode="data_flow", depth=1)
+    assert dataflow.get("mode") == "data_flow", dataflow
+    schema = call("get_graph_schema")
+    assert "Function" in json.dumps(schema), schema
+    query = call("query_graph", query="MATCH (f:Function) RETURN f.name", max_rows=1)
+    rows = list(query["rows"])
+    cursors = set()
+    while query.get("has_more"):
+        cursor = query["next_cursor"]
+        assert cursor not in cursors and len(cursors) < 10, query
+        cursors.add(cursor)
+        query = call("query_graph", query="MATCH (f:Function) RETURN f.name",
+                     max_rows=1, cursor=cursor)
+        rows.extend(query["rows"])
+    # CBM also indexes external/builtin functions. Assert complete fixture
+    # membership and lossless pagination without mistaking those for source.
+    row_names = [row[0] for row in rows]
+    assert len(row_names) == len(set(row_names)), rows
+    assert {name for name in row_names if name.startswith("ace_fixture_")} == seen, rows
+    outline = call("get_file_outline", file_path="fixture.py", labels=["Function"], limit=1)
+    assert marker in json.dumps(outline), outline
+    architecture = call("get_architecture", aspects=["languages"])
+    assert architecture, architecture
+    coverage = call("check_index_coverage", paths=["fixture.py"])
+    assert "fixture.py" in json.dumps(coverage), coverage
+    status = call("index_status")
+    assert status, status
+
+    # Exact long source, retrieved by native line continuation. Compare each
+    # byte range with the actual checked-out source, not a graph projection.
+    # Deliberately keep both small and >50k-character native response cases.
+    lines = (checkout / "fixture.py").read_text().splitlines(keepends=True)
+    full = call("get_code_snippet", qualified_name="ace_fixture_long",
+                source_mode="full", max_lines=500)
+    start, end = full["start_line"], full["end_line"]
+    expected = "".join(lines[start - 1:end])
+    assert full["source"] == expected, (start, end, len(full["source"]), len(expected))
+    assert len(full["source"].encode()) > 50000, len(full["source"])
+    parts = []
+    next_line = start
+    while True:
+        part = call("get_code_snippet", qualified_name=full["qualified_name"],
+                    source_mode="full", start_line=next_line, max_lines=70)
+        assert part["start_line"] == next_line
+        assert part["source"] == "".join(lines[next_line - 1:part["end_line"]])
+        parts.append(part["source"])
+        if not part.get("source_truncated"):
+            break
+        assert part["next_start_line"] == part["end_line"] + 1
+        assert part["next_start_line"] > next_line and len(parts) < 10
+        next_line = part["next_start_line"]
+    assert "".join(parts) == full["source"]
+    missing = call("search_graph", label="Function", name_pattern="^not_a_fixture_symbol$")
+    assert missing.get("returned", missing.get("count")) == 0, missing
+
+    # A real tracked edit must appear in the upstream Git-diff operation.
+    fixture = checkout / "fixture.py"
+    original = fixture.read_bytes()
+    try:
+        fixture.write_bytes(original + b"\n# fixture edit for native impact detection\n")
+        changed = call("detect_changes", scope="files", base_branch="HEAD")
+        assert changed["changed_total"] >= 1 and "fixture.py" in json.dumps(changed["changed_files"]), changed
+    finally:
+        fixture.write_bytes(original)
+    print(json.dumps({
+        "native_operation_oracles": "PASS",
+        "structural_paged_symbols": sorted(seen),
+        "native_cursor_pages": len(cursors) + 1,
+        "native_long_source_bytes": len(full["source"].encode()),
+        "native_long_source_sha256": hashlib.sha256(full["source"].encode()).hexdigest(),
+        "native_source_pages": len(parts),
+        "model_spill_and_final_wire": "SEPARATE_PROBE_REQUIRED",
+    }, sort_keys=True), flush=True)
+
+
+def verify_native_spill(registry, checkout, project, prefix):
+    # Exercise actual native CBM results through the upstream Hermes storage
+    # layer, not a local replacement for the model-visible spill format.
+    from tools.budget_config import DEFAULT_BUDGET
+    from tools.tool_result_storage import maybe_persist_tool_result, extract_persisted_path, get_spillover_dir
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+    from tools.code_execution_tool import execute_code
+    from tools.mcp_tool_content import _truncate_mcp_text_result, _MCP_HARD_RESULT_CAP_CHARS
+
+    tool = prefix + "get_code_snippet"
+    threshold = DEFAULT_BUDGET.resolve_threshold(tool)
+    assert threshold == 50000, threshold
+    task = "fixture-spill"
+    record_session_cwd(task, str(checkout))
+    observed = []
+    try:
+        for max_lines in (70, 200, 500):
+            raw = registry.dispatch(tool, {"project": project,
+                "qualified_name": "ace_fixture_long", "source_mode": "full",
+                "max_lines": max_lines, "format": "json"}, task_id=task)
+            envelope = json.loads(raw)
+            assert set(envelope) == {"result"}, envelope.keys()
+            native_text = envelope["result"]
+            source = json.loads(native_text)["source"]
+            stored = maybe_persist_tool_result(raw, tool, f"fixture-spill-{max_lines}")
+            path = extract_persisted_path(stored)
+            row = {"chars": len(raw), "source_bytes": len(source.encode()), "spilled": path is not None}
+            if len(raw) <= threshold:
+                assert stored == raw and path is None
+            else:
+                assert path and "Full output saved to:" in stored
+                archive = Path(path).resolve(strict=True)
+                assert archive.parent == get_spillover_dir().resolve(strict=True)
+                assert archive.read_bytes() == native_text.encode()
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                # Actual Hermes recovery tool, without an extra native query.
+                code = ("import hashlib\nfrom pathlib import Path\n"
+                        f"assert hashlib.sha256(Path({str(archive)!r}).read_bytes()).hexdigest() == {digest!r}\n"
+                        "print('NATIVE_SPILL_RECOVERED')\n")
+                recovery = execute_code(code, task_id=task, enabled_tools=[])
+                assert "NATIVE_SPILL_RECOVERED" in recovery and '"error":' not in recovery, recovery
+                row["archive_sha256"] = digest
+            observed.append(row)
+        assert observed[0]["chars"] < threshold and observed[-1]["chars"] > threshold, observed
+        assert abs(observed[1]["chars"] - threshold) < 6000, observed
+        # The pathological limit is an independent upstream renderer fixture,
+        # not a claim that CBM returned a real two-million-character result.
+        cap = _MCP_HARD_RESULT_CAP_CHARS
+        assert cap == 2000000
+        at_cap = "x" * cap
+        assert _truncate_mcp_text_result(at_cap) == at_cap
+        capped = _truncate_mcp_text_result("A" + at_cap + "Z")
+        assert capped.startswith("A") and capped.endswith("Z") and "TRUNCATED - 2 chars" in capped
+        print(json.dumps({"native_spill_recovery": "PASS", "native_sizes": observed,
+                          "upstream_renderer_cap_fixture": "PASS",
+                          "full_agent_compaction_final_wire": "NOT_RUN"}, sort_keys=True), flush=True)
+    finally:
+        clear_session_cwd(task)
+
+
+def verify_cbm_first_policy(checkout, project, marker, prefix):
+    # Attach the policy to Hermes's real plugin context and invoke the real
+    # dispatcher (not registry.dispatch, which skips pre/post callbacks).
+    from hermes_cli.plugins import PluginContext, PluginManifest, get_plugin_manager, discover_plugins
+    from model_tools import handle_function_call
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+
+    path = (Path(__file__).resolve().parents[1] / "integrations" / "hermes" /
+            "ace-workspace-routing" / "cbm_policy.py")
+    spec = importlib.util.spec_from_file_location("ace_cbm_policy_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    discover_plugins()
+    ctx = PluginContext(PluginManifest(name="ace-cbm-policy-fixture"), get_plugin_manager())
+    events = []
+    policy = module.CbmFirstPolicy("control", events.append, lambda _: False)
+    handles = policy.attach(ctx)
+    session, task, turn = "fixture-policy-session", "fixture-policy-task", "fixture-policy-turn"
+    policy.open_turn(session, task, turn, project, str(checkout))
+    record_session_cwd(task, str(checkout))
+    broad = {"target": "files", "pattern": "*.py", "path": str(checkout)}
+    counter = 0
+
+    def invoke(tool, args, *, active_turn=turn, skip=False):
+        nonlocal counter
+        counter += 1
+        raw = handle_function_call(tool, args, task_id=task, session_id=session,
+                                   turn_id=active_turn, tool_call_id=f"fixture-{counter}",
+                                   skip_pre_tool_call_hook=skip)
+        return json.loads(raw)
+
+    try:
+        blocked = invoke("search_files", broad)
+        assert "Use the native CBM" in blocked.get("error", ""), blocked
+        # Merely inspecting status must not count as discovery.
+        assert "error" not in invoke(prefix + "index_status", {"project": project, "format": "json"})
+        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        # A foreign project is not credited, and a skipped hook does not
+        # retroactively count as a controlled attempt.
+        assert "bound project" in invoke(prefix + "search_graph", {
+            "project": "fixture-foreign", "name_pattern": marker, "format": "json"
+        }).get("error", "")
+        own = {"project": project, "name_pattern": marker, "format": "json"}
+        assert "error" not in invoke(prefix + "search_graph", own, skip=True)
+        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        result = invoke(prefix + "search_graph", own)
+        assert contains_symbol(json.loads(result["result"]), marker), result
+        allowed = invoke("search_files", broad)
+        assert "error" not in allowed and "fixture.py" in json.dumps(allowed), allowed
+        # A later turn never inherits the preceding discovery credit.
+        policy.close_turn(session, task, turn)
+        other = "fixture-next-turn"
+        policy.open_turn(session, task, other, project, str(checkout))
+        try:
+            assert "Use the native CBM" in invoke("search_files", broad, active_turn=other).get("error", "")
+            literal = invoke("search_files", {"pattern": marker, "target": "content",
+                                              "path": str(checkout)}, active_turn=other)
+            assert "error" not in literal and marker in json.dumps(literal), literal
+        finally:
+            policy.close_turn(session, task, other)
+        outcomes = {event["outcome"] for event in events}
+        assert {"blocked_before_native_attempt", "foreign_project", "native_attempt",
+                "uncontrolled_native_outcome", "fallback_native_attempt"} <= outcomes, events
+        print(json.dumps({"native_dispatcher_cbm_first": "PASS",
+                          "policy_outcomes": sorted(outcomes),
+                          "security_boundary": "NOT_CERTIFIED"}, sort_keys=True), flush=True)
+    finally:
+        policy.close_turn(session, task, turn)
+        clear_session_cwd(task)
+        for handle in reversed(handles):
+            handle.dispose()
+
+
+def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
+    # Use the original installed server and actual pinned Hermes client. This
+    # is a public offline fixture, not an operator profile or production route.
+    from tools import mcp_tool
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    from tools.registry import registry
+
+    bootstrap = load_native_bootstrap()
+    # The public synthetic fixture explicitly owns both comparison snapshots.
+    expected_read = bootstrap.configure_native_profile(
+        raw["mcp_servers"][NATIVE_ID]["command"], os.environ["HERMES_HOME"],
+        checkout, os.environ["CBM_CACHE_DIR"], os.environ["CBM_RUNTIME_DIR"],
+        include=bootstrap.READ_TOOLS | {bootstrap.COMPARISON_TOOL}, authorized_comparison=True,
+    )
+    try:
+        names = discover_mcp_tools([NATIVE_ID])
+        assert len(names) == len(set(names)), names
+        matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
+        assert len(matching) == 1, names
+        server = matching[0]
+        assert server.initialize_result is not None and server.session is not None
+        assert server._sampling is None and server._elicitation is None
+        discovered = {tool.name for tool in server._tools}
+        assert expected_read <= discovered, (expected_read - discovered, sorted(discovered))
+        prefix = "mcp__codebase_memory_mcp__"
+        assert set(names) == {prefix + name for name in expected_read}, names
+        schemas = {name: registry.get_schema(name) for name in names}
+        assert all(isinstance(schema, dict) for schema in schemas.values())
+        print(json.dumps({
+            "native_hermes_discovered": sorted(discovered),
+            "native_hermes_registered": sorted(names),
+            "native_schema_sha256": hashlib.sha256(
+                json.dumps(schemas, sort_keys=True).encode()
+            ).hexdigest(),
+            "sampling_and_elicitation_handlers_absent": True,
+        }, sort_keys=True), flush=True)
+
+        def graph_result(selected, symbol):
+            result = json.loads(registry.dispatch(prefix + "search_graph", {
+                "project": selected, "name_pattern": symbol,
+                "label": "Function", "format": "json",
+            }, task_id="ace-fixture-left"))
+            if "error" in result:
+                return None, result
+            payload = result.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict), result
+            return payload, result
+
+        own, envelope = graph_result(project, marker)
+        assert contains_symbol(own, marker), envelope
+
+        def dispatch(tool, args):
+            envelope = json.loads(registry.dispatch(prefix + tool, args,
+                                                    task_id="ace-fixture-left"))
+            assert "error" not in envelope, (tool, envelope)
+            payload = envelope.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict), (tool, envelope)
+            assert "error" not in payload and payload.get("isError") is not True, (tool, payload)
+            return payload
+
+        verify_native_operations(dispatch, checkout, project, marker)
+        verify_native_spill(registry, checkout, project, prefix)
+        compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
+        assert marker in json.dumps(compared["nodes"]["removed"]), compared
+        assert foreign_marker in json.dumps(compared["nodes"]["added"]), compared
+        print(json.dumps({"authorized_fixture_comparison": "PASS"}), flush=True)
+        verify_cbm_first_policy(checkout, project, marker, prefix)
+        wrong, envelope = graph_result(project, foreign_marker)
+        assert wrong is not None and not contains_symbol(wrong, foreign_marker), envelope
+        foreign, envelope = graph_result(foreign_project, foreign_marker)
+        foreign_observation = (
+            "FOREIGN_QUERY_VISIBLE" if contains_symbol(foreign, foreign_marker)
+            else "EXPLICIT_ERROR_NOT_AUTHORIZATION_PROOF" if foreign is None
+            else "UNKNOWN_NO_SENTINEL"
+        )
+        projects_result = json.loads(registry.dispatch(prefix + "list_projects", {"format": "json"}))
+        print(json.dumps({
+            "native_hermes_tool_dispatch": "PASS",
+            "native_hermes_foreign_project_query": foreign_observation,
+            "native_hermes_foreign_project_listed": foreign_project in json.dumps(projects_result),
+            "source_security_acceptance": "NOT_CERTIFIED",
+        }, sort_keys=True), flush=True)
+        return foreign_observation
+    finally:
+        shutdown_mcp_servers(names={NATIVE_ID})
+
+
+
+def verify_runtime_binding(binary, workspaces, profile, bootstrap):
+    """Actual ACE turn wrapper and native pre_llm_call lifecycle; no model wire.
+
+    A synthetic relay returns the request headers only. Native Git allocation,
+    indexing, plugin hook dispatch and hook result collection are real.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from agent import conversation_loop, auxiliary_client, shell_hooks
+    from agent.turn_context import _collect_pre_llm_call_context
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.plugins import discover_plugins
+    from tools.subagent_worktree import create_subagent_worktree
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+
+    source = workspaces / "runtime"
+    source.mkdir()
+    run(["git", "init", "-q", source])
+    (source / "fixture.py").write_text("def runtime_base():\n    return 0\n")
+    (source / ".gitignore").write_text(".worktrees/\n")
+    run(["git", "add", "."], cwd=source)
+    run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+         "commit", "-qm", "base"], cwd=source)
+    cases = [("root-runtime", source, False)]
+    for name in ("runtime-left", "runtime-right"):
+        info = create_subagent_worktree(str(source), subagent_id=name)
+        assert info is not None
+        checkout = Path(info["path"])
+        (checkout / "fixture.py").write_text(
+            "def " + name.replace("-", "_") + "():\n    return 1\n")
+        cases.append((name, checkout, True))
+
+    os.environ["CBM_ALLOWED_ROOT"] = str(workspaces)
+    # Obtain exact project identities from the native index operation before
+    # exercising the turn's own refresh and hook. A list-projects CLI response
+    # returned empty stdout in hosted CI; do not treat that as a graph result.
+    by_path = {checkout.resolve(): bootstrap.refresh_workspace(binary, workspaces, checkout)
+               for _, checkout, _ in cases}
+    bootstrap.configure_native_profile(binary, profile, source,
+        include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
+    discover_plugins()
+    shell_hooks.register_from_config(load_config_readonly())
+    spec = importlib.util.spec_from_file_location(
+        "ace_runtime_binding_fixture",
+        Path(__file__).resolve().parents[1] / "integrations/hermes/ace-workspace-routing/__init__.py",
+    )
+    routing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(routing)
+    original_turn = conversation_loop.run_conversation
+    original_relay = auxiliary_client._relay_sync_completion
+
+    def relay(client, request, *args, **kwargs):
+        return request["extra_headers"]
+
+    def turn(agent, user_message, conversation_history=None, stream_callback=None,
+             task_id=None, **kwargs):
+        context = _collect_pre_llm_call_context(
+            agent, effective_task_id=task_id, turn_id="turn-" + task_id,
+            original_user_message=user_message, messages=[], conversation_history=None,
+        )
+        client = SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+        return {"context": context, "headers": auxiliary_client._relay_sync_completion(
+            client, {"extra_headers": {}})}
+
+    conversation_loop.run_conversation = turn
+    auxiliary_client._relay_sync_completion = relay
+    routing.install_execution_binding(source,
+        "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
+        native_binary=binary)
+
+    def invoke(case):
+        task, checkout, child = case
+        record_session_cwd(task, str(checkout))
+        try:
+            agent = SimpleNamespace(session_id=task + "-session", model="fixture",
+                                    is_subagent=child, _subagent_id=task if child else None)
+            return conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+        finally:
+            clear_session_cwd(task)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(invoke, cases))
+    for (task, checkout, child), result in zip(cases, results):
+        project = by_path[checkout.resolve()]
+        context = result["context"]
+        assert project in context and "search_graph" in context, (task, context)
+        assert "check_index_coverage" in context, context
+        expected = "hermes-worktree:" + checkout.relative_to(source).as_posix() if child else "root"
+        assert result["headers"]["x-bf-ace-workspace"] == expected
+        assert result["headers"]["x-bf-session-id"] == task + "-session"
+        # Match the entire quoted project identifier rather than a substring of
+        # a nested project's native name.
+        assert 'graph project="' + project + '"' in context, (task, context)
+    print(json.dumps({"shared_runtime_root_child_binding": "PASS",
+                      "actual_native_pre_llm_dispatch": "PASS",
+                      "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
+    # This fixture process exits next; restore only the explicitly substituted
+    # upstream functions used by the synthetic relay.
+    conversation_loop.run_conversation = original_turn
+    auxiliary_client._relay_sync_completion = original_relay
+
+
+def main():
+    verify_search_table_oracle()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", type=Path, required=True)
+    parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--isolated-fixture", action="store_true", required=True)
+    args = parser.parse_args()
+    # Do not let a normal workstation invocation run account-level installation.
+    assert os.geteuid() != 0, "use a dedicated unprivileged fixture identity"
+    interfaces = {
+        line.split(":", 1)[0].strip()
+        for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line
+    }
+    assert interfaces == {"lo"}, "network namespace must expose loopback only"
+    # The CI entrypoint launches runuser as PID 1; never start a permanent
+    # fixture daemon from an ordinary host process namespace.
+    assert Path("/proc/1/comm").read_text().strip() == "runuser", "private fixture PID namespace required"
+    upstream = args.upstream.resolve(strict=True)
+    binary = args.native.resolve(strict=True)
+    python_dir = Path(sys.executable).parent
+    with tempfile.TemporaryDirectory(prefix="ace-native-cbm-") as temporary:
+        root = Path(temporary).resolve()
+        home, profile, cache, runtime, workspaces = (
+            root / name for name in ("home", "profile", "cache", "runtime", "workspaces")
+        )
+        for path in (home, profile, cache, runtime, workspaces):
+            path.mkdir(mode=0o700)
+        # Inherit no authentication, provider, plugin or configuration overrides.
+        os.environ.clear()
+        os.environ.update({
+            "PATH": os.pathsep.join(map(str, (python_dir, binary.parent, "/usr/bin", "/bin"))),
+            "HOME": str(home), "HERMES_HOME": str(profile),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local/share"),
+            "XDG_STATE_HOME": str(home / ".local/state"),
+            "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
+            "CBM_ALLOWED_ROOT": str(workspaces),
+            "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+        })
+        assert run(["git", "-C", upstream, "rev-parse", "HEAD"]).stdout.strip() == HERMES_REVISION
+        version = run([binary, "--version"]).stdout.strip()
+        assert re.search(r"(?<![0-9.])0\.12\.1(?![0-9.])", version), version
+        # The original installer owns the configuration, hook and skill.
+        # Never force binary activation, reset indexes or invoke daemon stop.
+        config_path = profile / "config.yaml"
+        config_path.write_text(
+            'terminal:\n  backend: local\nhooks:\n  pre_llm_call:\n'
+            '    - id: fixture-unrelated\n      type: command\n      command: /usr/bin/true\n'
+        )
+        unrelated_skill = profile / "skills" / "fixture-unrelated" / "SKILL.md"
+        unrelated_skill.parent.mkdir(parents=True)
+        unrelated_skill.write_text("---\nname: fixture-unrelated\ndescription: Fixture only\n---\nKeep this.\n")
+        saved_skill = unrelated_skill.read_bytes()
+        before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
+        sys.path.insert(0, str(upstream))
+        bootstrap = load_native_bootstrap()
+        # Observe the unrestricted baseline's actual native discovery before
+        # changing the profile; B below uses the upstream installer and hooks.
+        from hermes_cli.config import load_config_readonly
+        from tools.mcp_tool_discovery import discover_mcp_tools
+        baseline = load_config_readonly()
+        assert not any(isinstance(section, dict) and NATIVE_ID in section
+                       for section in baseline.values())
+        assert not any(hook.get("id") == NATIVE_ID for hook in
+                       baseline.get("hooks", {}).get("pre_llm_call", []))
+        assert not (profile / "skills" / "codebase-memory" / "SKILL.md").exists()
+        assert discover_mcp_tools([NATIVE_ID]) == []
+        print(json.dumps({"baseline_native_cbm_disabled": "PASS",
+                          "provider_egress": "NOT_RUN"}), flush=True)
+        bootstrap.install_original(binary, profile, root)
+        bootstrap.install_original(binary, profile, root)
+        assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
+        assert unrelated_skill.read_bytes() == saved_skill
+        from hermes_constants import get_hermes_home
+        from agent import shell_hooks
+        from tools.skills_tool import skill_view
+
+        assert get_hermes_home().resolve() == profile
+        raw = load_config_readonly()
+        # Inspect the native installer's single owned registration; no ACE server
+        # schema or config generator is introduced by this probe.
+        entries = [section[NATIVE_ID] for section in raw.values()
+                   if isinstance(section, dict) and NATIVE_ID in section]
+        assert len(entries) == 1, "expected exactly one native server registration"
+        assert Path(entries[0]["command"]).resolve(strict=True) == binary
+        assert raw["terminal"]["backend"] == "local"
+        ids = [hook.get("id") for hook in raw["hooks"]["pre_llm_call"]]
+        assert ids.count(NATIVE_ID) == 1 and ids.count("fixture-unrelated") == 1
+        installed_skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+        assert installed_skill.is_file()
+        skill = json.loads(skill_view("codebase-memory", preprocess=False))
+        assert skill.get("success") is True, skill
+        assert Path(skill["skill_dir"]).resolve() == installed_skill.parent.resolve()
+        assert "search_graph" in skill["content"] and "trace_path" in skill["content"]
+        hooks = [spec for spec in shell_hooks.iter_configured_hooks(raw)
+                 if spec.event == "pre_llm_call" and
+                 Path(shlex.split(spec.command)[0]).resolve() == binary]
+        assert len(hooks) == 1, "Hermes did not parse exactly one owned native hook"
+        assert hooks[0].fail_closed is False, "native augmentation must remain advisory"
+        # Actual native indexing of distinct linked worktrees and native CLI results.
+        # An observed foreign query is evidence that root-constrained indexing is
+        # not enough. This probe cannot authorize a production workspace.
+        (left, left_marker), (right, right_marker) = fixture_worktrees(workspaces)
+        shared_tools = bootstrap.activate_shared_profile(binary, profile, workspaces)
+        assert bootstrap.INDEX_TOOL in shared_tools
+        assert ("pre_llm_call", hooks[0].command) in shell_hooks.allowlisted_pairs()
+        assert ("pre_llm_call", "/usr/bin/true") not in shell_hooks.allowlisted_pairs()
+        effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
+        assert effective["env"]["CBM_CACHE_DIR"] == str(cache)
+        assert effective["env"]["CBM_RUNTIME_DIR"] == str(runtime)
+        assert effective["env"]["CBM_ALLOWED_ROOT"] == str(workspaces)
+        projects = [bootstrap.refresh_workspace(binary, workspaces, checkout)
+                    for checkout in (left, right)]
+        assert projects[0] != projects[1], "native worktree project collision"
+        for project, (checkout, marker), foreign in zip(projects, ((left, left_marker), (right, right_marker)),
+                                                       (right_marker, left_marker)):
+            _, result = search(binary, project, marker, checkout)
+            assert contains_symbol(result, marker), (project, result)
+            _, other = search(binary, project, foreign, checkout)
+            assert not contains_symbol(other, foreign), (project, other)
+        # Unlike a persistent native client, one-shot CLI commands release the
+        # last lease on exit. Upstream hook augmentation requires an already
+        # running daemon and can emit nothing on admission failure. Start only
+        # the disposable fixture daemon; the private PID namespace reaps it.
+        # This is not a proposed production lifecycle or a security boundary.
+        daemon = run([binary, "daemon", "start"], cwd=left)
+        print(json.dumps({"fixture_daemon_start": daemon.stdout.strip()}, sort_keys=True), flush=True)
+        status = run([binary, "daemon", "status"], cwd=left)
+        print(json.dumps({"fixture_daemon_status": status.stdout.strip()}, sort_keys=True), flush=True)
+        # Probe the foreign graph before any hook assertion can suppress evidence.
+        foreign = observe_foreign_query(binary, projects[1], right_marker, left)
+        sibling_visible = right_marker in (right / "fixture.py").read_text()
+        assert sibling_visible
+        # A shared Git common object database also reveals sibling commits.
+        foreign_head = run(["git", "rev-parse", "HEAD"], cwd=right).stdout.strip()
+        assert right_marker in run(["git", "show", foreign_head + ":fixture.py"], cwd=left).stdout
+        print(json.dumps({
+            "shared_git_object_visible": True,
+            "foreign_project_query_observation": foreign,
+            "same_uid_sibling_file_visible": sibling_visible,
+        }, sort_keys=True), flush=True)
+        os.environ["CBM_ALLOWED_ROOT"] = str(left)
+        native_foreign = native_client_probe(raw, left, projects[0], left_marker, projects[1], right_marker)
+        # Native Hermes shell-hook execution and parsing, not a handwritten
+        # approximation of the CBM guidance.
+        os.chdir(left)
+        os.environ["TERMINAL_CWD"] = str(left)
+        os.environ["CBM_ALLOWED_ROOT"] = str(left)
+        hook = shell_hooks.run_once(hooks[0], {
+            "session_id": "ace-fixture-left", "task_id": "ace-fixture-left",
+            "user_message": "Find the fixture symbol.", "conversation_history": [],
+            "is_first_turn": True, "platform": "cli",
+        })
+        assert hook.get("returncode") == 0 and not hook.get("timed_out"), hook
+        context = (hook.get("parsed") or {}).get("context", "")
+        assert "status=indexed" in context and projects[0] in context, hook
+        assert "check_index_coverage" in context and "search_graph" in context, context
+        # The pinned hook serializer uses process cwd. Deliberately separate
+        # task-local cwd from it; this is a diagnostic, not authorization.
+        from tools.terminal_tool import record_session_cwd, clear_session_cwd
+        task = "ace-fixture-left"
+        record_session_cwd(task, str(left))
+        try:
+            os.chdir(right)
+            mismatched = shell_hooks.run_once(hooks[0], {
+                "session_id": task, "task_id": task,
+                "user_message": "Find the fixture symbol.", "conversation_history": [],
+                "is_first_turn": True, "platform": "cli",
+            })
+            text = (mismatched.get("parsed") or {}).get("context", "")
+            if projects[1] in text:
+                hook_scope = "PROCESS_CWD_FOREIGN_PROJECT_VISIBLE"
+            elif projects[0] in text:
+                hook_scope = "TASK_PROJECT_OBSERVED"
+            else:
+                hook_scope = "UNKNOWN_NO_PROJECT"
+            # Same original configured hook, same native Hermes execution.
+            # Only the serialized task cwd changes. No process chdir in the adapter.
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import ContextVar, copy_context
+            scoped = ContextVar("fixture_task_checkout", default=None)
+            original = bootstrap.bind_task_hook_cwd(
+                lambda kwargs: scoped.get() if kwargs.get("task_id") else None)
+            try:
+                def check_bound(checkout, project, other, task_id):
+                    token = scoped.set(checkout)
+                    try:
+                        observation = shell_hooks.run_once(hooks[0], {
+                            "session_id": task_id, "task_id": task_id,
+                            "user_message": "Find the fixture symbol.",
+                            "conversation_history": [],
+                        })
+                        context = (observation.get("parsed") or {}).get("context", "")
+                        assert observation.get("returncode") == 0 and project in context, observation
+                        assert other not in context, context
+                        assert "search_graph" in context and "check_index_coverage" in context
+                    finally:
+                        scoped.reset(token)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [
+                        pool.submit(copy_context().run, check_bound, left, projects[0], projects[1], "left"),
+                        pool.submit(copy_context().run, check_bound, right, projects[1], projects[0], "right"),
+                    ]
+                    for future in futures:
+                        future.result()
+                assert Path.cwd() == right
+                print(json.dumps({"shared_worktree_native_activation": "PASS",
+                                  "concurrent_task_hook_cwd": "PASS",
+                                  "stock_cbm_first_guidance": "PASS"}), flush=True)
+            finally:
+                shell_hooks._serialize_payload = original
+        finally:
+            os.chdir(left)
+            clear_session_cwd(task)
+        print(json.dumps({
+            "probe": "NCBM-00/01", "hermes_revision": HERMES_REVISION,
+            "native_version": NATIVE_VERSION, "native_sha256": before_binary,
+            "native_installer_reinstall": "PASS", "native_skill_load": "PASS",
+            "native_hook_execution": "PASS", "native_cli_own_project": "PASS",
+            "foreign_project_query_observation": foreign,
+            "mismatched_hook_cwd_observation": hook_scope,
+            "same_uid_sibling_file_visible": sibling_visible,
+            "native_hermes_tool_dispatch": "PASS",
+            "native_hermes_foreign_project_query": native_foreign,
+            "source_security_acceptance": "NOT_CERTIFIED",
+            "provider_egress": "NOT_RUN",
+        }, sort_keys=True))
+        verify_runtime_binding(binary, workspaces, profile, bootstrap)
+        os.chdir(root.parent)
+
+
+if __name__ == "__main__":
+    main()
