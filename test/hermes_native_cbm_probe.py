@@ -138,6 +138,96 @@ def observe_foreign_query(binary, project, marker, allowed_root):
     return "UNKNOWN_NO_SENTINEL"
 
 
+def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
+    # Use the original installed server and actual pinned Hermes client. This
+    # is a public offline fixture, not an operator profile or production route.
+    from hermes_cli.config import save_config, load_config_readonly
+    from tools import mcp_tool
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    from tools.registry import registry
+
+    entry = dict(raw["mcp_servers"][NATIVE_ID])
+    expected_read = {
+        "search_graph", "search_code", "trace_path", "get_code_snippet",
+        "get_architecture", "query_graph", "get_graph_schema", "get_file_outline",
+        "detect_changes", "check_index_coverage", "index_status", "list_projects",
+    }
+    # list_projects is deliberately enabled for cross-project diagnosis only.
+    entry.update({
+        "cwd": str(checkout),
+        "env": {**(entry.get("env") or {}), **{
+            key: os.environ[key] for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR", "CBM_ALLOWED_ROOT")
+        }},
+        "sampling": {"enabled": False},
+        "elicitation": {"enabled": False},
+        "tools": {"include": sorted(expected_read), "resources": False, "prompts": False},
+        "lazy": False,
+    })
+    save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
+    effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
+    assert effective["sampling"]["enabled"] is False
+    assert effective["elicitation"]["enabled"] is False
+    assert effective["tools"]["resources"] is False and effective["tools"]["prompts"] is False
+    assert effective["env"]["CBM_ALLOWED_ROOT"] == str(checkout)
+    try:
+        names = discover_mcp_tools([NATIVE_ID])
+        assert len(names) == len(set(names)), names
+        matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
+        assert len(matching) == 1, names
+        server = matching[0]
+        assert server.initialize_result is not None and server.session is not None
+        assert server._sampling is None and server._elicitation is None
+        discovered = {tool.name for tool in server._tools}
+        assert expected_read <= discovered, (expected_read - discovered, sorted(discovered))
+        prefix = "mcp__codebase_memory_mcp__"
+        assert set(names) == {prefix + name for name in expected_read}, names
+        schemas = {name: registry.get_schema(name) for name in names}
+        assert all(isinstance(schema, dict) for schema in schemas.values())
+        print(json.dumps({
+            "native_hermes_discovered": sorted(discovered),
+            "native_hermes_registered": sorted(names),
+            "native_schema_sha256": hashlib.sha256(
+                json.dumps(schemas, sort_keys=True).encode()
+            ).hexdigest(),
+            "sampling_and_elicitation_handlers_absent": True,
+        }, sort_keys=True), flush=True)
+
+        def graph_result(selected, symbol):
+            result = json.loads(registry.dispatch(prefix + "search_graph", {
+                "project": selected, "name_pattern": symbol,
+                "label": "Function", "format": "json",
+            }, task_id="ace-fixture-left"))
+            if "error" in result:
+                return None, result
+            payload = result.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict), result
+            return payload, result
+
+        own, envelope = graph_result(project, marker)
+        assert contains_symbol(own, marker), envelope
+        wrong, envelope = graph_result(project, foreign_marker)
+        assert wrong is not None and not contains_symbol(wrong, foreign_marker), envelope
+        foreign, envelope = graph_result(foreign_project, foreign_marker)
+        foreign_observation = (
+            "FOREIGN_QUERY_VISIBLE" if contains_symbol(foreign, foreign_marker)
+            else "EXPLICIT_ERROR_NOT_AUTHORIZATION_PROOF" if foreign is None
+            else "UNKNOWN_NO_SENTINEL"
+        )
+        projects_result = json.loads(registry.dispatch(prefix + "list_projects", {"format": "json"}))
+        print(json.dumps({
+            "native_hermes_tool_dispatch": "PASS",
+            "native_hermes_foreign_project_query": foreign_observation,
+            "native_hermes_foreign_project_listed": foreign_project in json.dumps(projects_result),
+            "source_security_acceptance": "NOT_CERTIFIED",
+        }, sort_keys=True), flush=True)
+        return foreign_observation
+    finally:
+        shutdown_mcp_servers(names={NATIVE_ID})
+
+
 def main():
     verify_search_table_oracle()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -263,6 +353,8 @@ def main():
             "foreign_project_query_observation": foreign,
             "same_uid_sibling_file_visible": sibling_visible,
         }, sort_keys=True), flush=True)
+        os.environ["CBM_ALLOWED_ROOT"] = str(left)
+        native_foreign = native_client_probe(raw, left, projects[0], left_marker, projects[1], right_marker)
         # Native Hermes shell-hook execution and parsing, not a handwritten
         # approximation of the CBM guidance.
         os.chdir(left)
@@ -307,7 +399,8 @@ def main():
             "foreign_project_query_observation": foreign,
             "mismatched_hook_cwd_observation": hook_scope,
             "same_uid_sibling_file_visible": sibling_visible,
-            "native_hermes_tool_dispatch": "NOT_RUN",
+            "native_hermes_tool_dispatch": "PASS",
+            "native_hermes_foreign_project_query": native_foreign,
             "source_security_acceptance": "NOT_CERTIFIED",
             "provider_egress": "NOT_RUN",
         }, sort_keys=True))
