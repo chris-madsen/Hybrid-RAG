@@ -134,13 +134,13 @@ pnpm run check
 pnpm run lint
 pnpm run test:affected
 pnpm run verify:pr
-# Full deterministic verification (scheduled/manual scope)
-pnpm run verify:full
 # Read-only provider/environment probe
 pnpm run probe:providers
 npm install --global codebase-memory-mcp@0.12.1
 codebase-memory-mcp --version
 ```
+
+Full deterministic verification includes runtime provenance generation, which is still npm-lock-based. Run `npm ci --ignore-scripts --no-audit --no-fund` followed by `npm run verify:full` in a separate disposable checkout for scheduled/manual release qualification; do not generate npm-based release provenance from the shared pnpm agent-development installation. See [pnpm worktree qualification](docs/operations/pnpm-worktrees.md).
 
 Use the [configuration matrix](docs/operations/ace-configuration-and-readiness-matrix.md) for the supported local setup. Native code discovery uses the original CBM tools, skill and hooks in Hermes; ACE does not run an automatic code retrieval or projection path.
 
@@ -150,7 +150,7 @@ The authenticated loopback context v3 service is an internal policy boundary use
 
 Use the [subscription route runbook](docs/operations/gateway-subscription-oauth.md) for current deployment and policy requirements. Deploy the v3 service and plugin together; there is no compatibility alias or silent provider fallback. A policy receipt does not prove CBM source provenance, workspace path isolation, provider delivery or agent success.
 
-Vertex requires both `ACE_ENABLE_VERTEX=true` and `ACE_CLOUD_DOCS_OPT_IN=true`, with `ACE_VERTEX_PROJECT`, `ACE_VERTEX_CORPUS_ID` and the applicable location (default `europe-west4`). Permission covers authorized `project_document` only. `ACE_ENABLE_GRAPHITI=true` intentionally fails startup until an active context RPC memory provider exists.
+Vertex is the selected independent document adapter, not an active provider in the current policy-only Gateway composition. Earlier Vertex activation flags do not enable document retrieval in that runtime. Any independent Vertex use requires explicit cloud-document opt-in, an authorized project/corpus and document-only data policy. `ACE_ENABLE_GRAPHITI=true` intentionally fails Gateway startup until an active context RPC memory provider exists.
 
 ### Source-verified OCI image
 
@@ -167,7 +167,7 @@ For the ordinary local installer, the candidate creates a disposable trusted roo
 | Scope | Entry point | What it establishes |
 | --- | --- | --- |
 | Deterministic PR | `pnpm run verify:pr` | Typecheck, affected tests, lint, architecture and SDLC checks |
-| Full local | `pnpm run verify:full` | Full deterministic suite, build and property tests; not live E2E |
+| Full local (isolated npm release/CI environment) | `npm run verify:full` | Full deterministic suite, build and property tests; not live E2E |
 | Native CBM | [Pinned real-CBM CI](.github/workflows/ace-codebase-memory.yml) and [integrated review](docs/reviews/2026-12-04-ncbm-integrated-review.md) | Tested native lifecycle/admission components at their recorded revisions; not actual model-selected Hermes calls or provider egress |
 | Bifröst policy-only admission | `pnpm run check:bifrost-context`, Go connector contracts and retained exact-head CI evidence | Single model gateway, unchanged request-body binding and attempt policy; not context injection, source isolation or a real provider response |
 | Archive and LSP | `pnpm run test:memory-process`, `pnpm run test:real-same-name`, `pnpm run test:real-non-ts-lsp` | Archive/process and symbol verification within their respective scopes |

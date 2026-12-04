@@ -29,9 +29,26 @@ Require the configured workspace/source policy, exact provider/model/destination
 
 The native source boundary is not qualified as multi-tenant filesystem isolation. Verify actual root/child behavior, path escape and symlink behavior, daemon/cache scope, terminal and execution surfaces, hook failure and actual model-visible results before claiming path confinement. Follow the [native-CBM integrated review](../reviews/2026-12-04-ncbm-integrated-review.md); its test evidence is tied to the listed commit and does not close the open source-boundary gate.
 
+## Current runtime configuration
+
+These are the policy-only TypeScript runtime settings at the source baseline, not a promise that every setting is exposed by the local Helm installer. The default local chart does not set the external LLM allowlists. Read the actual installed environment and the matching connector configuration; do not infer egress permission from a successful health check.
+
+| Runtime setting | Meaning / default |
+| --- | --- |
+| `ACE_WORKSPACE_ROOT`, `ACE_ALLOWED_ROOTS`, `ACE_WORKSPACE_ID` | Required registered root, allowed root list (defaults to that root), optional explicit workspace identity. |
+| `ACE_HERMES_WORKTREE_ROOT` | Optional registered Hermes worktree routing root; checked against the primary workspace. |
+| `ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE` | Explicit `true` enables trusted-workspace authorization; absent/false supplies no source-access proof. Not verified paths or a multi-tenant boundary. |
+| `ACE_CONTEXT_EXTERNAL_LLM_OPT_IN` | Explicit `true` required for external generation; defaults off. |
+| `ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON`, `ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON` | Exact approved provider and destination arrays; default empty. |
+| `ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON` | Exact model IDs per provider; default empty object. |
+| `ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON` | Explicit data classes; default empty. Secrets are never allowed. |
+| `ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON` | Explicit provider/model/destination triples, subset of other allowlists; default empty. Subscription passthrough requires this streaming permission. |
+
+Do not set trust or egress flags simply to obtain a successful probe. They are distinct from source isolation, real provider acceptance and release authorization.
+
 ## Documents and memory
 
-Vertex requires both provider enablement and explicit cloud-document opt-in, an authorized project/corpus and the corresponding data-class policy. This permits only the configured documentation source; it does not authorize source-code or conversation upload and does not combine Vertex output with native CBM tool results.
+The independent Vertex adapter requires provider enablement, explicit cloud-document opt-in, an authorized project/corpus and the corresponding data-class policy. The current policy-only Gateway runtime does not compose that adapter; old activation flags alone cannot activate document retrieval. Independent permission covers only the configured documentation source, not source-code or conversation upload, and does not combine Vertex output with native CBM tool results.
 
 Graphiti/FalkorDB remains local-first target architecture. The current runtime rejects the retired Graphiti tool-server setting because no Gateway-native memory provider is configured. Archive CLI and reconciliation evidence do not certify temporal recall.
 
