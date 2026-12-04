@@ -8,8 +8,7 @@ import { Effect } from 'effect';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { makeCodebaseMemoryGraph } from '../src/adapters/codebase-memory-graph.js';
 import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
-import { resolveLspProviderIdentity } from '../src/adapters/lsp-semantic.js';
-import { makeTypeScriptLanguageServicePort } from '../src/adapters/typescript-language-service.js';
+import { makeLspSemanticAnalysisPort, resolveLspProviderIdentity } from '../src/adapters/lsp-semantic.js';
 import type { RepoPath } from '../src/domain/workspace.js';
 import { exactUtf8Span } from '../src/domain/utf8-range.js';
 import type { Result } from '../src/domain/result.js';
@@ -53,6 +52,8 @@ const sourceDigest = createHash('sha256').update(sourceBytes).digest('hex');
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().toLowerCase();
 if (!/^[a-f0-9]{40,64}$/u.test(sourceCommit)) throw new Error('could not resolve exact same-name evidence source commit');
 
+let closeCbm: (() => Promise<void>) | undefined;
+let closeLsp: (() => Promise<void>) | undefined;
 try {
   const files = makeNodeWorkspacePort({ allowedRoots: [parent] });
   const nativeCommand = process.env.ACE_CBM_COMMAND?.trim() || 'codebase-memory-mcp';
@@ -62,12 +63,13 @@ try {
   const cbm = makeCodebaseMemoryGraph({
     rootPath: root, command: nativeCommand,
   });
+  closeCbm = cbm.close;
   mustOk(await Effect.runPromise(cbm.reindex()));
   const structural = makeCodebaseMemoryStructuralPort(cbm);
   const lspCommand = process.env.ACE_LSP_COMMAND?.trim() || resolve('node_modules/.bin/typescript-language-server');
   const lspIdentity = mustOk(await Effect.runPromise(resolveLspProviderIdentity({
     command: lspCommand,
-    snapshotIdentity: sourceCommit,
+    snapshotIdentity: sourceDigest,
   })));
   const before = mustOk(await Effect.runPromise(files.readExact(root, 'repositories.ts' as RepoPath)));
   const analysis = mustOk(await Effect.runPromise(structural.extract({ repoPath: 'repositories.ts', source: before.bytes })));
@@ -81,7 +83,12 @@ try {
   assert.notEqual(saves[0]?.startLine, saves[1]?.startLine);
   assert.ok(saves.every((symbol) => exactUtf8Span(before.bytes, symbol)?.includes('save')));
 
-  const semantics = makeTypeScriptLanguageServicePort({ rootPath: root, files: { 'repositories.ts': source } });
+  const semantics = makeLspSemanticAnalysisPort({
+    command: lspIdentity.command, args: lspIdentity.args, serverName: lspIdentity.server,
+    providerVersion: lspIdentity.version, snapshotIdentity: sourceDigest,
+    rootPath: root, files: { 'repositories.ts': source }, keepProcessAlive: true,
+  });
+  closeLsp = semantics.close;
   const userCall = queryAt(source, 'save', 2);
   const auditCall = queryAt(source, 'save', 3);
   const userDefinition = mustOk(await Effect.runPromise(semantics.definition({ repoPath: 'repositories.ts', ...userCall })));
@@ -127,5 +134,9 @@ try {
   await writeFile('benchmarks/reports/real-same-name-lsp-e2e.json', `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify({ ...report, report: 'benchmarks/reports/real-same-name-lsp-e2e.json' }, null, 2));
 } finally {
-  await rm(parent, { recursive: true, force: true });
+  try {
+    await closeLsp?.();
+  } finally {
+    try { await closeCbm?.(); } finally { await rm(parent, { recursive: true, force: true }); }
+  }
 }

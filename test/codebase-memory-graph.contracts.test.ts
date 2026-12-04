@@ -218,3 +218,25 @@ test('installed CBM isolates simultaneous linked Git worktrees and survives anot
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+
+test('independent native outline rejects partial or contradictory raw pagination', async () => {
+  const graph = makeCodebaseMemoryGraph({
+    rootPath: resolve(process.cwd()), command: process.execPath,
+    args: [resolve('test/fixtures/cbm-cli-fixture.mjs'), '--native-outline-pages'],
+  });
+  try {
+    assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
+    const complete = await Effect.runPromise(graph.outline('src/paged.ts' as never));
+    assert.equal(complete._tag, 'Ok');
+    if (complete._tag === 'Ok') {
+      assert.equal(complete.value.length, 200);
+      assert.equal(complete.value.at(-1)?.qualifiedName, 'fixture.symbol200');
+    }
+    for (const file of ['false-terminal', 'short-page', 'wrong-offset', 'changing-total', 'malformed-range']) {
+      const result = await Effect.runPromise(graph.outline(('src/' + file + '.ts') as never));
+      assert.equal(result._tag, 'Err', file);
+      if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE', file);
+    }
+  } finally { await graph.close(); }
+});

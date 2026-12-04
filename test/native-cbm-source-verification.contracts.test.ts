@@ -117,3 +117,28 @@ test('non-code providers share one request identity without graph or source read
   assert.equal(result.value.complete, true);
   assert.deepEqual(result.value.evidence.map((item) => item.source), ['documentation']);
 });
+
+
+test('non-code memory rejects foreign or tombstoned hits before delivery', async () => {
+  for (const foreign of [true, false]) {
+    const provider = makeNonCodeContextProvider({
+      workspaceId, rootPath: '/repo', newRequestId: () => 'foreign-memory',
+      memory: { search: () => Effect.succeed(ok({
+        hits: [{
+          episode: {
+            episodeId: 'episode-foreign' as never, workspaceId: foreign ? 'other-workspace' as never : workspaceId,
+            sessionId: 'session', sourcePointer: 'codex://session/1', occurredAtMs: 10, importedAtMs: 11,
+            contentDigest: 'c'.repeat(64) as never, searchText: 'private', tombstoned: !foreign,
+          },
+          matchingExcerpt: 'private', decisionStates: [],
+        }],
+        conflicts: [],
+      })) },
+    });
+    const result = await Effect.runPromise(provider.search({
+      workspaceId, query: 'why', includeDocs: false, includeMemory: true,
+    }));
+    assert.equal(result._tag, 'Err');
+    if (result._tag === 'Err') assert.equal(result.error.code, 'POLICY_DENIED');
+  }
+});

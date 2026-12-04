@@ -14,6 +14,10 @@ import { spawnRealProviderProcess, stopRealProviderProcess } from './real-provid
 import { resolveRealProviderRuntime } from './real-provider-runtime.mjs';
 import { assertLoopbackOnlyNetworkNamespace } from './network-namespace-evidence.mjs';
 
+// The old positive projection scenarios cannot qualify native-agent admission.
+// Fail explicitly rather than waiting for a retired Gateway index-ready log.
+throw new Error('RETIRED_GATEWAY_PROJECTION_E2E: combined native client/source-view and admission E2E required');
+
 const execFileAsync = promisify(execFile);
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const port = async () => new Promise((resolve, reject) => {

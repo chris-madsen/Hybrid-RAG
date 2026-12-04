@@ -58,7 +58,7 @@ export const parseCodebaseMemoryFileOutline = (
 ): readonly NativeOutlineRow[] | undefined => {
   const o = object(value);
   if (o === undefined || o.file_path !== file || !Array.isArray(o.cols)
-    || !Array.isArray(o.rows) || typeof o.total !== 'number'
+    || !Array.isArray(o.rows) || typeof o.total !== 'number' || !Number.isSafeInteger(o.total) || o.total < 0
     || typeof o.has_more !== 'boolean' || o.has_more) return undefined;
   const ni = o.cols.indexOf('name'), li = o.cols.indexOf('label');
   const ri = o.cols.indexOf('lines'), qi = o.cols.indexOf('qn');
@@ -69,7 +69,8 @@ export const parseCodebaseMemoryFileOutline = (
       || typeof row[li] !== 'string' || typeof row[ri] !== 'string'
       || typeof row[qi] !== 'string') return undefined;
     const match = /^(\d+)-(\d+)$/u.exec(row[ri]);
-    if (!match) continue; // Non-source graph nodes have no byte-addressable range.
+    if (row[ri] === '') continue; // Native non-source node.
+    if (!match) return undefined;
     const startLine = Number(match[1]), endLine = Number(match[2]);
     if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)
       || startLine < 1 || endLine < startLine) return undefined;
@@ -260,9 +261,10 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         return err(domainError('NOT_READY', 'codebase_memory', 'native graph must be indexed before extracting symbols'));
       }
       const rows: NativeOutlineRow[] = [];
-      // Native API has stable pagination; no truncated file can silently be
-      // considered fully indexed. The cap is an explicit coverage failure.
-      for (let offset = 0; offset < 4000; offset += 200) {
+      // Validate raw pagination before filtering non-source rows. Upstream
+      // total establishes termination; do not silently cap the outline.
+      let total: number | undefined;
+      for (let offset = 0; ; offset += 200) {
         if (!published(expectedGeneration)) return invalidatedPublication();
         const output = await invoke('get_file_outline', {
           project: indexedProject, file_path: filePath, limit: 200, offset, format: 'json',
@@ -271,17 +273,21 @@ export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): Codebas
         if (!published(expectedGeneration)) return invalidatedPublication();
         const o = object(output.value);
         if (o === undefined || o.file_path !== filePath || !Array.isArray(o.cols)
-          || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean') {
+          || !Array.isArray(o.rows) || typeof o.has_more !== 'boolean'
+          || typeof o.total !== 'number' || !Number.isSafeInteger(o.total) || o.total < offset
+          || o.offset !== offset || o.limit !== 200 || o.returned !== o.rows.length
+          || o.rows.length !== Math.min(200, o.total - offset)
+          || o.has_more !== (offset + o.rows.length < o.total)
+          || (total !== undefined && o.total !== total)) {
           return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.outline', 'invalid native file outline'));
         }
+        total = o.total;
         // Per-page parse must not pretend an incomplete page is complete.
         const page = parseCodebaseMemoryFileOutline(filePath, { ...o, has_more: false });
         if (page === undefined) return err(domainError('INVALID_EXTERNAL_RESPONSE', 'codebase_memory.outline', 'invalid native outline table'));
         rows.push(...page);
         if (!o.has_more) return ok(rows);
-        if (o.rows.length === 0) break;
       }
-      return err(domainError('NOT_READY', 'codebase_memory.outline', 'native file outline exceeded bounded pagination'));
     });
   const invokeGraph = (tool: 'trace_path' | 'query_graph' | 'detect_changes', args: Readonly<Record<string, unknown>>) =>
     Effect.promise(async () => {

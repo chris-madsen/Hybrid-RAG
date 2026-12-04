@@ -195,3 +195,42 @@ test('Git history affects completeness only when explicitly requested', () => {
   const optional = resolveSourceRequirements(['code'], { includeHistory: true });
   assert.deepEqual(optional.history, { requirement: 'optional', allowed: true });
 });
+
+
+test('explicit history obligations dispatch independently, while disabled history never dispatches', async () => {
+  let calls = 0;
+  const provider = makeNonCodeContextProvider({
+    workspaceId, rootPath: '/repo', newRequestId: () => 'history-scope',
+    history: { search: () => {
+      calls += 1;
+      return Effect.succeed(ok([{
+        evidenceId: 'history' as never, source: 'history', citation: 'git:revision',
+        content: 'old change', freshness: 'stale', proofClass: 'derived',
+      }]));
+    } },
+  });
+  const sourceRequirements = mustOk(resolveExplicitSourceRequirements({ required: ['history'] }));
+  const common = { workspaceId, query: 'why', includeDocs: false, includeMemory: false, sourceRequirements };
+  const partial = mustOk(await Effect.runPromise(provider.search(common)));
+  assert.equal(partial.complete, false);
+  assert.equal(partial.sourceCoverage?.find((item) => item.source === 'history')?.status, 'partial');
+  const denied = mustOk(await Effect.runPromise(provider.search({ ...common, includeHistory: false })));
+  assert.equal(denied.sourceCoverage?.find((item) => item.source === 'history')?.status, 'denied');
+  assert.equal(denied.evidence.length, 0);
+  assert.equal(calls, 1);
+});
+
+test('wrong source class cannot enter non-code evidence or certify source coverage', async () => {
+  const provider = makeNonCodeContextProvider({
+    workspaceId, rootPath: '/repo', newRequestId: () => 'wrong-source',
+    documentation: { search: () => Effect.succeed(ok([{
+      evidenceId: 'wrong' as never, source: 'code', citation: 'secret.ts',
+      content: 'foreign evidence', proofClass: 'direct', freshness: 'current',
+    }])) },
+  });
+  const result = await Effect.runPromise(provider.search({
+    workspaceId, query: 'why', includeCode: false, includeDocs: true, includeMemory: false,
+  }));
+  assert.equal(result._tag, 'Err');
+  if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
+});

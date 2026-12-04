@@ -28,13 +28,21 @@ export const makeNonCodeContextProvider = (config: NonCodeContextConfig): Contex
     }
     const requestId = makeRequestId(config.newRequestId());
     if (requestId._tag === 'Err') return requestId;
-    const requirements = input.sourceRequirements ?? {
+    const requested = input.sourceRequirements ?? {
       ...legacySourceRequirements({
         includeCode: input.includeCode ?? false,
         includeDocs: input.includeDocs,
         includeMemory: input.includeMemory,
       }),
       ...(input.includeHistory === true ? { history: { requirement: 'required' as const, allowed: true } } : {}),
+    };
+    const requirements = {
+      ...requested,
+      documentation: { ...requested.documentation, allowed: requested.documentation.allowed && input.includeDocs },
+      memory: { ...requested.memory, allowed: requested.memory.allowed && input.includeMemory },
+      ...(requested.history === undefined ? {} : {
+        history: { ...requested.history, allowed: requested.history.allowed && input.includeHistory !== false },
+      }),
     };
     let sourceCoverage = initialSourceCoverage(requirements);
     const evidence: RetrievalEvidence[] = [];
@@ -74,6 +82,9 @@ export const makeNonCodeContextProvider = (config: NonCodeContextConfig): Contex
             );
           }
         } else {
+          if (documents.value.some((item) => item.source !== 'documentation')) {
+            return err(domainError('INVALID_EXTERNAL_RESPONSE', 'documentation', 'documentation provider returned another source class'));
+          }
           evidence.push(...documents.value);
           if (documents.value.length === 0) {
             warnings.push('Vertex documentation corpus returned no contexts');
@@ -92,7 +103,7 @@ export const makeNonCodeContextProvider = (config: NonCodeContextConfig): Contex
         }
       }
     }
-    if (input.includeHistory === true && sourceIsRequested(requirements.history ?? { requirement: 'not_requested', allowed: true })) {
+    if (sourceIsRequested(requirements.history ?? { requirement: 'not_requested', allowed: true })) {
       const historyRequirement = requirements.history
         ?? { requirement: 'not_requested' as const, allowed: true };
       if (config.history === undefined) {
@@ -112,16 +123,19 @@ export const makeNonCodeContextProvider = (config: NonCodeContextConfig): Contex
           warnings.push('Git history unavailable: ' + history.error.code);
           failed.push('history');
           if (sourceIsRequested(historyRequirement)) {
-            sourceCoverage = setSourceCoverage(sourceCoverage, 'history', 'unavailable', history.error.code);
+            sourceCoverage = setSourceCoverage(sourceCoverage, 'history', history.error.code === 'POLICY_DENIED' ? 'denied' : 'unavailable', history.error.code);
           }
         } else {
+          if (history.value.some((item) => item.source !== 'history')) {
+            return err(domainError('INVALID_EXTERNAL_RESPONSE', 'history', 'history provider returned another source class'));
+          }
           evidence.push(...history.value);
           if (sourceIsRequested(historyRequirement)) {
             sourceCoverage = setSourceCoverage(
               sourceCoverage,
               'history',
-              history.value.length === 0 ? 'empty' : 'satisfied',
-              history.value.length === 0 ? 'no_matching_commits' : undefined,
+              history.value.length === 0 ? 'empty' : history.value.some((item) => item.freshness !== 'current') ? 'partial' : 'satisfied',
+              history.value.length === 0 ? 'no_matching_commits' : history.value.some((item) => item.freshness !== 'current') ? 'freshness_not_current' : undefined,
             );
           }
           if (history.value.length === 0) failed.push('history');
@@ -155,6 +169,12 @@ export const makeNonCodeContextProvider = (config: NonCodeContextConfig): Contex
             );
           }
         } else {
+          if (memories.value.hits.some((hit) => hit.episode.workspaceId !== config.workspaceId || hit.episode.tombstoned)) {
+            return err(domainError('POLICY_DENIED', 'memory', 'memory provider returned foreign or retired evidence'));
+          }
+          // Conflicting decisions are informative, never silently dropped or
+          // converted into a fabricated claim from a different source.
+          warnings.push(...memories.value.conflicts.map((conflict) => 'memory conflict: ' + conflict));
           const boundedMemoryEvidence = memories.value.evidenceCompleteness === 'provider_bounded_top_k';
           if (boundedMemoryEvidence) {
             warnings.push('memory: provider_bounded_top_k does not establish exhaustive history');

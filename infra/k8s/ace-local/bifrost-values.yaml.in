@@ -94,7 +94,7 @@ initContainers:
         done
         chown --no-dereference 1000:1000 /var/lib/ace/state /var/lib/ace/artifacts /var/lib/ace/native-home
         chmod 0750 /var/lib/ace/state /var/lib/ace/artifacts
-        chmod 0700 /var/lib/ace/cbm-cache /var/lib/ace/native-home
+        chmod 0700 /var/lib/ace/native-home
     volumeMounts:
       - name: ace-state
         mountPath: /var/lib/ace

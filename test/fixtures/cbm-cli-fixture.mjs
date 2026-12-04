@@ -96,15 +96,35 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
       data = { status: 'indexed', project: 'test-cbm' };
       break;
     }
-    case 'get_file_outline':
+    case 'get_file_outline': {
+      const file = input.arguments.file_path;
+      const offset = input.arguments.offset ?? 0;
+      const limit = input.arguments.limit ?? 100;
+      let total = 1;
+      let rows = [['handler', 'Function', '1-3', 'test-cbm.src.handler']];
+      if (process.argv.includes('--native-outline-pages')) {
+        total = 201;
+        rows = Array.from({ length: Math.min(limit, total - offset) }, (_, index) => {
+          const id = offset + index;
+          return ['symbol' + id, 'Function', (id + 1) + '-' + (id + 1), 'fixture.symbol' + id];
+        });
+        if (offset === 0) rows[0] = ['module', 'Module', '', 'fixture.module'];
+        if (file === 'src/short-page.ts' && offset === 0) rows = rows.slice(0, 3);
+        if (file === 'src/changing-total.ts' && offset > 0) {
+          total = 202;
+          rows.push(['extra', 'Function', '202-202', 'fixture.extra']);
+        }
+        if (file === 'src/malformed-range.ts' && offset === 0) rows[1][2] = 'not-a-range';
+      }
       data = {
-        file_path: input.arguments.file_path,
-        total: 1,
-        has_more: false,
-        cols: ['name', 'label', 'lines', 'qn'],
-        rows: [['handler', 'Function', '1-3', 'test-cbm.src.handler']],
+        file_path: file, total, offset, limit, returned: rows.length,
+        has_more: offset + rows.length < total,
+        cols: ['name', 'label', 'lines', 'qn'], rows,
       };
+      if (file === 'src/false-terminal.ts') data.has_more = false;
+      if (file === 'src/wrong-offset.ts') data.offset += 1;
       break;
+    }
     case 'search_graph':
       if (process.env.ACE_CBM_TEST_RETURN_CANDIDATE === 'true') {
         data = {

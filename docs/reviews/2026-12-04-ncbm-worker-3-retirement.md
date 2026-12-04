@@ -34,3 +34,11 @@ Exact integration requirements:
 ## Evidence at review
 
 Hosted checks passed on intermediate commit `7b1a5b92332bbb77a20a7ab97de9bd0d30a56aed` (focused TypeScript/contracts and full regression), `998907450590df03d001105824daa7e3157497f7` (focused and full regression after deleting the local index), and `dd38a2d6fccf2f4333f61c52e7097c4b938de972` (full regression after retiring executable packing). Latest-head checks are required; intermediate greens do not certify later changes. Exact-head real native/client/container/provider qualification NOT CERTIFIED. Source inspection established RED (old mechanisms present at baseline); local Node execution and registered worktree lifecycle were unavailable (GitHub DNS in local execution environment). Commits published using GitHub Git-object API with compare-and-swap branch updates. No live provider calls, benchmark expenditure, deployment, merge or edits to other branches were performed. No economics claim.
+
+## Semantic self-review corrections
+
+- Fix the clean-volume init container: the retired cache directory must not remain in chmod after its creation is removed. No existing persistent cache is deleted.
+- Keep independent source scope authoritative and deny disabled sources. Explicit history requests must dispatch; stale history stays partial, mixed-class evidence and foreign/tombstoned memory fail closed, and reported memory conflicts remain visible. Add regression tests.
+- The same-name qualification had used an in-process TypeScript implementation while reporting a server version. Execute the actual resolved LSP server, verify that it starts in the regression, bind the synthetic fixture by digest, and close both native clients before removing the fixture.
+- Preserve #423 outline integrity in the retained independent adapter: validate upstream raw pagination before filtering, reject malformed coordinates instead of clipping to EOF, remove the fixed 4,000-row cap. This does not certify immutable upstream snapshots against concurrent external writers.
+- Old projection E2E jobs previously waited for a retired startup event and timed out. Fail explicitly until the coordinator replaces them with real native-client/admission tests. The required gates remain red, not waived. This is not a new successful integration oracle.

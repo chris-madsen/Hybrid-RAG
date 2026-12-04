@@ -13,6 +13,7 @@ test('same-name evidence records the executed LSP version instead of a manifest 
   const temporaryRoot = await mkdtemp(join(tmpdir(), 'ace-same-name-evidence-'));
   const wrapperPath = join(temporaryRoot, 'versioned-lsp.cjs');
   const actualServer = resolve(repositoryRoot, 'node_modules/.bin/typescript-language-server');
+  const marker = join(temporaryRoot, 'lsp-started');
   await mkdir(join(temporaryRoot, 'benchmarks/reports'), { recursive: true });
   await symlink(resolve(repositoryRoot, 'node_modules'), join(temporaryRoot, 'node_modules'), 'dir');
   await writeFile(wrapperPath, [
@@ -22,6 +23,7 @@ test('same-name evidence records the executed LSP version instead of a manifest 
     'if (process.argv[2] === \'--version\') {',
     '  process.stdout.write(\'9.9.9\\n\');',
     '} else {',
+    `  require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');`,
     '  const child = spawn(actualServer, process.argv.slice(2), { stdio: \'inherit\' });',
     '  child.once(\'error\', (cause) => { throw cause; });',
     '  child.once(\'exit\', (code, signal) => {',
@@ -52,6 +54,7 @@ test('same-name evidence records the executed LSP version instead of a manifest 
         GIT_DIR: gitDirectory.trim(),
       },
     });
+    assert.equal(await readFile(marker, 'utf8'), 'started', 'version query alone does not exercise the LSP');
     const report = JSON.parse(await readFile(
       join(temporaryRoot, 'benchmarks/reports/real-same-name-lsp-e2e.json'),
       'utf8',
