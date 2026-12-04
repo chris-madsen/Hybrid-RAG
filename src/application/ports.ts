@@ -11,7 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from '../domain/workspace.js';
 import type { Result } from '../domain/result.js';
-import type { ContextBundle, NativeCbmSearchMode, RankedCandidate } from '../domain/retrieval.js';
+import type { ContextBundle } from '../domain/retrieval.js';
 import type { DecisionRecord, EpisodeId, MemorySearchResult, ProjectionKey, ProjectionReceipt, SessionEpisode } from '../domain/memory.js';
 import type {
   SemanticDefinition,
@@ -42,18 +42,6 @@ export interface HttpPort {
 
 export interface ProviderTraceSink {
   readonly record: (event: ProviderTraceEvent) => void;
-}
-
-/** External code-graph discovery. Graph nodes are hints, never verified source
- * evidence; consumers must read/hash the original workspace before delivery. */
-export interface CodeGraphCandidatePort {
-  readonly search: (input: {
-    readonly query: string;
-    readonly mode: NativeCbmSearchMode;
-    readonly limit: number;
-    /** Correlates native graph retrieval with one ACE ContextBundle. */
-    readonly requestId?: string;
-  }) => Effect.Effect<Result<readonly RankedCandidate[], DomainError>>;
 }
 
 export interface DocumentationPort {

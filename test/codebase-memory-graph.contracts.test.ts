@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -7,11 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
+import { makeCodebaseMemoryCli } from '../src/adapters/codebase-memory-cli.js';
 import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
-import type { CodeCandidate } from '../src/domain/retrieval.js';
-import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
-import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
-import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
 
 test('native semantic result table retains source path and rejects escapes', () => {
   const root = resolve(process.cwd());
@@ -47,7 +43,6 @@ test('native outline and graph operations reject results invalidated by a concur
     rootPath: resolve(process.cwd()),
     command: process.execPath,
     args: [resolve('test/fixtures/cbm-cli-fixture.mjs')],
-    candidates: () => [],
     trace: { record: (event) => {
       if (event.operation === invalidateOn) {
         invalidateOn = undefined;
@@ -73,195 +68,6 @@ test('native outline and graph operations reject results invalidated by a concur
       assert.equal((await reindexDuringOperation)._tag, 'Ok');
       assert.equal((await operation.run())._tag, 'Ok', operation.tool + ' must recover');
     }
-  } finally {
-    await graph.close();
-  }
-});
-
-test('free-text retrieval delegates unchanged query and ranking to native CBM BM25', async (t) => {
-  const workspaceId = 'cbm-partial-search-workspace' as CodeCandidate['workspaceId'];
-  const candidate = (id: string, repoPath: string, symbolName: string): CodeCandidate => ({
-    candidateId: id as CodeCandidate['candidateId'],
-    workspaceId,
-    repoPath: repoPath as CodeCandidate['repoPath'],
-    range: { startLine: 1, endLine: 1, startColumn: 1, endColumn: 32 },
-    symbolName,
-    structuralKind: 'function',
-    text: `export function ${symbolName}() {}`,
-    sourceDigest: 'a'.repeat(64) as CodeCandidate['sourceDigest'],
-    generation: 1 as CodeCandidate['generation'],
-    indexedAtMs: 1,
-    invalidated: false,
-  });
-  const semantic = candidate('semantic-candidate', 'src/semantic.ts', 'semantic');
-  const exact = candidate('exact-candidate', 'src/exact-evidence.ts', 'exactEvidence');
-  const third = candidate('third-candidate', 'src/third.ts', 'third');
-  const fourth = candidate('fourth-candidate', 'src/fourth.ts', 'fourth');
-  const operations: string[] = [];
-  let graph: ReturnType<typeof makeCodebaseMemoryGraph>;
-  let reindexDuringPage: Promise<{ readonly _tag: string }> | undefined;
-  const searchBm25 = (query: string, limit: number, requestId?: string) =>
-    Effect.runPromise(graph.search({
-      query, mode: { _tag: 'bm25' }, limit,
-      ...(requestId === undefined ? {} : { requestId }),
-    }));
-  graph = makeCodebaseMemoryGraph({
-    rootPath: resolve(process.cwd()),
-    command: process.execPath,
-    args: [resolve('test/fixtures/cbm-cli-fixture.mjs'), '--native-bm25'],
-    candidates: () => [semantic, exact, third, fourth],
-    trace: { record: (event) => {
-      // Queue notifications are not completed provider RPCs.
-      if (!event.operation.endsWith('_request_queued')) operations.push(event.operation);
-      if (event.operation === 'search_graph' && event.requestId === 'invalidate-after-native-page') {
-        reindexDuringPage = Effect.runPromise(graph.reindex());
-      }
-    } },
-  });
-  try {
-    const indexed = await Effect.runPromise(graph.reindex());
-    assert.equal(indexed._tag, 'Ok');
-    for (const query of ['find exact evidence', 'duplicate lexical', 'unowned lexical', 'unmatched lexical', 'full lexical']) {
-      operations.length = 0;
-      const found = await searchBm25(query, 2);
-      assert.equal(found._tag, 'Ok', query);
-      if (found._tag === 'Ok') {
-        assert.deepEqual(found.value.map((item) => item.candidate.candidateId), [
-          semantic.candidateId,
-          exact.candidateId,
-        ], query);
-      }
-      assert.deepEqual(operations, ['search_graph'],
-        'only native search modes may rank: ' + query);
-    }
-    for (const limit of [4, 5, 6]) {
-      operations.length = 0;
-      const found = await searchBm25('Find exactEvidence and third', limit);
-      assert.equal(found._tag, 'Ok');
-      if (found._tag === 'Ok') {
-        assert.deepEqual(found.value.map((item) => item.candidate.candidateId),
-          [semantic, exact, third, fourth].map((item) => item.candidateId),
-          'preserve native order and return underfill rather than invent linked hits');
-      }
-      assert.deepEqual(operations, ['search_graph']);
-    }
-    operations.length = 0;
-    const paged = await searchBm25('paged lexical', 1);
-    assert.equal(paged._tag, 'Ok');
-    if (paged._tag === 'Ok') {
-      assert.deepEqual(paged.value.map((item) => item.candidate.candidateId), [semantic.candidateId],
-        'continue native BM25 pages past unmappable hits without changing native order');
-    }
-    assert.deepEqual(operations, ['search_graph', 'search_graph']);
-
-    operations.length = 0;
-    const shortPage = await searchBm25('short page lexical', 1);
-    assert.equal(shortPage._tag, 'Ok');
-    if (shortPage._tag === 'Ok') {
-      assert.deepEqual(shortPage.value.map((item) => item.candidate.candidateId), [semantic.candidateId],
-        'continue when CBM returns a budget-shortened page with has_more and next_offset');
-    }
-    assert.deepEqual(operations, ['search_graph', 'search_graph']);
-
-    operations.length = 0;
-    const malformedPage = await searchBm25('malformed page lexical', 1);
-    assert.equal(malformedPage._tag, 'Err', 'a truncated page without next_offset is not a successful empty search');
-    if (malformedPage._tag === 'Err') assert.equal(malformedPage.error.code, 'INVALID_EXTERNAL_RESPONSE');
-    assert.deepEqual(operations, ['search_graph']);
-
-    await t.test('pagination cap reports incomplete when a mappable candidate remains beyond the cap', async () => {
-      operations.length = 0;
-      const beyondCap = await searchBm25('bounded lexical', 1);
-      assert.equal(beyondCap._tag, 'Err', 'a 500-row cap with native continuation must not report a successful short result');
-      if (beyondCap._tag === 'Err') assert.equal(beyondCap.error.code, 'EXTERNAL_UNAVAILABLE');
-      assert.equal(operations.filter((operation) => operation === 'search_graph').length, 25);
-    });
-
-    await t.test('terminal native truncation is unavailable even when has_more is false', async () => {
-      operations.length = 0;
-      const terminalTruncated = await searchBm25('terminal truncated lexical', 1);
-      assert.equal(terminalTruncated._tag, 'Err', 'a terminal truncated page must not become a successful empty result');
-      if (terminalTruncated._tag === 'Err') assert.equal(terminalTruncated.error.code, 'EXTERNAL_UNAVAILABLE');
-      assert.deepEqual(operations, ['search_graph']);
-    });
-
-    await t.test('budget-shortened page without a continuation cursor is unavailable', async () => {
-      operations.length = 0;
-      const noCursor = await searchBm25('budget no cursor lexical', 1);
-      assert.equal(noCursor._tag, 'Err', 'a higher-budget continuation request must not become successful empty output');
-      if (noCursor._tag === 'Err') assert.equal(noCursor.error.code, 'EXTERNAL_UNAVAILABLE');
-      assert.deepEqual(operations, ['search_graph']);
-    });
-
-    await t.test('contradictory native pagination metadata is rejected', async () => {
-      operations.length = 0;
-      const contradictory = await searchBm25('contradictory page lexical', 1);
-      assert.equal(contradictory._tag, 'Err');
-      if (contradictory._tag === 'Err') assert.equal(contradictory.error.code, 'INVALID_EXTERNAL_RESPONSE');
-      assert.deepEqual(operations, ['search_graph']);
-    });
-
-    await t.test('reject false terminal metadata and a changing total within one generation', async () => {
-      for (const [query, calls] of [['false terminal lexical', 1], ['changing total lexical', 2]] as const) {
-        operations.length = 0;
-        const result = await searchBm25(query, 1);
-        assert.equal(result._tag, 'Err');
-        if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
-        assert.equal(operations.filter((operation) => operation === 'search_graph').length, calls);
-      }
-    });
-
-    operations.length = 0;
-    reindexDuringPage = undefined;
-    const invalidated = await searchBm25('paged lexical', 1, 'invalidate-after-native-page');
-    assert.equal(invalidated._tag, 'Err');
-    if (invalidated._tag === 'Err') assert.equal(invalidated.error.code, 'NOT_READY');
-    assert.ok(reindexDuringPage, 'fixture must publish a new generation after the first native page');
-    assert.equal((await reindexDuringPage)._tag, 'Ok');
-    assert.equal(operations.filter((operation) => operation === 'search_graph').length, 1,
-      'generation change after a native page must prevent the next stale BM25 request');
-
-    await t.test('behavior queries follow growing native semantic pages to a verified candidate', async () => {
-      operations.length = 0;
-      const semanticResult = await Effect.runPromise(graph.search({
-        query: 'retry database connection',
-        mode: { _tag: 'semantic', keywords: ['retry', 'database', 'connection'] },
-        limit: 1,
-      }));
-      assert.equal(semanticResult._tag, 'Ok', JSON.stringify(semanticResult));
-      assert.equal(semanticResult._tag === 'Ok' ? semanticResult.value[0]?.candidate.candidateId : undefined,
-        semantic.candidateId);
-      assert.equal(operations.filter((operation) => operation === 'search_graph').length, 3,
-        'growing semantic totals and unmappable pages must not hide a later verified result');
-    });
-
-    await t.test('malformed semantic continuation metadata is an explicit failure', async () => {
-      operations.length = 0;
-      const result = await Effect.runPromise(graph.search({
-        query: 'malformed continuation',
-        mode: { _tag: 'semantic', keywords: ['malformed'] },
-        limit: 1,
-      }));
-      assert.equal(result._tag, 'Err', 'a semantic page without a valid continuation cursor is not success');
-      if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
-      assert.deepEqual(operations.filter((operation) => operation === 'search_graph'), ['search_graph']);
-    });
-
-    await t.test('semantic continuation cannot retract a lower bound or an exact total', async () => {
-      for (const keyword of ['shrinking', 'changingexact']) {
-        operations.length = 0;
-        const result = await Effect.runPromise(graph.search({
-          query: keyword, mode: { _tag: 'semantic', keywords: [keyword] }, limit: 1,
-        }));
-        assert.equal(result._tag, 'Err', keyword);
-        if (result._tag === 'Err') assert.equal(result.error.code, 'INVALID_EXTERNAL_RESPONSE');
-        assert.deepEqual(operations.filter((operation) => operation === 'search_graph'),
-          ['search_graph', 'search_graph']);
-      }
-    });
-
-    const malformed = await searchBm25('malformed lexical', 2);
-    assert.equal(malformed._tag, 'Err');
   } finally {
     await graph.close();
   }
@@ -301,7 +107,7 @@ test('CBM qualified names resolve distinct same-named source declarations and re
   }), [{ file: 'src/handlers.ts', qn: 'project.UserRepository.save' }]);
 });
 
-test('installed Codebase Memory indexes ACE and returns source-bound candidates', {
+test('installed Codebase Memory indexes ACE and returns native search and graph results', {
   skip: process.env.ACE_TEST_REAL_CBM !== 'true',
   timeout: 600_000,
 }, async () => {
@@ -313,74 +119,26 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
   const lines = data.split('\n');
   const line = lines.findIndex((item) => item.startsWith('export const registerWorkspace'));
   assert.ok(line >= 0);
-  const declarationLine = lines[line]!.replace(/\r$/u, '');
-  const candidate: CodeCandidate = {
-    candidateId: 'real-codebase-memory-contract' as CodeCandidate['candidateId'],
-    workspaceId: 'ace-integration-smoke' as CodeCandidate['workspaceId'],
-    repoPath: path as CodeCandidate['repoPath'],
-    range: { startLine: line + 1, startColumn: 1, endLine: line + 1, endColumn: Buffer.byteLength(declarationLine) + 1 },
-    symbolName: 'registerWorkspace',
-    structuralKind: 'function',
-    text: declarationLine,
-    sourceDigest: createHash('sha256').update(data).digest('hex') as CodeCandidate['sourceDigest'],
-    generation: 1 as CodeCandidate['generation'],
-    indexedAtMs: Date.now(),
-    invalidated: false,
-  };
-  const semanticPath = 'application/workspace-service.ts';
-  const semanticData = readFileSync(resolve(root, semanticPath), 'utf8');
-  const semanticLines = semanticData.split('\n');
-  const semanticLine = semanticLines.findIndex((item) => item.startsWith('export const observeWorkspace'));
-  assert.ok(semanticLine >= 0);
-  const semanticDeclaration = semanticLines[semanticLine]!.replace(/\r$/u, '');
-  const semanticCandidate: CodeCandidate = {
-    candidateId: 'real-codebase-memory-semantic-contract' as CodeCandidate['candidateId'],
-    workspaceId: candidate.workspaceId,
-    repoPath: semanticPath as CodeCandidate['repoPath'],
-    range: {
-      startLine: semanticLine + 1, startColumn: 1, endLine: semanticLine + 1,
-      endColumn: Buffer.byteLength(semanticDeclaration) + 1,
-    },
-    symbolName: 'observeWorkspace',
-    structuralKind: 'function',
-    text: semanticDeclaration,
-    sourceDigest: createHash('sha256').update(semanticData).digest('hex') as CodeCandidate['sourceDigest'],
-    generation: 1 as CodeCandidate['generation'],
-    indexedAtMs: Date.now(),
-    invalidated: false,
-  };
-  let candidateInventory: readonly CodeCandidate[] = [candidate, semanticCandidate];
-  const provider = makeCodebaseMemoryGraph({
-    rootPath: root,
-    candidates: () => candidateInventory,
-    timeoutMs: 165_000,
-  });
+  const provider = makeCodebaseMemoryGraph({ rootPath: root, timeoutMs: 165_000 });
+  const cli = makeCodebaseMemoryCli({ rootPath: root, timeoutMs: 165_000 });
   try {
     const indexed = await Effect.runPromise(provider.reindex());
     assert.equal(indexed._tag, 'Ok', JSON.stringify(indexed));
-    // ACE may republish the same revision after a restart or a no-op sync.
-    // Native CBM's second index must remain usable without an index rebuild.
-    const second = await Effect.runPromise(provider.reindex());
-    assert.equal(second._tag, 'Ok', JSON.stringify(second));
-    const found = await Effect.runPromise(provider.search({
-      query: 'registerWorkspace', mode: { _tag: 'bm25' }, limit: 100,
-    }));
+    const nativeIndex = await cli.invoke('index_repository', { repo_path: root, mode: 'full', persistence: false });
+    assert.equal(nativeIndex._tag, 'Ok', JSON.stringify(nativeIndex));
+    const project = (nativeIndex.value as { project?: string }).project;
+    assert.ok(project);
+    // Explicit native commands, without an ACE query planner or candidate inventory.
+    const found = await cli.invoke('search_graph', { project, query: 'registerWorkspace', format: 'json' });
     assert.equal(found._tag, 'Ok', JSON.stringify(found));
-    if (found._tag === 'Ok') {
-      assert.ok(found.value.length > 0, 'native CBM must discover at least one matching ACE symbol');
-      assert.ok(found.value.every((item) => item.candidate.candidateId === candidate.candidateId));
-    }
-    const semanticQuery = 'same working tree observation: explain duplicate workspace registration';
-    const semantic = await Effect.runPromise(provider.search({
-      query: semanticQuery,
-      mode: { _tag: 'semantic', keywords: ['same', 'working', 'tree', 'observation'] },
-      limit: 1,
-    }));
+    const rows = parseCodebaseMemoryLexicalRows(root, found.value);
+    assert.ok(rows?.some((row) => row.file === path && row.qn.includes('registerWorkspace')));
+    const semantic = await cli.invoke('search_graph', {
+      project, semantic_query: ['workspace', 'observation'], format: 'json',
+    });
     assert.equal(semantic._tag, 'Ok', JSON.stringify(semantic));
-    if (semantic._tag === 'Ok') {
-      assert.deepEqual(semantic.value.map((item) => item.candidate.candidateId), [semanticCandidate.candidateId],
-        'the pinned native semantic search must find a source-bound behavior candidate');
-    }
+    const semanticRows = parseCodebaseMemorySemanticRows(root, semantic.value);
+    assert.ok(semanticRows && semanticRows.length > 0);
     const outline = await Effect.runPromise(provider.outline(path as never));
     assert.equal(outline._tag, 'Ok', JSON.stringify(outline));
     if (outline._tag === 'Ok') {
@@ -412,44 +170,8 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     assert.equal(trace._tag, 'Ok', JSON.stringify(trace));
     const impact = await Effect.runPromise(provider.detectChanges('HEAD'));
     assert.equal(impact._tag, 'Ok', JSON.stringify(impact));
-    const files = makeNodeWorkspacePort({ allowedRoots: [root] });
-    const observed = await Effect.runPromise(files.snapshot(root, Date.now()));
-    assert.equal(observed._tag, 'Ok');
-    if (observed._tag === 'Err') return;
-    // CBM indexed the real ACE source tree above. The candidate-extraction
-    // smoke reads a bounded, pinned subset of real source files, avoiding
-    // hundreds of per-file native CLI invocations in a short PR CI job.
-    const included = observed.value.files.filter((file) =>
-      file.repoPath.endsWith('.ts'));
-    const selected = [
-      ...included.filter((file) => file.repoPath === 'application/workspace-service.ts'),
-      ...included.filter((file) => file.repoPath !== 'application/workspace-service.ts').slice(0, 17),
-    ];
-    const built = await Effect.runPromise(buildLocalCodeIndex(
-      files, 'cbm-actual-source-smoke' as never, root,
-      { generation: 1, structural: makeCodebaseMemoryStructuralPort(provider),
-        parserVersion: 'codebase-memory/0.12.1', extensions: ['.ts'],
-        snapshot: { ...observed.value, files: selected } },
-    ));
-    assert.equal(built._tag, 'Ok', JSON.stringify(built._tag === 'Err' ? built.error : 'ok'));
-    if (built._tag === 'Ok') {
-      // Reuse the same graph and CLI lifetime as the ACE runtime while
-      // replacing only its source-bound candidate inventory.
-      candidateInventory = built.value.index.candidates;
-      const named = await Effect.runPromise(provider.search({
-        query: 'Find registerWorkspace in application/workspace-service.ts.',
-        mode: { _tag: 'bm25' }, limit: 6,
-      }));
-      assert.equal(named._tag, 'Ok');
-      if (named._tag === 'Ok') assert.ok(named.value.some((item) => item.candidate.repoPath === path
-        && item.candidate.symbolName === 'registerWorkspace'));
-      assert.ok(built.value.index.candidates.length > 30,
-        'native CBM must supply useful real ACE code candidates');
-      assert.ok(built.value.index.candidates.some((item) =>
-        item.repoPath === 'application/workspace-service.ts'));
-    }
   } finally {
-    await provider.close();
+    await Promise.all([provider.close(), cli.close()]);
   }
 });
 
@@ -473,8 +195,8 @@ test('installed CBM isolates simultaneous linked Git worktrees and survives anot
   git(parent, 'worktree', 'add', '-b', 'agent-child', child);
   await writeFile(join(child, 'service.ts'), 'export function childOnlyFixture() { return 22; }\n');
 
-  const a = makeCodebaseMemoryGraph({ rootPath: parent, candidates: () => [] });
-  const b = makeCodebaseMemoryGraph({ rootPath: child, candidates: () => [] });
+  const a = makeCodebaseMemoryGraph({ rootPath: parent });
+  const b = makeCodebaseMemoryGraph({ rootPath: child });
   try {
     const indexed = await Promise.all([Effect.runPromise(a.reindex()), Effect.runPromise(b.reindex())]);
     assert.ok(indexed.every((result) => result._tag === 'Ok'), JSON.stringify(indexed));

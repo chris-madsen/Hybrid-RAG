@@ -59,7 +59,7 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
 }
 
 {
-  if (input.name === 'search_graph'
+  if ((input.name === 'search_graph' || input.name === 'query_graph')
     && (input.arguments?.query ?? input.arguments?.semantic_query?.[0]) === 'crash-provider') {
     process.exit(19);
   }

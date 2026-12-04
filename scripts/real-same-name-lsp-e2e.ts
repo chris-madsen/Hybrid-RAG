@@ -61,7 +61,7 @@ try {
     encoding: 'utf8',
   }).trim();
   const cbm = makeCodebaseMemoryGraph({
-    rootPath: root, command: nativeCommand, candidates: () => [],
+    rootPath: root, command: nativeCommand,
   });
   mustOk(await Effect.runPromise(cbm.reindex()));
   const structural = makeCodebaseMemoryStructuralPort(cbm);

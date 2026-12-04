@@ -19,10 +19,6 @@ export const nativeCodeRetrieval = {
   },
 } as const;
 
-export type NativeCbmSearchMode =
-  | Readonly<{ _tag: 'bm25' }>
-  | Readonly<{ _tag: 'semantic'; keywords: readonly string[] }>;
-
 export interface SourceRange {
   readonly startLine: number;
   readonly endLine: number;
