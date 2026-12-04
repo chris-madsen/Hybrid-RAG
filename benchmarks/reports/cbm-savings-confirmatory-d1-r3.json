@@ -26,7 +26,7 @@
   "arms": {
     "ace": {
       "aceContextEnabled": true,
-      "answer": "| Qualified name | Declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const` initialized with `new TRPCBuilder()`\u2014not a function or class | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | Class | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server.callTRPCProcedure` (defined as `callProcedure`) | Async function | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\nThe root entry point re-exports `callProcedure` under the name `callTRPCProcedure` (`packages/server/src/@trpc/server/index.ts:78`). The `unstable-core-do-not-import` entry point exports it as `callProcedure`.",
+      "answer": "| Qualified name | Declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const` initialized with `new TRPCBuilder()`—not a function or class | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | Class | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server.callTRPCProcedure` (defined as `callProcedure`) | Async function | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\nThe root entry point re-exports `callProcedure` under the name `callTRPCProcedure` (`packages/server/src/@trpc/server/index.ts:78`). The `unstable-core-do-not-import` entry point exports it as `callProcedure`.",
       "answerSha256": "990d722706a81d975e9be20b0c2ac623ff6ef7ca53fc9a619de025a70db56025",
       "bifrostCachedReadTokensSubset": 14208,
       "bifrostCompletionTokens": 2930,
@@ -46,10 +46,11 @@
       "hermesTerminalToolCalls": 12,
       "hermesToolCalls": 12,
       "modelInvokedContextToolCalls": 0,
-      "qualityScore": 1.0,
+      "qualityScore": 1,
       "sessionExportSha256": "fe3150754e1aaf6b59886e284e6582a1845ed8ff6b7ab86cc58b57d61458a5dd",
       "totalTokensIncludingAuxiliary": 62539,
-      "wallClockSeconds": 133.26
+      "wallClockSeconds": 133.26,
+      "terminalIsolationVerifiedDuringArm": false
     },
     "baseline": {
       "aceContextEnabled": false,
@@ -73,28 +74,32 @@
       "hermesTerminalToolCalls": 3,
       "hermesToolCalls": 3,
       "modelInvokedContextToolCalls": 0,
-      "qualityScore": 1.0,
+      "qualityScore": 1,
       "sessionExportSha256": "107e18e6b6bc83ed019216c04091c0378f70acceceff2f4e2ef41039b9f4587d",
       "totalTokensIncludingAuxiliary": 30254,
-      "wallClockSeconds": 42.97
+      "wallClockSeconds": 42.97,
+      "terminalIsolationVerifiedDuringArm": false
     }
   },
   "comparison": {
     "acePercentAboveBaseline": 106.71,
-    "aceToBaselineTerminalToolCallRatio": 4.0,
+    "aceToBaselineTerminalToolCallRatio": 4,
     "aceToBaselineTokenRatio": 2.0671,
     "aceToBaselineWallClockRatio": 3.101,
     "aceTokensAboveBaseline": 32285,
     "aceTotalTokens": 62539,
     "baselineTotalTokens": 30254,
     "modelInvokedContextTransportCalls": 0,
-    "quality": "PASS in both arms against the pinned source oracle"
+    "quality": "PASS in both arms against the pinned source oracle",
+    "eligibleForConfirmatoryEconomics": false,
+    "observationStatus": "raw descriptive totals only; excluded from paired analysis"
   },
   "limitations": [
     "This is one of 15 pre-registered CBM question pairs, not a benchmark-level conclusion.",
     "The upstream published 120x report is not an exact reproduction because its original prompts and raw artifacts are unavailable.",
     "Subscription-included cost is reported as included; it is not interpreted as zero.",
-    "Bifr\u00f6st request and response content logging was disabled; only usage metadata, content-hidden indicators, and hashes/receipts are retained."
+    "Bifröst request and response content logging was disabled; only usage metadata, content-hidden indicators, and hashes/receipts are retained.",
+    "Excluded from paired metrics because baseline per-command terminal isolation was not verified; recorded token ratio is descriptive only."
   ],
   "order": [
     "baseline",
@@ -113,7 +118,7 @@
     "sourceRepository": "DeusData/codebase-memory-mcp"
   },
   "runtime": {
-    "agentTransport": "Hermes native Responses through Bifr\u00f6st subscription passthrough",
+    "agentTransport": "Hermes native Responses through Bifröst subscription passthrough",
     "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
     "model": "gpt-6-luna",
     "modelInvokedContextServerCount": 0,
@@ -121,10 +126,12 @@
     "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
     "taskWorkspaceReadOnly": true,
     "terminalNamespacePreflightPassed": true,
-    "terminalSandboxPluginActivatedInAceSession": true,
     "toolsets": [
       "terminal"
-    ]
+    ],
+    "terminalSandboxMarkerObservedInAceArm": true,
+    "terminalIsolationVerifiedDuringArms": false,
+    "pairedEconomicEligibility": "EXCLUDED_UNVERIFIED_TERMINAL_ISOLATION"
   },
   "schemaVersion": 1,
   "sourceCommit": "32eac9bda3e74bff0c662757cf2e36a22e6f75de",
@@ -139,5 +146,7 @@
     ],
     "storeFalse": true
   },
-  "title": "Codebase Memory savings evaluation: confirmatory D1-r3 paired result"
+  "title": "Codebase Memory savings evaluation: recorded D1-r3 attempt (excluded from paired metrics)",
+  "executionStatus": "excluded_from_confirmatory_pair_metrics",
+  "exclusionReason": "The baseline arm's terminal isolation was not proven during the run. The profile marker and standalone namespace preflight do not bind the selected shell to each Hermes terminal call. Preserve both arms as raw observations; rerun under the verified K3s task shell before including this pair."
 }
