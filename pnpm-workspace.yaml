@@ -5,7 +5,8 @@ virtualStoreType: global
 packageImportMethod: auto
 verifyStoreIntegrity: true
 overrides:
-  '@typescript-eslint/typescript-estree>minimatch': '11.0.1'
+  cross-spawn: 7.1.1
+  '@typescript-eslint/typescript-estree>minimatch': 11.0.9
   # Candidate only: the pinned upstream LSP bundles its dependencies. The
   # qualification verifies the actual locked tarball manifest before import;
   # if either edge is declared there, this candidate must fail.
