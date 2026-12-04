@@ -10,7 +10,7 @@
 
 ## Proposed replacement planning
 
-- [Native CBM integration replacement](./2026-12-04-native-cbm-integration-replacement.md): owner-directed planning for upstream-native Hermes/CBM, CBM-first control, sole Bifröst transport, negative-diff retirement, early source-isolation proof, matched A/B/C evaluation on independent holdouts and separate upstream diagnostic. Proposed T2 plan; implementation and real acceptance are not started.
+- [Native CBM integration replacement](./2026-12-04-native-cbm-integration-replacement.md): owner-directed planning for upstream-native Hermes/CBM, CBM-first control, sole Bifröst transport, negative-diff retirement, early source-isolation proof, matched A/B/C evaluation on independent holdouts and separate upstream diagnostic. Proposed T2 plan with three implementation workstreams, exclusive file ownership, dependency handoffs and a shared qualification gate; implementation and real acceptance are not started.
 
 ## Historical design and execution plans — not active implementation authority
 
