@@ -252,7 +252,8 @@ test('AR06 Native Responses source map never promises the retired model-invoked 
 
 test('advertised native reader permits explicit verified navigation references, not fake expansion handles', () => {
   const native = { ...bundle, evidence: evidence.map((item) => {
-    const { expansionHandle: _handle, ...rest } = item;
+    const { expansionHandle, ...rest } = item;
+    assert.ok(expansionHandle);
     return rest;
   }) };
   const compact = projectContextForDelivery(native, 'locate', { nativeSourceReaderAdvertised: true });
