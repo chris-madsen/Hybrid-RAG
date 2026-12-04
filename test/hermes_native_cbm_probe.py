@@ -152,6 +152,9 @@ def main():
         for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line
     }
     assert interfaces == {"lo"}, "network namespace must expose loopback only"
+    # The CI entrypoint launches runuser as PID 1; never start a permanent
+    # fixture daemon from an ordinary host process namespace.
+    assert Path("/proc/1/comm").read_text().strip() == "runuser", "private fixture PID namespace required"
     upstream = args.upstream.resolve(strict=True)
     binary = args.native.resolve(strict=True)
     python_dir = Path(sys.executable).parent
@@ -243,6 +246,23 @@ def main():
             assert contains_symbol(result, marker), (project, result)
             _, other = search(binary, project, foreign, checkout)
             assert not contains_symbol(other, foreign), (project, other)
+        # Unlike a persistent native client, one-shot CLI commands release the
+        # last lease on exit. Upstream hook augmentation requires an already
+        # running daemon and can emit nothing on admission failure. Start only
+        # the disposable fixture daemon; the private PID namespace reaps it.
+        # This is not a proposed production lifecycle or a security boundary.
+        daemon = run([binary, "daemon", "start"], cwd=left)
+        print(json.dumps({"fixture_daemon_start": daemon.stdout.strip()}, sort_keys=True), flush=True)
+        status = run([binary, "daemon", "status"], cwd=left)
+        print(json.dumps({"fixture_daemon_status": status.stdout.strip()}, sort_keys=True), flush=True)
+        # Probe the foreign graph before any hook assertion can suppress evidence.
+        foreign = observe_foreign_query(binary, projects[1], right_marker, left)
+        sibling_visible = right_marker in (right / "fixture.py").read_text()
+        assert sibling_visible
+        print(json.dumps({
+            "foreign_project_query_observation": foreign,
+            "same_uid_sibling_file_visible": sibling_visible,
+        }, sort_keys=True), flush=True)
         # Native Hermes shell-hook execution and parsing, not a handwritten
         # approximation of the CBM guidance.
         os.chdir(left)
@@ -255,7 +275,7 @@ def main():
         })
         assert hook.get("returncode") == 0 and not hook.get("timed_out"), hook
         context = (hook.get("parsed") or {}).get("context", "")
-        assert "status=indexed" in context and projects[0] in context, context
+        assert "status=indexed" in context and projects[0] in context, hook
         assert "check_index_coverage" in context and "search_graph" in context, context
         # The pinned hook serializer uses process cwd. Deliberately separate
         # task-local cwd from it; this is a diagnostic, not authorization.
@@ -279,10 +299,6 @@ def main():
         finally:
             os.chdir(left)
             clear_session_cwd(task)
-        foreign = observe_foreign_query(binary, projects[1], right_marker, left)
-        # A Git worktree does not hide a sibling's filesystem from the same UID.
-        sibling_visible = right_marker in (right / "fixture.py").read_text()
-        assert sibling_visible
         print(json.dumps({
             "probe": "NCBM-00/01", "hermes_revision": HERMES_REVISION,
             "native_version": NATIVE_VERSION, "native_sha256": before_binary,
