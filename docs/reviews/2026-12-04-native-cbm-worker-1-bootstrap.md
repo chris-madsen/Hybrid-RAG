@@ -101,3 +101,25 @@ Append `--terminal-backend local` for explicitly host-bound execution. Docker/Po
 - [47364400009](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47364400009): existing single-Gateway lexical architecture audit fails on the native protocol references; common policy/audit reconciliation remains coordinator-owned. No bypass.
 
 Worker 1 implementation is published for integration; final scoped runtime acceptance still depends on the latest hosted results. Shared Git visibility is an explicit owner trade-off, not proven isolation. Gateway source-access proof/contract changes, removal of old retrieval and full model-driven acceptance belong to the coordinated cutover. No full model-driven E2E, live deployment, final-wire compaction, or token-savings benchmark was executed here. The original source-view qualification remains historical diagnostic evidence, not a requirement to build an additional container manager.
+
+
+## Concurrent delegated cleanup and persistent package storage
+
+The owner's follow-up requires nonpersistent execution containers and shared dependency reuse. [47391997127](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47391997127), exact head `88a9d99`, completed successfully: actual root/child pre-LLM hook binding, Docker sibling and nested native worktrees, and removal/recreation of the execution container with preserved dirty source and both branch heads. This supersedes the earlier pending status and persistent-home teardown failure.
+
+Hermes's pinned native clean-worktree finalizer invokes Git removal on that worktree; the close-resource phase kills processes by raw owner task ID, not shared container key. The test added in `348e65b` runs three delegated background processes in one native container and the actual upstream per-turn cleanup, close-resource phase and clean-worktree prune for the first child. It checks that both sibling processes still run in the same container and finish successfully. Agent model calls are not part of this test. The idle reaper's treatment of long-idle delegated processes and shared shell exports are not certified by this test.
+
+For package reuse, see the existing [pnpm qualification](../operations/pnpm-worktrees.md). Do not share a writable root node_modules directory or turn on container persistence for this purpose. Prefer the pinned pnpm 11.29.0 global virtual store candidate, with each checkout's own dependency links and an operator-managed durable store outside all disposable worktrees. Native Docker can mount that store at the same absolute path on both host and container. For example, on a dedicated authorized Linux development profile, after creating the host directory, the existing explicit volume list can include:
+
+```yaml
+terminal:
+  container_persistent: false
+  docker_persist_across_processes: false
+  docker_volumes:
+    # Preserve the installer-provided repository mounts as well.
+    - /home/operator/.local/share/ace/pnpm-store:/home/operator/.local/share/ace/pnpm-store
+```
+
+The project's pnpm candidate would use `virtualStoreType: global` and the matching `storeDir` (absolute path must exist in both execution modes). Do not enable automatic store pruning on individual task or container exit. Store maintenance should be explicit and scheduled only when no active worktree needs its contents; local worktree cleanup may remove its own links. Match Node/pnpm versions, platform/ABI and build policy for shared package storage. A same-filesystem store favors native hardlink/reflink reuse where supported; no CoW or extent-savings claim is made from the Docker test.
+
+`348e65b` and `2361bf2` add a synthetic public dependency fixture using the repository's exact pnpm version and pinned tarball digest, three concurrent frozen offline installs, identical resolved package paths, shared package byte preservation after clean child prune, sibling processes completing, container removal/recreation and a fresh worktree's offline install. The store is mounted separately at the same absolute path and outside every worktree. Latest exact-head CI evidence is pending; the old successful runtime run does not establish these new checks. No global setting, production dependency migration, operator store or actual dependency cleanup policy was changed.
