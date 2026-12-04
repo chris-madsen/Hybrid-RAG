@@ -1,4 +1,6 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
+
+> **Current TypeSpec scope (2026-12-04):** `ace.context.v3` is an internal policy-admission contract. It preserves the original Responses request and does not define CBM tools, code retrieval or additive context projection. Hermes consumes the original upstream CBM contract/skill; ACE must not generate a duplicate tool API.
 
 # Contract-first code generation — architecture and coverage
 
@@ -27,7 +29,7 @@ Their \`mise run generate\` sequence covers:
 
 | Layer | Generation target | Candidate approach | Ownership / proof |
 |---|---|---|---|
-| Protocol source | versioned Gateway Projection HTTP, retired optional tool-call protocol JSON messages, Hermes native envelope | \`typespec/\` authoring, shared models and official emitters | **TypeSpec** for wire, OpenSpec for behavioral requirements |
+| Protocol source | internal context-v3 policy-admission HTTP; original upstream CBM tool contract remains upstream-owned | \`typespec/\` authoring, shared models and official emitters | **TypeSpec** for wire, OpenSpec for behavioral requirements |
 | Protocol artifacts | OpenAPI and JSON Schema | \`@typespec/openapi3\`, \`@typespec/json-schema\`, pinned | deterministic compiler output |
 | Typed clients | HTTP request/response DTOs, operations, client SDK | maintained OpenAPI→TS client generator, assess \`@hey-api/openapi-ts\` | generated files, wire compatibility |
 | Server surface | typed handler signature, operation IDs, routing adapter scaffold | OpenAPI-aware TypeScript server generator or small **thin verified adapter**, after spike | handlers only; no domain decisions generated |
@@ -89,19 +91,19 @@ Given TypeSpec defines \`indexGenerationId\` on response:
 
 ## Recommended staged implementation in ACE
 
-**TS-00: inventory and authority.** Audit current retired optional tool-call protocol schema definitions, Hermes JSONL, Bifrost Gateway Projection API, Effect domain DTOs and error contracts. Decide explicit canonical schema owners and current-version baseline. Do not overwrite existing runtime.
+**TS-00: inventory and authority.** Audit current retired optional tool-call protocol schema definitions, Hermes JSONL, Bifröst context-v3 policy-admission API, Effect domain DTOs and error contracts. Decide explicit canonical schema owners and current-version baseline. Do not overwrite existing runtime.
 
-**TS-01: HTTP thin vertical slice.** Pin TypeSpec compiler/emitters and one maintained TS OpenAPI client generator. Define one Gateway Projection operation, generate its wire model and SDK, implement thin server adapter and explicit DTO→ADT mapping. Compare exact old/new wire output.
+**TS-01: HTTP thin vertical slice.** Pin TypeSpec compiler/emitters and one maintained TS OpenAPI client generator. Do not add another projection operation; maintain the existing v3 admission contract and generate only approved wire artifacts, implement thin server adapter and explicit DTO→ADT mapping. Compare exact old/new wire output.
 
 **TS-02: automated mapping completeness.** Select maintainable TS mapper/generator or a narrow static complete-coverage check; probe nullable/missing/null, enums, lists, tagging and paging. Test intentionally unmapped field/unknown enum and require **failure**. Do not build an expansive home-grown mapping DSL without measured need.
 
 **TS-03: policy/schema metadata.** If TypeSpec decorators are appropriate, define types for access scope, data classification and trusted/untrusted transfer. Generate metadata table **only after** proving a supported compile/emitter path. Enforce at actual application send-time as an independent negative-test gate.
 
-**TS-04: retired delivery planes — N/A.** The 2026-11-14 Gateway-only owner decision removed the model-invoked tool and Hermes-native agent delivery planes. Do not generate or revive their schemas merely to satisfy an old migration checklist.
+**TS-04: ACE-owned delivery planes — N/A.** The 2026-12-04 owner decision permits only the original upstream CBM tools in Hermes for code discovery. Do not generate a duplicate ACE tool schema, restore the retired ACE bridge, or treat the upstream CBM contract as an ACE TypeSpec surface.
 
 **TS-05: generated artifact policy.** Generated output directory/header, \`.gitattributes\`, reproducible \`generate\` task, generated-diff check and schema compatibility gate. Include semantic tests for transport/permissions/mapping; ensure codegen changes are scope-aware in CI.
 
-**TS-06: wider migration.** Apply incrementally only when a **new live public interface** is owner-approved. The native Responses Gateway v2 is the only active Gateway projection contract; do not manufacture work by migrating internal domain/provider protocols.
+**TS-06: wider migration.** Apply incrementally only when a **new live public interface** is owner-approved. The native Responses route is the Bifröst subscription protocol; context-v3 is an internal policy-admission contract, not a code-projection contract; do not manufacture work by migrating internal domain/provider protocols.
 
 ## Required gates
 

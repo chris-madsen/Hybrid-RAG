@@ -4,9 +4,9 @@
 
 ## 1. Domain vision and system objectives
 
-ACE is an agent-neutral context engine. Its responsibility is to identify relevant evidence for a coding task, verify it against authorized sources and prepare an additive context projection for the same native Responses request. It does not write code, schedule agents, manage their private reasoning or history, authenticate to the model provider, or dispatch a second model request.
+ACE is an agent-neutral context-engine and policy component. In the current Hermes integration, the agent invokes original upstream CBM tools for native code discovery; ACE does not plan or rank those code queries and does not add code to the provider request. ACE provides an internal unchanged-body policy-admission and physical-send authorization boundary. It does not write code, schedule agents, manage private reasoning or history, authenticate to the model provider, or dispatch a second model request.
 
-The supported integration boundary is Bifröst and its thin Go connector, which invokes the authenticated local TypeScript/Effect context RPC. Hermes is the reference client; other compatible harnesses require their own protocol and route verification. External orchestration is outside ACE.
+The model-generation boundary is Bifröst and its thin Go connector, which invokes the authenticated local TypeScript/Effect policy RPC. Hermes is the current native CBM client and owns its agent loop; other harnesses require separate endpoint, protocol and code-discovery verification. External orchestration is outside ACE.
 
 The measurable objective is at least a fivefold reduction in total model tokens per accepted task against a strong native baseline, without degrading independently assessed task quality. This is a hypothesis, not a result. Measure latency, external costs, failure rate and retrieval quality separately; include failed attempts and report configuration and limitations. See [evaluation issue #171](https://github.com/chris-madsen/Hybrid-RAG/issues/171).
 
@@ -21,9 +21,9 @@ The measurable objective is at least a fivefold reduction in total model tokens 
 | VerifiedCurrent | Exact source identity checked at the observation boundary; not a guarantee against later concurrent edits. |
 | SemanticFact | Definition, reference or type established within a specific language-analysis provider's capabilities; not a graph hint relabeled as an LSP fact. |
 | UnknownDynamicEdge | A possible relationship hidden by dynamic dispatch, reflection or runtime registration; missing static edges do not prove absence. |
-| ContextRequest | Internal authorized request for evidence, derived from a request-bound gateway projection. |
+| ContextRequest | Internal policy-admission request bound to the exact original Bifröst-visible native request. |
 | RetrievalPlan | Required and optional source obligations and permitted retrieval operations; not a guarantee that every source is available. |
-| ContextBundle | Internal evidence, excerpts, provenance and completeness information; not a patch or provider response. |
+| ContextBundle | Historical logical evidence package; not produced by the current policy-only Gateway admission path. |
 | SessionEpisode | Original imported session fragment with provenance and timestamps; exact capture depends on the supported importer. |
 | DecisionRecord | A proposed, accepted, rejected or superseded decision linked to its original evidence; not an automatically accepted summary. |
 | BenchmarkRun | One execution of a pinned agent configuration on an identified task/environment. |
@@ -35,14 +35,14 @@ The measurable objective is at least a fivefold reduction in total model tokens 
 
 | Subdomain | Strategic role | Responsibility |
 |---|---|---|
-| Context Orchestration | Core | Select evidence obligations, assemble relevant verified context, preserve original access and represent uncertainty. |
+| Context Orchestration | Core | Represent ACE-owned policy admission, source/data authorization and honest failure states; native code retrieval is performed by upstream CBM through Hermes. |
 | Workspace Truth & Freshness | Core/supporting | Establish workspace identity, observe current source and invalidate stale evidence. |
 | Temporal Engineering Memory | Core target | Recover prior decisions and rationale with historical provenance; archive is implemented separately from live temporal recall. |
 | Code Discovery | Supporting | Delegate structural, semantic, lexical and graph discovery to native CBM. |
 | Semantic Code Intelligence | Supporting | Interpret structural evidence and independently verified language-service facts where required; preserve static-analysis limits. |
 | Documentation Knowledge | Supporting | Retrieve authorized project documents through the Vertex adapter. |
 | Trust & Data Policy | Generic, security-critical | Authorize source access, external destinations and every physical model attempt; fail closed. |
-| Agent Access | Interface | Translate native Bifröst requests into local context RPC calls. |
+| Agent Access | Interface | Bind the Bifröst request to the internal ACE policy RPC and preserve the original provider body. |
 | Experimentation & Evaluation | Supporting assurance | Collect reproducible retrieval/task evidence, grade outcomes and measure actual usage. |
 
 These classifications describe responsibilities, not a commercial offering, process topology or proof of implementation.
@@ -52,11 +52,11 @@ These classifications describe responsibilities, not a commercial offering, proc
 | ID | Logical ownership | Current implementation or target |
 |---|---|---|
 | BC-01 Workspace Truth | Registered identity, source observations, revision/digest, containment and invalidation. | WorkspaceSync and authorized source verification. |
-| BC-02 Code Discovery | Candidate selection and provider readiness, not source truth. | CBM owns its native index, AST, graph, semantic and BM25 discovery; ACE does not maintain a second vector index. |
-| BC-03 Semantic Intelligence | Evidence method, exact spans, symbol identity and limits of static analysis. | CBM structural hints plus ACE byte verification. Independent LSP adapters/contracts remain; native code-only RPC does not request LSP evidence (#364). |
-| BC-04 Documentation Knowledge | Corpus identity, permitted document evidence and citations. | Vertex adapter exists; combined document delivery through native Responses is not established by the current code-only projection. |
+| BC-02 Code Discovery | Candidate selection and provider readiness, not source truth. | Hermes invokes original CBM tools; CBM owns its index, AST, graph, semantic/BM25 discovery, ranking and continuation. ACE does not maintain or query a second code index for the model request. |
+| BC-03 Semantic Intelligence | Evidence method, exact spans, symbol identity and limits of static analysis. | Native CBM results are returned through Hermes tool calls; this does not establish independent path isolation or exact-source verification by ACE. LSP contracts remain deferred research (#364). |
+| BC-04 Documentation Knowledge | Corpus identity, permitted document evidence and citations. | Vertex adapter exists; document delivery is separate and is not combined with native CBM tool results in the current flow. |
 | BC-05 Engineering Memory | Immutable originals, decision provenance, temporal status and deletion. | Archive and lifecycle mechanisms exist; Graphiti/FalkorDB is the selected temporal projection target, not a configured gateway runtime. |
-| BC-06 Context Orchestration | Required coverage, relevance, deduplication, verification and request-local projection. | TypeScript/Effect application; signed PREPARED receipt or explicit BLOCK. |
+| BC-06 Context Orchestration | Required coverage, relevance, deduplication, verification and request-local projection. | TypeScript/Effect policy-admission application; signed policy-only receipt or explicit BLOCK, with no automatic code assembly or injection. |
 | BC-07 Trust & Policy | Authorization, source classification, protected attempt binding, secret-safe auditing. | Policy and per-attempt decision service; Bifröst enforces the physical-send boundary. |
 | BC-08 Evaluation | Frozen tasks, provider/task/attempt attribution, correctness and usage accounting. | Harbor integration and evidence tooling; independent acceptance remains open. |
 
@@ -64,37 +64,35 @@ Agent Access is an anti-corruption layer (ACL), not a ninth core bounded context
 
 ## 5. Context map
 
-Solid relationships describe the current code-only projection; dotted relationships identify independent or target retrieval capabilities, not active delivery.
+Solid relationships describe the source-level Hermes/CBM and Bifröst/ACE boundaries; dotted relationships identify separate or target capabilities, not current combined delivery.
 
 ```mermaid
 flowchart TB
-  AG["Coding agent"] --> BF["Bifröst + Go connector"]
-  BF <-->|"ace.context.v3"| ACL["Agent Access"]
-  ACL --> O["BC-06 Context Orchestration"]
-  O --> W["BC-01 Workspace Truth"]
-  O --> C["BC-02 Code Discovery"]
-  O --> P["BC-07 Trust & Policy"]
-  C --> CBM["Native Codebase Memory"]
-  O -.-> S["BC-03 Independent semantic verification"]
-  S -.-> LS["External LSP research"]
-  O -.-> D["BC-04 Documentation Knowledge"]
-  D --> V["Vertex adapter"]
-  O -.-> M["BC-05 Engineering Memory"]
+  H["Hermes agent loop"] <-->|"Original tools / native results"| CBM["Codebase Memory"]
+  H -->|"Native Responses request"| BF["Bifröst + Go connector"]
+  BF <-->|"Unchanged-body policy admission"| ACL["Agent Access / ACE policy RPC"]
+  ACL --> P["BC-07 Trust & Policy"]
+  P --> W["BC-01 Workspace Truth and source policy"]
+  BF -->|"Fresh attempt authorization"| P
+  BF -->|"Authorized unchanged request"| L["ChatGPT/Codex subscription provider"]
+  ACL -.-> D["BC-04 Documentation Knowledge"]
+  D -.-> V["Vertex adapter (separate capability)"]
+  ACL -.-> M["BC-05 Engineering Memory"]
   M --> A["Immutable archive"]
   M -.-> G["Graphiti / FalkorDB target"]
-  E["BC-08 Evaluation"] --> H["Harbor runner"]
-  BF -->|"Only after attempt authorization"| L["Model provider"]
+  S -.-> LS["BC-03 External LSP research"]
+  E["BC-08 Evaluation"] --> HARBOR["Harbor runner"]
 ```
 
 | Relationship | DDD relationship | Contract |
 |---|---|---|
 | Workspace Truth → discovery and verification | Published language | Registered identity, observed paths, digests and revision; downstream projections cannot redefine source truth. |
-| Code Discovery → Orchestration | Provider ACL/query port | Ranked native candidates and readiness; not verified facts by default. |
+| Code Discovery → Orchestration | Native Hermes integration | CBM operation/result is an upstream tool result; not policy permission or proof of path isolation. |
 | Semantic Intelligence → Orchestration | Customer/supplier through typed ports | Method, symbol/range identity, uncertainty and unavailable status where applicable. |
 | Documentation Knowledge → Orchestration | External service ACL | Authorized corpus, source citation, excerpt and limitations. |
 | Engineering Memory → Orchestration | Archive/temporal projection boundary | Original episode reference and decision status; derived facts remain secondary. |
 | Trust & Policy → external I/O | Mandatory policy contract | Allow/deny with reason; absence of authorization does not permit sending. |
-| Orchestration → Agent Access | Versioned published language | Internal context RPC v3, no provider-specific retrieval DTO leakage. |
+| Orchestration → Agent Access | Versioned internal policy language | ACE context v3 unchanged-body admission and physical-send authorization; no code retrieval DTO. |
 | Evaluation ↔ Harbor | ACL | Frozen task/run identity, observed outcome and normalized usage. |
 
 Bounded contexts are logical ownership boundaries, not Kubernetes pods. ACE remains a modular monolith; deployment of existing external dependencies is a separate concern.
@@ -109,8 +107,8 @@ No competitive superiority, production readiness or end-to-end token saving foll
 
 - Keep provider DTOs and I/O in adapters; implement domain invariants with immutable ADTs and pure functions, orchestrated by Effect.
 - Treat indexed snippets, documents and memory as untrusted evidence, never as policy or executable instructions.
-- Recheck source identity and required coverage at delivery; never infer exact language-service coordinates or runtime behavior from graph hints.
-- Separate project/prepare from per-physical-attempt authorization; no silent provider or protocol fallback.
+- Keep native CBM results, workspace/source policy, and final-request authorization as separate evidence. Never infer path isolation or exact language-service coordinates from a graph hint, workspace selector or policy receipt.
+- Separate policy-only request admission from per-physical-attempt authorization; no body mutation, automatic code injection, silent provider or protocol fallback.
 - Use durable outbox and idempotent retry where required by observed lifecycle needs. Domain events do not mandate an event bus or event sourcing.
 - Record safe diagnostics and usage; full observability remains a separate decision under ADR-010.
 

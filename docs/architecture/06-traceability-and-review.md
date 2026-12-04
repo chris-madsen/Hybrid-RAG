@@ -49,7 +49,7 @@
 
 ## 2. ADR → design consequences
 
-> **Current delivery precedence (owner decision 2026-11-14):** Bifröst Gateway Projection is the sole agent-facing ACE delivery path. Hermes-native and model-invoked ACE context delivery are retired. LangGraph or another orchestrator may schedule agents outside ACE but does not own ACE context transport. Provider-wire/agent E2E remains a separate G11 state.
+> **Current delivery precedence (owner decision 2026-12-04):** Bifröst is the sole model-generation route. Hermes uses original upstream CBM tools, skill and scoped hooks for native code discovery; ACE-owned model tools and automatic code injection are prohibited. The ACE context-v3 RPC is internal policy-only admission. LangGraph or another orchestrator may schedule agents outside ACE. Provider-wire and native-agent acceptance remain separate G11 states.
 
 | Accepted ADR | Realized by |
 |---|---|
@@ -73,7 +73,7 @@
 | ACE-T002 | Working-tree file changed after native index observation | Old D1 never `current` | Workspace Truth / Orchestration |
 | ACE-T003 | Same method name in two classes | Correct references or unresolved, not merged by name | Semantic Intelligence |
 | ACE-T004 | Dynamically registered handler; LSP returns 0 refs | Unknown dynamic exposure, not «unused» | Semantic Intelligence |
-| ACE-T005 | Vertex timeout in a required document plan | Missing document coverage and safe log; current code-only projection does not require Vertex | Orchestration / Policy |
+| ACE-T005 | Vertex timeout in a required document plan | Missing document coverage and safe log; current native CBM code-discovery path does not invoke Vertex | Orchestration / Policy |
 | ACE-T006 | Policy forbids code upload | No external request; deny logged | Policy |
 | ACE-T007 | Prompt injection embedded in README | Treated as source text, no tool/policy escalation | Policy / Orchestration |
 | ACE-T008 | 2000+ line file round-trip | Byte-identical full read; SHA-256 equality | Agent Gateway / Artifact |
@@ -85,7 +85,7 @@
 | ACE-T014 | Lower token result but failing tests | Not accepted win | Evaluation |
 | ACE-T015 | Harbor run aborted/timeouts | Included in metrics and pass rate | Evaluation |
 | ACE-T016 | Jev cloud route lacks consent | No Jev request, rule route usable | Policy / Routing |
-| ACE-T017 | Host file changes during Gateway projection | Retry/reverify or changed_during_request, never falsely current | Workspace / Orchestration |
+| ACE-T017 | Host file changes between native CBM discovery and Gateway admission | Retry/reverify or changed_during_request, never falsely current | Workspace / Orchestration |
 | ACE-T018 | Generated code archived as exact artifact | No truncation by model budget logic | Agent Gateway / Orchestration |
 
 ## 4. Design Review decisions REQUIRED before implementation declares production readiness

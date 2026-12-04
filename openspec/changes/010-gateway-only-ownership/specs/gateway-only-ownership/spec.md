@@ -6,23 +6,23 @@
 
 Bifröst SHALL be the sole model generation route. Hermes MAY invoke original upstream CBM tools for native code discovery. Automatic ACE code retrieval and code injection, generic model-invoked ACE tool transport and a native agent-specific ACE context bridge SHALL NOT be alternative or fallback paths.
 
-#### Scenario: missing Gateway projection
+#### Scenario: missing Gateway policy admission
 - **WHEN** a supported model request has no valid policy-only preparation receipt and fresh physical-send authorization
 - **THEN** the provider attempt is blocked
 - **AND** the request is not silently forwarded through another ACE path.
 
-### Requirement: Authenticated local projection
+### Requirement: Authenticated local policy admission
 
-The ACE projection HTTP endpoint SHALL bind only to loopback and SHALL authenticate the Bifröst connector process using an out-of-band credential.
+The ACE context-v3 policy-admission HTTP endpoint SHALL bind only to loopback and SHALL authenticate the Bifröst connector process using an out-of-band credential.
 
-#### Scenario: missing or wrong projection credential
-- **WHEN** the projection service has no configured shared secret or the caller presents the wrong secret
-- **THEN** projection is unavailable or unauthorized
+#### Scenario: missing or wrong RPC credential
+- **WHEN** the policy-admission service has no configured shared secret or the caller presents the wrong secret
+- **THEN** policy admission is unavailable or unauthorized
 - **AND** private request/source context is not returned.
 
 ### Requirement: Request-bound physical identity and session correlation
 
-For a supported request the plugin SHALL bind ACE projection to a fresh server-minted physical
+For a supported request the plugin SHALL bind ACE policy admission to a fresh server-minted physical
 request ID, normalized coding-harness session correlation, configured workspace, exact inbound
 body digest and provider/model identity. Caller-supplied request/session headers SHALL NOT be
 treated as authenticated identity.
@@ -35,7 +35,7 @@ treated as authenticated identity.
 
 #### Scenario: missing session correlation or physical-ID entropy
 - **WHEN** no valid supported coding-harness session correlation exists or the plugin cannot mint its physical request ID
-- **THEN** projection returns a fail-closed error
+- **THEN** policy admission returns a fail-closed error
 - **AND** no provider attempt is authorized by ACE.
 
 #### Scenario: Bifröst has no coding-host transcript proof
@@ -55,9 +55,9 @@ treated as authenticated identity.
 - **THEN** unknown or hidden provider-managed history blocks; native host compaction does not by itself establish source authorization or prohibit lossless stateless input
 - **AND** only separately retained G11/benchmark evidence may support an exclusive-context claim.
 
-### Requirement: Destination authorization before private-source projection
+### Requirement: Destination authorization before private-source admission
 
-Gateway SHALL know and authorize the exact LLM provider and applicable source/data policy before admitting private source for egress. Automatic provider routing SHALL NOT satisfy this requirement. Gateway SHALL NOT initiate code retrieval.
+Gateway SHALL know and authorize the exact LLM provider and applicable source/data policy before admitting the unchanged native request for egress. Automatic provider routing SHALL NOT satisfy this requirement. Gateway SHALL NOT initiate code retrieval; Hermes uses original upstream CBM tools for native code discovery.
 
 #### Scenario: provider is not explicitly identified
 - **WHEN** a Gateway Responses request uses an unprefixed model whose provider would be selected later
@@ -67,7 +67,7 @@ Gateway SHALL know and authorize the exact LLM provider and applicable source/da
 #### Scenario: provider or cloud data class is not authorized
 - **WHEN** the explicit provider is absent from the configured Gateway provider allowlist, cloud opt-in is false, or `private_source` is denied by project policy
 - **THEN** Gateway returns a BLOCK decision before egress
-- **AND** no private ACE context is appended.
+- **AND** the original request remains unchanged and ACE adds no code context.
 
 #### Scenario: caller declares a lower data class
 - **WHEN** the request declares `public` or another class that is less restrictive than the repository code carried in the native agent request
@@ -93,8 +93,8 @@ Gateway SHALL know and authorize the exact LLM provider and applicable source/da
 Native policy-only admission SHALL preserve the complete original provider request bytes. A signed policy-only receipt is distinct from historical verified-context claims. Unknown source provenance is not automatically allowed.
 
 #### Scenario: protected field mutation
-- **WHEN** a projected body changes the model, tools, stream setting, unknown field, or any original message
-- **THEN** the connector rejects the projection
+- **WHEN** a admitted body changes the model, tools, stream setting, unknown field, or any original message
+- **THEN** the connector rejects the changed body
 - **AND** no provider attempt is authorized.
 
 ### Requirement: Provider attempt binding
@@ -106,7 +106,7 @@ The first normalized Bifröst provider attempt SHALL match the ACE-authorized no
 - **THEN** PreLLM short-circuits with fallbacks disabled.
 
 #### Scenario: retry or fallback
-- **WHEN** PreLLM is invoked again for the same ingress projection
+- **WHEN** PreLLM is invoked again for the same ingress request
 - **THEN** the attempt is blocked pending fresh ACE authorization.
 
 ### Requirement: Terminal custom provider guard

@@ -7,19 +7,19 @@
 | Purpose | Explain the architecture, its rationale and the evidence needed to establish safe, correct, effective context delivery |
 | Audience | See [stakeholders and concerns](concerns.md) |
 | Custodian | Repository maintainer; architecture decisions follow the explicit owner/ADR policy |
-| Baseline | Native-only cutover PR #378; local Nix, k3s, Bifrost, and Graphiti/FalkorDB deployment target described in PR #407 |
-| Status | Version 1.4, internally assessed architecture description; implementation and acceptance statuses are separate |
+| Baseline | Native Hermes/CBM integration and policy-only Bifröst admission integrated in PR #442; deployment and acceptance remain separate |
+| Status | Version 1.5, internally assessed architecture description; implementation and acceptance statuses are separate |
 | Issuing project | Adaptive Context Engine open-source repository, chris-madsen/Hybrid-RAG |
-| Issued / revised | 2026-11-24; v1.0 initial migration; v1.1 normative review and path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI provider boundary |
+| Issued / revised | 2026-12-04; v1.0 initial migration; v1.1 normative review/path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI boundary; v1.5 native Hermes/CBM tool integration and unchanged-body Gateway admission |
 | Author / review | AI-assisted repository contribution; author-side review; maintainer approval remains the PR decision |
 | Configuration | Git-versioned Markdown; view, component and convention versions recorded in the architecture catalog |
 | Standard reference | [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html) |
 
 ## Context and mission
 
-ACE selects and verifies relevant code, authorized documents and retained knowledge for native model requests. It aims to reduce tokens spent per accepted agent task without sacrificing correctness, source access, autonomy or confidentiality. A fivefold reduction is an evaluation target, not an established result.
+Hermes uses the original upstream CBM tools, skill and scoped hooks for native code discovery; ACE does not automatically select or inject code into model requests. ACE provides a policy-only admission and per-attempt authorization boundary on the unchanged Bifröst-visible request. Authorized document retrieval and temporal memory remain separate capabilities. The objective is to reduce unnecessary exploration without sacrificing correctness, source access, autonomy or confidentiality; fivefold savings remain an evaluation hypothesis.
 
-ACE is an internal context engine, not an agent scheduler, identity provider, billing service, or second model-facing gateway. Hermes owns subscription authentication. Bifröst owns model ingress, final dispatch, retries, streaming and accounting. The ACE connector invokes the local context engine through a versioned authenticated interface and applies the returned context to the same native request.
+ACE is not an agent scheduler, identity provider, billing service, second model gateway or generic model-tool server. Hermes owns subscription authentication, native tools and the CBM interaction. Bifröst owns model ingress, final dispatch, retries, streaming and accounting. The ACE connector invokes a versioned authenticated policy interface, admits the original request unchanged and authorizes each physical send; it does not retrieve or append code.
 
 ## Environment and boundaries
 
@@ -45,7 +45,7 @@ The views distinguish three kinds of statement:
 - **Target / planned:** a selected future capability or unresolved design option; it does not become a working feature by documentation.
 - **Evidence:** an observed result tied to its original source/configuration, with separate release and owner decisions.
 
-The current architecture comprises Bifröst native subscription passthrough, internal ACE context RPC v3, native CBM as sole local code retrieval engine (independent LSP research deferred), and separately implemented policy-gated Vertex document search, archive and evaluation mechanisms. The current native Responses projection requests code only; combined document delivery is not implemented by that projection. Live Graphiti-based temporal recall is a target, not an active runtime feature. Full provider-wire, agent E2E, paired economics and unified production acceptance remain subject to the [canonical acceptance tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md). Reliability remediation is separately tracked by [OpenSpec 014](../../openspec/changes/014-ace-audit-reliability-remediation/tasks.md).
+The current source-level architecture comprises Hermes native CBM tool integration, Bifröst subscription passthrough, internal ACE context-v3 policy admission, and separate Vertex document, archive and evaluation mechanisms. CBM owns code discovery; ACE does not project code into Responses bodies. Live Graphiti-based temporal recall is a target, not an active Gateway feature. Native profile activation, source-path isolation, provider wire, real agent behavior, paired economics and unified production acceptance remain separate gates in the [canonical tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md). Reliability remediation is separately tracked by [OpenSpec 014](../../openspec/changes/014-ace-audit-reliability-remediation/tasks.md).
 
 ## Architecture decisions and change control
 

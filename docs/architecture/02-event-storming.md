@@ -96,7 +96,7 @@ Hot spots: required-source failure, source races, request deadlines, repeat evid
 
 **Invariant E:** Cached input and reasoning output must not be double-counted when they are subsets of provider totals; unknown is not zero.
 
-**Invariant F:** The fivefold target requires matched, independently graded tasks and complete applicable usage, including retries/failures. A prepared projection or retrieval-only benchmark does not prove agent savings.
+**Invariant F:** The fivefold target requires matched, independently graded tasks and complete applicable usage, including retries/failures. A policy receipt, registered CBM tool or retrieval-only benchmark does not prove native task use or agent savings.
 
 ## 7. Process managers and consistency
 

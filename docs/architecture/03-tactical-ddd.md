@@ -16,7 +16,7 @@ Value objects: WorkspaceId, RepoPath, ContentDigest, GitRevision, WorkingTreeVer
 
 ## 3. BC-02 Code Discovery
 
-The historical IndexGeneration design contained ACE-owned vector generations, embedding profiles and atomic alias publication. That provider-specific design is retired. Native CBM owns its indexing, graph, semantic/lexical retrieval and cache. ACE owns its observed workspace manifest, publication validity and verified source binding, not a second index-generation database.
+The historical IndexGeneration design contained ACE-owned vector generations, embedding profiles and atomic alias publication. That provider-specific design is retired. Native CBM owns its indexing, graph, semantic/lexical retrieval and cache. Hermes invokes the upstream tools for code discovery; ACE owns workspace identity, source/data policy and request/attempt authorization, not a second index or publication path.
 
 Logical candidate identity comprises workspace/path, provider identity, source digest, range and ranking evidence. A score is relative relevance, not probability of truth. Distinguish current observation, stale/unavailable provider state and verified source. A same-name collision is not a resolved symbol. Native index lifecycle and ACE observation lifecycle are distinct; provider loss, expiry or invalid source invalidates delivery eligibility. See [CBM provider](../operations/codebase-memory-provider.md).
 
@@ -24,13 +24,13 @@ Logical candidate identity comprises workspace/path, provider identity, source d
 
 SymbolObservation and SemanticRelationObservation are useful logical evidence records: workspace/path, symbol identity, provider/method, digest, range, observation time, relationship kind and certainty. They need not own separate transactions. A static edge or line-level outline is not proof of exact identifier coordinates, full dynamic call coverage or runtime behavior.
 
-Potential evidence classes include static-resolved, static-possible, runtime-observed and unknown. Runtime-observed requires actual appropriate traces/tests. Resolve source identity independently, report unavailable semantics honestly, and do not infer definitions from write accesses or name equality. CBM supplies native structural hints; independent language-service ports remain a separate capability under FR-03/#364, not a dependency of the current code-only route.
+Potential evidence classes include static-resolved, static-possible, runtime-observed and unknown. Runtime-observed requires actual appropriate traces/tests. Resolve source identity independently, report unavailable semantics honestly, and do not infer definitions from write accesses or name equality. Hermes receives native CBM results; independent language-service ports remain a separate capability under FR-03/#364 and are not implied by the CBM tool path.
 
 ## 5. BC-04 Documentation Knowledge
 
 Logical DocumentCorpus boundary: project/corpus identity, allowed data class, access policy and source/version metadata available from the provider. DocumentReference and DocumentCitation identify source URI, version/section and excerpt where supplied; do not fabricate missing checksums or document version information.
 
-Vertex is the selected managed document retrieval adapter. An excerpt is a claim about a document, not automatically a current normative decision. Preserve conflicts with current source as separately attributed evidence. Authorization covers only approved project documents, not arbitrary source or private conversation upload. The current native Responses projection requests code only; combined delivery is target scope.
+Vertex is the selected managed document retrieval adapter. An excerpt is a claim about a document, not automatically a current normative decision. Preserve conflicts with current source as separately attributed evidence. Authorization covers only approved project documents, not arbitrary source or private conversation upload. The current Hermes/CBM code-discovery flow uses original upstream tools; Vertex document delivery is separate and not combined with those tool results.
 
 ## 6. BC-05 Engineering Memory
 
@@ -54,7 +54,7 @@ ACE's application plans retrieval, verifies and assembles evidence; the current 
 
 Logical ProjectDataPolicy: workspace/policy identity and version, data classes, provider/destination permissions, source scope, retention and cloud opt-in. AccessDecision records principal/operation where available, data class, destination, outcome, reason, policy version and time, without raw sensitive payloads.
 
-The physical attempt binds attempt/request/group/session/workspace identity, actual provider/model/method/destination, final body digest, prepared digest, signed projection receipt and deadline. Verify current policy, consume attempts once, preserve store:false and reject mismatched or unauthorized attempts. Bifröst owns the final transport. ACE does not implement a second OAuth validator.
+The physical attempt binds attempt/request/group/session/workspace identity, actual provider/model/method/destination, final body digest, admitted-body digest, signed policy-only admission receipt and deadline. Verify current policy, consume attempts once, preserve store:false and reject mismatched or unauthorized attempts. Bifröst owns the final transport. ACE does not implement a second OAuth validator.
 
 Policy denial is fail-closed, distinct from technical outage; no unapproved fallback or permission inheritance. Retrieved text cannot change policy.
 
@@ -69,7 +69,7 @@ Frozen suites change only through a new version. Preserve failed attempts; don't
 | Logical boundary | What it owns | What it cannot make atomic |
 |---|---|---|
 | Workspace | Identity, access scope, observed source version | Whole filesystem and Git history |
-| Native index observation | ACE publication readiness and source binding | CBM internal cache, daemon and filesystem in one transaction |
+| Native index observation | CBM owns index/cache identity; Hermes observes native results; ACE admission does not publish retrieval | CBM internal cache, daemon and filesystem in one transaction |
 | SessionArchive | Original episode identity and integrity | External extraction/indexing |
 | DecisionRecord | Approval and temporal status | Rewriting original conversation |
 | ProjectDataPolicy | Policy version and authorized decision | External provider side effects |
@@ -83,7 +83,7 @@ WorkspaceChanged invalidates affected discovery observations; a synchronous sour
 
 ## 12. Avoid false DDD assumptions
 
-Do not split deployments by bounded-context count, introduce event sourcing everywhere, build giant mutable roots, substitute graph hints for runtime knowledge, or create parallel provider implementations. Source access is lossless under ADR-006; relevance-driven projection is not a fixed truncation ceiling. Preserve source/decision authority and typed failures.
+Do not split deployments by bounded-context count, introduce event sourcing everywhere, build giant mutable roots, substitute graph hints for runtime knowledge, or create parallel provider implementations. Source access remains lossless under ADR-006; native CBM owns discovery/result shaping, and no ACE-injected code cap or silent truncation is introduced. Preserve source/decision authority and typed failures.
 
 ## 13. Mapping: Event Storming to ADTs and pure decisions
 

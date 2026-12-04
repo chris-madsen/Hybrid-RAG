@@ -1,3 +1,5 @@
+> **Current code-discovery amendment (2026-12-04):** Native CBM tools in Hermes do not change the provider-native Responses-only generation boundary. Bifröst remains the sole model-generation route; ACE admission preserves the original body and does not retrieve or inject code. This narrow upstream CBM exception does not add a generic ACE tool service or alternate generation protocol.
+
 > **2026-11-21 owner amendment:** [ADR-021 — Single Bifröst LLM Gateway; ACE as internal context engine](ADR-021-bifrost-single-gateway-ace-context-service.md) supersedes only ADR-020's exact **/v1/responses URL** restriction for the already-native ChatGPT/Codex subscriber route. Bifröst's existing `/chatgpt_passthrough/backend-api/codex/responses` remains native Responses, not a Chat/Completions fallback. The remaining requirements for source fidelity, authorized physical attempts and the sole agent-facing Gateway survive. The ADR-020 text below is preserved as historical rationale.
 
 # ADR-020 — Native Responses-only ACE Gateway
@@ -25,7 +27,7 @@ ACE must preserve one agent-facing context-delivery owner and keep provider disp
 - Existing consumers of the retired projection contract must migrate to the native Responses v2 contract; no in-repository compatibility layer will be maintained.
 - Provider dispatch remains disabled until the applicable final-send, privacy, route, agent and release gates pass.
 - Historical evidence is not a substitute for current source inspection or current-provider proof.
-- Bifröst remains the only agent-facing ACE delivery architecture; no additional proxy or model-invoked context interface is introduced.
+- Bifröst remains the sole model-generation route; the original upstream CBM tools in Hermes are the approved code-discovery exception. No generic ACE model-tool interface or additional proxy is introduced.
 
 ## Acceptance checks
 

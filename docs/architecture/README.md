@@ -14,7 +14,7 @@ This architecture description is organized using the concepts of [ISO/IEC/IEEE 4
 | [System context](views/system-context.md) | System boundary, actors and external interfaces |
 | [Functional architecture](views/functional.md) | Domain responsibilities, layers and behavior |
 | [Information architecture](views/information.md) | Source truth, retrieval, data classes and temporal memory |
-| [Runtime and integration](views/runtime.md) | Native model route, context projection and attempt authorization |
+| [Runtime and integration](views/runtime.md) | Native CBM discovery, unchanged-body policy admission and per-attempt authorization |
 | [Security and privacy](views/security.md) | Trust boundaries, controls and denied behavior |
 | [Deployment and operations](views/deployment.md) | Processes, infrastructure, recovery and operational readiness |
 | [Quality and assurance](views/quality.md) | Fitness functions, verification scopes and benchmark acceptance |

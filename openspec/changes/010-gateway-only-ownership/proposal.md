@@ -2,15 +2,15 @@
 
 > **Current native migration scope (2026-12-04).** The 2026-12-04 owner-directed native CBM migration supersedes the older automatic code projection and model-tool prohibition only for original CBM tools in Hermes. Hermes chooses upstream operations; CBM owns discovery, ranking, indexing, continuation and source results. Bifröst is the sole generation route and obtains policy-only admission of the original request bytes, with distinct v2 receipt and independent final physical-send authorization. No automatic ACE code retrieval or additive code injection, generic ACE tool service, alternate provider, or hidden fallback. Preserve independent document/memory contracts and exact-source obligations. Missing source authorization, invalid receipt or policy denial blocks. Workspace trust is explicitly distinguishable from verified path proof and never certifies path isolation. The shared native source boundary and integrated evaluation are not certified. Existing acceptance IDs remain; prior projection-specific evidence does not establish native acceptance. Historical implementation descriptions, task counts, crosswalks and fingerprints below remain evidence of their original phases; they are not current implementation instructions where superseded. Revalidate dependent phase hashes and G02 before certifying those phases. C08 uses the new plan's matched A/B/C methodology (C only if real control is enabled), all-attempt usage and independent holdouts; no new egress permission follows from this amendment.
 
-**Status:** Current accepted direction implementing the repository owner decision of 2026-11-14.
+**Current status (2026-12-04):** The proposal body below records the earlier automatic ACE projection direction. The owner amendment in this file and [ADR-021](../../../docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md) supersede that design: Hermes invokes original upstream CBM tools; Bifröst is the sole generation route; ACE admission preserves the original body. Keep the ACE-owned tool prohibition, but do not misapply it to the approved upstream CBM tools.
 
-## Why
+## Historical rationale for the earlier projection proposal
 
-ACE previously accumulated multiple agent-facing delivery experiments: optional model-invoked tools, a Hermes-native ContextEngine bridge, and Bifröst Gateway projection. The owner selected one delivery architecture: coding agents target Bifröst, and Bifröst automatically obtains ACE request-local context before an allowed provider attempt.
+ACE previously accumulated multiple agent-facing delivery experiments: optional ACE-owned model tools, a Hermes-native ACE ContextEngine bridge, and automatic Bifröst projection. The 2026-12-04 amendment retires that code-projection flow while retaining Bifröst as the sole model-generation route and authorizing only the original upstream CBM tools in Hermes for code discovery.
 
-This change is the current OpenSpec owner for that integration boundary. Superseded Hermes-native and dual-owner experiments are retained under `openspec/changes/archive/` only as historical evidence.
+This change records the earlier OpenSpec proposal. The current native-CBM behavior is specified by the amended ownership spec and ADR-021; historical proposal text below is not current runtime behavior.
 
-## Scope
+## Historical proposal scope (superseded by the 2026-12-04 native-CBM amendment)
 
 - Bifröst is the sole agent-facing ACE context-delivery path.
 - ACE Core remains TypeScript + Effect and owns retrieval, source verification, policy, memory and context projection.

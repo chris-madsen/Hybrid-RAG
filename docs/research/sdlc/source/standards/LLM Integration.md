@@ -1,9 +1,9 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
 
 # LLM Integration — operational and security rules for agentic infrastructure
 
 ## Scope
-Any LLM gateway, model provider, RAG component, retired optional tool-call protocol tool, agent context projection, evaluation or memory integration. This is an operational standard, not model-training theory.
+Any LLM gateway, model provider, RAG component, upstream Hermes/CBM tool integration, ACE policy admission, evaluation or memory integration. This is an operational standard, not model-training theory.
 
 ## 1. Provider fidelity
 1. Record exact provider, model, reasoning mode, endpoint and runtime version.
@@ -51,7 +51,7 @@ Any LLM gateway, model provider, RAG component, retired optional tool-call proto
 37. Distinguish required sources not searched from searched empty and provider outage.
 38. Never call token savings achieved from a trivial forced-use case.
 39. Keep agent transcript ownership separate from external context engine.
-40. Validate correctness of provider-bound projection, not just retired optional tool-call protocol tool success.
+40. Validate unchanged-body policy admission and final provider bytes; separately verify native Hermes/CBM operation selection and task effect. Neither ACE policy receipts nor tool-call counts alone prove retrieval provenance or accepted-task benefit.
 
 ## 5. Cost, telemetry and evaluation
 41. Track request/correlation ID and per-provider latency.
@@ -79,8 +79,8 @@ Any LLM gateway, model provider, RAG component, retired optional tool-call proto
 
 ## ACE-specific checks
 - ACE core remains TypeScript + Effect.
-- retired optional tool-call protocol is explicit tool plane; Bifrost projection distinct.
-- Hermes request-time context flow is a separate existing entry point.
+- Original upstream CBM tools are the approved Hermes code-discovery surface; generic ACE-owned tools are prohibited. Bifröst remains the sole model-generation route and ACE admission is policy-only with unchanged request bytes.
+- Hermes native CBM discovery is the approved upstream code path; Bifröst policy admission is a separate internal boundary.
 - Qdrant returns local code candidates, not ground truth.
 - Vertex is authorized documentation, not implicit private-code egress.
 - Graphiti derived facts cannot silently supersede immutable original dialogue archive.

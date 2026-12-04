@@ -1,4 +1,4 @@
-**Active local SDLC trial, not provider-wire acceptance:** model-invoked ACE tools and Hermes-native ContextEngine are retired. Verify the current Native Responses/Bifröst/CBM runtime. See [current architecture](current-architecture.md).
+**Active local SDLC trial, not provider-wire acceptance:** generic model-invoked ACE tools and the Hermes-native ACE ContextEngine bridge are retired. Hermes may use the original upstream CBM tools for code discovery; verify the current native Responses/Bifröst/CBM runtime. See [current architecture](current-architecture.md).
 
 # Local agent SDLC trial — reproducible operator procedure
 

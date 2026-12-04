@@ -1,12 +1,6 @@
-> **Archived design evidence (2026-11-14):** This W04 runner predates the Gateway-only architecture. The executable index-scale harness and its package command were retired with the optional agent-tool path. The measurements and rationale below are retained for historical provenance only; the commands are **not current implementation instructions**. New scale acceptance must exercise the Bifröst → ACE context extension Projection path and produce new request-bound evidence.
+> **Historical runner note (2026-12-04):** This index-scale harness is retired and its measurements remain historical. Current native-CBM scale evaluation must exercise original CBM tools through Hermes, with the unchanged-body Bifröst/ACE policy boundary and a distinct task-quality oracle. This runbook is not current acceptance or permission to run provider trials.
 
-> **RETIRED / historical evidence (2026-11-14).** The former index-scale
-> process runner and its command have been removed with the old agent-facing
-> tool transport. The steps and results below are preserved solely as historical
-> research. **Do not execute this runbook as current Gateway acceptance.**
-> Replacement Gateway-native 2000-line/restart/crash/index-scale E2E remains
-> **NOT-RUN** until verified separately. See
-> [Gateway-only G02](../plans/2026-11-14-gateway-only-retirement-g02.md).
+> **Original retirement record (2026-11-14):** This runner and package command were removed. The procedure and measurements below are historical research only; do not execute them as current acceptance.
 
 # W04 real-provider index scale runbook
 

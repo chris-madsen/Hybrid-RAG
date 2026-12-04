@@ -1,6 +1,8 @@
+> **Current architecture note (2026-12-04):** This ADR records the pre-native-CBM Bifröst/ACE projection design. The operative amendment is ADR-021: Hermes uses original upstream CBM tools for code discovery; Bifröst is the sole model-generation route; ACE policy admission preserves the original body and does not retrieve or inject code. Historical projection-specific requirements below are not current implementation instructions where superseded.
+
 > **Current implementation note, 2026-11-21:** This 2026-10-24 ADR selected Bifröst; its phrase “gateway contract not implemented” reflects that date. Native Responses v2 TypeSpec/Go/TS implementation candidates exist (OpenSpec 013, C01–C07); **physical provider-wire, actual Hermes agent loop and Harbor production acceptance remain unverified**. [ADR-020](ADR-020-native-responses-only.md) is the later protocol authority; [current runtime](../operations/current-architecture.md) records the actual source-inspected composition.
 
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Historical decision body:** The 2026-12-04 ADR-021 amendment supersedes this ADR where it describes ACE-driven code retrieval, additive projection or prohibition of original CBM tools in Hermes. Retain the single Bifröst generation route, subscription handling, request integrity and per-send policy obligations.
 
 # ADR-017 — Bifrost as the unified external LLM gateway for ACE
 

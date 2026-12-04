@@ -1,4 +1,4 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** TypeSpec owns the internal context-v3 policy-admission contract. Native CBM tool selection and payloads are owned by the original upstream CBM/Hermes integration; do not generate or add a generic ACE model-tool contract. Bifröst remains the sole model-generation route.
 
 # ADR-019 — Functional DDD and TypeSpec-first public contracts
 
@@ -33,7 +33,7 @@ An aggregate is a consistency boundary, not a mandatory mutable OO class or micr
 
 ### TypeSpec
 
-TypeSpec is the selected source language for new and migrated public/versioned ACE wire contracts, including the Gateway Projection API and applicable retired optional tool-call protocol/native JSON messages.
+TypeSpec is the selected source language for new and migrated public/versioned ACE wire contracts, including the Gateway context-v3 policy-admission API and applicable retired optional tool-call protocol/native JSON messages.
 
 OpenSpec remains behavioral requirements/acceptance authority. ADRs record architectural rationale. The TypeSpec toolchain and generated artifacts are not made installed or active by this document.
 

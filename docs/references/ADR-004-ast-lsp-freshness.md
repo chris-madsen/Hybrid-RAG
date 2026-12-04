@@ -1,6 +1,6 @@
 > **Current implementation note, 2026-11-21:** PR #316 supersedes the *provider-selection implementation details* below: native Codebase Memory v0.12.1 now owns runtime AST/graph and has Hybrid LSP plus semantic/BM25 discovery. Separate LSP still validates identifier selection/definition; ast-grep remains only the architecture linter. This annotation does not rewrite the accepted historical decision. [Current architecture](../operations/current-architecture.md).
 
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Bifröst is the sole model-generation route. Hermes may use the original upstream CBM tools for code discovery; ACE has no generic model-facing tool API and its context-v3 operation is policy-only admission of the unchanged request. Historical ACE-tool and automatic-projection descriptions below are superseded where they conflict.
 
 # ADR-004 — AST, LSP, dependency analysis, and index freshness
 

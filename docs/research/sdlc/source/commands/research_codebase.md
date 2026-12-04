@@ -1,4 +1,4 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
 
 # Research Codebase — evidence-only investigation
 
@@ -84,8 +84,8 @@ Each investigation brief should state:
 |---|---|
 | TypeScript + Effect core | Who owns business invariants? Where is the Effect service composed and error channel mapped? |
 | retired optional tool-call protocol explicit tools | What tool is registered? What input/output schema? Is the call truly via official SDK? |
-| Bifrost projection | What is currently implemented? Is model-bound egress proven or only mock-wire? |
-| Hermes bridge | What is native request-time context injection? Who owns transcript/compaction? |
+| Bifröst policy admission | Does the connector preserve the original body and bind each final send? Is real provider egress proven or only mock-wire? |
+| Native Hermes/CBM integration | Is the original CBM profile active, which operations/results are observed, and how are workspace scope, transcript and compaction owned? |
 | Qdrant | Which SDK/collection/index path is live? How is snapshot/current source identity checked? |
 | ast-grep / LSP | Which runtime chooses structural and semantic providers? What language server, lifecycle and evidence? |
 | Graphiti / archive | Which writes are original immutable records versus derived claims? What is idempotent? |
