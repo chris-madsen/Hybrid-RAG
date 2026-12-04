@@ -10,6 +10,7 @@ import functools
 import hashlib
 import json
 import os
+import shlex
 from pathlib import Path
 import stat
 import subprocess
@@ -146,10 +147,28 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
 def activate_shared_profile(binary, profile, root):
     """Explicit installation; preserve native installer and one account cache."""
     install_original(binary, profile, root)
-    return configure_native_profile(
+    tools = configure_native_profile(
         binary, profile, root, include=READ_TOOLS | {INDEX_TOOL},
         shared_worktrees=True,
     )
+    # Explicit native activation is consent for this exact original hook only.
+    # Hermes normally skips an unapproved shell hook even if installed in YAML.
+    # Do not set hooks_auto_accept or approve unrelated user commands.
+    from agent import shell_hooks
+    from hermes_cli.config import load_config_readonly
+    owned = [hook for hook in load_config_readonly()["hooks"]["pre_llm_call"]
+             if hook.get("id") == NATIVE_ID]
+    if len(owned) != 1:
+        raise RuntimeError("Original native hook registration is ambiguous")
+    argv = shlex.split(owned[0]["command"])
+    if (len(argv) != 4 or Path(argv[0]).resolve(strict=True) != Path(binary).resolve(strict=True)
+            or argv[1:] != ["hook-augment", "--dialect", "hermes"]):
+        raise RuntimeError("Original native hook command changed")
+    shell_hooks.record_consent_from_config(
+        {"hooks": {"pre_llm_call": owned}}, accept_hooks=True)
+    if ("pre_llm_call", owned[0]["command"]) not in shell_hooks.allowlisted_pairs():
+        raise RuntimeError("Original native hook consent did not persist")
+    return tools
 
 
 def refresh_workspace(binary, root, checkout):

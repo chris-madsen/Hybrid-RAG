@@ -103,7 +103,9 @@ def main():
     destination.mkdir(parents=True, mode=0o700, exist_ok=True)
     # The explicit native option reuses the upstream installer. No default
     # changes to an existing operator profile or account cache.
-    for name in ("__init__.py", "plugin.yaml", "native_bootstrap.py", "cbm_policy.py"):
+    # The original hook/skill provide CBM-first guidance. The experimental
+    # enforcement controller is a diagnostic only, not an installed runtime layer.
+    for name in ("__init__.py", "plugin.yaml", "native_bootstrap.py"):
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
     binding = {"root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file)}
     if args.native_cbm:
@@ -119,6 +121,8 @@ def main():
             previous = json.loads(existing.read_text())
             if previous.get("nativeCbmBinary"):
                 binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
+    if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker"}:
+        raise RuntimeError("Native editable worktrees require the Hermes local or Docker backend")
     atomic_write(destination / "binding.json", (json.dumps(binding) + "\n").encode())
     plugins = cfg.get("plugins") or {}
     enabled = list(plugins.get("enabled") or [])

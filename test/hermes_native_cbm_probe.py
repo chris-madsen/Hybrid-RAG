@@ -537,7 +537,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     bootstrap.configure_native_profile(binary, profile, source,
         include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
     discover_plugins()
-    shell_hooks.register_from_config(load_config_readonly(), accept_hooks=True)
+    shell_hooks.register_from_config(load_config_readonly())
     spec = importlib.util.spec_from_file_location(
         "ace_runtime_binding_fixture",
         Path(__file__).resolve().parents[1] / "integrations/hermes/ace-workspace-routing/__init__.py",
@@ -695,6 +695,8 @@ def main():
         (left, left_marker), (right, right_marker) = fixture_worktrees(workspaces)
         shared_tools = bootstrap.activate_shared_profile(binary, profile, workspaces)
         assert bootstrap.INDEX_TOOL in shared_tools
+        assert ("pre_llm_call", hooks[0].command) in shell_hooks.allowlisted_pairs()
+        assert ("pre_llm_call", "/usr/bin/true") not in shell_hooks.allowlisted_pairs()
         effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
         assert effective["env"]["CBM_CACHE_DIR"] == str(cache)
         assert effective["env"]["CBM_RUNTIME_DIR"] == str(runtime)
