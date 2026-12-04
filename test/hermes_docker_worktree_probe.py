@@ -36,8 +36,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ace-docker-worktree-", dir=Path.home()) as temporary:
         base = Path(temporary).resolve()
         home, profile, source = (base / name for name in ("home", "profile", "source"))
-        store, toolchain = base / "pnpm-store", base / "toolchain"
-        for directory in (home, profile, source, store, toolchain):
+        store, cache, toolchain = base / "pnpm-store", base / "pnpm-cache", base / "toolchain"
+        for directory in (home, profile, source, store, cache, toolchain):
             directory.mkdir(mode=0o700)
         shutil.copy2(args.node.resolve(strict=True), toolchain / "node")
         shutil.copytree(args.pnpm_dir.resolve(strict=True), toolchain / "pnpm")
@@ -79,7 +79,7 @@ def main():
         # Populate only this disposable store from the public registry. The
         # execution containers remain network-disabled and use frozen offline installs.
         pnpm_env = {**os.environ, "CI": "true", "NPM_CONFIG_USERCONFIG": "/dev/null",
-                    "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache"),
+                    "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(cache),
                     "XDG_DATA_HOME": str(home / "data")}
         assert subprocess.check_output([*pnpm, "--version"], env=pnpm_env, text=True).strip() == "11.29.0"
         subprocess.run([*pnpm, "install", "--no-frozen-lockfile", "--ignore-scripts"],
@@ -88,7 +88,7 @@ def main():
         git("add", ".")
         git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
         terminal = routing.docker_worktree_settings(source, {"docker_volumes": [
-            f"{store}:{store}", f"{toolchain}:{toolchain}:ro",
+            f"{store}:{store}", f"{cache}:{cache}", f"{toolchain}:{toolchain}:ro",
         ]})
         terminal.update({"docker_image": args.image, "docker_network": False})
         assert terminal["container_persistent"] is False
@@ -151,7 +151,7 @@ def main():
             prefix = " ".join(shlex.quote(x) for x in pnpm)
             node = shlex.quote(pnpm[0])
             install = ("env CI=true HOME=/tmp/ace-pnpm-home XDG_CONFIG_HOME=/tmp/ace-pnpm-config "
-                       "XDG_CACHE_HOME=/tmp/ace-pnpm-cache XDG_DATA_HOME=/tmp/ace-pnpm-data "
+                       "XDG_CACHE_HOME=" + shlex.quote(str(cache)) + " XDG_DATA_HOME=/tmp/ace-pnpm-data "
                        + prefix + " install --offline --frozen-lockfile --ignore-scripts")
             resolve = node + " -p " + shlex.quote("require.resolve('is-number')")
             use = node + " -e " + shlex.quote(
