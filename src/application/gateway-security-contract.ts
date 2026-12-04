@@ -65,8 +65,8 @@ export const validateNativeResponsesStreamingRoutes = (
 export type NativeSourceAccessBinding = Pick<ResponsesProjectionRequest,
   'requestId' | 'attemptGroupId' | 'agentSessionId' | 'workspaceId' | 'dataClass'
   | 'provider' | 'model' | 'bodyBase64' | 'bodySha256' | 'deadlineEpochMs'> & {
-  readonly policyVersion: number;
-};
+    readonly policyVersion: number;
+  };
 export interface NativeSourceAccessProof {
   readonly scopeSha256: string;
   /** Complete, independently verified repository-relative source paths. */
@@ -105,9 +105,9 @@ export const verifyNativeSourceAccess = (
     const proof = outcome.value.value;
     if (typeof proof !== 'object' || proof === null || typeof proof.scopeSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(proof.scopeSha256)
       || !Array.isArray(proof.paths) || Array.from(proof.paths).some((path: unknown) =>
-        typeof path !== 'string' || path.includes('\\') || path.includes(':')
-        || [...path].some((character) => character.charCodeAt(0) < 32)
-        || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
+      typeof path !== 'string' || path.includes('\\') || path.includes(':')
+      || [...path].some((character) => character.charCodeAt(0) < 32)
+      || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
       return sourceAccessUnavailable();
     }
     const paths = [...new Set<string>(proof.paths)].sort();
