@@ -644,7 +644,8 @@ const cleanup = async (context, options) => {
       throw new LifecycleError('RIFTRI_REMOVAL_UNPROVEN', 'preserving branch until journaled removal is confirmed');
     }
   } else {
-    git(['worktree', 'remove', worktree.path], context.root);
+    // Clean, exact-head submodule worktrees still require --force for Git removal.
+    git(['worktree', 'remove', '--force', worktree.path], context.root);
   }
   // A merged PR may have been squash-merged, so ancestry-based `git branch -d`
   // is not a valid deletion proof. Delete the local ref with an expected-old
