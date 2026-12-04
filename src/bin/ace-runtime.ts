@@ -314,11 +314,13 @@ const main = async (): Promise<void> => {
     const projection = makeResponsesProjectionService(contextBridge, gatewaySecurity, benchmarkTrace?.recordProjection);
     const attemptAuthorization = makeGatewayAttemptAuthorizationService(gatewaySecurity);
     let initialization: Promise<boolean> | undefined;
+    let initializationFailureCode: string | undefined;
     let closing = false;
     const initialize = (): Promise<boolean> => {
       if (initialization !== undefined) return initialization;
-      initialization = (async () => {
+      const attempt = (async () => {
         if (closing) return false;
+        initializationFailureCode = undefined;
         const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
         const candidateLimit = Number(process.env.ACE_CONTEXT_CANDIDATE_LIMIT ?? '6');
         if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
@@ -406,6 +408,7 @@ const main = async (): Promise<void> => {
         const native = await rebuildNative();
         if (closing) return false;
         if (native._tag === 'Err') {
+          initializationFailureCode = native.error.code;
           process.stderr.write(`ace-runtime context NOT_READY: native CBM index failed (${native.error.code})\n`);
           return false;
         } else {
@@ -481,11 +484,20 @@ const main = async (): Promise<void> => {
             })),
           };
           activeContextProviderIdentities = nativeIdentities;
+          initializationFailureCode = undefined;
           process.stderr.write('ace-runtime native CBM code retrieval initialized; external vector and embedding providers are not started\n');
         }
         return true;
       })();
-      return initialization;
+      initialization = attempt;
+      // A transient CBM NOT_READY must not become a permanent cached failure.
+      // The next primary projection can start a fresh provider-native index attempt.
+      void attempt.then((ready) => {
+        if (!ready && initialization === attempt) initialization = undefined;
+      }, () => {
+        if (initialization === attempt) initialization = undefined;
+      });
+      return attempt;
     };
     const close = async (): Promise<void> => {
       closing = true;
@@ -496,9 +508,20 @@ const main = async (): Promise<void> => {
         if (benchmarkTrace !== undefined) await benchmarkTrace.close();
       }
     };
+    const projectResponses: typeof projection.projectResponses = (value) => {
+      if (!closing && context === undefined && initializationFailureCode === 'NOT_READY'
+        && initialization === undefined) {
+        // Keep this request fail-closed while asking the native CBM provider
+        // to retry after a transient daemon/index startup failure.
+        void initialize().catch(() => {
+          process.stderr.write('ace-runtime context retry failed; projection remains NOT_READY\n');
+        });
+      }
+      return projection.projectResponses(value);
+    };
     return {
       workspaceId: registered.value.workspaceId, initialize, close,
-      projectResponses: projection.projectResponses,
+      projectResponses,
       authorizePhysicalSend: attemptAuthorization.authorizePhysicalSend,
     };
   };

@@ -51,6 +51,19 @@ export interface SafePhysicalSendAuditDetails {
   readonly projectionReceiptSha256: string;
 }
 
+export interface SafeSecretDetectionEvidence {
+  readonly evidenceId: string;
+  readonly citation: string;
+  readonly sourceDigest?: string;
+}
+
+/** Local source metadata for a blocked scan; never retain source or prompt text. */
+export interface SafeSecretDetectionAuditDetails {
+  readonly contextSha256: string;
+  readonly matchedEvidence: readonly SafeSecretDetectionEvidence[];
+  readonly unmatchedContextMatch: boolean;
+}
+
 export interface SafeAuditRecord {
   readonly occurredAtMs: number;
   readonly correlationId: string;
@@ -61,6 +74,8 @@ export interface SafeAuditRecord {
   readonly reasonCode: string;
   /** Typed redacted send bindings; never include provider credentials or source/prompt bodies. */
   readonly physicalSend?: SafePhysicalSendAuditDetails;
+  /** Local-only path/digest attribution for a rejected retrieved-context secret scan. */
+  readonly secretDetection?: SafeSecretDetectionAuditDetails;
 }
 
 export const defaultLocalPolicy = (workspaceId: WorkspaceId): ProjectDataPolicy => ({

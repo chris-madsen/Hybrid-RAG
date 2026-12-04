@@ -2,6 +2,7 @@
 
 The provider boundary is a synthetic callback: no account, token or model calls.
 """
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,7 +19,7 @@ with tempfile.TemporaryDirectory() as temporary:
     key = config / "local-bifrost-workspace-key"
     key.write_text(bytes(range(32)).hex())
     key.chmod(0o600)
-    env = {**os.environ, "HOME": str(home), "HERMES_HOME": str(home / ".hermes")}
+    env = {**os.environ, "HOME": str(home), "HERMES_HOME": str(home / ".hermes"), "TERMINAL_CWD": str(UPSTREAM)}
     # Real Hermes config writer; no operator profile or credentials.
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/install-hermes-worktree-routing.py"),
                     "--source", str(UPSTREAM), "--runtime"], env=env, check=True)
@@ -32,7 +33,17 @@ sys.path.insert(0, sys.argv[1])
 from agent import conversation_loop, turn_api_call, auxiliary_client
 from hermes_cli.plugins import discover_plugins
 from hermes_cli.config import load_config_readonly
-from tools.terminal_tool import record_session_cwd, clear_session_cwd
+from tools.terminal_tool import get_session_cwd, record_session_cwd, clear_session_cwd
+
+relay_calls = {}
+def fake_relay(client, request, *args, **kwargs):
+    relay_calls["request"] = request
+    return request
+def fake_turn(agent, user_message, conversation_history=None, stream_callback=None, task_id=None, **kwargs):
+    client = types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+    return auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
+conversation_loop.run_conversation = fake_turn
+auxiliary_client._relay_sync_completion = fake_relay
 
 cfg = load_config_readonly()
 assert cfg["delegation"]["worktree_isolation"] is True
@@ -77,6 +88,19 @@ with tempfile.TemporaryDirectory() as repo:
     spec = importlib.util.spec_from_file_location("ace_routing_probe", plugin_path)
     routing = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(routing)
+    assert get_session_cwd("root-first-turn") is None
+    assert routing.session_workspace_cwd("root-first-turn", False) == str(Path(sys.argv[1]))
+    os.environ["TERMINAL_CWD"] = str(Path(sys.argv[2]))
+    root_agent = types.SimpleNamespace(session_id="root-session", is_subagent=False)
+    routed = conversation_loop.run_conversation(root_agent, "root query", task_id="root-signed-turn")
+    headers = routed["extra_headers"]
+    assert headers["x-bf-ace-workspace"] == "root"
+    assert headers["x-bf-session-id"] == "root-session"
+    assert headers["x-bf-ace-workspace-proof"].startswith("v1:")
+    assert "request" in relay_calls
+    record_session_cwd("root-recorded-turn", str(Path(sys.argv[2])))
+    assert routing.session_workspace_cwd("root-recorded-turn", False) == str(Path(sys.argv[2]))
+    clear_session_cwd("root-recorded-turn")
     def git(*args):
         subprocess.run(["git", "-C", repo, *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     git("init", "-q")
@@ -94,3 +118,166 @@ print("Pinned native Hermes plugin discovery and fail-closed request seams: PASS
 """
     subprocess.run([sys.executable, "-B", "-c", script, str(UPSTREAM), str(ROOT)],
                    env=env, cwd=ROOT, check=True)
+
+with tempfile.TemporaryDirectory() as temporary:
+    home = Path(temporary)
+    config = home / ".config" / "ace"
+    config.mkdir(parents=True)
+    key = config / "local-bifrost-workspace-key"
+    key.write_text(bytes(range(32)).hex())
+    key.chmod(0o600)
+    hermes_home = home / ".hermes"
+    hermes_home.mkdir()
+    stale_environment = hermes_home / ".env"
+    stale_environment.write_text("HERMES_CODEX_BASE_URL=https://legacy.invalid/codex\n", encoding="utf-8")
+    stale_environment.chmod(0o600)
+    (hermes_home / "config.yaml").write_text(
+        "terminal:\n  backend: k3s-task-shell\n",
+        encoding="utf-8",
+    )
+    endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+    env = {
+        key: value for key, value in os.environ.items()
+        if key != "HERMES_CODEX_BASE_URL"
+    }
+    ssh_key = home / "task-shell-key"
+    ssh_key.write_text("test-only key path; no connection is opened", encoding="utf-8")
+    ssh_key.chmod(0o600)
+    env.update({
+        "HOME": str(home),
+        "HERMES_HOME": str(hermes_home),
+        "TERMINAL_CWD": str(UPSTREAM),
+        "ACE_AGENT_TASK_SHELL_HOST": "127.0.0.1",
+        "ACE_AGENT_TASK_SHELL_USER": "task",
+        "ACE_AGENT_TASK_SHELL_PORT": "22222",
+        "ACE_AGENT_TASK_SHELL_KEY": str(ssh_key),
+        "ACE_AGENT_TASK_SHELL_CWD": "/workspace/trpc",
+    })
+    install = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(ROOT / "scripts/install-hermes-worktree-routing.py"),
+            "--source",
+            str(UPSTREAM),
+            "--runtime",
+            "--endpoint",
+            endpoint,
+        ],
+        env=env,
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert install.returncode == 0, (
+        "The routing installer must accept the read-only K3s task-shell backend: "
+        + install.stderr
+    )
+    config_read = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from hermes_cli.config import load_config_readonly; import json; c=load_config_readonly(); print(json.dumps({k: c.get(k) for k in ('terminal', 'model', 'plugins')}))",
+        ],
+        env=env,
+        cwd=UPSTREAM,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    installed = json.loads(config_read.stdout)
+    assert installed["terminal"]["backend"] == "k3s-task-shell"
+    assert installed["model"]["base_url"] == endpoint
+    assert "ace-workspace-routing" in installed["plugins"]["enabled"]
+    environment = (hermes_home / ".env").read_text(encoding="utf-8")
+    assert "ACE_AGENT_GATEWAY_BASE_URL" in environment
+    assert endpoint in environment
+
+    assert "HERMES_CODEX_BASE_URL" not in environment
+    print("Pinned native Hermes K3s task-shell setup and agent-neutral route config: PASS")
+
+    k3s_script = r"""
+import sys
+import types
+
+sys.path.insert(0, sys.argv[1])
+from agent import auxiliary_client, conversation_loop
+from agent.terminal_env_registry import get_provider
+from hermes_cli.plugins import discover_plugins
+from tools.terminal_tool import clear_session_cwd, record_session_cwd
+
+relay_calls = []
+def fake_relay(client, request, *args, **kwargs):
+    relay_calls.append(request)
+    return request
+def fake_turn(agent, user_message, conversation_history=None, stream_callback=None, task_id=None, **kwargs):
+    client = types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+    return auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
+conversation_loop.run_conversation = fake_turn
+auxiliary_client._relay_sync_completion = fake_relay
+
+discover_plugins()
+provider = get_provider("k3s-task-shell")
+assert provider is not None, "the selected K3s task-shell provider must be registered"
+assert provider.is_available(), "the selected K3s task-shell provider must be configured"
+assert provider.default_cwd == "/workspace/trpc"
+assert {"HERMES_HOME", "ACE_AGENT_TASK_SHELL_KEY", "ACE_AGENT_GATEWAY_BASE_URL",
+        "TMPDIR", "TMP", "TEMP"}.issubset(provider.strip_env_keys)
+provider_module = sys.modules[provider.__class__.__module__]
+real_k3s_environment = provider_module.K3sSSHEnvironment
+created_environments = []
+class SSHEnvironmentProbe:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        created_environments.append(self)
+provider_module.K3sSSHEnvironment = SSHEnvironmentProbe
+try:
+    host_cwd = "/home/rdpadminuser/evidence/cbm-savings-e2e-2026-12-03/trpc-05ad118"
+    host_path_env = provider.create_environment(cwd=host_cwd, timeout=30)
+    nested_env = provider.create_environment(cwd="/workspace/trpc/packages/server", timeout=30)
+    traversal_env = provider.create_environment(cwd="/workspace/trpc/../../etc", timeout=30)
+finally:
+    provider_module.K3sSSHEnvironment = real_k3s_environment
+assert host_path_env.kwargs["cwd"] == "/workspace/trpc"
+assert host_path_env.kwargs["workspace_root"] == "/workspace/trpc"
+assert nested_env.kwargs["cwd"] == "/workspace/trpc/packages/server"
+assert traversal_env.kwargs["cwd"] == "/workspace/trpc"
+assert all(env.kwargs["sync_files"] is False and env.kwargs["persistent"] is False
+           for env in created_environments)
+assert all(env.kwargs["host"] == "127.0.0.1" and env.kwargs["user"] == "task"
+           for env in created_environments)
+
+task = "k3s-root-session"
+record_session_cwd(task, "/workspace/trpc")
+root_agent = types.SimpleNamespace(session_id="k3s-root-session", is_subagent=False)
+try:
+    routed = conversation_loop.run_conversation(root_agent, "root query", task_id=task)
+finally:
+    clear_session_cwd(task)
+assert routed["extra_headers"]["x-bf-ace-workspace"] == "root"
+assert routed["extra_headers"]["x-bf-session-id"] == "k3s-root-session"
+assert len(relay_calls) == 1
+
+child_task = "k3s-child-session"
+record_session_cwd(child_task, "/workspace/trpc")
+child_agent = types.SimpleNamespace(session_id=child_task, is_subagent=True, _subagent_id="child")
+try:
+    try:
+        conversation_loop.run_conversation(child_agent, "child query", task_id=child_task)
+    except RuntimeError as exc:
+        assert str(exc) == "ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED"
+    else:
+        raise AssertionError("a K3s shell without registered child workspaces admitted a child")
+finally:
+    clear_session_cwd(child_task)
+assert len(relay_calls) == 1, "the rejected child must not reach the Gateway"
+print("K3s task-shell workspace routing and child isolation: PASS")
+"""
+    subprocess.run(
+        [sys.executable, "-B", "-c", k3s_script, str(UPSTREAM)],
+        env=env,
+        cwd=ROOT,
+        check=True,
+    )

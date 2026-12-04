@@ -5,6 +5,7 @@ import {
   type ProjectDataPolicy,
   type SafeAuditRecord,
   type SafePhysicalSendAuditDetails,
+  type SafeSecretDetectionAuditDetails,
 } from '../domain/policy.js';
 import { err, isErr, ok, type Result } from '../domain/result.js';
 import { domainError, type DomainError } from '../domain/errors.js';
@@ -23,6 +24,7 @@ export const authorizeAndAudit = (
     readonly clock: ClockPort;
     readonly audit: AuditSink;
     readonly physicalSendDetails?: SafePhysicalSendAuditDetails;
+    readonly secretDetection?: SafeSecretDetectionAuditDetails;
   },
 ): Effect.Effect<Result<AuthorizationResult, DomainError>> =>
   Effect.gen(function* () {
@@ -37,6 +39,7 @@ export const authorizeAndAudit = (
       outcome: decision.value.outcome,
       reasonCode: decision.value.reasonCode,
       ...(ports.physicalSendDetails === undefined ? {} : { physicalSend: ports.physicalSendDetails }),
+      ...(ports.secretDetection === undefined ? {} : { secretDetection: ports.secretDetection }),
     };
     const written = yield* ports.audit.append(audit);
     if (isErr(written)) {

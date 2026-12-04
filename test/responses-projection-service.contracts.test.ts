@@ -469,6 +469,41 @@ test('physical-send authorization binds each attempt, consumes IDs once, and fai
     if (staleReceipt.value.kind === 'BLOCK') assert.equal(staleReceipt.value.reasonCode, 'PROJECTION_RECEIPT_INVALID');
   }
 });
+test('secret-block audit identifies matched source metadata without retaining source text', async () => {
+  const sourceText = 'password: local-only-sample';
+  const contextText = `packages/tests/server/example.test.ts:40\n${sourceText}`;
+  const evidence = {
+    evidenceId: 'ev-secret-diagnostic', source: 'code',
+    citation: 'packages/tests/server/example.test.ts:40-40',
+    content: sourceText, sourceDigest: hash(sourceText), proofClass: 'direct', freshness: 'current',
+  } as unknown as AceTransformResult['evidence'][number];
+  const auditRecords: SafeAuditRecord[] = [];
+  const audit: GatewayProjectionSecurity['audit'] = {
+    append: (record) => Effect.sync(() => {
+      auditRecords.push(record);
+      return ok(undefined);
+    }),
+  };
+  const request = req();
+  const response = await Effect.runPromise(make({
+    result: { contextText, evidence: [evidence] }, audit,
+  }).projectResponses(request));
+
+  assert.deepEqual(response, ok({
+    kind: 'BLOCK', reasonCode: 'SECRET_DETECTED', baseBodySha256: request.bodySha256,
+  }));
+  const denial = auditRecords.find((record) => record.reasonCode === 'SECRET_DETECTED');
+  assert.deepEqual(denial?.secretDetection, {
+    contextSha256: hash(contextText),
+    matchedEvidence: [{
+      evidenceId: 'ev-secret-diagnostic',
+      citation: 'packages/tests/server/example.test.ts:40-40',
+      sourceDigest: hash(sourceText),
+    }],
+    unmatchedContextMatch: false,
+  });
+  assert.equal(JSON.stringify(denial).includes(sourceText), false);
+});
 test('no policy opt-in means BLOCK, not fallthrough', async () => {
   const response = await Effect.runPromise(make({ deny: true }).projectResponses(req()));
   assert.equal(response._tag, 'Ok');

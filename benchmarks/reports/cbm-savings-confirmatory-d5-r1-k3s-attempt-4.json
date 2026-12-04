@@ -1,0 +1,339 @@
+{
+  "aceProjectionEvidence": {
+    "authorizedPhysicalSends": 18,
+    "cbmOperations": {
+      "get_file_outline": 71,
+      "read_exact_final": 79,
+      "search_graph": 21,
+      "search_graph_request_queued": 21
+    },
+    "cbmProviderVersion": "codebase-memory-mcp/0.12.1",
+    "cbmTraceFailures": {},
+    "cbmTraceRecords": 192,
+    "cbmTraceStatuses": {
+      "success": 192
+    },
+    "dataClasses": [
+      "private_conversation",
+      "private_source"
+    ],
+    "physicalAuthorizations": 18,
+    "preparedBodyHashMatchesWireBodyHash": 18,
+    "projectionReceipts": 18,
+    "projectionRequestIds": [
+      "ace-440acb7b7dd16e4c890e3b2c5def6153",
+      "ace-a0f051a1895c2df785e82c90cd121d74",
+      "ace-6f5ab4e673ff4dbb575fa03680251174",
+      "ace-b460437652edd0233fba4a221877615e",
+      "ace-e064e30c9276014b5d5e42263870e477",
+      "ace-9c8a9fbb74d12fa45fdc85e7631756dc",
+      "ace-f3a50ff95e815c2d402d81c053cb8182",
+      "ace-5d08b8bed983ee590a8aaab08af9eb03",
+      "ace-1c616cedc0473df132d1478ed2defb1f",
+      "ace-b017b4a158b3ec44315a2d106843262b",
+      "ace-4703dc024b4fd45f3101096023068e7d",
+      "ace-80dc0eae23182604813738821888f172",
+      "ace-96c3cf44d41274fd83d5247d8e24b9ca",
+      "ace-5232bf04544991517359253651eacfb6",
+      "ace-9e11a585cf1e484578af3e114bde38b1",
+      "ace-42cdb0e725313be48dbd8e9822d77f26",
+      "ace-3a55b4230da72e16845eb2185861effa",
+      "ace-05048902dc353901a7d9364460d46533"
+    ],
+    "workspaceIds": [
+      "ace-local-workspace-v2"
+    ]
+  },
+  "arms": {
+    "ace": {
+      "aceContextEnabled": true,
+      "answer": "Verified against pinned source `05ad118fd697c28a596690cb6b071b6d5cb6dbd5` (working tree clean). Ranked by similarity to “convert a thrown value into a typed RPC error”:\n\n1. `getTRPCErrorFromUnknown` — exact match: preserves existing `TRPCError`; wraps anything else as `INTERNAL_SERVER_ERROR`. `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:59-84`\n\n2. `caughtErrorToData` — accepts `cause: unknown`, converts it with `getTRPCErrorFromUnknown`, then shapes it into an HTTP error response. `packages/server/src/unstable-core-do-not-import/http/resolveResponse.ts:286-326`\n\n3. `entryCause` — accepts `unknown`, preserves a `TRPCClientError` or converts the value to `TRPCError`. `toEntryError` then constructs a typed `TRPCEntryError` around it. `packages/tanstack-react-query/src/unstable-handles/entryError.ts:54-60`; `packages/tanstack-react-query/src/unstable-handles/load.ts:56-66`\n\n4. `TRPCError` constructor — produces a typed RPC error from an explicitly chosen code and normalizes its optional `cause: unknown` to an `Error`. It does not choose the RPC code based on the thrown value. `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95-121`\n\n5. Specific catch-to-`TRPCError` functions — strong matches, but each assigns a domain-specific code rather than generically normalizing:\n   - `inputValidatorMiddleware`: `packages/server/src/unstable-core-do-not-import/middleware.ts:215-228`\n   - `outputValidatorMiddleware`: `packages/server/src/unstable-core-do-not-import/middleware.ts:331-351`\n   - `memo.read`: `packages/server/src/unstable-core-do-not-import/http/contentType.ts:50-79`\n   - `parseConnectionParamsFromUnknown` and `parseConnectionParamsFromString`: `packages/server/src/unstable-core-do-not-import/http/parseConnectionParams.ts:9-37`, `:43-57`\n   - `decodePath`: `packages/server/src/unstable-core-do-not-import/http/resolveResponse.ts:40-50`\n   - `createURL`: `packages/server/src/adapters/node-http/incomingMessageToRequest.ts:142-163`\n   - `nextAppDirCaller`’s context/FormData catch paths: `packages/server/src/adapters/next-app-dir/nextAppDirCaller.ts:80-112`\n   - WebSocket message parsing catch paths: `packages/server/src/adapters/ws.ts:840-861`, `:865-935`\n   - Next server-action FormData catch: `packages/next/src/app-dir/server.ts:155-170` (constructs a generic error but discards the caught value)\n\n6. Client-side equivalents: `coerceToTRPCClientError` converts an unknown value through `getTRPCErrorFromUnknown`, shapes it, then returns `TRPCClientError`. `TRPCClientError.from` is the general client-error factory, though its declared input is `Error | TRPCErrorResponse | object`, not `unknown`. `packages/client/src/links/localLink.ts:152-170`; `packages/client/src/TRPCClientError.ts:108-142`\n\n7. `getCauseFromUnknown` — a nearby helper, but only converts an unknown value to a native `Error | undefined`; it does not create a tRPC error itself. `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:35-57`\n\nOther functions delegate unknown values to `getTRPCErrorFromUnknown`, rather than implementing a separate conversion: `callRecursive` (`procedureBuilder.ts:753-758`), `createCaller` (`router.ts:562-570`), `tryFormatThrown` (`middleware.ts:280-284`), `nextAppDirCaller`’s `handleError` (`nextAppDirCaller.ts:64-78`), `actionHandler` (`packages/next/src/app-dir/server.ts:194-216`), and `internal_exceptionHandler` (`nodeHTTPRequestHandler.ts:49-82`). Additional adapter/stream boundaries are in `resolveResponse.ts:260-284, 378-398, 421-436, 485-560, 651-706, 823-854`; `ws.ts:231-245, 354-377, 430-458, 475-493, 569-581, 777-796, 946-955`; `stream/sse.ts:181-202`; and `client/src/links/localLink.ts:139-170, 277-295`.\n\n`getErrorFromUnknown` is absent from the searched production source; it is not a finding. `getErrorShape` itself takes an already-typed `TRPCError`, so it is not an unknown-value converter.\n",
+      "answerSha256": "d500a39d14cff6dd3cac838b943358cfb251f541a449e85836822f69233e1610",
+      "bifrostCachedReadTokensSubset": 61568,
+      "bifrostCompletionTokens": 17238,
+      "bifrostContentHiddenResponses": 18,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 18,
+      "bifrostPromptTokensIncludingCached": 1200992,
+      "bifrostSuccessfulStreamingResponses": 18,
+      "bifrostTotalTokens": 1218230,
+      "gatewayBaseUrl": "http://127.0.0.1:18180/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 17,
+      "hermesAuxiliaryInputTokens": 1267,
+      "hermesAuxiliaryOutputTokens": 16,
+      "hermesCachedReadTokensSubset": 61568,
+      "hermesInputTokensMain": 1199725,
+      "hermesOutputTokensMain": 17222,
+      "hermesReasoningTokensSubset": 12694,
+      "hermesSessionId": "local-45f8f914665dbd92e7453d4b505660f11f8af04a00b98844a03312a6c0266fe1",
+      "hermesTerminalToolCalls": 23,
+      "hermesToolCalls": 24,
+      "model": "gpt-6-luna",
+      "modelInvokedContextToolCalls": 0,
+      "privateEvidenceArtifacts": {
+        "answerSha256": "d500a39d14cff6dd3cac838b943358cfb251f541a449e85836822f69233e1610",
+        "bifrostMetadataSha256": "c0ca08c8763d1e578c1786b1dbe194054d2e5afbcff837ce799fd6c69d6d9ad9",
+        "sessionExportSha256": "a2b127beaa2e8c1c997e212086c4d085ffaa561e8fd7ba1c0d48a5b344b94a28",
+        "taskShellSummarySha256": "1ec813d65d13c96a2fa08ef4fc864056fd3a4b435daa047f8e2737865673deb0",
+        "usageReconciliationSha256": "e470d907fe352fce8e27d58775bdebe46a875515dc12eb0edd6f735bf469c8da",
+        "usageSha256": "07da8398d9bb6c7945c12f2da9fbdca167eaa36d27811fb5bdf5ed01a22abb56"
+      },
+      "provider": "openai-codex",
+      "qualityResult": "PARTIAL; preliminary unblinded source-oracle review",
+      "qualityScore": 0.5,
+      "reasoningEffort": "xhigh",
+      "sessionExportSha256": "a2b127beaa2e8c1c997e212086c4d085ffaa561e8fd7ba1c0d48a5b344b94a28",
+      "taskShellSshSessionStarts": 30,
+      "terminalBackend": "k3s-task-shell",
+      "terminalIsolationVerified": true,
+      "terminalToolCalls": 23,
+      "totalTokensIncludingAuxiliary": 1218230,
+      "unsafeTerminalIntents": [],
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "logstoreSettled": true,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "wallClockSeconds": 534.21
+    },
+    "baseline": {
+      "aceContextEnabled": false,
+      "answer": "Verified against pinned source `05ad118fd697c28a596690cb6b071b6d5cb6dbd5`.\n\nRanked by similarity to “convert thrown value into typed RPC error”:\n\n1. `getTRPCErrorFromUnknown(cause)` — exact match. Returns existing `TRPCError` values unchanged; otherwise creates an `INTERNAL_SERVER_ERROR` and preserves the cause and, when available, its stack.  \n   `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:59–84`\n\n2. `coerceToTRPCClientError(cause)` — exact client-side counterpart in the local link. Accepts `unknown`, preserves existing `TRPCClientError`s, otherwise normalizes through `getTRPCErrorFromUnknown`, shapes the error, and returns a `TRPCClientError`.  \n   `packages/client/src/links/localLink.ts:152–170`\n\n3. `TRPCError` constructor — constructs the typed server error from a code and optional `unknown` cause.  \n   `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95–121`\n\n4. `TRPCClientError.from(_cause)` — converts a server error response, `Error`, or object into the typed client error, preserving an existing client error. This is a client-side analogue, not a server `TRPCError` normalizer.  \n   `packages/client/src/TRPCClientError.ts:108–143`\n\n5. `getCauseFromUnknown(cause)` — lower-level normalization used by the `TRPCError` constructor: passes through `Error`s, wraps primitives or objects, and returns `undefined` for selected values. It produces an `Error`, not a tRPC error by itself.  \n   `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:35–57`\n\n6. `caughtErrorToData(cause, errorOpts)` — accepts an unknown caught value, converts it with `getTRPCErrorFromUnknown`, then shapes and serializes it.  \n   `packages/server/src/unstable-core-do-not-import/http/resolveResponse.ts:286–329`\n\n7. Adapter wrappers that delegate to the generic normalizer:\n   - `internal_exceptionHandler` accepts `cause: unknown` and converts it before shaping the response: `packages/server/src/adapters/node-http/nodeHTTPRequestHandler.ts:49–73`.\n   - `handleError` inside `nextAppDirCaller` normalizes an unknown cause and rethrows the resulting tRPC error: `packages/server/src/adapters/next-app-dir/nextAppDirCaller.ts:60–78`.\n   - `errorShape` in the WebSocket adapter catches shaping failures and normalizes them for reporting: `packages/server/src/adapters/ws.ts:354–366`.\n\nAlso verified the direct catch-to-`TRPCError` construction sites that map failures to specific codes rather than generic `INTERNAL_SERVER_ERROR`s:\n\n- `parseConnectionParamsFromUnknown` and `parseConnectionParamsFromString`: `packages/server/src/unstable-core-do-not-import/http/parseConnectionParams.ts:9–38, 43–57`\n- `memo`’s `read` path: `packages/server/src/unstable-core-do-not-import/http/contentType.ts:50–79`\n- `decodePath`: `packages/server/src/unstable-core-do-not-import/http/resolveResponse.ts:40–50`\n- Input and output validator middleware: `packages/server/src/unstable-core-do-not-import/middleware.ts:215–229, 331–355`\n- Context creation and FormData conversion in `nextAppDirCaller`: `packages/server/src/adapters/next-app-dir/nextAppDirCaller.ts:80–90, 100–112`\n- WebSocket message decoding/parsing: `packages/server/src/adapters/ws.ts:850–855, 917–921`\n- `createURL`: `packages/server/src/adapters/node-http/incomingMessageToRequest.ts:142–162`\n\n`getErrorFromUnknown` is not a defined symbol in the pinned source; its only literal occurrence is a negative stack-trace assertion at `packages/tests/server/errors.test.ts:382`. It is not ranked as a finding. `getErrorShape` itself takes an already-typed `TRPCError` and produces the client-facing shape (`packages/server/src/unstable-core-do-not-import/error/getErrorShape.ts:11–28`), so it is downstream of these conversions.\n",
+      "answerSha256": "887aaf6cbc1b981d097ff66d388f9cd8abd204502497471449ad9866a314a931",
+      "bifrostCachedReadTokensSubset": 302848,
+      "bifrostCompletionTokens": 13341,
+      "bifrostContentHiddenResponses": 11,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 11,
+      "bifrostPromptTokensIncludingCached": 366174,
+      "bifrostSuccessfulStreamingResponses": 11,
+      "bifrostTotalTokens": 379515,
+      "gatewayBaseUrl": "http://127.0.0.1:18181/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 10,
+      "hermesAuxiliaryInputTokens": 337,
+      "hermesAuxiliaryOutputTokens": 15,
+      "hermesCachedReadTokensSubset": 302848,
+      "hermesInputTokensMain": 365837,
+      "hermesOutputTokensMain": 13326,
+      "hermesReasoningTokensSubset": 10634,
+      "hermesSessionId": "local-0ee2c4cc31f6b339128afbc96c89f69b37591369685a895f29a1f2b1ba006b22",
+      "hermesTerminalToolCalls": 18,
+      "hermesToolCalls": 18,
+      "model": "gpt-6-luna",
+      "modelInvokedContextToolCalls": 0,
+      "privateEvidenceArtifacts": {
+        "answerSha256": "887aaf6cbc1b981d097ff66d388f9cd8abd204502497471449ad9866a314a931",
+        "bifrostMetadataSha256": "af1c3c96bb406ad2511a3d049824f1011897593ed07fad6aa766d187acbcf93c",
+        "sessionExportSha256": "74f223047ffe99442fc7ed40aa6f1c152c09a9ecd19a0c5186523364b0ef6ebe",
+        "taskShellSummarySha256": "1d5c80551e97ba0653ee9e2dc13fc4f61a6f1baf55a1d11cab77408b535fc6aa",
+        "usageReconciliationSha256": "e470d907fe352fce8e27d58775bdebe46a875515dc12eb0edd6f735bf469c8da",
+        "usageSha256": "ec937f163946c043f36a1689f0985aec216b9ce45d029a3088930ecc9928bd5d"
+      },
+      "provider": "openai-codex",
+      "qualityResult": "PARTIAL; preliminary unblinded source-oracle review",
+      "qualityScore": 0.5,
+      "reasoningEffort": "xhigh",
+      "sessionExportSha256": "74f223047ffe99442fc7ed40aa6f1c152c09a9ecd19a0c5186523364b0ef6ebe",
+      "taskShellSshSessionStarts": 25,
+      "terminalBackend": "k3s-task-shell",
+      "terminalIsolationVerified": true,
+      "terminalToolCalls": 18,
+      "totalTokensIncludingAuxiliary": 379515,
+      "unsafeTerminalIntents": [],
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "logstoreSettled": true,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "wallClockSeconds": 267.62
+    }
+  },
+  "attemptNumber": 4,
+  "comparison": {
+    "acceptedTask": false,
+    "acePercentAboveBaseline": 221.0,
+    "aceToBaselineTerminalToolCallRatio": 1.2778,
+    "aceToBaselineTokenRatio": 3.21,
+    "aceToBaselineWallClockRatio": 1.9962,
+    "aceTokensAboveBaseline": 838715,
+    "aceTotalTokens": 1218230,
+    "baselineTotalTokens": 379515,
+    "benchmarkConclusion": "NOT_EVALUATED; this is one paired row, not the full D1-D5/Harbor result",
+    "eligibleForConfirmatoryEconomics": false,
+    "observationStatus": "valid paired usage observation; not an accepted-task economics row",
+    "quality": "PARTIAL in both arms; scores are preliminary and unblinded"
+  },
+  "costLedger": {
+    "cashCost": "unknown",
+    "indexAndInfrastructureCost": "unknown",
+    "subscriptionBilling": "included"
+  },
+  "executionStatus": "valid_paired_observation_quality_partial_unblinded",
+  "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+  "hermesIntegrationSourceCommit": "4b37dd6f85e1f7efab681ebcfb1b7a76086f66a7",
+  "limitations": [
+    "This is one of 15 pre-registered CBM question pairs, not a benchmark-level conclusion.",
+    "D5 quality is PARTIAL in both arms and has not received a blind grade; neither arm counts as an accepted task.",
+    "The observed ACE token ratio is higher than baseline and cannot be called a saving.",
+    "The upstream published 120x report is not an exact reproduction because its original prompts and raw artifacts are unavailable.",
+    "Subscription usage is reported as included; no cash price is inferred from the usage response.",
+    "Gateway request and response content logging was disabled; only usage metadata, content-hidden indicators, receipts, hashes and redacted terminal results are retained.",
+    "D1-D5 repetitions beyond this row and the ten paired Harbor tasks remain open."
+  ],
+  "order": [
+    "baseline",
+    "ace"
+  ],
+  "pairId": "D5-r1",
+  "planSha256": "cdba905b7a683311772be14e0abfdd7432093dd8b58216997918f4025e2a866e",
+  "previousAttempts": [
+    {
+      "attempt": 1,
+      "evidencePath": "pairs/D5-r1/baseline-attempt-1-excluded-terminal-sandbox-not-loaded",
+      "status": "excluded"
+    },
+    {
+      "attempt": 2,
+      "evidencePath": "pairs/D5-r1/baseline-attempt-2-preload-without-wrapper",
+      "status": "excluded"
+    },
+    {
+      "attempt": 3,
+      "evidencePath": "pairs/D5-r1/baseline-attempt-3-preload-without-wrapper",
+      "status": "excluded"
+    }
+  ],
+  "qualityAssessment": {
+    "ace": {
+      "grade": "PARTIAL",
+      "missing": "The related middleware-factory finding and a source-cited wire formatter finding are incomplete.",
+      "score": 0.5
+    },
+    "baseline": {
+      "grade": "PARTIAL",
+      "missing": "The related middleware-factory finding is omitted.",
+      "score": 0.5
+    },
+    "blindArmLabels": false,
+    "method": "source-oracle review after unblinding arm labels",
+    "note": "The core normalizer is correct in both answers. The plan-required blind quality grade remains open.",
+    "status": "PRELIMINARY_NOT_ACCEPTED"
+  },
+  "question": {
+    "dimension": "Cross-cutting/semantic",
+    "id": "D5",
+    "prompt": "(graph-favoring) Find all functions that construct or normalize a tRPC error from an unknown thrown value even when they do not literally contain the substring `getErrorShape` -- semantic siblings of error-shaping (`getTRPCErrorFromUnknown` [verify], `getErrorFromUnknown` [verify], `TRPCError` construction sites). Rank by semantic similarity to the concept `convert thrown value into typed RPC error`.",
+    "promptSha256": "08947e18e7bb8882669c3288347f4373f6f4cbdf6f8771ab4be98b6529ed0fad",
+    "rubric": "PASS=1, PARTIAL=0.5, FAIL=0; judge each arm against the source oracle and cite evidence.",
+    "runInstruction": "Verify each candidate against the pinned source. Do not rank absent symbols as findings; cite exact paths and ranges.",
+    "sourceCommit": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "sourceOracle": {
+      "absent": [
+        "getErrorFromUnknown"
+      ],
+      "present": [
+        {
+          "kind": "normalizer",
+          "line": 64,
+          "path": "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts",
+          "symbol": "getTRPCErrorFromUnknown"
+        },
+        {
+          "kind": "typed error class",
+          "line": 95,
+          "path": "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts",
+          "symbol": "TRPCError"
+        },
+        {
+          "kind": "wire error formatter",
+          "line": 11,
+          "path": "packages/server/src/unstable-core-do-not-import/error/getErrorShape.ts",
+          "symbol": "getErrorShape"
+        },
+        {
+          "kind": "middleware factory",
+          "line": 155,
+          "path": "packages/server/src/unstable-core-do-not-import/middleware.ts",
+          "symbol": "createMiddlewareFactory"
+        }
+      ],
+      "scoringNote": "The primary answer is getTRPCErrorFromUnknown; TRPCError construction and wire formatting are related but distinct operations."
+    },
+    "sourceOracleSha256": "0d2086a6b1aa02a0515981345fe06bab1bed4a18fb5ce8331f06821d5858461f",
+    "sourcePath": "docs/EVALUATION_PLAN.md",
+    "sourceRef": "v0.12.1",
+    "sourceRepository": "DeusData/codebase-memory-mcp"
+  },
+  "questionManifestSha256": "b7f6f103a9807ec9c7bf7956e630cc3d847bd4e08a6c31633f8d5eaf495cbcbd",
+  "schemaVersion": 1,
+  "sourceCommit": "32eac9bda3e74bff0c662757cf2e36a22e6f75de",
+  "storePolicy": {
+    "evidenceType": "pinned Hermes source contract",
+    "requestBodiesRetainedForWireInspection": false,
+    "sourceCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+    "sourceFiles": [
+      "agent/transports/codex.py:784",
+      "agent/codex_responses_adapter.py:1034",
+      "agent/codex_responses_adapter.py:1042"
+    ],
+    "storeFalse": true
+  },
+  "taskShellEvidence": {
+    "backend": "k3s-task-shell",
+    "cbmCliAvailableInPod": false,
+    "hermesFileSyncEnabled": false,
+    "hostTmpdir": "/tmp",
+    "imageId": "sha256:cb64fc9358b40ffe4536fbf6dfa355aeb0a1817631eadecb2502c0e48dfacb0a",
+    "manifestSha256": "be6bed7fd619e4100076a86f65d3b20ff98c177599505875fccef32906a20638",
+    "networkEgressProbe": "NOT_RUN",
+    "networkPolicyEgress": "deny-all configured",
+    "nixImageDefinitionSha256": "6d723b09f75fdf25f8bec8bf2575c01a02cfb85e6d89e92ac5e25937b76594d8",
+    "oauthFilesVisible": false,
+    "pod": "c08-hermes-task-shell",
+    "preflightByArm": {
+      "ace": {
+        "arm": "ace",
+        "cbmCliAvailableInPod": false,
+        "fileSyncEnabled": false,
+        "gatewayModelRequests": 0,
+        "oauthFilesVisible": false,
+        "provider": "pinned Hermes SSHEnvironment",
+        "sshPrivateKeyVisible": false,
+        "sshSessionStartDelta": 4,
+        "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+        "terminalBackend": "k3s-task-shell",
+        "tmpdir": "/tmp",
+        "workspaceReadOnly": true
+      },
+      "baseline": {
+        "arm": "baseline",
+        "cbmCliAvailableInPod": false,
+        "fileSyncEnabled": false,
+        "gatewayModelRequests": 0,
+        "oauthFilesVisible": false,
+        "provider": "pinned Hermes SSHEnvironment",
+        "sshPrivateKeyVisible": false,
+        "sshSessionStartDelta": 4,
+        "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+        "terminalBackend": "k3s-task-shell",
+        "tmpdir": "/tmp",
+        "workspaceReadOnly": true
+      }
+    },
+    "provider": "pinned Hermes SSHEnvironment",
+    "sshPrivateKeyVisible": false,
+    "workspaceReadOnly": true
+  },
+  "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "title": "Codebase Memory savings evaluation: D5-r1 paired observation (K3s task shell, attempt 4)"
+}

@@ -17,6 +17,17 @@ own private `cbm-daemon-<uid>` directory under the configured runtime
 parent; ACE does not create an unused sibling. The persisted index can be
 reused and updated after a restart.
 
+The default registration uses the stable ID `ace-local-workspace-v2` and
+mounts the ACE checkout read-only at `/workspace/Hybrid-RAG`. For another local
+Git checkout, set `ACE_LOCAL_WORKSPACE_ROOT` to its canonical host path and
+`ACE_LOCAL_WORKSPACE_ID` to a new stable ID before `make install-local`. The
+selected host checkout remains read-only, and the same workspace ID is rendered
+into Bifrost and ACE. The default ID keeps its existing /workspace/Hybrid-RAG
+container root; another ID receives an isolated /workspace/ace-<id> root so
+persistent workspace records retain their original root binding. Reuse an ID
+only for the same source root; retained workspace records are not reassigned or
+deleted.
+
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration
 remains in the PVC, and the new ID avoids rewriting that persisted root.

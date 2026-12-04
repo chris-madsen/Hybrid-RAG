@@ -1,5 +1,5 @@
 import { Effect, Option } from 'effect';
-import { type DataClass } from '../domain/policy.js';
+import { type DataClass, type SafeSecretDetectionAuditDetails } from '../domain/policy.js';
 import { containsLikelySecret } from '../domain/sensitive-text.js';
 import { makeWorkspaceId } from '../domain/workspace.js';
 import { ok, type Result } from '../domain/result.js';
@@ -32,6 +32,7 @@ const permitProjection = (
   req: ResponsesProjectionRequest,
   security: GatewayProjectionSecurity,
   secretDetected: boolean,
+  secretDetection?: SafeSecretDetectionAuditDetails,
 ): Effect.Effect<Result<{ allowed: boolean; reasonCode: string }, DomainError>> =>
   Effect.gen(function* () {
     const workspace = makeWorkspaceId(req.workspaceId);
@@ -62,7 +63,11 @@ const permitProjection = (
       workspaceId: workspace.value, operation: 'gateway_llm_projection',
       destination: 'other_external', dataClasses: classify(req),
       paths: [], secretDetected,
-    }, req.requestId, { clock: security.clock, audit: security.audit });
+    }, req.requestId, {
+      clock: security.clock,
+      audit: security.audit,
+      ...(secretDetection === undefined ? {} : { secretDetection }),
+    });
     if (authorized._tag === 'Err') return authorized;
     return ok({ allowed: authorized.value.decision.outcome === 'allowed', reasonCode: authorized.value.decision.reasonCode });
   });
@@ -175,8 +180,21 @@ export const makeResponsesProjectionService = (
       return block(request, 'TRANSFORM_INCONSISTENT_CONTEXT_EVIDENCE');
     }
     if (containsLikelySecret(result.contextText)) {
-      // Preserve the denial in the audit sink before exiting.
-      const denied = yield* permitProjection(request, security, true);
+      // Keep the denial fail-closed while recording only local source identifiers,
+      // citations and digests so an operator can distinguish a fixture from a credential.
+      const matchedEvidence = result.evidence
+        .filter((evidence) => containsLikelySecret(evidence.content))
+        .map((evidence) => ({
+          evidenceId: String(evidence.evidenceId),
+          citation: evidence.citation,
+          ...(evidence.sourceDigest === undefined ? {} : { sourceDigest: String(evidence.sourceDigest) }),
+        }));
+      const secretDetection: SafeSecretDetectionAuditDetails = {
+        contextSha256: sha256(result.contextText),
+        matchedEvidence,
+        unmatchedContextMatch: matchedEvidence.length === 0,
+      };
+      const denied = yield* permitProjection(request, security, true, secretDetection);
       if (denied._tag === 'Err') return denied;
       return block(request, denied.value.reasonCode);
     }

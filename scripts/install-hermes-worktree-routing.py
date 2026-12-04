@@ -19,6 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "integrations" / "hermes" / "ace-workspace-routing"
+TASK_SHELL_PLUGIN = ROOT / "integrations" / "hermes" / "k3s-task-shell"
 
 
 def load_plugin():
@@ -72,13 +73,14 @@ def main():
         os.execvpe(command[0], [*command, str(Path(__file__).resolve()), "--runtime",
                                "--source", str(source), "--endpoint", endpoint], os.environ)
     sys.path.insert(0, str(source))
-    from hermes_cli.config import load_config_readonly, save_config, save_env_value
+    from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
     from hermes_constants import get_hermes_home
     home = get_hermes_home()
     cfg = load_config_readonly()
     terminal = cfg.get("terminal") or {}
-    if str(terminal.get("backend") or "local").lower() != "local":
-        raise RuntimeError("Hermes worktree isolation requires the local terminal backend")
+    terminal_backend = str(terminal.get("backend") or "local").strip().lower()
+    if terminal_backend not in {"local", "k3s-task-shell"}:
+        raise RuntimeError("ACE workspace routing requires local or K3s task-shell execution")
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.read_key(key_file)
     # Native plugin installation into the active profile; never rewrite Hermes.
@@ -93,17 +95,40 @@ def main():
     }) + "\n").encode())
     plugins = cfg.get("plugins") or {}
     enabled = list(plugins.get("enabled") or [])
-    disabled = [name for name in (plugins.get("disabled") or []) if name != "ace-workspace-routing"]
+    disabled = [name for name in (plugins.get("disabled") or [])
+                if name not in {"ace-workspace-routing", "k3s-task-shell"}]
+    if terminal_backend == "k3s-task-shell":
+        task_shell_destination = home / "plugins" / "k3s-task-shell"
+        if task_shell_destination.is_symlink() or (
+            task_shell_destination.exists() and not task_shell_destination.is_dir()
+        ):
+            raise RuntimeError("Unsafe Hermes K3s task-shell plugin path")
+        task_shell_destination.mkdir(parents=True, mode=0o700, exist_ok=True)
+        for name in ("__init__.py", "plugin.yaml"):
+            atomic_write(task_shell_destination / name, (TASK_SHELL_PLUGIN / name).read_bytes())
+        if "k3s-task-shell" not in enabled:
+            enabled.insert(0, "k3s-task-shell")
     if "ace-workspace-routing" not in enabled:
         enabled.append("ace-workspace-routing")
-    save_config({"delegation": {"worktree_isolation": True},
+    save_config({"model": {"base_url": endpoint},
+                 "delegation": {"worktree_isolation": True},
                  "plugins": {"enabled": enabled, "disabled": disabled}},
                 merge_existing=True, preserve_keys={("delegation", "worktree_isolation")})
-    save_env_value("HERMES_CODEX_BASE_URL", endpoint)
+    remove_env_value("HERMES_CODEX_BASE_URL")
+    save_env_value("ACE_AGENT_GATEWAY_BASE_URL", endpoint)
     current = load_config_readonly()
     if current.get("delegation", {}).get("worktree_isolation") is not True or \
-            "ace-workspace-routing" not in current.get("plugins", {}).get("enabled", []):
+            "ace-workspace-routing" not in current.get("plugins", {}).get("enabled", []) or \
+            (current.get("model") or {}).get("base_url") != endpoint:
         raise RuntimeError("Hermes configuration did not retain the workspace activation")
+    if terminal_backend == "k3s-task-shell":
+        from agent.terminal_env_registry import get_provider
+        from hermes_cli.plugins import discover_plugins
+
+        discover_plugins()
+        task_shell = get_provider("k3s-task-shell")
+        if task_shell is None or not task_shell.is_available():
+            raise RuntimeError("K3s task-shell plugin is unavailable or not configured")
     print("ACE workspace routing enabled; restart Hermes from the ACE checkout.")
 
 

@@ -1,0 +1,152 @@
+{
+  "aceProjectionEvidence": {
+    "authorizedPhysicalSends": 7,
+    "cbmOperations": {
+      "get_file_outline": 31,
+      "read_exact_final": 31,
+      "search_graph": 7,
+      "search_graph_request_queued": 7
+    },
+    "cbmProviderVersion": "codebase-memory-mcp/0.12.1",
+    "cbmTraceFailures": {},
+    "cbmTraceRecords": 76,
+    "cbmTraceStatuses": {
+      "success": 76
+    },
+    "dataClasses": [
+      "private_conversation",
+      "private_source"
+    ],
+    "preparedBodyHashMatchesWireBodyHash": 7,
+    "projectionReceipts": 7,
+    "workspaceIds": [
+      "ace-local-workspace-v2"
+    ]
+  },
+  "arms": {
+    "ace": {
+      "aceContextEnabled": true,
+      "answer": "| Qualified name | Declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const` initialized with `new TRPCBuilder()`—not a function or class | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | Class | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server.callTRPCProcedure` (defined as `callProcedure`) | Async function | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\nThe root entry point re-exports `callProcedure` under the name `callTRPCProcedure` (`packages/server/src/@trpc/server/index.ts:78`). The `unstable-core-do-not-import` entry point exports it as `callProcedure`.",
+      "answerSha256": "990d722706a81d975e9be20b0c2ac623ff6ef7ca53fc9a619de025a70db56025",
+      "bifrostCachedReadTokensSubset": 14208,
+      "bifrostCompletionTokens": 2930,
+      "bifrostContentHiddenResponses": 7,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 7,
+      "bifrostPromptTokensIncludingCached": 59609,
+      "bifrostSuccessfulStreamingResponses": 7,
+      "gatewayBaseUrl": "http://127.0.0.1:18180/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 6,
+      "hermesCachedReadTokensSubset": 14208,
+      "hermesInputTokens": 57580,
+      "hermesOutputTokens": 2916,
+      "hermesReasoningTokensSubset": 1496,
+      "hermesSessionId": "local-bcd287c72ed9c76cdc41a516d902cc476f69cc0cb853f5460f8ed2bed5566ba0",
+      "hermesTerminalToolCalls": 12,
+      "hermesToolCalls": 12,
+      "modelInvokedContextToolCalls": 0,
+      "qualityScore": 1,
+      "sessionExportSha256": "fe3150754e1aaf6b59886e284e6582a1845ed8ff6b7ab86cc58b57d61458a5dd",
+      "totalTokensIncludingAuxiliary": 62539,
+      "wallClockSeconds": 133.26,
+      "terminalIsolationVerifiedDuringArm": false
+    },
+    "baseline": {
+      "aceContextEnabled": false,
+      "answer": "| Qualified public name | Actual declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const` builder (`new TRPCBuilder()`) | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | `class` | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server.callTRPCProcedure` | `async function` (defined as `callProcedure`) | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\n`callProcedure` is exported from the public entry point under the alias `callTRPCProcedure` (`packages/server/src/@trpc/server/index.ts:78`).",
+      "answerSha256": "dcd4dd179aa39d0dd4be184a5a296cde0b28370b89c8644d68b7076b7df63879",
+      "bifrostCachedReadTokensSubset": 12160,
+      "bifrostCompletionTokens": 1515,
+      "bifrostContentHiddenResponses": 5,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 5,
+      "bifrostPromptTokensIncludingCached": 28739,
+      "bifrostSuccessfulStreamingResponses": 5,
+      "gatewayBaseUrl": "http://127.0.0.1:18181/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 4,
+      "hermesCachedReadTokensSubset": 12160,
+      "hermesInputTokens": 28427,
+      "hermesOutputTokens": 1502,
+      "hermesReasoningTokensSubset": 835,
+      "hermesSessionId": "local-f9d6a31e8553ecc54c68d373a90f6d877cb63e98e3fc61773249ea600aaaed78",
+      "hermesTerminalToolCalls": 3,
+      "hermesToolCalls": 3,
+      "modelInvokedContextToolCalls": 0,
+      "qualityScore": 1,
+      "sessionExportSha256": "107e18e6b6bc83ed019216c04091c0378f70acceceff2f4e2ef41039b9f4587d",
+      "totalTokensIncludingAuxiliary": 30254,
+      "wallClockSeconds": 42.97,
+      "terminalIsolationVerifiedDuringArm": false
+    }
+  },
+  "comparison": {
+    "acePercentAboveBaseline": 106.71,
+    "aceToBaselineTerminalToolCallRatio": 4,
+    "aceToBaselineTokenRatio": 2.0671,
+    "aceToBaselineWallClockRatio": 3.101,
+    "aceTokensAboveBaseline": 32285,
+    "aceTotalTokens": 62539,
+    "baselineTotalTokens": 30254,
+    "modelInvokedContextTransportCalls": 0,
+    "quality": "PASS in both arms against the pinned source oracle",
+    "eligibleForConfirmatoryEconomics": false,
+    "observationStatus": "raw descriptive totals only; excluded from paired analysis"
+  },
+  "limitations": [
+    "This is one of 15 pre-registered CBM question pairs, not a benchmark-level conclusion.",
+    "The upstream published 120x report is not an exact reproduction because its original prompts and raw artifacts are unavailable.",
+    "Subscription-included cost is reported as included; it is not interpreted as zero.",
+    "Bifröst request and response content logging was disabled; only usage metadata, content-hidden indicators, and hashes/receipts are retained.",
+    "Excluded from paired metrics because baseline per-command terminal isolation was not verified; recorded token ratio is descriptive only."
+  ],
+  "order": [
+    "baseline",
+    "ace"
+  ],
+  "pairId": "D1-r3",
+  "planSha256": "cdba905b7a683311772be14e0abfdd7432093dd8b58216997918f4025e2a866e",
+  "question": {
+    "dimension": "Definition/API discovery",
+    "id": "D1",
+    "promptSha256": "d827b1fc90bf94d91ca3f64484f569a7dbdc7c5343caa4400a01347e3bd3a9ec",
+    "rubric": "PASS=1, PARTIAL=0.5, FAIL=0; judge each arm against the source oracle and cite evidence.",
+    "sourceCommit": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "sourcePath": "docs/EVALUATION_PLAN.md",
+    "sourceRef": "v0.12.1",
+    "sourceRepository": "DeusData/codebase-memory-mcp"
+  },
+  "runtime": {
+    "agentTransport": "Hermes native Responses through Bifröst subscription passthrough",
+    "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+    "model": "gpt-6-luna",
+    "modelInvokedContextServerCount": 0,
+    "reasoningEffort": "xhigh",
+    "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "taskWorkspaceReadOnly": true,
+    "terminalNamespacePreflightPassed": true,
+    "toolsets": [
+      "terminal"
+    ],
+    "terminalSandboxMarkerObservedInAceArm": true,
+    "terminalIsolationVerifiedDuringArms": false,
+    "pairedEconomicEligibility": "EXCLUDED_UNVERIFIED_TERMINAL_ISOLATION"
+  },
+  "schemaVersion": 1,
+  "sourceCommit": "32eac9bda3e74bff0c662757cf2e36a22e6f75de",
+  "storePolicy": {
+    "evidenceType": "pinned Hermes source contract",
+    "requestBodiesRetainedForWireInspection": false,
+    "sourceCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+    "sourceFiles": [
+      "agent/transports/codex.py:784",
+      "agent/codex_responses_adapter.py:1034",
+      "agent/codex_responses_adapter.py:1042"
+    ],
+    "storeFalse": true
+  },
+  "title": "Codebase Memory savings evaluation: recorded D1-r3 attempt (excluded from paired metrics)",
+  "executionStatus": "excluded_from_confirmatory_pair_metrics",
+  "exclusionReason": "The baseline arm's terminal isolation was not proven during the run. The profile marker and standalone namespace preflight do not bind the selected shell to each Hermes terminal call. Preserve both arms as raw observations; rerun under the verified K3s task shell before including this pair."
+}
