@@ -228,10 +228,36 @@ provider = get_provider("k3s-task-shell")
 assert provider is not None, "the selected K3s task-shell provider must be registered"
 assert provider.is_available(), "the selected K3s task-shell provider must be configured"
 assert provider.default_cwd == "/workspace/trpc"
+assert provider.skip_container_guards is False
+assert provider.session_isolated_when_nonpersistent is False
 assert {"HERMES_HOME", "ACE_AGENT_TASK_SHELL_KEY", "ACE_AGENT_GATEWAY_BASE_URL",
         "TMPDIR", "TMP", "TEMP"}.issubset(provider.strip_env_keys)
 provider_module = sys.modules[provider.__class__.__module__]
 real_k3s_environment = provider_module.K3sSSHEnvironment
+# No network: exercise the exact native SSH command seam without a connection.
+ssh_base = provider_module.SSHEnvironment
+native_build = ssh_base._build_ssh_command
+native_popen = provider_module._popen_bash
+native_calls = []
+def fake_build(self, extra_args=None, send_env=()):
+    native_calls.append(tuple(send_env))
+    return ["ssh", "task@127.0.0.1"]
+def fake_popen(argv, stdin_data):
+    return argv, stdin_data
+ssh_base._build_ssh_command = fake_build
+provider_module._popen_bash = fake_popen
+try:
+    ssh_environment = object.__new__(real_k3s_environment)
+    command = ssh_environment._build_ssh_command(send_env=("FIXTURE_HOST_SECRET",))
+    assert "FIXTURE_HOST_SECRET" not in command
+    assert "ForwardAgent=no" in command and "ControlPath=none" in command
+    assert "IdentityAgent=none" in command and "/dev/null" in command
+    argv, stdin = ssh_environment._run_bash("printf test", stdin_data="fixture")
+    assert stdin == "fixture" and "FIXTURE_HOST_SECRET" not in argv
+    assert native_calls == [(), ()]
+finally:
+    ssh_base._build_ssh_command = native_build
+    provider_module._popen_bash = native_popen
 created_environments = []
 class SSHEnvironmentProbe:
     def __init__(self, **kwargs):
@@ -263,6 +289,34 @@ finally:
     clear_session_cwd(task)
 assert routed["extra_headers"]["x-bf-ace-workspace"] == "root"
 assert routed["extra_headers"]["x-bf-session-id"] == "k3s-root-session"
+assert len(relay_calls) == 1
+
+# A session in the ACE checkout is not the selected external host workspace.
+record_session_cwd(task, sys.argv[2])
+try:
+    try:
+        conversation_loop.run_conversation(root_agent, "wrong host root", task_id=task)
+    except RuntimeError as exc:
+        assert str(exc) == "ACE_HERMES_WORKSPACE_OUTSIDE_ROOT"
+    else:
+        raise AssertionError("an unrelated host checkout acquired the remote root selector")
+finally:
+    clear_session_cwd(task)
+assert len(relay_calls) == 1
+
+# Scope-aware backend selection, not the static terminal config, controls routing.
+from tools import terminal_tool
+native_scope = terminal_tool._session_scope
+terminal_tool._session_scope = lambda: types.SimpleNamespace(env_type="ssh")
+try:
+    try:
+        conversation_loop.run_conversation(root_agent, "wrong backend", task_id=task)
+    except RuntimeError as exc:
+        assert str(exc) == "ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE"
+    else:
+        raise AssertionError("an unsupported effective terminal backend was admitted")
+finally:
+    terminal_tool._session_scope = native_scope
 assert len(relay_calls) == 1
 
 child_task = "k3s-child-session"

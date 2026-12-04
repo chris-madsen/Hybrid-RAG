@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import stat
 
 from agent.terminal_env_provider import TerminalEnvironmentProvider
 from tools.environments.ssh import SSHEnvironment
+from tools.environments.base_output import _popen_bash
+from tools.environments.remote_common import bash_argv
 
 _HOST = "ACE_AGENT_TASK_SHELL_HOST"
 _USER = "ACE_AGENT_TASK_SHELL_USER"
@@ -62,6 +66,29 @@ class K3sSSHEnvironment(SSHEnvironment):
     def execute(self, command: str, cwd: str = "", **kwargs):
         return super().execute(command, _remote_cwd(cwd, self._workspace_root), **kwargs)
 
+    def _build_ssh_command(self, extra_args=None, send_env=()):
+        # This fixed task boundary never forwards operator environment or
+        # agent credentials, and cannot attach to a pre-existing SSH master.
+        # Keep upstream connection/authentication and command construction.
+        command = super()._build_ssh_command(extra_args=extra_args, send_env=())
+        return [command[0], "-F", "/dev/null",
+                "-o", "ForwardAgent=no", "-o", "IdentityAgent=none",
+                "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
+                "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                "-o", "ControlPersist=no", *command[1:]]
+
+    def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
+        # The pinned generic SSH backend intentionally loads and forwards
+        # skill/profile passthrough values. That is not this provider's contract.
+        return _popen_bash(
+            self._build_ssh_command() + bash_argv(shlex.quote(cmd_string), login), stdin_data)
+
+    def cleanup(self):
+        # No file synchronization or multiplex master is created by this
+        # provider; the remote task pod's lifecycle belongs to its operator.
+        # Do not let upstream SSH cleanup close another environment's master.
+        return None
+
 
 class K3sTaskShell(TerminalEnvironmentProvider):
     @property
@@ -81,8 +108,14 @@ class K3sTaskShell(TerminalEnvironmentProvider):
         return _STRIPPED_ENV
 
     @property
+    def skip_container_guards(self) -> bool:
+        # The task pod has a host source mount. Keep ordinary command guards.
+        return False
+
+    @property
     def session_isolated_when_nonpersistent(self) -> bool:
-        return True
+        # A new SSH environment is not a separate pod or filesystem.
+        return False
 
     def is_available(self) -> bool:
         host = os.environ.get(_HOST, "")
@@ -93,7 +126,7 @@ class K3sTaskShell(TerminalEnvironmentProvider):
             port = int(os.environ.get(_PORT, ""))
         except ValueError:
             return False
-        if host != "127.0.0.1" or not user or not (1 <= port <= 65535):
+        if host != "127.0.0.1" or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]*", user) or not (1 <= port <= 65535):
             return False
         if not cwd.startswith("/workspace/") or ".." in Path(cwd).parts:
             return False

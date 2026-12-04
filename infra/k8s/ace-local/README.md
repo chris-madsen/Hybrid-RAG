@@ -23,14 +23,21 @@ Git checkout, set `ACE_LOCAL_WORKSPACE_ROOT` to its canonical host path and
 `ACE_LOCAL_WORKSPACE_ID` to a new stable ID before `make install-local`. The
 selected host checkout remains read-only, and the same workspace ID is rendered
 into Bifrost and ACE. The default ID keeps its existing /workspace/Hybrid-RAG
-container root; another ID receives an isolated /workspace/ace-<id> root so
-persistent workspace records retain their original root binding. Reuse an ID
+container root; another ID receives an isolated /workspace/ace-<id>-<host-root-sha256> root so
+persistent workspace records retain their original root binding. An existing
+custom ID registered with the previous unscoped container root cannot be reused
+under the new root: choose a new stable ID and retain its old state. Reuse an ID
 only for the same source root; retained workspace records are not reassigned or
 deleted. Hermes activation consumes the same root and ID overrides. Routing
 capabilities are derived from the dedicated local key, canonical host root and
 primary workspace ID; switching workspaces rejects stale Hermes session proofs.
 Reinstall the routing plugin and restart Hermes after deploying this change.
 An old unscoped proof is deliberately rejected; no provider fallback is allowed.
+The root-only K3s task-shell backend does not create isolated pods per session.
+It retains command guards and does not forward profile/skill environment,
+SSH agents, user SSH configuration or existing multiplexed connections.
+Its mounted-source identity and read-only/no-egress guarantees must still be
+verified against the actual task pod before accepting any new live trial.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration

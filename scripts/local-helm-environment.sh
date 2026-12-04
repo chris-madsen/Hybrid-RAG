@@ -25,7 +25,8 @@ ACE_LOCAL_WORKSPACE_ID="${workspace_id_override:-ace-local-workspace-v2}"
 if [[ "$ACE_LOCAL_WORKSPACE_ID" == 'ace-local-workspace-v2' ]]; then
   ACE_LOCAL_WORKSPACE_CONTAINER_ROOT='/workspace/Hybrid-RAG'
 else
-  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="/workspace/ace-$ACE_LOCAL_WORKSPACE_ID"
+  workspace_root_digest="$(printf '%s' "$ACE_LOCAL_WORKSPACE_ROOT" | sha256sum | cut -d ' ' -f1)"
+  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="/workspace/ace-$ACE_LOCAL_WORKSPACE_ID-$workspace_root_digest"
 fi
 readonly ACE_LOCAL_WORKSPACE_ROOT ACE_LOCAL_WORKSPACE_ID ACE_LOCAL_WORKSPACE_CONTAINER_ROOT
 ACE_LOCAL_GIT_COMMON_DIR="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir)"

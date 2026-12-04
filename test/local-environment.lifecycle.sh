@@ -905,7 +905,9 @@ KUBECTL
   rendered_workspace_ids="$(grep -n -A1 'WORKSPACE_ID' "$rendered_values" || true)"
   [[ "$(grep -Fc "value: \"$test_workspace_id\"" "$rendered_values")" -eq 2 ]] \
     || fail "ACE and Bifrost did not receive the same overridden workspace ID: $rendered_workspace_ids"
-  local expected_container_root="/workspace/ace-$test_workspace_id"
+  local workspace_root_digest
+  workspace_root_digest="$(printf '%s' "$test_workspace_root" | sha256sum | cut -d ' ' -f1)"
+  local expected_container_root="/workspace/ace-$test_workspace_id-$workspace_root_digest"
   [[ "$(grep -Fc "$expected_container_root" "$rendered_values")" -eq 3 ]] \
     || fail 'ACE workspace root, allowed roots, and volume mount do not use the identity-specific container path'
   grep -Fq "path: \"$test_workspace_root\"" "$rendered_values" \

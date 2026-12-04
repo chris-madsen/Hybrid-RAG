@@ -27,6 +27,8 @@ PINNED_BLOBS = {
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
     "agent/auxiliary_client.py": "88f1fa59b52e374382666b5258c7348a9e32d62e",
     "agent/turn_facade.py": "3830058dce47b13f1846a6805e994f0a468a02de",
+    "tools/terminal_tool.py": "f1624611b6b986b989d3971f21c61518255c7b41",
+    "tools/environments/ssh.py": "1ece284eb5bac384c10277e9dc540c1a5c693129",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
@@ -168,17 +170,18 @@ def validate_endpoint(endpoint):
 
 
 def active_terminal_backend(child):
-    from tools.subagent_worktree import local_backend_active
-
-    if local_backend_active():
-        return "local"
-    if child:
-        raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
     try:
-        from hermes_cli.config import load_config_readonly
+        # Use the same scope-aware selector as the pinned terminal tool.
+        # Reading only YAML misses per-session overrides and env selection;
+        # upstream's local_backend_active also defaults to local on failure.
+        from tools.terminal_tool import _session_scope
         from agent.terminal_env_registry import get_provider
 
-        backend = str((load_config_readonly().get("terminal") or {}).get("backend") or "").strip().lower()
+        backend = _session_scope().env_type
+        if backend == "local":
+            return backend
+        if child:
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
         provider = get_provider(backend) if backend == "k3s-task-shell" else None
         if provider is None or provider.name != backend or not provider.is_available():
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE")
@@ -193,9 +196,17 @@ def selector_for_backend(root, task, child, child_id, backend):
     if backend == "k3s-task-shell":
         if child:
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
-        # A K3s task pod exposes only this bound, read-only workspace. Its
-        # remote cwd is not a host path and must never select another workspace.
-        return selector_for(root, root, False)
+        # Remote cwd may name only the configured task workspace; host cwd
+        # must independently resolve to the bound primary checkout.
+        from agent.terminal_env_registry import get_provider
+
+        cwd = Path(session_workspace_cwd(task, False))
+        remote = Path(get_provider(backend).default_cwd)
+        if cwd.is_absolute() and ".." not in cwd.parts and cwd.is_relative_to(remote):
+            return selector_for(root, root, False)
+        if selector_for(root, cwd, False) != "root":
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_ROOT_REQUIRED")
+        return "root"
     return selector_for(root, session_workspace_cwd(task, child), child, child_id)
 
 
