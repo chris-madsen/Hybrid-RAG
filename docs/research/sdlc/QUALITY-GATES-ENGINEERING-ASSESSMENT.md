@@ -1,4 +1,4 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
 
 # Quality gates — engineering assessment and adoption rationale
 
@@ -94,7 +94,7 @@ Sphericon rules explicitly reject persistent baselines. A new ACE rule that find
 ### P1 — after P0 is measured
 6. **Knip** report-only unused exports/deps with explicit dynamic-entry exceptions; fail only new confirmed debt.
 7. **TypeScript architecture import/SCIP pilot** on selected DDD boundaries, compare simple TS graph / dependency-cruiser with Easement before deciding.
-8. **Change compatibility gate** for retired optional tool-call protocol/tool schemas, context projection payloads and public error enums; breaking changes require intentional owner decision.
+8. **Change compatibility gate** for the internal context-v3 policy-admission contract and generated artifacts; original upstream CBM tool schemas remain upstream-owned. Do not generate a duplicate ACE tool contract; breaking changes require intentional owner decision.
 9. **Nightly risk checks**: CodeQL, OSV lockfiles, negative/property tests of parsing and source freshness.
 10. **Targeted mutation tests** for policy denial, stale-source and completeness decisions if their test oracles are weak.
 

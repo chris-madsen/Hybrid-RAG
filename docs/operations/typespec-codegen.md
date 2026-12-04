@@ -4,16 +4,16 @@
 
 ## Prerequisites and local commands
 
-Use Node 22 and npm with the repository checked out. TypeSpec's toolchain is intentionally isolated from the runtime package; `typespec/context-v3.tsp` is the internal context RPC source. Retired optional-tool/Hermes transport schemas are not part of the runnable codegen path. Run from the **repository root**:
+Use Node 22 and the repository-pinned pnpm toolchain. TypeSpec's toolchain is intentionally isolated from the runtime package; `typespec/context-v3.tsp` is the internal context RPC source. Retired optional-tool/Hermes transport schemas are not part of the runnable codegen path. Run from the **repository root**:
 
 ```sh
-npm ci --ignore-scripts
-npm ci --prefix typespec --ignore-scripts
-npm --prefix typespec run generate
-npm --prefix typespec run check:sdk
-npm --prefix typespec run check:native-responses
-npm --prefix typespec run check:context-v3
-npm run check:public-contract-types
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --dir typespec install --frozen-lockfile --ignore-scripts
+pnpm --dir typespec run generate
+pnpm --dir typespec run check:sdk
+pnpm --dir typespec run check:native-responses
+pnpm --dir typespec run check:context-v3
+pnpm run check:public-contract-types
 ./node_modules/.bin/tsx --test test/context-rpc-http.contracts.test.ts test/responses-projection.contracts.test.ts test/responses-projection-service.contracts.test.ts test/context-rpc-schema.contracts.test.ts test/data-class-policy.contracts.test.ts test/bifrost-plugin.contracts.test.ts
 git diff --exit-code -- typespec/package-lock.json typespec/generated src/generated/ace-context
 ```
@@ -35,7 +35,7 @@ The generator cleans `typespec/generated` before compiling, so removed models ca
 
 The prior projection schemas and DTOs are retired. The generated v3 contract is closed to unknown fields; missing/null, data class, enum, attestation and discriminated decision cases are validated against the current TypeSpec source.
 
-Retired optional-tool and Hermes-native delivery contracts are historical evidence only. They are not generated, executed, or accepted as alternate runtime transports. Any future public contract migration must start from the active Gateway-only OpenSpec/TypeSpec authority and a separate versioned compatibility decision.
+The retired ACE-owned optional-tool and Hermes ContextEngine delivery contracts are historical evidence only. The original upstream CBM tools remain an approved Hermes code-discovery integration and are not an ACE TypeSpec wire contract. Any future public contract migration must start from the active Gateway-only OpenSpec/TypeSpec authority and a separate versioned compatibility decision.
 
 Go/Bifrost real final provider egress and Hermes agent end-to-end are separate evidence requirements. The internal RPC exposes health, capabilities, project and authorize-attempt. No delivery-recording endpoint is part of this contract. Codegen does not establish provider delivery or grant access to external providers.
 

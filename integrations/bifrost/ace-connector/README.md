@@ -1,89 +1,35 @@
-# ACE ↔ Bifröst native Responses connector
+# ACE Bifröst provider-boundary connector
 
-**Updated for the owner’s 2026-11-21 subscription-only architecture decision.** This is the Go connector for the TypeSpec-owned `ace.context.v3` local projection and physical-send authorization API. ACE receives native Responses, prepares verified code context, and signs a short-lived request-bound receipt. Bifröst performs actual provider dispatch; the model provider—not ACE—validates the user's ChatGPT/Codex subscription OAuth token.
+**Current architecture:** Hermes uses its subscription-native Responses client and the original upstream Codebase Memory tools for code discovery. Bifröst remains the sole model-generation route. The Go connector and local TypeSpec `ace.context.v3` service provide policy-only admission and final physical-send authorization; they do not retrieve code for a request or modify its body.
 
-For active requirements and runbooks see [OpenSpec C04](../../../openspec/changes/013-gateway-g11-production-acceptance/phases/C04.md), [RESP-006](../../../openspec/changes/013-gateway-g11-production-acceptance/specs/gateway-native-responses/spec.md), and [subscription OAuth integration](../../../docs/operations/gateway-subscription-oauth.md).
+For the current decision and readiness, see [ADR-021](../../../docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md), [current architecture](../../../docs/operations/current-architecture.md), the [subscription runbook](../../../docs/operations/gateway-subscription-oauth.md), and the [G11 tracker](../../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md).
 
-## Actual local ACE authorization (after C04 correction)
+## Ownership
 
-- ACE **does not** inspect/attest the origin, refresh state or entitlement of OAuth credentials. There is no `OAUTH_ROUTE_UNVERIFIED` unconditional deny path. Subscription OAuth is owned by Hermes and authenticated by ChatGPT/Codex.
-- The prepared projection receipt is signed and tied to exact request/workspace/session correlation, source data class, provider/model, prepared body digest, deadline and policy version. The per-attempt physical-send guard checks final provider route/destination and serialized native request body, `store:false`, secret and authorized data classes, then single-use attempt ID.
-- If those checks pass and the audit sink records the safe attempt metadata, ACE returns **`ALLOW`**; otherwise **`BLOCK`** or typed error. No API-key OAuth fallback, direct provider bypass or alternate Chat/Completions transport is implemented. Retried sends require a new attempt ID and independent authorization.
-- A permitted model-bound prompt with private conversation plus private source requires policy permission for **both** classes. Audit records contain only safe IDs, hashes, route identity and reason—not OAuth tokens, raw code or conversation.
-- The valid final provider destination path can be the ordinary native `/v1/responses` **or** the exact official subscription `https://chatgpt.com/backend-api/codex/responses`. **Allowing the syntax does not grant permission**: `ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON` must list the exact configured destination. A subscription-only deployment must **not** allowlist `https://api.openai.com/v1/responses`.
+- **Hermes** owns subscription OAuth, the native Responses agent loop, tool choice/result handling, compaction, delegation and local execution. It invokes only the original upstream CBM tool surface approved for code discovery; ACE does not expose a generic agent tool service.
+- **Codebase Memory** owns code indexing, structural/graph/semantic/BM25 discovery, ranking, pagination and native results. CBM results remain ordinary Hermes tool results.
+- **Bifröst** owns HTTP ingress, bearer forwarding, provider route, retries, streaming, provider response and usage accounting. Hermes must use the exact subscription passthrough route; there is no direct-provider or API-key fallback.
+- **ACE** receives the original Bifröst-visible native request for workspace, source/data and destination policy. The policy-only admission receipt binds the unchanged body and route. A separate single-use authorization is required for every physical attempt, including retries.
 
-## Critical upstream compatibility, not yet certified
+## Request boundary
 
-The connector's current Go plugin is built against a **pinned review fork**:
-
-`chris-madsen/bifrost@039f8964b3b8312170fbeb01d6fcbf7a556cdccd`
-
-The **exact pinned fork** already includes `NewChatGPTPassthroughRouter` in `transports/bifrost-http/integrations/passthrough.go`, which preserves the caller's ChatGPT bearer and forwards the POST to `https://chatgpt.com/backend-api/codex/responses`. Its OpenAI provider `Passthrough` and `PassthroughStream` use the Bifröst Core request pipeline. ACE now attaches at the **existing post-auth HTTP transport hook on this route**, not an independent Gateway or custom OAuth implementation.
-
-Maintained upstream Bifröst transport `transports/v2.6.0` has a native subscription-preserving `/chatgpt_passthrough/backend-api/codex/responses` route (see [official Codex guide](https://github.com/maximhq/bifrost/blob/transports/v2.6.0/docs/cli-agents/codex-cli.mdx)). It forwards the original caller's ChatGPT `Authorization` to ChatGPT, while a Bifröst virtual key is carried separately in `x-bf-vk`. This removes any need to implement ACE's own OAuth mechanism.
-
-**Integration state:** source inspection confirms the subscription route already exists in the pinned fork; ACE's Go plugin now handles its native `POST /chatgpt_passthrough/backend-api/codex/responses` at `HTTPTransportPreHook` and admits only that same exact provider/path/model in `PreLLMHook`. Go mock HTTPS/provider-byte tests and CI build are **local evidence only**. Actual deployment, model response, Hermes loop, SSE cancellation, WebSocket and Harbor acceptance remain independent real-world tests. Avoid unnecessary Bifröst forks or double-provider dispatch.
-
-## Request and trust boundaries
-
-1. Hermes targets the existing Bifröst **`/chatgpt_passthrough/backend-api/codex`** SDK base URL with its own subscription bearer in Authorization; a Bifröst virtual key, if required, is supplied separately in `x-bf-vk`. Hermes must not target an ACE HTTP endpoint as its LLM base URL.
-2. `HTTPTransportPreHook` binds the actual incoming message to its workspace and creates the ACE request identity. Caller-provided session headers are *correlation*, not authentication.
-3. Post-auth `HTTPTransportPreHook` calls the ACE projector, mutates the **same** native request body and installs the Bifröst Core per-physical-send guard; `PreLLMHook` verifies the binding and guards the real `PassthroughRequest`. `PREPARED` alone cannot authorize dispatch.
-4. The guard stages final native body bytes, obtains an ACE single-use attempt decision and permits transmission only on `ALLOW`. A later plugin mutation or an unknown route invalidates the receipt; retry/fallback attempts cannot reuse a permit.
-5. On an unexpected upstream 401/403, surface the provider authentication error. Never retry via an OpenAI API key or another provider/model.
-6. Bifröst does not attest the coding host's full durable transcript or compaction history. The current connector honestly marks that as `unattested`; the known request bytes and signed source evidence remain the only proven context.
-
-## Current configuration
-
-For a private single-workspace Bifröst instance, set in the **Bifröst plugin process**:
-
-```bash
-BIFROST_REQUIRED_PHYSICAL_SEND_PLUGIN=ace-bifrost-context
-BIFROST_CHATGPT_PASSTHROUGH_SUBSCRIPTION_ONLY=true
-ACE_BIFROST_TENANCY_MODE=single-workspace
-ACE_BIFROST_WORKSPACE_ID=<registered-workspace>
-ACE_CONTEXT_RPC_TOKEN=<private-shared-secret>
+```text
+Hermes native Responses request (including any native CBM tool result)
+  -> Bifröst ChatGPT subscription passthrough
+  -> Go connector calls ACE context v3 for policy-only admission
+  -> Bifröst preserves the original request body and route binding
+  -> Bifröst physical-send guard obtains a fresh ACE attempt decision
+  -> configured ChatGPT/Codex subscription destination
 ```
 
-Set the same secret as `ACE_CONTEXT_RPC_SHARED_SECRET` in the local ACE context process. Never share it in logs or repository files. This authenticates the connector process; no multi-tenant identity claim is made.
+The local `/internal/ace-context/v3/project` path retains its historical operation name; it now returns policy-only admission for the unchanged native request. It is not a model-facing endpoint, CBM query, context-injection API, retrieval receipt or provider delivery receipt. `PREPARED` does not permit a send. Final-attempt authorization must bind the actual serialized body, provider/model/destination, source/data policy and single-use attempt identity. Unknown routes, altered bytes, missing or invalid receipts, policy uncertainty and audit failure fail closed.
 
-The ACE context engine reads independent explicit destination/model/data-class permission. This example is a policy shape, not authorization to enable private-data egress before live acceptance; keep ordinary generation and destination allowlists disabled pending certification:
+Hermes owns its ChatGPT/Codex subscription bearer. ACE neither authenticates nor refreshes that bearer, and the connector must not substitute API-key billing. The supported Hermes subscription destination is the exact native Responses route in the [subscription runbook](../../../docs/operations/gateway-subscription-oauth.md). Bifröst and ACE deployments use their separate process-to-process secret; do not copy provider OAuth into ACE or logs.
 
-```bash
-ACE_CONTEXT_EXTERNAL_LLM_OPT_IN=true
-ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON='["openai"]'
-ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON='{"openai":["<selected-Bifrost-model-id>"]}'
-ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON='["https://chatgpt.com/backend-api/codex/responses"]'
-ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON='["private_source","private_conversation"]'
-```
+## Security and evidence limits
 
-These are ACE's **source/route policy settings**, not OAuth credentials and not a new proxy. The exact outbound URL is already produced by the pinned Bifröst ChatGPT passthrough, as verified in source; a real deployment still needs to demonstrate successful live provider egress. The default streaming allowlist is empty; nonempty `ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON` requires separate C06 proof. Configure the agent-neutral `ACE_AGENT_GATEWAY_BASE_URL` to the Bifröst passthrough base. Configure each agent's own authentication store separately; the pinned Hermes adapter maps the generic URL to Hermes's provider-specific override without copying tokens to ACE.
+The connector applies source/data policy to the original request, including native CBM tool results where they are present. A policy decision does not certify that CBM, a workspace selector, or Hermes is confined to the intended filesystem paths. `CBM_ALLOWED_ROOT`, a trusted-workspace approval, HMAC binding or shared worktree is not independent path-isolation proof. The native source boundary and integrated evaluation remain open acceptance items.
 
-## Local deterministic verification
+Local Go/TypeScript tests, mocked provider bytes, a built plugin, and CI lifecycle probes establish only their tested contracts and revisions. They do not prove installed Hermes activation, model-selected CBM calls, real ChatGPT response/streaming, cancellation behavior, accepted task quality or token economics. The integrated review marks the distinct-treatment Harbor gate blocked; no savings or production-readiness claim follows from the migration merge.
 
-```bash
-# From repository root:
-npx tsx --test test/responses-projection-service.contracts.test.ts
-npm run check
-npm run test:gateway-only-audit
-
-# From integrations/bifrost/ace-connector:
-go test ./...
-```
-
-Build the current fork-pinned server and plugin together from repository root (the standalone plugin build does not prove host ABI compatibility):
-
-```bash
-GO_BIN=/absolute/path/to/go1.27.4/bin/go \
-  BIFROST_SOURCE_ROOT=/absolute/path/to/bifrost-checkout \
-  BIFROST_COMMIT=039f8964b3b8312170fbeb01d6fcbf7a556cdccd \
-  ACE_PLUGIN_OUTPUT=/absolute/path/to/ace-bifrost-context.so \
-  OUTPUT=/absolute/path/to/bifrost-subscriber-server \
-  ./scripts/build-bifrost-subscriber-server.sh
-```
-
-The script requires clean pinned Bifröst and ACE checkouts and embeds **both actual Git commit SHAs** (ACE and the verified external Bifröst checkout) into the plugin; `Init` rejects either missing provenance. The host-build digest derives from these exact injected SHAs, **not** from a separately maintained constant. The script returns the plugin and server SHA-256 values and executes the required-plugin regression tests. Passing this build, Go tests and local HTTPS mocks is **not** a real subscription-provider trial. Full C03–C05 certification requires a real, correlated provider acknowledgement through the installed Hermes + Bifröst + ACE route; C07/C08 additionally require real Hermes/Harbor trials. **There is only one agent-facing LLM Gateway: Bifröst.**
-
-### ACE context RPC initialization contract
-
-`ACE_CONTEXT_RPC_URL` must contain the full canonical loopback project endpoint, e.g. `http://127.0.0.1:8765/internal/ace-context/v3/project`, and `ACE_CONTEXT_RPC_TOKEN` must match the colocated ACE process's `ACE_CONTEXT_RPC_SHARED_SECRET`. Bifröst's plugin `Init` rejects non-loopback URLs, query strings, mismatched v2 paths and the obsolete `responses_projection_url` map key. The optional configuration override key is `context_rpc_url` and has the same validation. This is a versioned internal policy/context seam, never an independent model-facing endpoint. The provider-delivery stub was removed from v3 because Bifröst owns final response accounting.
+See the [integrated review](../../../docs/reviews/2026-12-04-ncbm-integrated-review.md) and [native CBM integration plan](../../../docs/plans/2026-12-04-native-cbm-integration-replacement.md) for tested revisions, retained evidence and remaining gates.

@@ -1,4 +1,6 @@
-# ACE — State machines and end-to-end workflows
+ACE — State machines and end-to-end workflows
+
+> **Native CBM architecture (2026-12-04):** The workflows below are logical contracts, not proof that ACE retrieves or injects code. Hermes invokes the original upstream CBM tools; Bifröst remains the sole model-generation route; ACE admits the unchanged request and authorizes each physical send. Historical projection-specific sequences are superseded where they conflict.
 
 > **Design model, not an implementation inventory.** This document reconciles the original logical design with the native CBM cutover and the single Bifröst boundary. Identifiers, proposed events and logical consistency boundaries do not imply that corresponding classes, tables or public operations exist. The [original record](https://github.com/chris-madsen/Hybrid-RAG/blob/d19b8ac04ce3861ee0b477fd5253c684edb5136f/docs/architecture/04-fsm-workflows.md) remains in Git history. Current implementation and acceptance are described in [current runtime architecture](../operations/current-architecture.md), the accepted ADRs and applicable OpenSpec.
 
@@ -23,9 +25,9 @@ stateDiagram-v2
     Blocked --> [*]
 ```
 
-PREPARED ends the projection operation, not the model request. Bifröst must separately authorize each physical attempt using the bound receipt and actual body/route. An authorization denial stops the send; retries require independent authorization. A permitted send is not a provider acknowledgement, and a provider acknowledgement is not proof of agent task success.
+PREPARED records policy-only admission of the unchanged request, not the model request result. Bifröst must separately authorize each physical attempt using the bound receipt and actual body/route. An authorization denial stops the send; retries require independent authorization. A permitted send is not a provider acknowledgement, and a provider acknowledgement is not proof of agent task success.
 
-Required-source failure must not yield false complete evidence or a silent passthrough. Internal evidence may be partial, but the current native projection may block. Resource deadlines protect finite execution, not arbitrary truncation of exact originals.
+Required-source failure must not yield false complete evidence or a silent passthrough. Internal evidence may be partial, but current policy admission blocks when authorization is missing or uncertain. Resource deadlines protect finite execution, not arbitrary truncation of exact originals.
 
 ## 2. FSM-02: Code index observation
 
@@ -42,7 +44,7 @@ stateDiagram-v2
     Failed --> Building: bounded recovery
 ```
 
-These describe ACE's logical publication validity, not CBM's private database states. CBM owns the native index/cache. An old observation does not become fresh because the process restarted, an index exists or a candidate scored highly. Reconcile source and verify exact bytes; external daemon/cache topology requires separate evidence.
+These describe logical source validity, not CBM's private database states. CBM owns the native index/cache. An old observation does not become fresh because the process restarted, an index exists or a candidate scored highly. Reconcile source and verify exact bytes; external daemon/cache topology requires separate evidence.
 
 ## 3. FSM-03: Session and knowledge extraction
 
@@ -100,17 +102,17 @@ Include aborted runs in success/cost accounting. Mark missing usage unknown, not
 
 ### UC-01: Locate a retry implementation and fix its loop
 
-1. Hermes sends native Responses to the configured Bifröst subscription route; the post-auth connector calls local context RPC v3.
-2. ACE verifies request/source scope, discovers candidates through native CBM and rereads exact current source. No independent LSP assertion follows from graph hints.
-3. ACE checks required coverage and prepares additive context with a signed receipt or returns BLOCK.
-4. Bifröst independently authorizes the actual physical attempt and sends only if allowed under the approved scope. The model/agent retains its existing editing and testing tools.
-5. Subsequent requests reconcile changed source observations. A stale hit must not be returned as current.
+1. Hermes selects an original CBM tool operation; CBM returns native discovery results through Hermes' tool loop.
+2. Hermes sends the native Responses request to the configured Bifröst subscription route. ACE receives the original request through its local context-v3 policy RPC.
+3. ACE admits only the unchanged request under source/data and destination policy, or returns BLOCK. This path does not query CBM, verify CBM output paths, or append developer context.
+4. Bifröst obtains fresh authorization for the exact final body on each physical send and retry, then dispatches only through the configured provider route.
+5. Source/index uncertainty, policy denial, a native tool failure or a raced source must not be represented as successful absence or verified delivery.
 
 This is the supported source-level design; external provider and multi-turn agent acceptance remain separate.
 
 ### UC-03: Recall an alternative discussed two weeks earlier (target)
 
-An authorized temporal retrieval operation would retrieve Graphiti candidates, resolve original archive episode references, and distinguish the decision status at the requested time from the current status. Conflicting evidence stays explicit; restricted originals cannot be substituted with fabricated quotations. The active native projection has no memory-search tool exposed to the model and no configured Graphiti provider.
+An authorized temporal retrieval operation would retrieve Graphiti candidates, resolve original archive episode references, and distinguish the decision status at the requested time from the current status. Conflicting evidence stays explicit; restricted originals cannot be substituted with fabricated quotations. Graphiti is not a configured Gateway provider; the native CBM tool exception does not expose a memory-search tool.
 
 ### UC-04: Source changes during retrieval
 
@@ -118,11 +120,11 @@ If the observed source digest D1 no longer matches the current file D2, invalida
 
 ### UC-09: Vertex unavailable or cloud transfer forbidden
 
-For a future combined required-source plan, a technical Vertex failure must be represented as missing coverage; code evidence alone cannot satisfy a required document obligation. A policy denial prevents the external request, not just its result; no unauthorized alternate service. The current code-only projection does not require Vertex.
+For a future combined required-source plan, a technical Vertex failure must be represented as missing coverage; code evidence alone cannot satisfy a required document obligation. A policy denial prevents the external request, not just its result; no unauthorized alternate service. The current native-CBM code-discovery flow does not invoke Vertex.
 
 ### UC-long: Agent generates a large patch
 
-The agent owns patch creation, tool output and its own compaction. ACE preserves original native input and exact authorized source access; compact retrieval does not silently alter a patch. Verify exact original bytes or reassembled ranges with digest comparison. Do not claim a public expansion endpoint that is absent from the current contract.
+The agent owns patch creation, tool output and its own compaction. Hermes owns patch creation, tool output and compaction. ACE policy admission preserves the original provider request; it does not append compact retrieval output. Verify exact original bytes or reassembled ranges with digest comparison. Do not claim a public expansion endpoint that is absent from the current contract.
 
 ## 7. Avoid unnecessary state machines
 

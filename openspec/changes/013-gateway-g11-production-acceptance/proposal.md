@@ -1,5 +1,7 @@
 # Proposal — native Responses-only G11 implementation plan
 
+> **Current architecture amendment (2026-12-04):** This proposal describes the earlier automatic ACE projection plan. ADR-021 and the current native-CBM acceptance crosswalk supersede it: Hermes invokes original upstream CBM tools; Bifröst is the sole model-generation route; ACE policy admission preserves the original body. The proposal history below is not current runtime behavior or implementation permission.
+
 ## Why
 
 ACE's agent-facing integration is being migrated to **Hermes → Bifröst native `/v1/responses` → ACE context extension v2** as the only supported context-delivery route. The owner has explicitly directed removal of the previous projection contract, generated artifacts, runtime adapters and repository compatibility implementations, with semantically equivalent Responses behavior and no fallback to another protocol. Existing CI and simulated stage handoffs do not prove a real Hermes loop or physical provider send.

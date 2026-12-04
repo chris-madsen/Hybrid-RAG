@@ -1,4 +1,4 @@
-> **Archived design evidence:** Any former optional model-invoked tool integration described here is retired. The current target architecture provides ACE context only through the Bifröst LLM Gateway. Historical descriptions are not implementation instructions.
+> **Current architecture note (2026-12-04):** Bifröst is the sole model-generation route. Hermes may use the original upstream CBM tools for code discovery; ACE has no generic model-facing tool API and its context-v3 operation is policy-only admission of the unchanged request. Historical ACE-tool and automatic-projection descriptions below are superseded where they conflict.
 
 # ADR-015 — Hermes as the primary agent for the Harbor feedback loop
 

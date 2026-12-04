@@ -1,61 +1,43 @@
 # ACE current runtime architecture and verification boundary
 
-**Source baseline:** `main@b279090` after PR #424; the native-only cutover (#378) and Harbor runner installation history remain relevant background. Local projection evidence and the previously recorded single-task Hermes loop do not establish paired Harbor economics, provider-wire certification or 5× savings.
+**Source baseline:** `main@68b0ad3539303126555ad122a944bfbea8b5f7dd` (PR #442, 2026-12-04). The native Hermes/CBM migration is integrated as an implementation candidate. Its source-level integration and local probes do not establish production source isolation, an accepted live Hermes loop, provider-wire certification, or token savings.
 
-## Runtime composition (implemented vs certified)
+## Current runtime paths
 
 ```text
-Hermes native Responses client
-      -> Bifröst /chatgpt_passthrough/backend-api/codex/responses + Go ACE plugin
-      -> authenticated loopback ACE context RPC (TypeSpec ace.context.v3; no model dispatch)
-      -> ACE TypeScript/Effect application
-           code       CBM v0.12.1 native index/AST/graph/semantic/BM25 discovery
-                      CBM ranked candidates only
-                      external LSP: independent research deferred
-           documents  authorized Vertex adapter (not part of current code-only projection)
-           memory     immutable archive/lifecycle code; Graphiti/FalkorDB target
-                      (Gateway-native Graphiti currently NOT CONFIGURED)
-      -> original source reread + SHA-256/UTF-8 span + policy/receipt checks
-      -> Bifröst physical-send guard -> selected provider (NOT CERTIFIED)
+Code discovery:
+Hermes agent loop <-> original Codebase Memory native tools / skill / hooks <-> CBM local index
+       | Hermes selects operations and arguments; CBM owns parsing, discovery, ranking,
+       | pagination/continuation, indexing and native results
+       +-> tool results return through Hermes' native Responses loop
+
+Model generation and policy:
+Hermes native Responses request
+  -> Bifröst subscription passthrough + ACE Go plugin
+  -> authenticated loopback ACE context RPC v3 (policy-only admission; original body unchanged)
+  -> Bifröst per-physical-send authorization and provider dispatch
+  -> ChatGPT/Codex subscription destination
 ```
 
-**Codebase Memory is the only active structural/code-graph engine.** ACE invokes the pinned v0.12.1 `codebase-memory-mcp cli` operations (`index_repository`, `get_file_outline`, `search_graph`, `trace_path`, `query_graph`, `detect_changes`) as bounded one-shot child processes with JSON input and payload output. ACE opens no session-based transport to CBM and exposes no CBM commands to Hermes. Model context still travels exclusively through Bifröst. No active ast-grep parser or bespoke RepoMap ranking/graph engine remains. The ast-grep CLI remains an *SDLC architecture linter only* through `check:arch` and `test:arch-rules`. CBM also owns native semantic retrieval and SQLite FTS5/BM25. No secondary code index is composed.
+Bifröst is the sole model-generation route. ACE does not expose a generic model-invoked tool server, run a code query for each model request, or add code to a Responses body. The native CBM tools are the upstream Codebase Memory tool surface selected by Hermes, not ACE retrieval tools. The policy-only `project` RPC name and historical projection receipts do not mean that code was retrieved or injected. A policy receipt is not a retrieval result, source-path proof, or provider-delivery receipt.
 
-**Native code retrieval is the sole code runtime.** WorkspaceSync owns source observations; ACE verifies the manifest and exact cited bytes before delivery. CLI failure, cancellation and deadlines invalidate ACE publication; the graph must be explicitly reindexed before reuse. CBM v0.12.1 can coordinate with an upstream detached daemon and supervised workers. A CLI process exiting does not prove daemon or worker exit, nor cache isolation. Use a dedicated service identity and one canonical cache root; do not share an unverified daemon/cache with unrelated runtimes. Permanent daemon startup belongs to the dedicated native ACE container (or an explicit operator-owned service), not a workspace's CLI client. The client never invokes account-wide daemon control. Shared-cache, scope/ABA, remote topology, absolute quality and scale remain acceptance obligations (#363). `persistence: false` disables the portable repo-local export, not the normal native SQLite cache.
+## Ownership and limits
 
-**External LSP:** the independent adapters and FR-03/OpenSpec contract remain. The code-only RPC does not request LSP evidence and the routed facade lacks `documentSymbols`; startup is not proof of semantic validation. Further research is deferred (#364), not a gate for vector retirement.
+- **Hermes** owns the native agent loop, tool choice/result handling, compaction, delegation, local execution and its subscription OAuth state. The repository integration binds turns and supported child worktrees to a registered local workspace and activates the original CBM tools, skill and scoped hooks.
+- **Codebase Memory v0.12.1** owns code parsing, index, graph, semantic and lexical/BM25 discovery, ranking and native result continuation. Do not add a duplicate ACE query planner, ranker, tool server, index or context cap. ACE's retained CLI/graph contract artifacts are not an agent-facing retrieval route.
+- **Bifröst** owns HTTP ingress, subscription bearer forwarding, provider route, retries, streaming and model dispatch. Its ACE plugin admits the original native request without code mutation and obtains fresh policy authorization for each physical send.
+- **ACE TypeScript/Effect and the Go connector** enforce the internal workspace/source and provider/data policy boundary, bind receipts to the unchanged request and each final attempt, and report typed denials. Missing or uncertain authorization fails closed. This local policy boundary is not a second model gateway.
+- **Vertex AI RAG** remains opt-in for authorized project documents; it is not part of the current native CBM code-discovery path. **Graphiti/FalkorDB** remains a target for temporal memory; the Gateway runtime does not provide active Graphiti recall.
+- **Independent LSP** contracts and adapters remain deferred research; native CBM tool discovery does not claim LSP-backed definitions.
 
-**Source ownership:** ACE must reread current source bytes and verify source digests and ranges. CBM graph hints alone cannot establish current source facts.
+The native CBM tools can return source material to the Hermes agent through its ordinary tool loop. `CBM_ALLOWED_ROOT`, a workspace selector, HMAC binding, a shared worktree, or a passing hook test alone does not prove path-level isolation or prevent every other local read/execute surface from exposing data. The shared native source boundary and integrated evaluation are explicitly not certified. Preserve the source and destination policy, secret checks, exact unchanged-body binding, `store:false`, and per-physical-send guard.
 
-**Data ownership:** Vertex AI RAG is the selected documentation search source, subject to both `ACE_ENABLE_VERTEX=true` and `ACE_CLOUD_DOCS_OPT_IN=true`. The actual native Responses projection requests only code and rejects non-code evidence; enabling the adapter does not establish combined document delivery. Graphiti/FalkorDB is the *selected target* for temporal/project memory, with existing immutable-archive/reconciliation code. **The current Gateway runtime explicitly throws if `ACE_ENABLE_GRAPHITI=true`** (`src/bin/ace-runtime.ts`, before provider initialization): the retired tool-server adapter was removed and no Gateway-native memory provider is configured. Thus Graphiti is NOT_READY, not a working full-unified provider.
+## Readiness
 
-## Readiness — code merged is not accepted E2E
+- PR #442 integrated native Hermes/CBM bootstrap, workspace routing, the original CBM tool surface, policy-only unchanged-body admission and migration review corrections. Native activation and actual model-selected calls in the user's profile still require qualification.
+- The integrated review records host CI passes for native lifecycle and admission probes at their tested revisions. Exact-head checks and platform/runtime parity must be read from GitHub at the tested SHA; a local receipt or structural gate is not live provider evidence.
+- Workspace/session binding and native worktree checks are implementation candidates. They do not prove a trusted workspace is an isolated source boundary. Full CBM scope, child delegation, compaction, failure and actual execution attribution remain open.
+- C03-C05 physical-send and source-policy acceptance, C06 streaming/cancellation, C07 live Hermes behavior and C08 distinct-treatment Harbor quality/economics remain separate gates. The current integrated review marks A10 economics BLOCKED because the existing Harbor adapter does not prove distinct baseline/native treatments. No 5x saving or release readiness is claimed.
+- Projection-specific historical evidence does not establish native CBM acceptance. Keep original traces, provider acknowledgements, full-trial usage and independent task scores tied to their exact source/configuration SHA.
 
-- Native Responses with TypeSpec ace.context.v3/Go/TS contracts and offline implementation candidates for OpenSpec 013 C01–C07 are present on the inspected SHA. The canonical [C01–C08 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md) distinguishes local implementation, G02 approvals and **real final-wire/Hermes/Harbor acceptance that remains open**. C08 paired agent economics is not a completed production acceptance.
-- The full-unified memory path is currently BLOCKED by the rejected `ACE_ENABLE_GRAPHITI=true` configuration; the archive/reconciliation tests do not certify active Gateway-native temporal recall.
-- OpenSpec 014 AR01–AR10 describes 22 audit requirements, some implemented in merged PRs; its unchecked tracker is **not proof that all code is absent**, and merged PRs are **not proof that all acceptance criteria passed**. [AR01–AR10 tracker](../../openspec/changes/014-ace-audit-reliability-remediation/tasks.md).
-- Dedicated real-CBM CI: `.github/workflows/ace-codebase-memory.yml` installs pinned CBM v0.12.1 and runs `ACE_TEST_REAL_CBM=true npx tsx --test test/codebase-memory-cli.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts`. It is **not** a provider-wire or actual Hermes coding-task certificate.
-- Local deterministic gates: `npm run verify:pr`, `npm run verify:full`, `npm run check:gateway-only`, `npm run check:arch`; `ACE_REAL_PROJECTION_NATIVE_CBM=true npm run test:real-projection` and the native CI scenarios are real local CBM checks, not external model egress.
-- Independent benchmarks to run *separately*: upstream Agent Retrieval Bench, ContextBench, CodeGraph Bench, and Harbor with Hermes under the same frozen task/model/source budgets. Use upstream evaluators. Absolute CBM retrieval/scale acceptance is still required; no competing vector benchmark is mandated. No proven 5× reduction is claimed.
-- Never enable ordinary generation without applicable C03–C05 physical-send, privacy and route certification. `PREPARED` is not a send permit. External probe approval is narrower than production approval.
-
-## Operator navigation
-
-- [Root README](../../README.md) — entry point and verified source boundaries.
-- [CBM provider](codebase-memory-provider.md) — current native integration and tests.
-- [Runtime flags/readiness](ace-configuration-and-readiness-matrix.md) — native-only configuration and readiness.
-- [Testing strategy](testing-strategy.md) — deterministic vs provider vs independently scored agent tests.
-- [ADR-020](../references/ADR-020-native-responses-only.md) — accepted Responses-only boundary.
-- [Historical retrieval plans](../plans/README.md) — source decisions, not an alternative active queue.
-
-## Documentation reconciliation policy
-
-Current instructions (`README.md`, `AGENTS.md`, this runbook, operational runtime docs) must describe implemented code. Accepted ADRs are **historical decision records**: annotate a superseding implementation but do not rewrite the original decision. Historical research, old benchmark reports, dated plans and prior change descriptions must retain their source-SHA context; do not claim that their old commands work on current `main`. Reconcile acceptance checkboxes only with actual retained evidence, not a documentation cleanup.
-
-
-
-**Dependency ownership:** CBM owns structural parsing and retrieval. The separate vector SDK, index publication mechanism and embedding/reranking workers are retired. External LSP remains available for deferred research. The RepoBench-R adapter uses CBM outlines; immutable historical benchmark identities remain distinct. See [cutover plan](../plans/2026-11-25-native-cbm-cutover-and-legacy-retirement.md).
-
-### Agent and workspace isolation boundary
-
-Hermes v0.22.3 creates independent child sessions and native linked Git worktrees. Local ACE supports authenticated `hermes-worktrees` ingress: the installed Hermes integration binds each native turn and auxiliary Responses attempt to its actual task cwd, signs the workspace selector, and Bifröst verifies and strips the gateway-only headers. ACE independently checks Git's registered canonical worktree and maintains per-workspace native publication, reconciliation, state, policy and receipt signing. A missing or invalid binding is denied; no parent fallback. The shared upstream CBM daemon remains an infrastructure owner, not a conversational state store. This is a trusted single-operator deployment, not a multi-tenant authentication boundary. Standalone benchmark deployments can remain single-workspace; Harbor is optional and its single-workspace guard is not a production dependency. Real delegated-agent/provider and local deployment acceptance remain independent of offline source contracts.
+See the [native CBM integration plan](../plans/2026-12-04-native-cbm-integration-replacement.md), [integrated review](../reviews/2026-12-04-ncbm-integrated-review.md), [G11 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md), [readiness matrix](ace-configuration-and-readiness-matrix.md), and [ADR-021](../references/ADR-021-bifrost-single-gateway-ace-context-service.md).

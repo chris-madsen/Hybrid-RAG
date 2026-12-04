@@ -9,6 +9,21 @@
 >
 > The original decision and 2026-12-02 CLI amendment below are historical where they conflict with the native cutover. Retain the single subscription route, privacy and physical-send requirements.
 
+## Current amended architecture
+
+The 2026-12-04 owner amendment above is the operative architecture for native code discovery and the Gateway boundary:
+
+1. Hermes invokes the original upstream CBM tools, skill and scoped hooks. Hermes selects operations; CBM owns discovery, ranking, indexing, native result generation and continuation. This is the narrow exception to the former model-tool prohibition; it does not authorize an ACE-owned tool server, retrieval planner, result ranker or second code index.
+2. Bifröst remains the only model-generation route and owns subscription forwarding, retries, streaming and provider dispatch. The original Hermes request, including any CBM tool conversation, reaches the provider unchanged.
+3. The local `ace.context.v3` `project` operation is policy-only admission despite its historical name. It does not retrieve CBM results, append code or certify source provenance. Its receipt binds the unchanged request and policy outcome; it is not a retrieval or provider-delivery receipt.
+4. The connector must preserve the subscription route and obtain fresh single-use ACE authorization for each final physical send, bound to the exact serialized body, provider/model/destination and current data/source policy. Policy failure or uncertainty blocks the send.
+5. Workspace trust, HMAC routing, `CBM_ALLOWED_ROOT`, a shared worktree or successful hook execution does not prove path-level isolation. Native source-boundary and integrated evaluation gates remain open.
+6. Existing G11 acceptance IDs remain, but projection-specific implementation evidence does not establish native CBM behavior. Use the current OpenSpec acceptance tracker and integrated review for status; no production readiness or fivefold savings follows from the migration merge.
+
+## Historical 2026-11-21 decision and rationale
+
+The following problem statement, original decision details and responsibility table describe the pre-native-CBM automatic projection architecture. Retain them as decision history, not current runtime instructions. In particular, clauses requiring ACE to retrieve/assemble code or add developer evidence are superseded by this amendment. The single Bifröst generation route, subscription-only authentication, exact body protection, data policy and physical-send authorization remain binding.
+
 ## Problem
 
 ACE's original local v2 projection API and the Bifröst Go plugin were described as another Gateway. A hard-coded `/v1/responses` requirement in ACE intercepted the API-key-compatible route but rejected Bifröst's already shipped ChatGPT/Codex **subscription OAuth** route. A separate ACE OAuth attestation blocker and SDLC rule then made `ALLOW` unreachable even when the model request was authorized. Duplicating Bifröst's HTTP ingress, OAuth, provider routing, retries, streaming and cost accounting would increase code without improving context quality.

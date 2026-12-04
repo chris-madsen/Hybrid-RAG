@@ -19,7 +19,7 @@ ACE SHALL use **Bifröst as its only agent-facing LLM Gateway**, with its native
 - **AND** unverified source authorization, failed policy, untrusted plugins or invalid body cannot silently forward requests.
 
 #### Scenario: RESP-003 — Versioned TypeSpec contract migration
-- **WHEN** ACE introduces the native Responses projection request/decision wire
+- **WHEN** ACE uses the native Responses policy-admission request/decision wire
 - **THEN** the internal ace.context.v3 operations and DTOs originate in TypeSpec with pinned generated output, typed mapping and negative compatibility tests
 - **AND** ace.context.v3 is the sole active internal Go↔TypeScript contract for native admission and source-policy authorization; no separate ACE LLM Gateway, obsolete provider-delivery stub, provider proxy route or old-version RPC alias is exposed.
 
@@ -27,7 +27,7 @@ ACE SHALL use **Bifröst as its only agent-facing LLM Gateway**, with its native
 
 ACE SHALL preserve all original Responses input items, reasoning and tool-call relations during unchanged-body admission; hidden provider-managed history MUST NOT be treated as verified agent history.
 
-#### Scenario: RESP-004 — Lossless Responses multi-turn input projection
+#### Scenario: RESP-004 — Lossless unchanged-body Responses admission
 - **WHEN** Hermes submits stateless Responses input with function_call, function_call_output, matching call_id, reasoning/opaque content, multimodal blocks, streaming and vendor extensions
 - **THEN** ACE admits only the original bytes with authorized source and data policy, preserving the full input-item order and protected provider parameters; original CBM results are native agent tool results, not injected developer context
 - **AND** does not translate the request into another message format, invent a truncated history, drop model controls or claim a real Hermes loop from synthetic replay alone.
