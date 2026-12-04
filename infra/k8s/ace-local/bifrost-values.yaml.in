@@ -21,7 +21,8 @@ bifrost:
           enabled: false
           models: [gpt-6-luna]
   client:
-    enableLogging: false
+    # Keep request metadata for usage reconciliation; request/response content stays disabled below.
+    enableLogging: true
     disableContentLogging: true
     retainContentInObjectStorage: false
     # Local operator port-forward; the ACE state release denies pod-network ingress.

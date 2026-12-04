@@ -487,7 +487,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.match(bifrostValues, /name: ACE_BIFROST_WORKSPACE_ID\s+value: "\$\{ACE_LOCAL_WORKSPACE_ID\}"/u);
   assert.match(bifrostValues, /sourceOfTruth: config\.json/u);
   assert.match(bifrostValues, /placement: post_builtin/u);
-  assert.match(bifrostValues, /enableLogging: false/u);
+  assert.match(bifrostValues, /enableLogging: true/u);
   assert.match(bifrostValues, /disableContentLogging: true/u);
   assert.doesNotMatch(bifrostValues, /tcpSocket:/u);
   assert.equal((bifrostValues.match(/fetch\("http:\/\/127\.0\.0\.1:8765\/internal\/ace-context\/v3\/health"/gu) ?? []).length, 3);
