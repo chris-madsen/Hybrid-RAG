@@ -26,7 +26,7 @@ flowchart TD
   V --> S
 ```
 
-OpenSpec tasks.md owns planned work, AC mapping and acceptance, Git owns source and PR evidence, native Kanban owns operational execution state. Card state never substitutes for acceptance. No LangGraph, extra task database, scheduler, agent runner, generic ACE MCP/tool or duplicate retrieval system. Use a narrow plugin/config/adapter only for missing policy glue; if a required upstream extension cannot enforce a gate, document the gap and seek the smallest upstream fix or reviewed ADR, not a shadow scheduler.
+OpenSpec tasks.md owns planned work, AC mapping and acceptance, Git owns source and PR evidence, native Kanban owns operational execution state. Card state never substitutes for acceptance. No LangGraph, extra task database, scheduler, agent runner, generic ACE model-invoked tool server or duplicate retrieval system. Use a narrow plugin/config/adapter only for missing policy glue; if a required upstream extension cannot enforce a gate, document the gap and seek the smallest upstream fix or reviewed ADR, not a shadow scheduler.
 
 ## 2. Route and authority contract
 
