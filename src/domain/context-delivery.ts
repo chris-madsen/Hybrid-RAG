@@ -137,6 +137,8 @@ export interface ContextReceiptInput {
   readonly knownBundleId?: string;
   /** Exact visible text in this native request, never inferred host history. */
   readonly visibleNativeInputText?: readonly string[];
+  /** Native terminal schema is present; actual source access still belongs to the host. */
+  readonly nativeSourceReaderAdvertised?: boolean;
   /** Internal caller scope (workspace and session for transforms); never serialized into the Gateway response. */
   readonly receiptScope?: string;
 }
@@ -289,6 +291,7 @@ const suppressKnownEvidence = (
 };
 
 export const alreadyKnownSourceMarker = '[known source body]';
+export const sourceReferenceMarker = '[verified source range; body not included; inspect the cited path/range using your existing source reader if needed]';
 
 const suppressAlreadyVisibleCode = (
   evidence: readonly RetrievalEvidence[],
@@ -301,7 +304,7 @@ const suppressAlreadyVisibleCode = (
     // Fuzzy/semantic matches and concatenated unrelated input items are unsafe.
     if (item.source !== 'code' || item.sourceDigest === undefined
       || item.proofClass !== 'direct' || item.freshness !== 'current'
-      || item.content.length === 0 || item.contentDelivery === 'expand'
+      || item.content.length === 0 || item.contentDelivery === 'expand' || item.contentDelivery === 'source_reference'
       || utf8Bytes(item.content) <= utf8Bytes(alreadyKnownSourceMarker)
       || !visibleNativeInputText.some((text) => text.includes(item.content))) {
       return item;
@@ -330,11 +333,11 @@ export const projectContextForDelivery = (
     : (() => {
       let inlinedCode = 0;
       const evidence: RetrievalEvidence[] = sourceAwareBundle.evidence.map((item) => {
-        if (item.source !== 'code' || item.expansionHandle === undefined) {
-          // No callable expansion route exists for this evidence. Keep the
-          // full verified span on the model-visible delivery surface.
-          return item;
-        }
+        if (item.source !== 'code') return item;
+        const nativeReference = receipts.nativeSourceReaderAdvertised === true
+          && item.expansionHandle === undefined && item.sourceDigest !== undefined
+          && item.freshness === 'current' && item.proofClass === 'direct';
+        if (item.expansionHandle === undefined && !nativeReference) return item;
         inlinedCode += 1;
 
         // Inline the top two ranked symbol bodies when short enough to be a
@@ -343,6 +346,17 @@ export const projectContextForDelivery = (
         const lines = item.content.split(/\r?\n/u);
         const fullInline = inlinedCode <= 2 && lines.length <= 40 && item.content.length <= 2_048;
         if (fullInline) return item;
+        if (nativeReference) {
+          // An already-visible exact body is handled by the receipt suppression
+          // below, rather than relabeling it as a new navigation reference.
+          if (receipts.visibleNativeInputText?.some((text) => text.includes(item.content))) return item;
+          return {
+            ...item,
+            content: structuralOutline(item) ?? '',
+            contentDelivery: 'source_reference' as const,
+            originalSpanLines: lines.length,
+          };
+        }
         return {
           ...item,
           content: structuralOutline(item) ?? declarationLine(item.content),
@@ -400,7 +414,9 @@ export const contextTransportText = (bundle: ContextCarrier): string => {
       ? ' [exact body requires a separately authorized host source reader]'
       : item.contentDelivery === 'known_reference'
         ? ' [body already visible in native input or covered by an exact receipt]'
-        : '';
+        : item.contentDelivery === 'source_reference'
+          ? ' [verified range; body not delivered]'
+          : '';
     // The actual verified snippet belongs in structuredContent; the source
     // map must not advertise a retired model-invoked expansion tool.
     return [`- ${item.citation}${mode}`];

@@ -495,14 +495,6 @@ func nativeResponsesQuery(raw json.RawMessage) (string, bool) {
 		return "", false
 	}
 	for i := len(items) - 1; i >= 0; i-- {
-		var kind string
-		_ = json.Unmarshal(items[i]["type"], &kind)
-		if kind == "function_call_output" {
-			var output string
-			if json.Unmarshal(items[i]["output"], &output) == nil && strings.TrimSpace(output) != "" {
-				return output, true
-			}
-		}
 		var role string
 		_ = json.Unmarshal(items[i]["role"], &role)
 		if role != "user" {
@@ -527,6 +519,18 @@ func nativeResponsesQuery(raw json.RawMessage) (string, bool) {
 		}
 		if out := strings.Join(visible, "\n"); strings.TrimSpace(out) != "" {
 			return out, true
+		}
+	}
+	// A continuation may contain only a tool result. Preserve the existing
+	// bounded compatibility case without using full source dumps as queries.
+	for i := len(items) - 1; i >= 0; i-- {
+		var kind, output string
+		_ = json.Unmarshal(items[i]["type"], &kind)
+		if kind == "function_call_output" && json.Unmarshal(items[i]["output"], &output) == nil && strings.TrimSpace(output) != "" {
+			if len(output) > 4096 {
+				return "", false
+			}
+			return output, true
 		}
 	}
 	return "", false

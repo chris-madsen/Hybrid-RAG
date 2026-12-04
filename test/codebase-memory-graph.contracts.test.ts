@@ -533,3 +533,10 @@ test('installed CBM isolates simultaneous linked Git worktrees and survives anot
     await rm(temp, { recursive: true, force: true });
   }
 });
+
+test('explicit semantic concept is not overridden by incidental exact identifiers', () => {
+  assert.deepEqual(planNativeCbmSearchMode('Find siblings of `parseInput` and rank by semantic similarity to the concept `convert thrown value into typed RPC error`.'), {
+    _tag: 'semantic', keywords: ['convert', 'thrown', 'value', 'typed', 'rpc', 'error'],
+  });
+  assert.deepEqual(planNativeCbmSearchMode('Find definition of `parseInput`'), { _tag: 'bm25' });
+});

@@ -58,8 +58,9 @@ const hasNativeCbmExactLocator = (query: string): boolean =>
 const nativeCbmSemanticKeywordLimit = 4;
 
 export const planNativeCbmSearchMode = (query: string): NativeCbmSearchMode => {
-  if (hasNativeCbmExactLocator(query)) return { _tag: 'bm25' };
-  const tokens = query.normalize('NFKC').match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const explicitConcept = /\bsemantic similarity to (?:the )?concept\s+[`"“]([^`"”\r\n]+)[`"”]/iu.exec(query)?.[1];
+  if (explicitConcept === undefined && hasNativeCbmExactLocator(query)) return { _tag: 'bm25' };
+  const tokens = (explicitConcept ?? query).normalize('NFKC').match(/[\p{L}\p{N}_]+/gu) ?? [];
   const seen = new Set<string>();
   const keywords = tokens.map((token) => token.toLowerCase())
     .filter((token) => token.length >= 3 && !nativeCbmSemanticStopWords.has(token))
@@ -72,7 +73,9 @@ export const planNativeCbmSearchMode = (query: string): NativeCbmSearchMode => {
   // Limit semantic lookup to the first four content terms so unrelated or
   // unknown words in a long prompt cannot suppress an otherwise useful match.
   if (keywords.length === 0 || keywords.length > 32) return { _tag: 'bm25' };
-  return { _tag: 'semantic', keywords: keywords.slice(0, nativeCbmSemanticKeywordLimit) };
+  // An explicit bounded concept is the caller's semantic query, not the
+  // incidental examples or prose surrounding it. Keep native ranking intact.
+  return { _tag: 'semantic', keywords: keywords.slice(0, explicitConcept === undefined ? nativeCbmSemanticKeywordLimit : 8) };
 };
 
 export interface SourceRange {
@@ -193,7 +196,7 @@ export interface RetrievalEvidence {
   readonly conflictKey?: string;
   readonly conflictValue?: string;
   /** Compact outline for explicitly reachable legacy host handles only; never imply an unavailable model tool. */
-  readonly contentDelivery?: 'expand' | 'known_reference';
+  readonly contentDelivery?: 'expand' | 'known_reference' | 'source_reference';
   /** Exact source bytes omitted because already in the model-visible native input or covered by a stable evidence receipt. */
   readonly reusedContentBytes?: number;
   readonly originalSpanLines?: number;

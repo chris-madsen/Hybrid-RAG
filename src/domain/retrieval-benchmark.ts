@@ -59,6 +59,14 @@ export interface BenchmarkProjectionBinding {
   readonly baseBodySha256?: string;
   readonly projectedBodySha256: string;
   readonly selectedEvidenceIds: readonly string[];
+  /** Local measurements, never provider-token or cash-cost estimates. */
+  readonly retrievalQuerySha256?: string;
+  readonly baseBodyBytes?: number;
+  readonly projectedBodyBytes?: number;
+  readonly contextBytes?: number;
+  readonly sourceReferenceCount?: number;
+  readonly estimatedContextTokens?: number;
+  readonly tokenCountMode?: 'host_counter' | 'character_estimate';
 }
 
 export interface RetrievalBenchmarkTerminalReceipt {

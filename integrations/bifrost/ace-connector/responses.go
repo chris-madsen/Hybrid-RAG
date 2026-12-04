@@ -138,7 +138,7 @@ func validateNativeResponsesProjection(original, projected []byte) error {
 	if len(afterInput) != len(prior)+1 {
 		return errors.New("only one developer context item may be added")
 	}
-	dev, ok := afterInput[0].(map[string]any)
+	dev, ok := afterInput[len(afterInput)-1].(map[string]any)
 	if !ok || len(dev) != 2 || dev["role"] != "developer" {
 		return errors.New("ACE context must be an isolated developer item")
 	}
@@ -148,7 +148,7 @@ func validateNativeResponsesProjection(original, projected []byte) error {
 		return errors.New("ACE context lacks verified evidence markers")
 	}
 	for i, item := range prior {
-		if !reflect.DeepEqual(item, afterInput[i+1]) {
+		if !reflect.DeepEqual(item, afterInput[i]) {
 			return errors.New("projection changed protected tool/reasoning/input item")
 		}
 	}
@@ -263,7 +263,7 @@ func validatePreparedNativeResponsesForDecision(projected []byte, model string, 
 		original[key] = value
 	}
 	originalItems := make([]any, len(items)-1)
-	copy(originalItems, items[1:])
+	copy(originalItems, items[:len(items)-1])
 	original["input"] = originalItems
 	originalBytes, err := json.Marshal(original)
 	if err != nil {

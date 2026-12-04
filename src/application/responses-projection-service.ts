@@ -6,6 +6,7 @@ import { ok, type Result } from '../domain/result.js';
 import type { DomainError } from '../domain/errors.js';
 import {
   addVerifiedContextToResponses, bodyQueryMatches, decodeNativeResponsesBody, nativeResponsesVisibleText,
+  nativeResponsesRetrievalQuery, nativeResponsesSourceReaderAdvertised, nativeResponsesDeliveryIntent,
   validateResponsesProjectionRequest, type ResponsesProjectionDecision,
   type ResponsesProjectionRequest,
 } from '../domain/responses-projection.js';
@@ -21,6 +22,9 @@ import { sha256, type BenchmarkProjectionBinding } from '../domain/retrieval-ben
 export interface ResponsesProjectionService {
   readonly projectResponses: (value: unknown) => Effect.Effect<Result<ResponsesProjectionDecision, DomainError>>;
 }
+// Local additive-evidence budget, not the provider's context window or exact tokenizer.
+const projectionBudgetTokens = 8192;
+const projectionMaxContextBytes = 32 * 1024;
 const block = (req: ResponsesProjectionRequest, reasonCode: string): Result<ResponsesProjectionDecision, DomainError> =>
   ok({ kind: 'BLOCK', reasonCode, baseBodySha256: req.bodySha256 });
 const classify = (req: ResponsesProjectionRequest): readonly DataClass[] => {
@@ -110,10 +114,14 @@ export const makeResponsesProjectionService = (
     // Interrupt the context operation at the caller's deadline, not only
     // after it eventually completes. The native owner drains its transaction
     // and retires the child before releasing the publication permit.
+    const retrievalQuery = nativeResponsesRetrievalQuery(body.value);
+    if (retrievalQuery === null) return block(request, 'RETRIEVAL_QUERY_UNAVAILABLE');
     const timed = yield* Effect.timeoutOption(context.transform({
       schemaVersion: 1, requestId: request.requestId, sessionId: request.agentSessionId,
       turnId: request.attemptGroupId, workspaceId: request.workspaceId,
-      query: request.query, budgetTokens: Number.MAX_SAFE_INTEGER,
+      query: retrievalQuery, budgetTokens: projectionBudgetTokens,
+      intent: nativeResponsesDeliveryIntent(retrievalQuery),
+      nativeSourceReaderAdvertised: nativeResponsesSourceReaderAdvertised(body.value),
       sourceObligations: { required: ['code'] },
       visibleNativeInputText: nativeResponsesVisibleText(body.value),
     }), Math.min(remainingMs, 2_147_483_647));
@@ -122,6 +130,9 @@ export const makeResponsesProjectionService = (
     if (transformed._tag === 'Err') return block(request, transformed.error.code);
     if (request.deadlineEpochMs <= Date.now()) return block(request, 'DEADLINE_EXCEEDED');
     const result = transformed.value;
+    if (Buffer.byteLength(result.contextText, 'utf8') > projectionMaxContextBytes) {
+      return block(request, 'TRANSFORM_CONTEXT_BUDGET_TRUNCATED');
+    }
     if (result.requestId !== request.requestId || result.sessionId !== request.agentSessionId
       || result.turnId !== request.attemptGroupId || result.workspaceId !== request.workspaceId) {
       return block(request, 'TRANSFORM_IDENTITY_MISMATCH');
@@ -137,6 +148,14 @@ export const makeResponsesProjectionService = (
           : 'TRANSFORM_NOT_READY';
       return block(request, reason);
     }
+    const economicsEvidence = {
+      retrievalQuerySha256: sha256(retrievalQuery),
+      baseBodyBytes: Buffer.from(request.bodyBase64, 'base64').length,
+      contextBytes: Buffer.byteLength(result.contextText, 'utf8'),
+      sourceReferenceCount: result.evidence.filter((item) => item.contentDelivery === 'source_reference').length,
+      estimatedContextTokens: result.estimatedTokens,
+      tokenCountMode: result.tokenCountMode,
+    };
     // The native Gateway's source obligation is code-only. A mistaken or
     // replaced transform cannot smuggle optional/unverified structural
     // RepoMap, documentation or memory into a PREPARED provider request.
@@ -167,7 +186,8 @@ export const makeResponsesProjectionService = (
       }), security.receiptSigningKey);
       recordProjection?.({ requestId: request.requestId, providerRequestId: result.providerRequestId,
         receiptSha256: sha256(projectionReceipt), baseBodySha256: request.bodySha256,
-        projectedBodySha256: request.bodySha256, selectedEvidenceIds: [] });
+        projectedBodySha256: request.bodySha256, selectedEvidenceIds: [],
+        ...economicsEvidence, projectedBodyBytes: economicsEvidence.baseBodyBytes });
       return ok({
         kind: 'PREPARED', reasonCode: 'VERIFIED_NO_CONTEXT_NEEDED',
         bodyBase64: request.bodyBase64,
@@ -221,7 +241,8 @@ export const makeResponsesProjectionService = (
     const projectionReceipt = signProjectionReceipt(receiptClaims, security.receiptSigningKey);
     recordProjection?.({ requestId: request.requestId, providerRequestId: result.providerRequestId,
       receiptSha256: sha256(projectionReceipt), baseBodySha256: request.bodySha256,
-      projectedBodySha256, selectedEvidenceIds: result.selectedEvidenceIds });
+      projectedBodySha256, selectedEvidenceIds: result.selectedEvidenceIds,
+      ...economicsEvidence, projectedBodyBytes: Buffer.from(injected.value, 'base64').length });
     return ok({
       kind: 'PREPARED', reasonCode: 'VERIFIED_CONTEXT_ADDED',
       bodyBase64: injected.value,

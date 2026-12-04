@@ -112,7 +112,7 @@ test('native policy/Effect produces additive context without mutating function/r
   const decoded = JSON.parse(decodeBase64Utf8(response.value.bodyBase64)) as {
     input: unknown[]; tools: unknown; reasoning: unknown; stream: boolean; store: boolean;
   };
-  assert.deepEqual(decoded.input.slice(1), native.input);
+  assert.deepEqual(decoded.input.slice(0, -1), native.input);
   assert.deepEqual(decoded.tools, native.tools);
   assert.deepEqual(decoded.reasoning, native.reasoning);
   assert.equal(decoded.stream, true);
@@ -695,9 +695,13 @@ test('native gateway HTTP endpoint requires auth and returns local preparation o
 
 test('native projection forwards only visible input text to incremental receipt assembly', async () => {
   let seen: readonly string[] | undefined;
+  let query: string | undefined;
+  let budget: number | undefined;
   const context: ContextTransformService = {
     transform: (args) => {
       seen = args.visibleNativeInputText;
+      query = args.query;
+      budget = args.budgetTokens;
       return Effect.succeed(ok(example));
     },
   };
@@ -705,6 +709,8 @@ test('native projection forwards only visible input text to incremental receipt 
   assert.equal(response._tag, 'Ok');
   if (response._tag === 'Ok') assert.equal(response.value.kind, 'PREPARED');
   assert.deepEqual(seen, ['find entrypoint', 'entrypoint here']);
+  assert.equal(query, 'find entrypoint');
+  assert.equal(budget, 8192);
 });
 
 test('completed empty retrieval and unavailable retrieval have different outcomes', async () => {
@@ -803,10 +809,10 @@ test('end-to-end native projection keeps Hermes input and sends only references 
     reasoning: unknown; tools: unknown; store: boolean;
   };
   assert.equal(parsed.input.length, nativeWithCode.input.length + 1);
-  assert.deepEqual(parsed.input.slice(1), nativeWithCode.input);
-  assert.match(parsed.input[0]?.content ?? '', /src\/entrypoint\.ts:1-3/u);
-  assert.match(parsed.input[0]?.content ?? '', /known source body/u);
-  assert.ok(!(parsed.input[0]?.content ?? '').includes(code),
+  assert.deepEqual(parsed.input.slice(0, -1), nativeWithCode.input);
+  assert.match(parsed.input.at(-1)?.content ?? '', /src\/entrypoint\.ts:1-3/u);
+  assert.match(parsed.input.at(-1)?.content ?? '', /known source body/u);
+  assert.ok(!(parsed.input.at(-1)?.content ?? '').includes(code),
     'developer evidence item must not repeat the already-visible code body');
   assert.deepEqual(parsed.reasoning, native.reasoning);
   assert.deepEqual(parsed.tools, native.tools);
@@ -819,7 +825,7 @@ test('end-to-end native projection keeps Hermes input and sends only references 
     const unchanged = JSON.parse(Buffer.from(unseen.value.bodyBase64, 'base64').toString('utf8')) as {
       input: { content?: string }[];
     };
-    assert.match(unchanged.input[0]?.content ?? '', /export function locateEntry/u,
+    assert.match(unchanged.input.at(-1)?.content ?? '', /export function locateEntry/u,
       'unseen source evidence must still be delivered exactly');
     assert.equal(searches, 2);
   } else {
@@ -827,3 +833,11 @@ test('end-to-end native projection keeps Hermes input and sends only references 
   }
 });
 
+
+test('oversized additive context blocks even if the transform incorrectly reports ready', async () => {
+  const result = await Effect.runPromise(make({ result: { contextText: 'x'.repeat(32769) } }).projectResponses(req()));
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Ok') assert.deepEqual(result.value, {
+    kind: 'BLOCK', reasonCode: 'TRANSFORM_CONTEXT_BUDGET_TRUNCATED', baseBodySha256: req().bodySha256,
+  });
+});

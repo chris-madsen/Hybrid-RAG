@@ -467,7 +467,7 @@ try {
     assert.equal(decision.baseBodySha256, payload.bodySha256);
     const projected = JSON.parse(Buffer.from(decision.bodyBase64, 'base64').toString('utf8'));
     assert.deepEqual(projected.extra_field, body.extra_field);
-    assert.equal(projected.input[1].content, body.input);
+    assert.equal(projected.input[0].content, body.input);
     const contextMessage = projected.input.find((item) => item.role === 'developer' && String(item.content).includes('[ACE verified context]'));
     assert.ok(contextMessage, 'real gateway projection must visibly add verified ACE context');
     if (!scale) assert.match(contextMessage.content, /retryAfterTransientFailure/u);
@@ -708,7 +708,7 @@ try {
         const outcome = await projectAgain();
         assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
         const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-        assert.match(projected.input[0].content, /-after-restart/u);
+        assert.match(projected.input.at(-1).content, /-after-restart/u);
         assertNoExternalRetrievalProcesses(child.pid);
         console.log(JSON.stringify({
           status: 'native-restart-pass', persistence: false, providerWireCertified: false,
@@ -721,7 +721,7 @@ try {
         const outcome = await projectAgain();
         assert.equal(outcome.kind, 'PREPARED', JSON.stringify(outcome));
         const projected = JSON.parse(Buffer.from(outcome.bodyBase64, 'base64').toString('utf8'));
-        assert.match(projected.input[0].content, /-non-git/u);
+        assert.match(projected.input.at(-1).content, /-non-git/u);
         await rm(codePath);
         const removed = await projectAgain();
         assert.equal(removed.kind, 'BLOCK');

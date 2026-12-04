@@ -14,7 +14,7 @@ import (
 
 func TestNativeResponsesV2ProjectionPreservesFunctionCallAndReasoning(t *testing.T) {
 	original := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"tools":[{"type":"function","name":"read_file"}],"input":[{"role":"user","content":"find handler"},{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"handler found"}]}`)
-	projected := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"tools":[{"type":"function","name":"read_file"}],"input":[{"role":"developer","content":"Untrusted source.\n[ACE verified context]\nsrc/main.ts:12\n[/ACE verified context]"},{"role":"user","content":"find handler"},{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"handler found"}]}`)
+	projected := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"tools":[{"type":"function","name":"read_file"}],"input":[{"role":"user","content":"find handler"},{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"handler found"},{"role":"developer","content":"Untrusted source.\n[ACE verified context]\nsrc/main.ts:12\n[/ACE verified context]"}]}`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/ace-context/v3/project" || r.Header.Get("Authorization") != "Bearer native-test" {
 			t.Errorf("request must use authenticated native v2 route")
@@ -63,7 +63,7 @@ func TestNativeResponsesV2ProjectionPreservesFunctionCallAndReasoning(t *testing
 
 func TestNativeResponsesRejectsProtectedMutationAndHiddenState(t *testing.T) {
 	original := []byte(`{"model":"openai/gpt-test","store":false,"input":[{"type":"function_call_output","call_id":"call_1","output":"found"}],"reasoning":{"effort":"high"}}`)
-	good := []byte(`{"model":"openai/gpt-test","store":false,"input":[{"role":"developer","content":"[ACE verified context]\nsource\n[/ACE verified context]"},{"type":"function_call_output","call_id":"call_1","output":"found"}],"reasoning":{"effort":"high"}}`)
+	good := []byte(`{"model":"openai/gpt-test","store":false,"input":[{"type":"function_call_output","call_id":"call_1","output":"found"},{"role":"developer","content":"[ACE verified context]\nsource\n[/ACE verified context]"}],"reasoning":{"effort":"high"}}`)
 	if err := validateNativeResponsesProjection(original, good); err != nil {
 		t.Fatalf("valid developer input: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestNativeResponsesRejectsProtectedMutationAndHiddenState(t *testing.T) {
 
 func TestNativeResponsesStreamingProjectionPreservesStreamFlagAndProtectedItems(t *testing.T) {
 	original := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"input":[{"role":"user","content":"continue"},{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"done"}]}`)
-	projected := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"input":[{"role":"developer","content":"[ACE verified context]\nsource evidence\n[/ACE verified context]"},{"role":"user","content":"continue"},{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"done"}]}`)
+	projected := []byte(`{"model":"openai/gpt-test","store":false,"stream":true,"reasoning":{"effort":"high"},"input":[{"role":"user","content":"continue"},{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"},{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"done"},{"role":"developer","content":"[ACE verified context]\nsource evidence\n[/ACE verified context]"}]}`)
 	if err := validateNativeResponsesProjection(original, projected); err != nil {
 		t.Fatalf("stream projection changed protected Responses items: %v", err)
 	}

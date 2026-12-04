@@ -29,6 +29,7 @@ export interface AceTransformRequest {
   readonly knownEvidenceIds?: readonly string[];
   /** Text actually visible in the current native Responses input, not opaque history. */
   readonly visibleNativeInputText?: readonly string[];
+  readonly nativeSourceReaderAdvertised?: boolean;
 }
 
 export interface AceTransformResult {
@@ -199,6 +200,7 @@ export const makeContextTransformService = (ports: ContextTransformPorts): Conte
         // The native Gateway sends no known receipts, only this request's
         // visible input; no conversational state is retained by ACE.
         receiptScope: JSON.stringify([workspaceId.value, sessionId.value]),
+        ...(request.nativeSourceReaderAdvertised === true ? { nativeSourceReaderAdvertised: true } : {}),
       },
     );
     // A completed, unambiguous search with zero relevant evidence is not a

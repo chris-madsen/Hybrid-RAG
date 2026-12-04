@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   validateResponsesProjectionRequest, decodeNativeResponsesBody,
-  bodyQueryMatches, addVerifiedContextToResponses, nativeResponsesVisibleText, type ResponsesProjectionRequest,
+  bodyQueryMatches, addVerifiedContextToResponses, nativeResponsesVisibleText,
+  nativeResponsesRetrievalQuery, type ResponsesProjectionRequest,
 } from '../src/domain/responses-projection.js';
 const digest = (s: string): string=>createHash('sha256').update(s).digest('hex');
 const input = {
@@ -57,9 +58,9 @@ test('native tool/reasoning input is preserved, original items stay in order', (
   assert.equal(out._tag, 'Ok');if (out._tag === 'Err') return;
   const parsed = JSON.parse(Buffer.from(out.value, 'base64').toString('utf8')) as Record<string, any>;
   assert.equal(parsed.input.length, 5);
-  assert.equal(parsed.input[0].role, 'developer');
-  assert.match(parsed.input[0].content, /ACE verified context/u);
-  assert.deepEqual(parsed.input.slice(1), input.input);
+  assert.equal(parsed.input.at(-1).role, 'developer');
+  assert.match(parsed.input.at(-1).content, /ACE verified context/u);
+  assert.deepEqual(parsed.input.slice(0, -1), input.input);
   assert.deepEqual(parsed.reasoning, input.reasoning);
   assert.deepEqual(parsed.tools, input.tools);
   assert.deepEqual(parsed.unknown_extension, input.unknown_extension);
@@ -74,7 +75,7 @@ test('stateless function-call output-only continuation remains valid', ()=>{
   const appended = addVerifiedContextToResponses(d.value, 'evidence');
   assert.equal(appended._tag, 'Ok');if (appended._tag === 'Err') return;
   const current = JSON.parse(Buffer.from(appended.value, 'base64').toString('utf8')) as Record<string, any>;
-  assert.deepEqual(current.input.slice(1), next.input);
+  assert.deepEqual(current.input.slice(0, -1), next.input);
 });
 test('text input is represented as a native user input item', ()=>{
   const value = { ...input, input:'entrypoint found' };const d = decodeNativeResponsesBody(req({}, value));
@@ -82,7 +83,7 @@ test('text input is represented as a native user input item', ()=>{
   const out = addVerifiedContextToResponses(d.value, 'evidence');
   assert.equal(out._tag, 'Ok');if (out._tag === 'Err') return;
   const current = JSON.parse(Buffer.from(out.value, 'base64').toString('utf8')) as Record<string, any>;
-  assert.deepEqual(current.input.slice(1), [{ role:'user', content:'entrypoint found' }]);
+  assert.deepEqual(current.input.slice(0, -1), [{ role:'user', content:'entrypoint found' }]);
 });
 test('deny provider-stored hidden history and malformed native input', ()=>{
   const cases = [
@@ -156,4 +157,23 @@ test('visible native source extracts only model-readable text, never opaque reas
     'trusted code sample', 'visible pasted code', 'export function verified() {}', 'model output code',
   ]);
   assert.deepEqual(nativeResponsesVisibleText({ ...input, input: 'user typed code' }), ['user typed code']);
+});
+
+test('large tool results do not replace the visible task or destabilize the original input prefix', () => {
+  const toolOutput = 'unrelated source dump '.repeat(5000);
+  const next = { ...input, input: [...input.input, { type: 'function_call_output', call_id: 'c2', output: toolOutput }] };
+  assert.equal(nativeResponsesRetrievalQuery(next), 'find the entrypoint');
+  assert.equal(bodyQueryMatches(next, 'find the entrypoint'), true);
+  assert.equal(bodyQueryMatches(next, toolOutput), true, 'legacy exact envelope remains body-bound');
+  const first = addVerifiedContextToResponses(input, 'first context');
+  const second = addVerifiedContextToResponses(next, 'different context');
+  assert.equal(first._tag, 'Ok');
+  assert.equal(second._tag, 'Ok');
+  if (first._tag !== 'Ok' || second._tag !== 'Ok') return;
+  const before = JSON.parse(Buffer.from(first.value, 'base64').toString('utf8'));
+  const after = JSON.parse(Buffer.from(second.value, 'base64').toString('utf8'));
+  assert.deepEqual(before.input.slice(0, -1), input.input);
+  assert.deepEqual(after.input.slice(0, -1), next.input);
+  assert.deepEqual(after.input.slice(0, input.input.length), before.input.slice(0, -1));
+  assert.equal(nativeResponsesRetrievalQuery({ input: [{ type: 'function_call_output', output: toolOutput }] }), null);
 });
