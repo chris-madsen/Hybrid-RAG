@@ -106,8 +106,8 @@ export const verifyNativeSourceAccess = (
     if (typeof proof !== 'object' || proof === null || typeof proof.scopeSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(proof.scopeSha256)
       || !Array.isArray(proof.paths) || Array.from(proof.paths).some((path: unknown) =>
       typeof path !== 'string' || path.includes('\\') || path.includes(':')
-      || [...path].some((character) => character.charCodeAt(0) < 32)
-      || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
+        || [...path].some((character) => character.charCodeAt(0) < 32)
+        || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
       return sourceAccessUnavailable();
     }
     const paths = [...new Set<string>(proof.paths)].sort();
