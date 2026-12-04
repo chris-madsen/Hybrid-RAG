@@ -144,6 +144,8 @@ with tempfile.TemporaryDirectory() as temporary:
     ssh_key.write_text("test-only key path; no connection is opened", encoding="utf-8")
     ssh_key.chmod(0o600)
     env.update({
+        "ACE_LOCAL_WORKSPACE_ROOT": str(UPSTREAM),
+        "ACE_LOCAL_WORKSPACE_ID": "ace-probe-external-workspace",
         "HOME": str(home),
         "HERMES_HOME": str(hermes_home),
         "TERMINAL_CWD": str(UPSTREAM),
@@ -188,6 +190,9 @@ with tempfile.TemporaryDirectory() as temporary:
         check=True,
     )
     installed = json.loads(config_read.stdout)
+    binding = json.loads((hermes_home / "plugins/ace-workspace-routing/binding.json").read_text())
+    assert binding["root"] == str(UPSTREAM)
+    assert binding["workspaceId"] == "ace-probe-external-workspace"
     assert installed["terminal"]["backend"] == "k3s-task-shell"
     assert installed["model"]["base_url"] == endpoint
     assert "ace-workspace-routing" in installed["plugins"]["enabled"]

@@ -584,6 +584,26 @@ func TestSignedHermesWorkspaceSelectionDoesNotFallBack(t *testing.T) {
 			t.Fatalf("signed workspace %q did not bind or strip gateway headers", selector)
 		}
 	}
+	// A correctly signed request from an old deployment must not be interpreted
+	// relative to the newly selected primary root, even if the ID was reused.
+	master := []byte(strings.Repeat("x", 32))
+	workspaceRoutingKey = scopedWorkspaceRoutingKey(master, defaultWorkspaceID, "/old/repo")
+	staleRoot := makeRequest("root", "root", expiry)
+	staleChild := makeRequest("hermes-worktree:.worktrees/subagent-one", "hermes-worktree:.worktrees/subagent-one", expiry)
+	workspaceRoutingKey = scopedWorkspaceRoutingKey(master, defaultWorkspaceID, "/new/repo")
+	for _, stale := range []*schemas.HTTPRequest{staleRoot, staleChild} {
+		if _, ok := workspaceForRequest(stale, now); ok {
+			t.Fatal("request signed for another primary root was accepted")
+		}
+	}
+	staleID := makeRequest("root", "root", expiry)
+	workspaceRoutingKey = scopedWorkspaceRoutingKey(master, "other-workspace", "/new/repo")
+	if _, ok := workspaceForRequest(staleID, now); ok {
+		t.Fatal("request signed for another primary workspace ID was accepted")
+	}
+	if got, ok := workspaceForRequest(makeRequest("root", "root", expiry), now); !ok || got != defaultWorkspaceID {
+		t.Fatal("current deployment proof was rejected")
+	}
 	for _, req := range []*schemas.HTTPRequest{
 		{Headers: map[string]string{"x-bf-session-id": session}},
 		makeRequest("root", "hermes-worktree:.worktrees/subagent-one", expiry),

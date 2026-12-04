@@ -57,6 +57,8 @@ env:
         key: workspace-routing-key
   - name: ACE_BIFROST_WORKSPACE_ID
     value: "${ACE_LOCAL_WORKSPACE_ID}"
+  - name: ACE_BIFROST_WORKSPACE_ROOT
+    value: "${ACE_LOCAL_WORKSPACE_ROOT}"
 storage:
   mode: sqlite
   persistence:

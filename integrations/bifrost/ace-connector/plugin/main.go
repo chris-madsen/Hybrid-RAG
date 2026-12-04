@@ -118,8 +118,23 @@ func Init(config any) error {
 	if defaultWorkspaceID == "" || hermesWorkspaceSelector.MatchString(defaultWorkspaceID) {
 		return errors.New("ACE_BIFROST_WORKSPACE_ID must identify the primary workspace")
 	}
+	if len(routingKey) != 0 {
+		root := os.Getenv("ACE_BIFROST_WORKSPACE_ROOT")
+		if !strings.HasPrefix(root, "/") || strings.ContainsAny(root, "\r\n") ||
+			!regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`).MatchString(defaultWorkspaceID) {
+			return errors.New("ACE Hermes routing requires an exact primary workspace ID and canonical host root")
+		}
+		routingKey = scopedWorkspaceRoutingKey(routingKey, defaultWorkspaceID, root)
+	}
 	workspaceRoutingKey = routingKey
 	return nil
+}
+
+// The root selector is only relative to the installed primary workspace.
+func scopedWorkspaceRoutingKey(key []byte, workspaceID, root string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("ace-hermes-workspace-key-v1\n" + workspaceID + "\n" + root))
+	return mac.Sum(nil)
 }
 
 func GetName() string { return "ace-bifrost-context" }

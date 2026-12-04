@@ -44,7 +44,10 @@ class WorktreeRouting(unittest.TestCase):
                 routing.selector_for(root, children[1], True, "one")
             with self.assertRaisesRegex(RuntimeError, "CHILD_ID_REQUIRED"):
                 routing.selector_for(root, children[0], True)
-            key = bytes(range(32))
+            master = bytes(range(32))
+            key = routing.workspace_routing_key(master, "fixture-workspace", root)
+            self.assertNotEqual(key, routing.workspace_routing_key(master, "other-workspace", root))
+            self.assertNotEqual(key, routing.workspace_routing_key(master, "fixture-workspace", children[0]))
             headers = routing.signed_headers(key, results[1], "session-one", now=1800000000)
             self.assertEqual(headers["x-bf-ace-workspace"], results[1])
             self.assertNotEqual(headers["x-bf-ace-workspace-proof"],

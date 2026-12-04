@@ -81,8 +81,17 @@ def main():
     terminal_backend = str(terminal.get("backend") or "local").strip().lower()
     if terminal_backend not in {"local", "k3s-task-shell"}:
         raise RuntimeError("ACE workspace routing requires local or K3s task-shell execution")
+    workspace_root = Path(os.environ.get("ACE_LOCAL_WORKSPACE_ROOT") or ROOT)
+    if not workspace_root.is_absolute() or workspace_root.is_symlink():
+        raise RuntimeError("ACE_LOCAL_WORKSPACE_ROOT must be an absolute non-symlink checkout")
+    workspace_root = workspace_root.resolve(strict=True)
+    workspace_id = os.environ.get("ACE_LOCAL_WORKSPACE_ID") or "ace-local-workspace-v2"
+    if workspace_root != ROOT.resolve() and workspace_id == "ace-local-workspace-v2":
+        raise RuntimeError("Set ACE_LOCAL_WORKSPACE_ID when overriding the workspace root")
+    if Path(plugin.git(workspace_root, "rev-parse", "--show-toplevel").strip()).resolve(strict=True) != workspace_root:
+        raise RuntimeError("ACE_LOCAL_WORKSPACE_ROOT must name a Git checkout root")
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
-    plugin.read_key(key_file)
+    plugin.workspace_routing_key(plugin.read_key(key_file), workspace_id, workspace_root)
     # Native plugin installation into the active profile; never rewrite Hermes.
     destination = home / "plugins" / "ace-workspace-routing"
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
@@ -91,12 +100,14 @@ def main():
     for name in ("__init__.py", "plugin.yaml"):
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
     atomic_write(destination / "binding.json", (json.dumps({
-        "root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file),
+        "root": str(workspace_root), "workspaceId": workspace_id, "endpoint": endpoint, "keyFile": str(key_file),
     }) + "\n").encode())
     plugins = cfg.get("plugins") or {}
     enabled = list(plugins.get("enabled") or [])
-    disabled = [name for name in (plugins.get("disabled") or [])
-                if name not in {"ace-workspace-routing", "k3s-task-shell"}]
+    required_plugins = {"ace-workspace-routing"}
+    if terminal_backend == "k3s-task-shell":
+        required_plugins.add("k3s-task-shell")
+    disabled = [name for name in (plugins.get("disabled") or []) if name not in required_plugins]
     if terminal_backend == "k3s-task-shell":
         task_shell_destination = home / "plugins" / "k3s-task-shell"
         if task_shell_destination.is_symlink() or (
@@ -129,7 +140,7 @@ def main():
         task_shell = get_provider("k3s-task-shell")
         if task_shell is None or not task_shell.is_available():
             raise RuntimeError("K3s task-shell plugin is unavailable or not configured")
-    print("ACE workspace routing enabled; restart Hermes from the ACE checkout.")
+    print("ACE workspace routing enabled; restart Hermes from the selected workspace checkout.")
 
 
 if __name__ == "__main__":

@@ -26,7 +26,11 @@ into Bifrost and ACE. The default ID keeps its existing /workspace/Hybrid-RAG
 container root; another ID receives an isolated /workspace/ace-<id> root so
 persistent workspace records retain their original root binding. Reuse an ID
 only for the same source root; retained workspace records are not reassigned or
-deleted.
+deleted. Hermes activation consumes the same root and ID overrides. Routing
+capabilities are derived from the dedicated local key, canonical host root and
+primary workspace ID; switching workspaces rejects stale Hermes session proofs.
+Reinstall the routing plugin and restart Hermes after deploying this change.
+An old unscoped proof is deliberately rejected; no provider fallback is allowed.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration

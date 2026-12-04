@@ -73,6 +73,17 @@ def read_key(path):
     return bytes.fromhex(value.decode("ascii"))
 
 
+def workspace_routing_key(key, workspace_id, root):
+    """Derive a capability that cannot be replayed against a different host workspace."""
+    if not isinstance(workspace_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", workspace_id):
+        raise RuntimeError("ACE_HERMES_WORKSPACE_ID_INVALID")
+    root = str(Path(root).resolve(strict=True))
+    if "\n" in root or "\r" in root:
+        raise RuntimeError("ACE_HERMES_WORKSPACE_ROOT_INVALID")
+    message = "\n".join(("ace-hermes-workspace-key-v1", workspace_id, root)).encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).digest()
+
+
 def session_workspace_cwd(task_id, child):
     """Resolve the calling session's workspace without using the shared gateway cwd."""
     from tools.terminal_tool import get_session_cwd
@@ -285,4 +296,5 @@ def register(ctx):
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
     verify_source(source)
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
-    install_execution_binding(config["root"], config["endpoint"], read_key(config["keyFile"]))
+    install_execution_binding(config["root"], config["endpoint"], workspace_routing_key(
+        read_key(config["keyFile"]), config["workspaceId"], config["root"]))
