@@ -271,8 +271,68 @@ def verify_native_operations(dispatch, checkout, project, marker):
         "native_long_source_bytes": len(full["source"].encode()),
         "native_long_source_sha256": hashlib.sha256(full["source"].encode()).hexdigest(),
         "native_source_pages": len(parts),
-        "model_spill_and_final_wire": "NOT_RUN",
+        "model_spill_and_final_wire": "SEPARATE_PROBE_REQUIRED",
     }, sort_keys=True), flush=True)
+
+
+def verify_native_spill(registry, checkout, project, prefix):
+    # Exercise actual native CBM results through the upstream Hermes storage
+    # layer, not a local replacement for the model-visible spill format.
+    from tools.budget_config import DEFAULT_BUDGET
+    from tools.tool_result_storage import maybe_persist_tool_result, extract_persisted_path, get_spillover_dir
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+    from tools.code_execution_tool import execute_code
+    from tools.mcp_tool_content import _truncate_mcp_text_result, _MCP_HARD_RESULT_CAP_CHARS
+
+    tool = prefix + "get_code_snippet"
+    threshold = DEFAULT_BUDGET.resolve_threshold(tool)
+    assert threshold == 50000, threshold
+    task = "fixture-spill"
+    record_session_cwd(task, str(checkout))
+    observed = []
+    try:
+        for max_lines in (70, 200, 500):
+            raw = registry.dispatch(tool, {"project": project,
+                "qualified_name": "ace_fixture_long", "source_mode": "full",
+                "max_lines": max_lines, "format": "json"}, task_id=task)
+            envelope = json.loads(raw)
+            assert set(envelope) == {"result"}, envelope.keys()
+            native_text = envelope["result"]
+            source = json.loads(native_text)["source"]
+            stored = maybe_persist_tool_result(raw, tool, f"fixture-spill-{max_lines}")
+            path = extract_persisted_path(stored)
+            row = {"chars": len(raw), "source_bytes": len(source.encode()), "spilled": path is not None}
+            if len(raw) <= threshold:
+                assert stored == raw and path is None
+            else:
+                assert path and "Full output saved to:" in stored
+                archive = Path(path).resolve(strict=True)
+                assert archive.parent == get_spillover_dir().resolve(strict=True)
+                assert archive.read_bytes() == native_text.encode()
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                # Actual Hermes recovery tool, without an extra native query.
+                code = ("import hashlib\nfrom pathlib import Path\n"
+                        f"assert hashlib.sha256(Path({str(archive)!r}).read_bytes()).hexdigest() == {digest!r}\n"
+                        "print('NATIVE_SPILL_RECOVERED')\n")
+                recovery = execute_code(code, task_id=task, enabled_tools=[])
+                assert "NATIVE_SPILL_RECOVERED" in recovery and '"error":' not in recovery, recovery
+                row["archive_sha256"] = digest
+            observed.append(row)
+        assert observed[0]["chars"] < threshold and observed[-1]["chars"] > threshold, observed
+        assert abs(observed[1]["chars"] - threshold) < 6000, observed
+        # The pathological limit is an independent upstream renderer fixture,
+        # not a claim that CBM returned a real two-million-character result.
+        cap = _MCP_HARD_RESULT_CAP_CHARS
+        assert cap == 2000000
+        at_cap = "x" * cap
+        assert _truncate_mcp_text_result(at_cap) == at_cap
+        capped = _truncate_mcp_text_result("A" + at_cap + "Z")
+        assert capped.startswith("A") and capped.endswith("Z") and "TRUNCATED - 2 chars" in capped
+        print(json.dumps({"native_spill_recovery": "PASS", "native_sizes": observed,
+                          "upstream_renderer_cap_fixture": "PASS",
+                          "full_agent_compaction_final_wire": "NOT_RUN"}, sort_keys=True), flush=True)
+    finally:
+        clear_session_cwd(task)
 
 
 def verify_cbm_first_policy(checkout, project, marker, prefix):
@@ -414,6 +474,7 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
             return payload
 
         verify_native_operations(dispatch, checkout, project, marker)
+        verify_native_spill(registry, checkout, project, prefix)
         compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
         assert marker in json.dumps(compared["nodes"]["removed"]), compared
         assert foreign_marker in json.dumps(compared["nodes"]["added"]), compared
