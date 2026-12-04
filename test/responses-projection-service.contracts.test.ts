@@ -608,3 +608,20 @@ test('native admission denies old wire modes, hidden history, secrets and disall
   assert.ok(allowed._tag === 'Ok' && allowed.value.kind === 'PREPARED');
   assert.equal(allowed.value.bodyBase64, compacted.bodyBase64);
 });
+
+
+test('operator-approved workspace trust is not independent path proof and binds native admission', async () => {
+  const request = req();
+  const security = makeSecurity();
+  const nativeTrustedWorkspace = { workspaceId: request.workspaceId, scopeSha256: hash('registered checkout') };
+  const prepared = await Effect.runPromise(makeResponsesProjectionService({ ...security, nativeTrustedWorkspace }).projectResponses(request));
+  assert.ok(prepared._tag === 'Ok' && prepared.value.kind === 'PREPARED');
+  const receipt = verifyGatewayReceipt(prepared.value.projectionReceipt, security.receiptSigningKey, Date.now());
+  assert.ok(receipt._tag === 'Ok' && receipt.value.version === 2);
+  assert.equal(receipt.value.sourceAuthorizationMode, 'trusted_workspace');
+  for (const candidate of [security, { ...security, nativeTrustedWorkspace: { ...nativeTrustedWorkspace, workspaceId: 'other' } },
+    { ...security, nativeTrustedWorkspace, nativeSourceAccess: fixtureSourceAccess }]) {
+    const denied = await Effect.runPromise(makeResponsesProjectionService(candidate).projectResponses(request));
+    assert.ok(denied._tag === 'Ok' && denied.value.kind === 'BLOCK');
+  }
+});
