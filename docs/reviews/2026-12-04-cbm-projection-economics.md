@@ -27,3 +27,7 @@ The existing AGENTS.md prohibits agent/model-selected CBM tools and assigns oper
 ## Verification
 
 Run the focused PR gate on the exact new head. The earlier candidate's results do not certify the narrowed change. Live Hermes/CBM integration and paired token/quality experiments remain NOT RUN here. No benchmark or production approval is implied.
+
+## Follow-up semantic review
+
+The interim task anchor no longer falls back to an older user turn or tool output if the latest user item is blank or image-only. Go and TypeScript also agree on skipping non-string text blocks. Tool-only continuation compatibility applies only when no user item is present. This correction is for the interim branch only; the native-only migration in #441 removes query extraction and injection entirely. Do not reintroduce the compatibility projector into that route.

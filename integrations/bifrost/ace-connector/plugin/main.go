@@ -506,20 +506,22 @@ func nativeResponsesQuery(raw json.RawMessage) (string, bool) {
 		}
 		var blocks []map[string]json.RawMessage
 		if json.Unmarshal(items[i]["content"], &blocks) != nil {
-			continue
+			return "", false
 		}
 		var visible []string
 		for _, block := range blocks {
-			var ty, text string
+			var ty string
+			var text *string
 			_ = json.Unmarshal(block["type"], &ty)
-			_ = json.Unmarshal(block["text"], &text)
-			if ty == "input_text" {
-				visible = append(visible, text)
+			if ty == "input_text" && json.Unmarshal(block["text"], &text) == nil && text != nil {
+				visible = append(visible, *text)
 			}
 		}
 		if out := strings.Join(visible, "\n"); strings.TrimSpace(out) != "" {
 			return out, true
 		}
+		// The latest user turn exists but is not textual. Do not query an older turn.
+		return "", false
 	}
 	// A continuation may contain only a tool result. Preserve the existing
 	// compatibility case when no user task is visible.

@@ -504,6 +504,9 @@ func TestNativeResponsesQueryFromToolResultAndMultimodalUserInput(t *testing.T) 
 		{"multimodal-user", `[{"role":"user","content":[{"type":"input_text","text":"find module"},{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]`, "find module"},
 		{"blank-tool-result", `[{"role":"user","content":"earlier question"},{"type":"function_call_output","call_id":"c1","output":""}]`, "earlier question"},
 		{"whitespace-tool-result", `[{"role":"user","content":"earlier question"},{"type":"function_call_output","call_id":"c1","output":"  "}]`, "earlier question"},
+		{"latest-image-only", `[{"role":"user","content":"old task"},{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]},{"type":"function_call_output","output":"old result"}]`, ""},
+		{"latest-blank", `[{"role":"user","content":"old task"},{"role":"user","content":"  "}]`, ""},
+		{"invalid-text-block", `[{"role":"user","content":[{"type":"input_text","text":null},{"type":"input_text","text":4},{"type":"input_text","text":"actual task"}]}]`, "actual task"},
 		{"no-source", `[{"type":"reasoning","encrypted_content":"opaque"}]`, ""},
 	}
 	for _, tc := range fixtures {

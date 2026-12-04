@@ -116,32 +116,36 @@ const visibleQuery = (body: Record<string, unknown>): string | null => {
   return null;
 };
 
-const latestUserQuery = (body: Readonly<Record<string, unknown>>): string | null => {
-  if (typeof body.input === 'string') return body.input;
+// undefined means there is no user item at all (legacy tool-only continuation).
+// null means the latest user item exists but has no usable text. Never
+// silently select an older user turn in that case.
+const latestUserQuery = (body: Readonly<Record<string, unknown>>): string | null | undefined => {
+  if (typeof body.input === 'string') return body.input.trim() ? body.input : null;
   if (!Array.isArray(body.input)) return null;
   for (let i = body.input.length - 1; i >= 0; i--) {
     const item: unknown = body.input[i];
     if (!object(item) || item.role !== 'user') continue;
-    if (nonempty(item.content)) return item.content;
-    if (!Array.isArray(item.content)) continue;
+    if (typeof item.content === 'string') return item.content.trim() ? item.content : null;
+    if (!Array.isArray(item.content)) return null;
     const text = item.content.filter((part: unknown) =>
       object(part) && part.type === 'input_text' && typeof part.text === 'string')
       .map((part: Record<string, unknown>) => part.text as string).join('\n');
-    if (text.trim()) return text;
+    return text.trim() ? text : null;
   }
-  return null;
+  return undefined;
 };
 
-// Accept both body-bound query encodings during a coordinated Gateway upgrade.
-// Neither form authorizes a different retrieval query: the visible user task wins.
-export const bodyQueryMatches = (body: Record<string, unknown>, query: string): boolean =>
-  latestUserQuery(body) === query || visibleQuery(body) === query;
+// Accept both body-bound encodings during the interim coordinated upgrade,
+// but do not certify an older turn when the latest user item has no text.
+export const bodyQueryMatches = (body: Record<string, unknown>, query: string): boolean => {
+  const task = latestUserQuery(body);
+  return task !== null && query.trim().length > 0 && (task === query || visibleQuery(body) === query);
+};
 
 export const nativeResponsesRetrievalQuery = (body: Record<string, unknown>): string | null => {
   const task = latestUserQuery(body);
-  if (task !== null && task.trim()) return task;
-  // Legacy output-only compatibility: no visible user task is available.
-  // This is not a native CBM planning mechanism.
+  if (task !== undefined) return task;
+  // Legacy output-only compatibility: no user item is present.
   return visibleQuery(body);
 };
 
