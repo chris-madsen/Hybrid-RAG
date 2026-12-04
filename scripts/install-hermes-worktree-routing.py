@@ -46,6 +46,8 @@ def atomic_write(path, data):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, help="Pinned Hermes install directory")
+    parser.add_argument("--native-cbm", type=Path,
+                        help="Explicitly activate the original pinned CBM in this Hermes profile")
     parser.add_argument("--verify-source", action="store_true", help="Check upstream seams without installing")
     parser.add_argument("--runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
@@ -70,8 +72,11 @@ def main():
         sys.path.insert(0, str(source))
         from pm.environments import selected_venv, venv_command
         command = venv_command(source, selected_venv(source), ["-I", "-B"])
-        os.execvpe(command[0], [*command, str(Path(__file__).resolve()), "--runtime",
-                               "--source", str(source), "--endpoint", endpoint], os.environ)
+        arguments = [*command, str(Path(__file__).resolve()), "--runtime",
+                     "--source", str(source), "--endpoint", endpoint]
+        if args.native_cbm:
+            arguments += ["--native-cbm", str(args.native_cbm.resolve(strict=True))]
+        os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
     from hermes_constants import get_hermes_home
@@ -88,13 +93,25 @@ def main():
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
         raise RuntimeError("Unsafe Hermes plugin path")
     destination.mkdir(parents=True, mode=0o700, exist_ok=True)
-    # Ship the dormant native integration components; the current shared-host
-    # profile must not activate them until the isolated runtime is qualified.
+    # The explicit native option reuses the upstream installer. No default
+    # changes to an existing operator profile or account cache.
     for name in ("__init__.py", "plugin.yaml", "native_bootstrap.py", "cbm_policy.py"):
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
-    atomic_write(destination / "binding.json", (json.dumps({
-        "root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file),
-    }) + "\n").encode())
+    binding = {"root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file)}
+    if args.native_cbm:
+        if terminal_backend != "local":
+            raise RuntimeError("Native editable worktrees currently require the Hermes local backend")
+        bootstrap = plugin.load_native_bootstrap()
+        binary = bootstrap.verify_binary(args.native_cbm)
+        bootstrap.activate_shared_profile(binary, home, ROOT.resolve())
+        binding["nativeCbmBinary"] = str(binary)
+    else:
+        existing = destination / "binding.json"
+        if existing.is_file():
+            previous = json.loads(existing.read_text())
+            if previous.get("nativeCbmBinary"):
+                binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
+    atomic_write(destination / "binding.json", (json.dumps(binding) + "\n").encode())
     plugins = cfg.get("plugins") or {}
     enabled = list(plugins.get("enabled") or [])
     disabled = [name for name in (plugins.get("disabled") or [])

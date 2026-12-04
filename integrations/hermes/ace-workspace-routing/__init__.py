@@ -1,7 +1,7 @@
 """ACE workspace routing for the pinned native Hermes agent.
 
 Only request-local routing headers are added. Hermes still owns delegation,
-Git, OAuth, the native Responses loop and compaction. No context tool is exposed.
+Git, OAuth, the native Responses loop and compaction. No ACE context tool is exposed; original CBM registration is optional.
 The execution seams are deliberately pinned: observer hooks are fail-open and
 the main LLM middleware does not cover auxiliary/compression calls.
 """
@@ -11,6 +11,7 @@ import contextvars
 import functools
 import hashlib
 import hmac
+import importlib.util
 import inspect
 import json
 import os
@@ -188,13 +189,25 @@ def selector_for_backend(root, task, child, child_id, backend):
     return selector_for(root, session_workspace_cwd(task, child), child, child_id)
 
 
-def install_execution_binding(root, endpoint, key):
+def load_native_bootstrap():
+    spec = importlib.util.spec_from_file_location(
+        "ace_native_bootstrap", Path(__file__).with_name("native_bootstrap.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def install_execution_binding(root, endpoint, key, *, native_binary=None):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
-    binding_id = (str(root), endpoint, hashlib.sha256(key).digest())
+    native = load_native_bootstrap() if native_binary else None
+    if native is not None:
+        native_binary = native.verify_binary(native_binary)
+    binding_id = (str(root), endpoint, hashlib.sha256(key).digest(),
+                  str(native_binary) if native_binary else None)
     existing = getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
     if existing is not None:
         if existing == binding_id:
@@ -220,6 +233,17 @@ def install_execution_binding(root, endpoint, key):
         selector, session = current_scope()
         return bind_headers(request, key, selector, session)
 
+    def bound_checkout(kwargs):
+        scope = _SCOPE.get()
+        if scope is None:
+            return None
+        task, session, selector, child, child_id, backend = scope
+        if kwargs.get("task_id") != task or kwargs.get("session_id") != session:
+            return None
+        if selector_for_backend(root, task, child, child_id, backend) != selector:
+            raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
+        return root if selector == "root" else root / selector.removeprefix("hermes-worktree:")
+
     native_turn = conversation_loop.run_conversation
     signature = inspect.signature(native_turn)
 
@@ -239,6 +263,9 @@ def install_execution_binding(root, endpoint, key):
             raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
         token = _SCOPE.set((task, session, selector, child, child_id, backend))
         try:
+            if native is not None:
+                checkout = bound_checkout({"task_id": task, "session_id": session})
+                native.refresh_workspace(native_binary, root, checkout)
             return native_turn(*args, **kwargs)
         finally:
             _SCOPE.reset(token)
@@ -271,6 +298,8 @@ def install_execution_binding(root, endpoint, key):
         "_relay_async_completion": async_wrapper(auxiliary_client._relay_async_completion),
         "_relay_sync_stream": sync_wrapper(auxiliary_client._relay_sync_stream),
     }
+    if native is not None:
+        native.bind_task_hook_cwd(bound_checkout)
     conversation_loop.run_conversation = turn
     conversation_loop.perform_api_call = call
     turn_api_call.perform_api_call = call
@@ -285,4 +314,5 @@ def register(ctx):
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
     verify_source(source)
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
-    install_execution_binding(config["root"], config["endpoint"], read_key(config["keyFile"]))
+    install_execution_binding(config["root"], config["endpoint"], read_key(config["keyFile"]),
+                              native_binary=config.get("nativeCbmBinary"))

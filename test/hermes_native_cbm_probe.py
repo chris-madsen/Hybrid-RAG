@@ -593,13 +593,14 @@ def main():
         # An observed foreign query is evidence that root-constrained indexing is
         # not enough. This probe cannot authorize a production workspace.
         (left, left_marker), (right, right_marker) = fixture_worktrees(workspaces)
-        projects = []
-        for checkout, _ in ((left, left_marker), (right, right_marker)):
-            _, indexed = native_call(binary, "index_repository", {
-                "repo_path": str(checkout), "mode": "full",
-            })
-            assert isinstance(indexed.get("project"), str) and indexed["project"], indexed
-            projects.append(indexed["project"])
+        shared_tools = bootstrap.activate_shared_profile(binary, profile, workspaces)
+        assert bootstrap.INDEX_TOOL in shared_tools
+        effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
+        assert effective["env"]["CBM_CACHE_DIR"] == str(cache)
+        assert effective["env"]["CBM_RUNTIME_DIR"] == str(runtime)
+        assert effective["env"]["CBM_ALLOWED_ROOT"] == str(workspaces)
+        projects = [bootstrap.refresh_workspace(binary, workspaces, checkout)
+                    for checkout in (left, right)]
         assert projects[0] != projects[1], "native worktree project collision"
         for project, (checkout, marker), foreign in zip(projects, ((left, left_marker), (right, right_marker)),
                                                        (right_marker, left_marker)):
@@ -663,6 +664,41 @@ def main():
                 hook_scope = "TASK_PROJECT_OBSERVED"
             else:
                 hook_scope = "UNKNOWN_NO_PROJECT"
+            # Same original configured hook, same native Hermes execution.
+            # Only the serialized task cwd changes. No process chdir in the adapter.
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import ContextVar, copy_context
+            scoped = ContextVar("fixture_task_checkout", default=None)
+            original = bootstrap.bind_task_hook_cwd(
+                lambda kwargs: scoped.get() if kwargs.get("task_id") else None)
+            try:
+                def check_bound(checkout, project, other, task_id):
+                    token = scoped.set(checkout)
+                    try:
+                        observation = shell_hooks.run_once(hooks[0], {
+                            "session_id": task_id, "task_id": task_id,
+                            "user_message": "Find the fixture symbol.",
+                            "conversation_history": [],
+                        })
+                        context = (observation.get("parsed") or {}).get("context", "")
+                        assert observation.get("returncode") == 0 and project in context, observation
+                        assert other not in context, context
+                        assert "search_graph" in context and "check_index_coverage" in context
+                    finally:
+                        scoped.reset(token)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures = [
+                        pool.submit(copy_context().run, check_bound, left, projects[0], projects[1], "left"),
+                        pool.submit(copy_context().run, check_bound, right, projects[1], projects[0], "right"),
+                    ]
+                    for future in futures:
+                        future.result()
+                assert Path.cwd() == right
+                print(json.dumps({"shared_worktree_native_activation": "PASS",
+                                  "concurrent_task_hook_cwd": "PASS",
+                                  "stock_cbm_first_guidance": "PASS"}), flush=True)
+            finally:
+                shell_hooks._serialize_payload = original
         finally:
             os.chdir(left)
             clear_session_cwd(task)
