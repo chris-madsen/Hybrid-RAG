@@ -39,15 +39,15 @@ const mutations = [
     id: 'MUT-GATEWAY-POLICY-BYPASS',
     file: 'src/application/responses-projection-service.ts',
     test: 'test/responses-projection-service.contracts.test.ts',
-    before: "    if (!base.value.allowed) return block(request, base.value.reasonCode);",
-    after: "    if (false && !base.value.allowed) return block(request, base.value.reasonCode);",
+    before: "    if (!allowed.value.allowed) return block(request, allowed.value.reasonCode);",
+    after: "    if (false && !allowed.value.allowed) return block(request, allowed.value.reasonCode);",
   },
   {
     id: 'MUT-GATEWAY-SECRET-BYPASS',
     file: 'src/application/responses-projection-service.ts',
     test: 'test/responses-projection-service.contracts.test.ts',
-    before: "    if (containsLikelySecret(result.contextText)) {",
-    after: "    if (false && containsLikelySecret(result.contextText)) {",
+    before: "    if (secretDetected) {",
+    after: "    if (false && secretDetected) {",
   },
 ];
 
