@@ -21,7 +21,7 @@ The existing acceptance IDs remain, but current behavior and evidence are interp
 
 C08's earlier D1-D5/trpc and SWE-bench plan is historical experiment planning until its activation and exact task/artifact inputs are revalidated. It does not authorize a new treatment C, paid run or release. No fivefold savings claim is established.
 
-## Original dependency DAG and LOC forecasts (historical)
+## Dependency DAG and LOC budget
 
 The following chunk names and handwritten LOC values are forecasts from the pre-cutover implementation plan. They are retained for provenance, not as the current implementation sequence, status, remaining work or authorization. The current observable acceptance is summarized above and governed by the linked phase notes only where they have been reconciled with native CBM.
 
