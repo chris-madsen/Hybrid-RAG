@@ -120,6 +120,8 @@ const requirements = [
     contains: [
       'verifyGatewayReceipt',
       'verifyNativeSourceAccess(request, security)',
+      'decodeNativeResponsesBody(request)',
+      'nativeResponsesContainsLikelySecret(request, finalBody)',
       'request.bodySha256',
       'request.preparedBodySha256',
       'Object.prototype.hasOwnProperty.call(security.allowedModelsByProvider, modelProvider)',
@@ -149,7 +151,7 @@ const requirements = [
       'allowedProviders',
       "destination: 'other_external'",
       'security.audit.append',
-      'containsLikelySecret(JSON.stringify(body))',
+      'nativeResponsesContainsLikelySecret(request, body)',
       'verifyNativeSourceAccess(request, security)',
       'decodeNativeResponsesBody',
       'classify(req)',
