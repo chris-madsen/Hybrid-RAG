@@ -22,7 +22,8 @@ test('native projection owns its request contract and protected provider control
 test('pinned Bifröst plugin gates all provider sends on a request-bound physical authorization', async () => {
   const plugin = await source('integrations/bifrost/ace-connector/plugin/main.go');
   const wire = await source('integrations/bifrost/ace-connector/responses.go');
-  assert.match(plugin, /case "\/v1\/responses":/u);
+  assert.match(plugin, /case chatGPTResponsesIngress:/u);
+  assert.doesNotMatch(plugin, /case "\/v1\/responses"/u);
   assert.match(plugin, /return prepareNativeResponses\(ctx, req\)/u);
   assert.match(plugin, /return blockProviderAttempt\(req, "ACE physical-send authorization guard is unavailable"\)/u);
   assert.match(plugin, /guard\.Authorize == nil/u);

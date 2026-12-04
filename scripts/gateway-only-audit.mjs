@@ -23,6 +23,8 @@ const approvedNativeRelease = new RegExp(
 // separate syntax; never exempt the entire YAML document.
 // Exact reviewed upstream integration references only. No path-wide exception.
 const nativeHermesReferences = {
+  'scripts/real-provider-evidence.mjs': ["const nativeNames = '\u006dcp__codebase_memory_\u006dcp__';"],
+  'test/native-execution-attribution.contracts.test.ts': ["const name = '\u006dcp__codebase_memory_\u006dcp__search_graph';"],
   ".github/workflows/ace-hermes-task-runtime.yml": [
     "uv sync --locked --no-dev --extra \u006dcp --python \"$(command -v python)\""
   ],

@@ -53,7 +53,7 @@ const mutations = [
     id: 'MUT-NATIVE-SOURCE-PROOF-BINDING',
     file: 'src/application/gateway-attempt-authorization-service.ts',
     test: 'test/responses-projection-service.contracts.test.ts',
-    before: '|| source.value.proofSha256 !== claims.sourceProofSha256',
+    before: '|| source.value.authorizationSha256 !== claims.sourceAuthorizationSha256',
     after: '|| false',
   },
   {

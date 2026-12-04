@@ -55,7 +55,11 @@ export const assessHarborAcceptance = (evidence: HarborAcceptanceEvidence): Harb
       && evidence.forcedToolUse !== 'unknown')) return 'rejected';
 
   if (report.value.status === 'QUALITY_REGRESSION' || report.value.status === 'ACE_NOT_USED'
-    || report.value.aceNotUsed || !report.value.rows.some((row) => row.aceCalled === true)) return 'rejected';
+    || report.value.aceNotUsed || report.value.rows.every((row) => row.aceCalled === false)) return 'rejected';
+
+  // UNKNOWN native execution is not proven absence. Preserve diagnostics, but
+  // never upgrade to measured acceptance without a positive observation.
+  if (!report.value.rows.some((row) => row.aceCalled === true)) return 'diagnostic-only';
 
   const taskIds = taskManifest.value.tasks.map((task) => task.id);
   const rowIds = report.value.rows.map((row) => row.taskId);
