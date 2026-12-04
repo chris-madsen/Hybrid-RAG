@@ -19,7 +19,13 @@ with tempfile.TemporaryDirectory() as temporary:
     key = config / "local-bifrost-workspace-key"
     key.write_text(bytes(range(32)).hex())
     key.chmod(0o600)
-    env = {**os.environ, "HOME": str(home), "HERMES_HOME": str(home / ".hermes"), "TERMINAL_CWD": str(UPSTREAM)}
+    hermes_home = home / ".hermes"
+    hermes_home.mkdir()
+    (hermes_home / "config.yaml").write_text(
+        "model: openai-codex/gpt-6-luna\nagent:\n  reasoning_effort: xhigh\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "HOME": str(home), "HERMES_HOME": str(hermes_home), "TERMINAL_CWD": str(UPSTREAM)}
     # Real Hermes config writer; no operator profile or credentials.
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/install-hermes-worktree-routing.py"),
                     "--source", str(UPSTREAM), "--runtime"], env=env, check=True)
@@ -48,6 +54,9 @@ auxiliary_client._relay_sync_completion = fake_relay
 cfg = load_config_readonly()
 assert cfg["delegation"]["worktree_isolation"] is True
 assert "ace-workspace-routing" in cfg["plugins"]["enabled"]
+assert cfg["model"]["default"] == "openai-codex/gpt-6-luna", "routing install must preserve the selected model"
+assert cfg["model"]["base_url"] == "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+assert cfg["agent"]["reasoning_effort"] == "xhigh", "routing install must preserve reasoning effort"
 discover_plugins()
 assert getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None), "native plugin registration failed"
 assert conversation_loop.perform_api_call is turn_api_call.perform_api_call

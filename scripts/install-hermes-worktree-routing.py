@@ -133,7 +133,15 @@ def main():
             enabled.insert(0, "k3s-task-shell")
     if "ace-workspace-routing" not in enabled:
         enabled.append("ace-workspace-routing")
-    save_config({"model": {"base_url": endpoint},
+    model_settings = cfg.get("model")
+    if isinstance(model_settings, str):
+        model_settings = {"default": model_settings}
+    elif isinstance(model_settings, dict):
+        model_settings = dict(model_settings)
+    else:
+        model_settings = {}
+    model_settings["base_url"] = endpoint
+    save_config({"model": model_settings,
                  "delegation": {"worktree_isolation": True},
                  "plugins": {"enabled": enabled, "disabled": disabled}},
                 merge_existing=True, preserve_keys={("delegation", "worktree_isolation")})
