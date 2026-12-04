@@ -88,7 +88,7 @@ Task: prepare the full T1/T2 SDLC pipeline for <change-id>.
 Read .agents/skills/ace-stage-handoff/SKILL.md and
 docs/operations/staged-sdlc-pipeline.md in full. In one authorized active
 agent session, perform R -> S Requirements -> A Architecture ->
-P auto-sized To-tickets -> X detailed phase plans sequentially.
+P auto-sized parallel-first To-tickets DAG -> X detailed phase plans for independent chunks; preserve dependency and canonical artifact ownership.
 After a reviewable stage, create a new stacked ordinary Ready-for-review PR targeting the
 preceding stage branch and continue planning without waiting for merge.
 Store the parent HEAD and actual input artifact fingerprints; on upstream
@@ -152,7 +152,7 @@ review passes defined in implement_backend.md:
 A build/tests/lint, B architecture, C security/trust/reliability,
 D plan/acceptance completeness. For each, read the changed files, record
 actual evidence and findings. FAIL returns to repair; UNKNOWN is not PASS.
-One agent performs these sequentially; never claim independent reviewers.
+Run independent review axes on the frozen diff with qualified isolated native workers where available; sequential self-review is not independent.
 Commit, push, verify the open PR/source HEAD, and record the actual SHA checked out by each CI result; a pull-request merge SHA is evidence for the merged candidate, not the source-branch HEAD.
 Do not merge or claim production readiness without owner approval.
 ```
@@ -270,6 +270,6 @@ Read [the pinned source/vendor record](MATT-POCOCK-SKILLS.md) and [ACE compatibi
 - Requirement discovery: `grill-me` / `grilling`; at most three independent questions per round and two rounds per scoped task, with no repeats.
 - Design and language: `domain-modeling`, `grill-with-docs`; use ACE's existing ADRs, bounded-context documentation, and functional DDD policy.
 - Work decomposition: `to-spec`, `to-tickets`; **map only to existing OpenSpec** and do not publish a parallel tracker.
-- Implementation and review: `tdd`, `code-review`; follow ACE test selection and perform review axes sequentially with one agent.
+- Implementation and review: `tdd`, `code-review`; follow ACE test selection and perform review axes independently in qualified native workers or as explicitly non-independent self-review.
 
-Do NOT silently invoke the upstream `implement-spec` multi-agent/subagent procedure or `setup-matt-pocock-skills` repository reset. Use ACE's own single-agent stage commands and project authority. Matt skills supply techniques, not a second agent runner or a replacement for TypeSpec/OpenSpec.
+Do NOT silently invoke the upstream `implement-spec` multi-agent/subagent procedure or `setup-matt-pocock-skills` repository reset. Use ACE's own stage commands, native Hermes dispatch and project authority; do not activate a second runner. Matt skills supply techniques, not a second agent runner or a replacement for TypeSpec/OpenSpec.
