@@ -373,7 +373,9 @@ test('Hermes paired arms leave provider-owned context-window configuration untou
   const adapter = await readFile('scripts/harbor_hermes_codex_oauth.py', 'utf8');
   const beforeBranch = adapter.split('if ace_context_enabled:')[0];
   assert.doesNotMatch(beforeBranch, /model_config\["context_length"\]\s*=/u);
-  assert.doesNotMatch(beforeBranch, /config\["model"\]\s*=\s*model_config/u);
+  assert.match(beforeBranch, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
+  assert.match(beforeBranch, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
+  assert.match(beforeBranch, /config\["model"\]\s*=\s*model_config/u);
 });
 
 test('task image receipt binds actual multiline smoke output to source, bundle and image', () => {

@@ -105,9 +105,9 @@ class HermesCodexOAuth(Hermes):
         return normalized
 
     @staticmethod
-    def _hermes_provider_environment(gateway_endpoint: str) -> dict[str, str]:
-        """Map ACE's agent-neutral Gateway setting to the pinned Hermes provider override."""
-        return {"HERMES_CODEX_BASE_URL": gateway_endpoint}
+    def _agent_gateway_environment(gateway_endpoint: str) -> dict[str, str]:
+        """Expose the agent-neutral Gateway endpoint to the Hermes workspace plugin."""
+        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint}
 
     async def install(self, environment: BaseEnvironment) -> None:
         """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
@@ -211,11 +211,23 @@ class HermesCodexOAuth(Hermes):
                 temp_path.unlink()
 
     @staticmethod
-    def _provider_config(base_yaml: str, reasoning_effort: str, ace_context_enabled: bool) -> str:
+    def _provider_config(
+        base_yaml: str, reasoning_effort: str, ace_context_enabled: bool, gateway_endpoint: str,
+    ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
             raise RuntimeError("Hermes generated an invalid base config")
         config["provider"] = "openai-codex"
+        model_config = config.get("model")
+        if isinstance(model_config, str):
+            model_config = {"default": model_config}
+        elif isinstance(model_config, dict):
+            model_config = dict(model_config)
+        else:
+            model_config = {}
+        model_config["provider"] = "openai-codex"
+        model_config["base_url"] = gateway_endpoint
+        config["model"] = model_config
         # Hermes v0.22.3 creates independent child sessions but may inherit
         # the parent's endpoint even when delegation creates a new worktree.
         # The current Gateway is bound to one workspace, not a session router.
@@ -279,10 +291,11 @@ class HermesCodexOAuth(Hermes):
             self._build_config_yaml(model, self.options.max_turns),
             self.options.reasoning_effort,
             self.options.ace_context_enabled,
+            bifrost_endpoint,
         )
         env = {
             "HERMES_HOME": "/tmp/hermes",
-            **self._hermes_provider_environment(bifrost_endpoint),
+            **self._agent_gateway_environment(bifrost_endpoint),
             "TERMINAL_ENV": "local",
             "HARBOR_INSTRUCTION": instruction,
         }

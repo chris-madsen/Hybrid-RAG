@@ -49,7 +49,7 @@ def main():
     parser.add_argument("--native-cbm", type=Path,
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
     parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
-    parser.add_argument("--terminal-backend", choices=("docker", "local"),
+    parser.add_argument("--terminal-backend", choices=("docker", "local", "k3s-task-shell"),
                         help="Native terminal execution; defaults to docker for --native-cbm")
     parser.add_argument("--verify-source", action="store_true", help="Check upstream seams without installing")
     parser.add_argument("--runtime", action="store_true", help=argparse.SUPPRESS)
@@ -90,8 +90,9 @@ def main():
     home = get_hermes_home()
     cfg = load_config_readonly()
     terminal = cfg.get("terminal") or {}
-    terminal_backend = args.terminal_backend or ("docker" if args.native_cbm else
-                          str(terminal.get("backend") or "local").strip().lower())
+    terminal_backend = args.terminal_backend or str(
+        terminal.get("backend") or ("docker" if args.native_cbm else "local")
+    ).strip().lower()
     if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
         raise RuntimeError("Unsupported Hermes workspace terminal backend")
     workspace_root = Path(os.environ.get("ACE_LOCAL_WORKSPACE_ROOT") or ROOT)
@@ -132,8 +133,8 @@ def main():
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
     binding = {"root": str(workspace_root), "workspaceId": workspace_id, "endpoint": endpoint, "keyFile": str(key_file)}
     if args.native_cbm:
-        if terminal_backend not in {"local", "docker"}:
-            raise RuntimeError("Native editable worktrees require the Hermes local or Docker backend")
+        if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
+            raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
         bootstrap = plugin.load_native_bootstrap()
         binary = bootstrap.verify_binary(args.native_cbm)
         bootstrap.activate_shared_profile(binary, home, workspace_root)
@@ -144,9 +145,11 @@ def main():
             previous = json.loads(existing.read_text())
             if previous.get("nativeCbmBinary"):
                 binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
-    if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker"}:
-        raise RuntimeError("Native editable worktrees require the Hermes local or Docker backend")
-    if binding.get("nativeCbmBinary"):
+    if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker", "k3s-task-shell"}:
+        raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
+    if binding.get("nativeCbmBinary") and terminal_backend in {"local", "docker"}:
+        # The K3s task-shell backend is read-only and has its own pinned tools;
+        # it must not gain host PNPM store/cache mounts for retrieval trials.
         spec = importlib.util.spec_from_file_location("ace_pnpm_runtime", PLUGIN / "pnpm_runtime.py")
         pnpm_runtime = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(pnpm_runtime)
@@ -193,6 +196,20 @@ def main():
         model_settings = dict(model_settings)
     else:
         model_settings = {}
+    configured_provider = model_settings.get("provider") or cfg.get("provider")
+    configured_provider = str(configured_provider).strip().lower() if configured_provider else ""
+    if configured_provider == "auto":
+        configured_provider = ""
+    default_model = model_settings.get("default")
+    model_provider = (
+        default_model.split("/", 1)[0].strip().lower()
+        if isinstance(default_model, str) and "/" in default_model else ""
+    )
+    if any(provider != "openai-codex" for provider in (configured_provider, model_provider) if provider):
+        raise RuntimeError("The Codex Responses Bifrost endpoint requires the openai-codex provider")
+    # Hermes' Codex OAuth pool otherwise retains its canonical ChatGPT endpoint:
+    # model.base_url is applied only when model.provider is explicitly openai-codex.
+    model_settings["provider"] = "openai-codex"
     model_settings["base_url"] = endpoint
     update = {"model": model_settings,
               "delegation": {"worktree_isolation": True},
