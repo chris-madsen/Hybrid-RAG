@@ -273,7 +273,7 @@ const main = async (): Promise<void> => {
     const root = mappings.get(repository.id);
     if (root === undefined) throw new Error('BLOCKED: missing frozen checkout');
     requireClean(root, repository.revision);
-    const graph = makeCodebaseMemoryGraph({ rootPath: root, command: args.cbmCommand, candidates: () => [] });
+    const graph = makeCodebaseMemoryGraph({ rootPath: root, command: args.cbmCommand });
     try {
       const indexed = await Effect.runPromise(graph.reindex());
       if (indexed._tag === 'Err') throw new Error(`BLOCKED: native indexing failed: ${indexed.error.code}`);

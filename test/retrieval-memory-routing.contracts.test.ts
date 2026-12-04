@@ -19,7 +19,6 @@ import {
   type CodeCandidate,
 } from '../src/domain/retrieval.js';
 import { makeAsyncFileMemoryArchive } from '../src/adapters/file-memory-archive.js';
-import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { cbmOutlineToAnalysis } from '../src/adapters/codebase-memory-structural.js';
 import {
@@ -99,37 +98,29 @@ test('CORE-01 warnings and verified cross-source conflicts do not masquerade as 
   assert.equal(mergeEvidence(request, 'retry', [code, differentProof]).evidence.length, 2);
 });
 
-test('RVC-03 filesystem indexer binds structural candidates to the observed source bytes', async () => {
+test('RVC-03 exact native outline binds structural declarations to the observed source bytes', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'ace-index-'));
   const root = join(parent, 'repo');
   await mkdir(join(root, 'src'), { recursive: true });
   await writeFile(join(root, 'src', 'save.ts'), 'export function save(value: string) { return value; }\n', 'utf8');
   const files = makeNodeWorkspacePort({ allowedRoots: [parent] });
-  const built = await Effect.runPromise(buildLocalCodeIndex(files, workspaceId, root, {
-    generation: 1,
-    structural: {
-      extract: (input) => Effect.succeed(cbmOutlineToAnalysis(
-        input.repoPath as never, input.source,
-        [{ name: 'save', label: 'Function', startLine: 1, endLine: 1,
-          qualifiedName: 'fixture.save' }],
-      )),
-    },
-  }));
-  const result = mustOk(built);
-  assert.equal(result.index.candidates.length, 1);
-  assert.equal(result.index.candidates[0]?.symbolName, 'save');
-  const indexed = result.index.candidates[0];
   const repoPath = 'src/save.ts' as RepoPath;
   const original = mustOk(await Effect.runPromise(files.readExact(root, repoPath)));
-  assert.equal(indexed?.sourceDigest, original.digest);
-  assert.equal(indexed?.text, Buffer.from(original.bytes).toString('utf8'));
+  const indexed = mustOk(cbmOutlineToAnalysis(repoPath, original.bytes,
+    [{ name: 'save', label: 'Function', startLine: 1, endLine: 1, qualifiedName: 'fixture.save' }]));
+  assert.equal(indexed.symbols.length, 1);
+  assert.equal(indexed.symbols[0]?.name, 'save');
+  assert.equal(indexed.sourceDigest, original.digest);
+  const symbol = indexed.symbols[0]!;
+  assert.equal(Buffer.from(original.bytes.subarray(symbol.startByteOffset, symbol.endByteOffset)).toString('utf8'),
+    Buffer.from(original.bytes).toString('utf8'));
   const changedSource = 'export function save(value: string) { return value.trim(); }\n';
   await writeFile(join(root, 'src', 'save.ts'), changedSource, 'utf8');
   const current = mustOk(await Effect.runPromise(files.snapshot(root, 1_700_000_000_000)));
   const changed = mustOk(await Effect.runPromise(files.readExact(root, repoPath)));
   assert.equal(changed.digest, digest(changedSource));
   assert.equal(current.files.find((item) => item.repoPath === repoPath)?.digest, changed.digest);
-  assert.notEqual(indexed?.sourceDigest, changed.digest);
+  assert.notEqual(indexed.sourceDigest, changed.digest);
   assert.equal(Buffer.from(changed.bytes).toString('utf8'), changedSource);
 });
 

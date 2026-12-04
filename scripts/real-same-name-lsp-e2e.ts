@@ -5,13 +5,13 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Effect } from 'effect';
-import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { makeCodebaseMemoryGraph } from '../src/adapters/codebase-memory-graph.js';
 import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
 import { resolveLspProviderIdentity } from '../src/adapters/lsp-semantic.js';
 import { makeTypeScriptLanguageServicePort } from '../src/adapters/typescript-language-service.js';
-import { makeWorkspaceId } from '../src/domain/workspace.js';
+import type { RepoPath } from '../src/domain/workspace.js';
+import { exactUtf8Span } from '../src/domain/utf8-range.js';
 import type { Result } from '../src/domain/result.js';
 
 const mustOk = <Value, Error>(result: Result<Value, Error>): Value => {
@@ -28,7 +28,6 @@ const queryAt = (source: string, token: string, occurrence: number): { readonly 
   return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') };
 };
 
-const workspaceId = mustOk(makeWorkspaceId('real-dbc04-same-name'));
 const parent = await mkdtemp(join(tmpdir(), 'ace-real-dbc04-'));
 const root = join(parent, 'workspace');
 await mkdir(root);
@@ -70,12 +69,17 @@ try {
     command: lspCommand,
     snapshotIdentity: sourceCommit,
   })));
-  const indexed = mustOk(await Effect.runPromise(buildLocalCodeIndex(files, workspaceId, root, { generation: 1, structural })));
-  const saves = indexed.index.candidates.filter((candidate) => candidate.symbolName === 'save');
+  const before = mustOk(await Effect.runPromise(files.readExact(root, 'repositories.ts' as RepoPath)));
+  const analysis = mustOk(await Effect.runPromise(structural.extract({ repoPath: 'repositories.ts', source: before.bytes })));
+  const after = mustOk(await Effect.runPromise(files.readExact(root, 'repositories.ts' as RepoPath)));
+  assert.equal(before.digest, sourceDigest);
+  assert.equal(after.digest, before.digest);
+  assert.equal(analysis.sourceDigest, before.digest);
+  assert.equal(analysis.repoPath, 'repositories.ts');
+  const saves = analysis.symbols.filter((symbol) => symbol.name === 'save');
   assert.equal(saves.length, 2);
-  assert.notEqual(saves[0]?.range.startLine, saves[1]?.range.startLine);
-  assert.ok(saves.every((candidate) => candidate.sourceDigest === sourceDigest));
-  assert.ok(saves.every((candidate) => candidate.text.includes('save')));
+  assert.notEqual(saves[0]?.startLine, saves[1]?.startLine);
+  assert.ok(saves.every((symbol) => exactUtf8Span(before.bytes, symbol)?.includes('save')));
 
   const semantics = makeTypeScriptLanguageServicePort({ rootPath: root, files: { 'repositories.ts': source } });
   const userCall = queryAt(source, 'save', 2);
@@ -111,7 +115,7 @@ try {
     provider: `${structuralIdentity} + ${lspIdentity.server} ${lspIdentity.version}`,
     source: 'repositories.ts',
     sourceDigest,
-    structuralSaveSpans: saves.map((candidate) => candidate.range),
+    structuralSaveSpans: saves.map(({ startLine, startColumn, endLine, endColumn }) => ({ startLine, startColumn, endLine, endColumn })),
     userDefinition: userDefinition[0]?.location,
     auditDefinition: auditDefinition[0]?.location,
     userReferenceLines: userReferences.map((reference) => ({ line: reference.location.startLine, isDefinition: reference.isDefinition })),

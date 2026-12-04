@@ -107,3 +107,47 @@ export const exactUtf8SourceSpan = (
     return undefined;
   }
 };
+
+const sourceLineStarts = (source: Uint8Array): readonly number[] => {
+  const starts = [0];
+  for (let offset = 0; offset < source.byteLength; offset += 1) {
+    if (source[offset] === 10) starts.push(offset + 1);
+  }
+  return starts;
+};
+
+const sourceRangeWithLineStarts = (
+  lineStarts: readonly number[], sourceBytes: number,
+  startOffset: number, endOffset: number,
+): Utf8ByteRange | undefined => {
+  if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset)
+    || startOffset < 0 || endOffset <= startOffset || endOffset > sourceBytes) return undefined;
+  const lineForOffset = (offset: number): number => {
+    let low = 0;
+    let high = lineStarts.length;
+    while (low < high) {
+      const mid = low + Math.floor((high - low) / 2);
+      if ((lineStarts[mid] ?? Number.POSITIVE_INFINITY) <= offset) low = mid + 1;
+      else high = mid;
+    }
+    return low; // one-based line index; EOF after a trailing LF starts its own line
+  };
+  const startLine = lineForOffset(startOffset);
+  const endLine = lineForOffset(endOffset);
+  const startLineOffset = lineStarts[startLine - 1];
+  const endLineOffset = lineStarts[endLine - 1];
+  if (startLineOffset === undefined || endLineOffset === undefined) return undefined;
+  return {
+    startLine,
+    startColumn: startOffset - startLineOffset + 1,
+    endLine,
+    endColumn: endOffset - endLineOffset + 1,
+  };
+};
+
+/** Convert an authoritative absolute UTF-8 byte range to the source range. */
+export const sourceRangeFromByteOffsets = (
+  source: Uint8Array, startOffset: number, endOffset: number,
+): Utf8ByteRange | undefined =>
+  sourceRangeWithLineStarts(sourceLineStarts(source), source.byteLength, startOffset, endOffset);
+

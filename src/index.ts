@@ -31,7 +31,6 @@ export * from './application/context-transform-service.js';
 export * from './application/context-assembler.js';
 export * from './application/lsp/server-registry.js';
 export * from './application/memory-reconcile.js';
-export * from './adapters/local-code-index.js';
 export * from './adapters/evaluation-report-artifacts.js';
 export * from './adapters/http-provider-boundaries.js';
 export * from './adapters/jev-route-provider.js';
