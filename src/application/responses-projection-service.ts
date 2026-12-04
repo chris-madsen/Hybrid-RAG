@@ -99,7 +99,7 @@ const prepareNativePolicyOnly = (
       });
       return written._tag === 'Err' ? written : block(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED');
     }
-    const allowed = yield* permitProjection(request, security, false, source.value.paths);
+    const allowed = yield* permitProjection(request, security, false, source.value.mode === 'verified_paths' ? source.value.paths : []);
     if (allowed._tag === 'Err') return allowed;
     if (!allowed.value.allowed) return block(request, allowed.value.reasonCode);
     if (request.deadlineEpochMs <= security.clock.nowMs()) return block(request, 'DEADLINE_EXCEEDED');
@@ -109,7 +109,8 @@ const prepareNativePolicyOnly = (
       agentSessionId: request.agentSessionId, workspaceId: request.workspaceId,
       dataClass: request.dataClass === 'private' ? 'private_source' : request.dataClass,
       provider: request.provider.toLowerCase(), model: request.model,
-      baseBodySha256: request.bodySha256, sourceProofSha256: source.value.proofSha256,
+      baseBodySha256: request.bodySha256, sourceAuthorizationSha256: source.value.authorizationSha256,
+      sourceAuthorizationMode: source.value.mode,
       policyVersion: security.policy.policyVersion, deadlineEpochMs: request.deadlineEpochMs,
     }), security.receiptSigningKey);
     return ok({

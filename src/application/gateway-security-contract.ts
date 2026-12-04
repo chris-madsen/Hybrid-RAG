@@ -75,19 +75,40 @@ export interface NativeSourceAccessProof {
 export type NativeSourceAccess = (binding: NativeSourceAccessBinding) =>
   Effect.Effect<Result<NativeSourceAccessProof, DomainError>>;
 
+/** Workspace trust is an explicit operator choice, not per-path proof. */
+export interface NativeTrustedWorkspace {
+  readonly workspaceId: string;
+  readonly scopeSha256: string;
+}
+export type NativeSourceAuthorization =
+  | (NativeSourceAccessProof & { readonly mode: 'verified_paths'; readonly authorizationSha256: string })
+  | { readonly mode: 'trusted_workspace'; readonly scopeSha256: string; readonly authorizationSha256: string };
+
 const sourceAccessUnavailable = (): Result<never, DomainError> =>
   err(domainError('POLICY_DENIED', 'native_source_access', 'native source access is not verified'));
 
 export const verifyNativeSourceAccess = (
   request: Omit<NativeSourceAccessBinding, 'policyVersion'>,
   security: GatewayProjectionSecurity,
-): Effect.Effect<Result<NativeSourceAccessProof & { readonly proofSha256: string }, DomainError>> =>
+): Effect.Effect<Result<NativeSourceAuthorization, DomainError>> =>
   Effect.gen(function* () {
     const verify = security.nativeSourceAccess;
     const remaining = request.deadlineEpochMs - security.clock.nowMs();
-    if (verify === undefined || remaining <= 0 || request.workspaceId !== security.policy.workspaceId) {
+    if (remaining <= 0 || request.workspaceId !== security.policy.workspaceId) {
       return sourceAccessUnavailable();
     }
+    const trusted = security.nativeTrustedWorkspace;
+    if (trusted !== undefined) {
+      if (verify !== undefined || trusted.workspaceId !== request.workspaceId
+        || !/^[a-f0-9]{64}$/u.test(trusted.scopeSha256)) return sourceAccessUnavailable();
+      return ok({
+        mode: 'trusted_workspace' as const, scopeSha256: trusted.scopeSha256,
+        authorizationSha256: createHash('sha256').update(JSON.stringify([
+          'trusted_workspace', trusted.workspaceId, trusted.scopeSha256,
+        ]), 'utf8').digest('hex'),
+      });
+    }
+    if (verify === undefined) return sourceAccessUnavailable();
     const binding: NativeSourceAccessBinding = {
       requestId: request.requestId, attemptGroupId: request.attemptGroupId,
       agentSessionId: request.agentSessionId, workspaceId: request.workspaceId,
@@ -111,8 +132,8 @@ export const verifyNativeSourceAccess = (
       return sourceAccessUnavailable();
     }
     const paths = [...new Set<string>(proof.paths)].sort();
-    const proofSha256 = createHash('sha256').update(JSON.stringify([proof.scopeSha256, paths]), 'utf8').digest('hex');
-    return ok({ scopeSha256: proof.scopeSha256, paths, proofSha256 });
+    const authorizationSha256 = createHash('sha256').update(JSON.stringify(['verified_paths', proof.scopeSha256, paths]), 'utf8').digest('hex');
+    return ok({ mode: 'verified_paths' as const, scopeSha256: proof.scopeSha256, paths, authorizationSha256 });
   });
 
 // Shared policy dependencies for native Responses Gateway projection.
@@ -129,6 +150,8 @@ export interface GatewayProjectionSecurity {
   readonly receiptSigningKey: string;
   /** Absent until the native source-access boundary is qualified; policy-only preparation then fails closed. */
   readonly nativeSourceAccess?: NativeSourceAccess;
+  /** Explicitly configured trusted checkout; no independent source-path attestation. */
+  readonly nativeTrustedWorkspace?: NativeTrustedWorkspace;
   readonly clock: ClockPort;
   readonly audit: AuditSink;
 }

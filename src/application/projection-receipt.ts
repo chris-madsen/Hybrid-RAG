@@ -28,7 +28,8 @@ export interface PolicyOnlyReceiptClaims extends ReceiptBinding {
   readonly version: 2;
   readonly purpose: 'native_policy_only';
   readonly destination: typeof nativeSubscriptionResponsesDestination;
-  readonly sourceProofSha256: string;
+  readonly sourceAuthorizationSha256: string;
+  readonly sourceAuthorizationMode: 'verified_paths' | 'trusted_workspace';
 }
 export type GatewayReceiptClaims = ProjectionReceiptClaims | PolicyOnlyReceiptClaims;
 
@@ -39,7 +40,7 @@ const receiptKeys = new Set([
 ]);
 const policyOnlyReceiptKeys = new Set([
   'version', 'purpose', 'requestId', 'attemptGroupId', 'agentSessionId', 'workspaceId', 'dataClass',
-  'provider', 'model', 'baseBodySha256', 'projectedBodySha256', 'sourceProofSha256', 'destination',
+  'provider', 'model', 'baseBodySha256', 'projectedBodySha256', 'sourceAuthorizationSha256', 'sourceAuthorizationMode', 'destination',
   'policyVersion', 'deadlineEpochMs',
 ]);
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -66,7 +67,8 @@ export const makeProjectionReceiptClaims = (input: Omit<ProjectionReceiptClaims,
 
 /** No evidence or empty-retrieval claim is minted on this path. */
 export const makePolicyOnlyReceiptClaims = (input: Omit<ReceiptBinding, 'projectedBodySha256'> & {
-  readonly sourceProofSha256: string;
+  readonly sourceAuthorizationSha256: string;
+  readonly sourceAuthorizationMode: 'verified_paths' | 'trusted_workspace';
 }): PolicyOnlyReceiptClaims => ({
   version: 2,
   purpose: 'native_policy_only',
@@ -80,7 +82,8 @@ export const makePolicyOnlyReceiptClaims = (input: Omit<ReceiptBinding, 'project
   model: input.model,
   baseBodySha256: input.baseBodySha256,
   projectedBodySha256: input.baseBodySha256,
-  sourceProofSha256: input.sourceProofSha256,
+  sourceAuthorizationSha256: input.sourceAuthorizationSha256,
+  sourceAuthorizationMode: input.sourceAuthorizationMode,
   policyVersion: input.policyVersion,
   deadlineEpochMs: input.deadlineEpochMs,
 });
@@ -142,7 +145,8 @@ export const verifyGatewayReceipt = (
   }
   if (claims.purpose !== 'native_policy_only' || claims.destination !== nativeSubscriptionResponsesDestination
     || claims.provider !== 'openai' || claims.baseBodySha256 !== claims.projectedBodySha256
-    || typeof claims.sourceProofSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(claims.sourceProofSha256)) {
+    || (claims.sourceAuthorizationMode !== 'verified_paths' && claims.sourceAuthorizationMode !== 'trusted_workspace')
+    || typeof claims.sourceAuthorizationSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(claims.sourceAuthorizationSha256)) {
     return invalidReceipt();
   }
   return ok(claims as unknown as PolicyOnlyReceiptClaims);

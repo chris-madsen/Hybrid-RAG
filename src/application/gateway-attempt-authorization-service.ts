@@ -245,11 +245,12 @@ export const makeGatewayAttemptAuthorizationService = (
         return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security, observation);
       }
       const source = yield* verifyNativeSourceAccess(request, security);
-      if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
+      if (source._tag === 'Err' || source.value.authorizationSha256 !== claims.sourceAuthorizationSha256
+        || source.value.mode !== claims.sourceAuthorizationMode) {
         return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security, observation);
       }
-      observation = { ...observation, sourceScopeSha256: source.value.scopeSha256, dataClass: request.dataClass };
-      const paths = source.value.paths;
+      observation = { ...observation, sourceScopeSha256: source.value.scopeSha256, sourceAuthorizationMode: source.value.mode, dataClass: request.dataClass };
+      const paths = source.value.mode === 'verified_paths' ? source.value.paths : [];
       if (request.deadlineEpochMs <= security.clock.nowMs()) {
         return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security, observation);
       }
