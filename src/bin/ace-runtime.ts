@@ -278,11 +278,20 @@ const main = async (): Promise<void> => {
     // The Context RPC is constructed before CBM indexing; this port stays unavailable
     // until the initial verified graph has been published.
     const contextProvider: ContextProvider = {
-      search: (input) => context === undefined
-        ? Effect.succeed(err(domainError(
+      search: (input) => Effect.suspend(() => {
+        if (context !== undefined && !closing) return context.search(input);
+        // Only a request that passed the projection policy and deadline checks
+        // can trigger recovery. This request still receives NOT_READY.
+        if (primary && !closing && initializationFailureCode === 'NOT_READY'
+          && initialization === undefined) {
+          void initialize().catch(() => {
+            process.stderr.write('ace-runtime context retry failed; projection remains NOT_READY\n');
+          });
+        }
+        return Effect.succeed(err(domainError(
           'NOT_READY', 'unified_context', 'required context provider is unavailable',
-        )))
-        : context.search(input),
+        )));
+      }),
     };
     const contextBridge = makeContextTransformService({
       ids: ports.ids,
@@ -321,6 +330,13 @@ const main = async (): Promise<void> => {
       const attempt = (async () => {
         if (closing) return false;
         initializationFailureCode = undefined;
+        // An unsuccessful client may still own a CLI process whose close was
+        // not confirmed. Drain it before replacing the only ownership handle.
+        if (closeCodebaseMemory !== undefined) {
+          await closeCodebaseMemory();
+          closeCodebaseMemory = undefined;
+          if (closing) return false;
+        }
         const cbmStructuralIdentity = nativeCodeRetrieval.providerIdentities.structural;
         const candidateLimit = Number(process.env.ACE_CONTEXT_CANDIDATE_LIMIT ?? '6');
         if (!Number.isSafeInteger(candidateLimit) || candidateLimit < 1 || candidateLimit > 20) {
@@ -460,6 +476,7 @@ const main = async (): Promise<void> => {
           // Serialize the complete search/reconciliation transaction; no query
           // may read a candidate list while another query mutates the native index.
           const semaphore = await Effect.runPromise(Semaphore.make(1));
+          if (closing) return false;
           context = {
           // Interrupt the caller's wait, retire its actual native I/O, then
           // drain the owned transaction in the interrupt finalizer BEFORE
@@ -508,20 +525,9 @@ const main = async (): Promise<void> => {
         if (benchmarkTrace !== undefined) await benchmarkTrace.close();
       }
     };
-    const projectResponses: typeof projection.projectResponses = (value) => {
-      if (!closing && context === undefined && initializationFailureCode === 'NOT_READY'
-        && initialization === undefined) {
-        // Keep this request fail-closed while asking the native CBM provider
-        // to retry after a transient daemon/index startup failure.
-        void initialize().catch(() => {
-          process.stderr.write('ace-runtime context retry failed; projection remains NOT_READY\n');
-        });
-      }
-      return projection.projectResponses(value);
-    };
     return {
       workspaceId: registered.value.workspaceId, initialize, close,
-      projectResponses,
+      projectResponses: projection.projectResponses,
       authorizePhysicalSend: attemptAuthorization.authorizePhysicalSend,
     };
   };

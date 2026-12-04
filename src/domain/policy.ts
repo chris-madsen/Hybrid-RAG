@@ -53,7 +53,7 @@ export interface SafePhysicalSendAuditDetails {
 
 export interface SafeSecretDetectionEvidence {
   readonly evidenceId: string;
-  readonly citation: string;
+  readonly citationSha256: string;
   readonly sourceDigest?: string;
 }
 

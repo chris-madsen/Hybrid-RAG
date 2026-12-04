@@ -321,6 +321,26 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
     });
     assert.equal(health.status, 200);
 
+    const expiredRequest = { ...makeProjectionRequest(session + '-expired', 'startup handler'),
+      deadlineEpochMs: Date.now() - 1 };
+    const expired = await fetch(base + '/project', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
+      body: JSON.stringify(expiredRequest),
+    });
+    assert.deepEqual(await expired.json(), {
+      kind: 'BLOCK', reasonCode: 'DEADLINE_EXCEEDED', baseBodySha256: expiredRequest.bodySha256,
+    });
+    const deniedRequest = makeProjectionRequest(session + '-denied', 'password: fixture-only');
+    const denied = await fetch(base + '/project', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
+      body: JSON.stringify(deniedRequest),
+    });
+    assert.deepEqual(await denied.json(), {
+      kind: 'BLOCK', reasonCode: 'SECRET_DETECTED', baseBodySha256: deniedRequest.bodySha256,
+    });
+    assert.equal(existsSync(retryStarted), false, 'a blocked request must not start a native retry');
     const beforeRetry = makeProjectionRequest(session + '-before', 'startup handler');
     const blockedBeforeRetry = await fetch(base + '/project', {
       method: 'POST',

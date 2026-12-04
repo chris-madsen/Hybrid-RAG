@@ -474,7 +474,7 @@ test('secret-block audit identifies matched source metadata without retaining so
   const contextText = `packages/tests/server/example.test.ts:40\n${sourceText}`;
   const evidence = {
     evidenceId: 'ev-secret-diagnostic', source: 'code',
-    citation: 'packages/tests/server/example.test.ts:40-40',
+    citation: 'packages/tests/server/password: local-only-sample.ts:40-40',
     content: sourceText, sourceDigest: hash(sourceText), proofClass: 'direct', freshness: 'current',
   } as unknown as AceTransformResult['evidence'][number];
   const auditRecords: SafeAuditRecord[] = [];
@@ -497,12 +497,13 @@ test('secret-block audit identifies matched source metadata without retaining so
     contextSha256: hash(contextText),
     matchedEvidence: [{
       evidenceId: 'ev-secret-diagnostic',
-      citation: 'packages/tests/server/example.test.ts:40-40',
+      citationSha256: hash(evidence.citation),
       sourceDigest: hash(sourceText),
     }],
     unmatchedContextMatch: false,
   });
   assert.equal(JSON.stringify(denial).includes(sourceText), false);
+  assert.equal(JSON.stringify(denial).includes(evidence.citation), false);
 });
 test('no policy opt-in means BLOCK, not fallthrough', async () => {
   const response = await Effect.runPromise(make({ deny: true }).projectResponses(req()));

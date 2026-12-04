@@ -180,13 +180,13 @@ export const makeResponsesProjectionService = (
       return block(request, 'TRANSFORM_INCONSISTENT_CONTEXT_EVIDENCE');
     }
     if (containsLikelySecret(result.contextText)) {
-      // Keep the denial fail-closed while recording only local source identifiers,
-      // citations and digests so an operator can distinguish a fixture from a credential.
+      // Keep the denial fail-closed. Citations are derived from source paths
+      // and can themselves contain secrets; retain only a digest for correlation.
       const matchedEvidence = result.evidence
         .filter((evidence) => containsLikelySecret(evidence.content))
         .map((evidence) => ({
           evidenceId: String(evidence.evidenceId),
-          citation: evidence.citation,
+          citationSha256: sha256(evidence.citation),
           ...(evidence.sourceDigest === undefined ? {} : { sourceDigest: String(evidence.sourceDigest) }),
         }));
       const secretDetection: SafeSecretDetectionAuditDetails = {
