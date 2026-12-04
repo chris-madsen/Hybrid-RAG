@@ -5,6 +5,7 @@ stripped from the remote shell, and ~/.hermes is never synchronized.
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -59,8 +60,9 @@ def _remote_cwd(requested: str | None, default: str) -> str:
 class K3sSSHEnvironment(SSHEnvironment):
     """Reuse Hermes SSH lifecycle while translating host cwd values to the mounted pod root."""
 
-    def __init__(self, *, workspace_root: str, **kwargs):
+    def __init__(self, *, workspace_root: str, source_commit: str, **kwargs):
         self._workspace_root = workspace_root
+        self._source_commit = source_commit
         super().__init__(**kwargs)
 
     def execute(self, command: str, cwd: str = "", **kwargs):
@@ -74,14 +76,28 @@ class K3sSSHEnvironment(SSHEnvironment):
         return [command[0], "-F", "/dev/null",
                 "-o", "ForwardAgent=no", "-o", "IdentityAgent=none",
                 "-o", "IdentitiesOnly=yes", "-o", "ClearAllForwardings=yes",
+                "-o", "StrictHostKeyChecking=yes",
                 "-o", "ControlMaster=no", "-o", "ControlPath=none",
                 "-o", "ControlPersist=no", *command[1:]]
 
     def _run_bash(self, cmd_string, *, login=False, timeout=120, stdin_data=None):
         # The pinned generic SSH backend intentionally loads and forwards
         # skill/profile passthrough values. That is not this provider's contract.
+        # Check the frozen benchmark checkout inside the very same remote
+        # invocation, before the upstream wrapper or model command runs.
+        root = shlex.quote(self._workspace_root)
+        commit = shlex.quote(self._source_commit)
+        git = f"git --no-optional-locks -C {root}"
+        guard = (
+            f'test "$({git} rev-parse --show-toplevel)" = {root} && '
+            f'test "$({git} rev-parse HEAD)" = {commit} && '
+            f'ace_status="$({git} status --porcelain --untracked-files=all)" && '
+            'test -z "$ace_status" || '
+            "{ printf '%s\\n' 'ACE_TASK_SOURCE_BINDING_MISMATCH' >&2; exit 126; }\n"
+            'unset ace_status\n'
+        )
         return _popen_bash(
-            self._build_ssh_command() + bash_argv(shlex.quote(cmd_string), login), stdin_data)
+            self._build_ssh_command() + bash_argv(shlex.quote(guard + cmd_string), login), stdin_data)
 
     def cleanup(self):
         # No file synchronization or multiplex master is created by this
@@ -102,6 +118,21 @@ class K3sTaskShell(TerminalEnvironmentProvider):
     @property
     def default_cwd(self) -> str:
         return os.environ.get(_CWD, "/workspace")
+
+    @property
+    def source_binding(self) -> dict:
+        binding = json.loads((Path(__file__).parent / "task-binding.json").read_text())
+        if not isinstance(binding, dict):
+            raise RuntimeError("ACE_TASK_SOURCE_BINDING_INVALID")
+        root = binding.get("hostRoot")
+        commit = binding.get("sourceCommit")
+        remote = binding.get("remoteRoot")
+        if (not isinstance(root, str) or not Path(root).is_absolute()
+                or str(Path(root).resolve(strict=True)) != root
+                or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", commit)
+                or remote != self.default_cwd):
+            raise RuntimeError("ACE_TASK_SOURCE_BINDING_INVALID")
+        return binding
 
     @property
     def strip_env_keys(self) -> frozenset[str]:
@@ -133,9 +164,10 @@ class K3sTaskShell(TerminalEnvironmentProvider):
         if not shutil.which("ssh") or not shutil.which("scp") or not key_name:
             return False
         try:
+            self.source_binding
             key_path = Path(key_name)
             info = key_path.stat(follow_symlinks=False)
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             return False
         return (
             stat.S_ISREG(info.st_mode)
@@ -148,8 +180,10 @@ class K3sTaskShell(TerminalEnvironmentProvider):
                            **kwargs):
         if not self.is_available():
             raise RuntimeError("K3S_TASK_SHELL_CONFIG_INCOMPLETE")
+        binding = self.source_binding
         return K3sSSHEnvironment(
-            workspace_root=self.default_cwd,
+            workspace_root=binding["remoteRoot"],
+            source_commit=binding["sourceCommit"],
             host=os.environ[_HOST],
             user=os.environ[_USER],
             port=int(os.environ[_PORT]),

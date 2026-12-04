@@ -200,8 +200,14 @@ def selector_for_backend(root, task, child, child_id, backend):
         # must independently resolve to the bound primary checkout.
         from agent.terminal_env_registry import get_provider
 
+        provider = get_provider(backend)
+        binding = provider.source_binding
+        if binding["hostRoot"] != str(root) or git(root, "rev-parse", "HEAD").strip() != binding["sourceCommit"]:
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SOURCE_MISMATCH")
+        if git(root, "status", "--porcelain", "--untracked-files=all").strip():
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SOURCE_DIRTY")
         cwd = Path(session_workspace_cwd(task, False))
-        remote = Path(get_provider(backend).default_cwd)
+        remote = Path(binding["remoteRoot"])
         if cwd.is_absolute() and ".." not in cwd.parts and cwd.is_relative_to(remote):
             return selector_for(root, root, False)
         if selector_for(root, cwd, False) != "root":

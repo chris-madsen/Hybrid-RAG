@@ -143,8 +143,15 @@ with tempfile.TemporaryDirectory() as temporary:
     ssh_key = home / "task-shell-key"
     ssh_key.write_text("test-only key path; no connection is opened", encoding="utf-8")
     ssh_key.chmod(0o600)
+    task_source = home / "frozen-task"
+    task_source.mkdir()
+    subprocess.run(["git", "-C", str(task_source), "init", "-q"], check=True)
+    (task_source / "fixture.txt").write_text("frozen fixture\n")
+    subprocess.run(["git", "-C", str(task_source), "add", "fixture.txt"], check=True)
+    subprocess.run(["git", "-C", str(task_source), "-c", "user.name=ACE", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "base"], check=True)
     env.update({
-        "ACE_LOCAL_WORKSPACE_ROOT": str(UPSTREAM),
+        "ACE_LOCAL_WORKSPACE_ROOT": str(task_source),
         "ACE_LOCAL_WORKSPACE_ID": "ace-probe-external-workspace",
         "HOME": str(home),
         "HERMES_HOME": str(hermes_home),
@@ -191,7 +198,10 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     installed = json.loads(config_read.stdout)
     binding = json.loads((hermes_home / "plugins/ace-workspace-routing/binding.json").read_text())
-    assert binding["root"] == str(UPSTREAM)
+    assert binding["root"] == str(task_source)
+    task_binding = json.loads((hermes_home / "plugins/k3s-task-shell/task-binding.json").read_text())
+    assert task_binding["hostRoot"] == str(task_source)
+    assert task_binding["remoteRoot"] == "/workspace/trpc"
     assert binding["workspaceId"] == "ace-probe-external-workspace"
     assert installed["terminal"]["backend"] == "k3s-task-shell"
     assert installed["model"]["base_url"] == endpoint
@@ -206,6 +216,9 @@ with tempfile.TemporaryDirectory() as temporary:
     k3s_script = r"""
 import sys
 import types
+import shlex
+import subprocess
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 from agent import auxiliary_client, conversation_loop
@@ -248,13 +261,33 @@ ssh_base._build_ssh_command = fake_build
 provider_module._popen_bash = fake_popen
 try:
     ssh_environment = object.__new__(real_k3s_environment)
+    ssh_environment._workspace_root = sys.argv[3]
+    ssh_environment._source_commit = provider.source_binding["sourceCommit"]
     command = ssh_environment._build_ssh_command(send_env=("FIXTURE_HOST_SECRET",))
     assert "FIXTURE_HOST_SECRET" not in command
     assert "ForwardAgent=no" in command and "ControlPath=none" in command
     assert "IdentityAgent=none" in command and "/dev/null" in command
+    assert "StrictHostKeyChecking=yes" in command
     argv, stdin = ssh_environment._run_bash("printf test", stdin_data="fixture")
     assert stdin == "fixture" and "FIXTURE_HOST_SECRET" not in argv
-    assert native_calls == [(), ()]
+    # The quoted SSH command tail can be run on a disposable local fixture.
+    # This proves the guard and command are in one invocation, not live pod isolation.
+    script = shlex.split(argv[-1])[0]
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout == "test", result
+    fixture = Path(sys.argv[3]) / "fixture.txt"
+    fixture.write_text("changed fixture\n")
+    try:
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert result.returncode == 126 and "ACE_TASK_SOURCE_BINDING_MISMATCH" in result.stderr
+        assert result.stdout == ""
+    finally:
+        fixture.write_text("frozen fixture\n")
+    ssh_environment._source_commit = "0" * 40
+    wrong_argv, _ = ssh_environment._run_bash("printf forbidden")
+    result = subprocess.run(["bash", "-c", shlex.split(wrong_argv[-1])[0]], capture_output=True, text=True)
+    assert result.returncode == 126 and result.stdout == ""
+    assert native_calls == [(), (), ()]
 finally:
     ssh_base._build_ssh_command = native_build
     provider_module._popen_bash = native_popen
@@ -277,6 +310,7 @@ assert nested_env.kwargs["cwd"] == "/workspace/trpc/packages/server"
 assert traversal_env.kwargs["cwd"] == "/workspace/trpc"
 assert all(env.kwargs["sync_files"] is False and env.kwargs["persistent"] is False
            for env in created_environments)
+assert all(env.kwargs["source_commit"] == provider.source_binding["sourceCommit"] for env in created_environments)
 assert all(env.kwargs["host"] == "127.0.0.1" and env.kwargs["user"] == "task"
            for env in created_environments)
 
@@ -335,7 +369,7 @@ assert len(relay_calls) == 1, "the rejected child must not reach the Gateway"
 print("K3s task-shell workspace routing and child isolation: PASS")
 """
     subprocess.run(
-        [sys.executable, "-B", "-c", k3s_script, str(UPSTREAM), str(ROOT)],
+        [sys.executable, "-B", "-c", k3s_script, str(UPSTREAM), str(ROOT), str(task_source)],
         env=env,
         cwd=ROOT,
         check=True,

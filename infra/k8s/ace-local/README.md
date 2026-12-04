@@ -36,8 +36,15 @@ An old unscoped proof is deliberately rejected; no provider fallback is allowed.
 The root-only K3s task-shell backend does not create isolated pods per session.
 It retains command guards and does not forward profile/skill environment,
 SSH agents, user SSH configuration or existing multiplexed connections.
-Its mounted-source identity and read-only/no-egress guarantees must still be
-verified against the actual task pod before accepting any new live trial.
+For the root-only frozen benchmark shell, installation records the selected
+host checkout, remote root and Git HEAD. The router rejects a dirty or moved
+host checkout; each SSH command checks the remote root, HEAD and ordinary Git
+worktree cleanliness before executing. The operator must provision the verified
+SSH host key in known_hosts; unknown or changed host keys fail closed.
+These checks are not a complete filesystem attestation (ignored files and
+mount identity are not proved by Git status). Read-only/no-egress guarantees
+and exact mounted-source identity must still be verified against the actual
+task pod before accepting any new live trial.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration

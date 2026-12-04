@@ -90,6 +90,17 @@ def main():
         raise RuntimeError("Set ACE_LOCAL_WORKSPACE_ID when overriding the workspace root")
     if Path(plugin.git(workspace_root, "rev-parse", "--show-toplevel").strip()).resolve(strict=True) != workspace_root:
         raise RuntimeError("ACE_LOCAL_WORKSPACE_ROOT must name a Git checkout root")
+    task_binding = None
+    if terminal_backend == "k3s-task-shell":
+        remote_root = os.environ.get("ACE_AGENT_TASK_SHELL_CWD", "")
+        if not remote_root.startswith("/workspace/") or str(Path(remote_root)) != remote_root or ".." in Path(remote_root).parts:
+            raise RuntimeError("K3s task-shell requires an exact remote workspace root")
+        commit = plugin.git(workspace_root, "rev-parse", "HEAD").strip()
+        if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", commit):
+            raise RuntimeError("K3s task-shell requires a pinned source revision")
+        if plugin.git(workspace_root, "status", "--porcelain", "--untracked-files=all").strip():
+            raise RuntimeError("K3s task-shell requires a clean frozen source checkout")
+        task_binding = {"hostRoot": str(workspace_root), "remoteRoot": remote_root, "sourceCommit": commit}
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.workspace_routing_key(plugin.read_key(key_file), workspace_id, workspace_root)
     # Native plugin installation into the active profile; never rewrite Hermes.
@@ -117,6 +128,7 @@ def main():
         task_shell_destination.mkdir(parents=True, mode=0o700, exist_ok=True)
         for name in ("__init__.py", "plugin.yaml"):
             atomic_write(task_shell_destination / name, (TASK_SHELL_PLUGIN / name).read_bytes())
+        atomic_write(task_shell_destination / "task-binding.json", (json.dumps(task_binding) + "\n").encode())
         if "k3s-task-shell" not in enabled:
             enabled.insert(0, "k3s-task-shell")
     if "ace-workspace-routing" not in enabled:
