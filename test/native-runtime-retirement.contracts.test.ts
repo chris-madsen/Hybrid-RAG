@@ -28,3 +28,16 @@ test('retired semantic planner and automatic ranked context provider are absent'
   assert.doesNotMatch(retrieval, /\b(?:planNativeCbmSearchMode|nativeCbmSemanticStopWords|hasNativeCbmExactLocator|nativeCbmSemanticKeywordLimit)\b/u);
   await assert.rejects(readFile('src/adapters/native-cbm-context-provider.ts', 'utf8'), { code: 'ENOENT' });
 });
+
+test('no secondary code index or executable context packer survives', async () => {
+  for (const file of [
+    'src/adapters/local-code-index.ts',
+    'src/domain/context-assembly.ts',
+    'src/domain/context-delivery.ts',
+    'src/application/context-assembler.ts',
+  ]) await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' });
+  const transform = await readFile('src/application/context-transform-service.ts', 'utf8');
+  assert.doesNotMatch(transform, /export const makeContextTransformService/u);
+  const graph = await readFile('src/adapters/codebase-memory-graph.ts', 'utf8');
+  assert.doesNotMatch(graph, /\b(?:searchRows|candidatesByFile|maxNativeRows)\b/u);
+});

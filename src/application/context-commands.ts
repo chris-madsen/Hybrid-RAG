@@ -2,42 +2,7 @@ import { Effect, Schema } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, isErr, ok, type Result } from '../domain/result.js';
 import { workspaceIdFrom, type WorkspaceServicePorts } from '../application/workspace-service.js';
-import type { ArtifactStore, ContextProvider, MemorySearchPort } from '../application/ports.js';
-export type { ContextProvider } from '../application/ports.js';
-import { projectContextForDelivery, resolveDeliveryIntent } from '../domain/context-delivery.js';
-import { ingestRepoPath, type RepoPath, type WorkingContextHints } from '../domain/workspace.js';
-import { deterministicRoute } from '../domain/routing.js';
-import {
-  resolveExplicitSourceRequirements,
-  resolveSourceRequirements,
-  sourceIsRequested,
-  type SourceObligations,
-} from '../domain/source-coverage.js';
-
-const ContextInput = Schema.Struct({
-  workspace_id: Schema.String,
-  query: Schema.String,
-  intent: Schema.optional(Schema.String),
-  include_code: Schema.optional(Schema.Boolean),
-  include_docs: Schema.optional(Schema.Boolean),
-  include_memory: Schema.optional(Schema.Boolean),
-  include_history: Schema.optional(Schema.Boolean),
-  known_bundle_id: Schema.optional(Schema.String),
-  known_evidence_ids: Schema.optional(Schema.Array(Schema.String)),
-  working_context: Schema.optional(Schema.Struct({
-    focused_path: Schema.optional(Schema.String),
-    open_paths: Schema.optional(Schema.Array(Schema.String)),
-    focused_range: Schema.optional(Schema.Struct({
-      start_line: Schema.Number,
-      end_line: Schema.Number,
-    })),
-  })),
-  source_obligations: Schema.optional(Schema.Struct({
-    required: Schema.optional(Schema.Array(Schema.Literals(['code', 'structural', 'lsp', 'documentation', 'memory', 'history']))),
-    optional: Schema.optional(Schema.Array(Schema.Literals(['code', 'structural', 'lsp', 'documentation', 'memory', 'history']))),
-  })),
-});
-
+import type { ArtifactStore, MemorySearchPort } from '../application/ports.js';
 const ExpandInput = Schema.Struct({
   handle: Schema.String,
   cursor: Schema.optional(Schema.String),
@@ -54,12 +19,11 @@ const MemoryInput = Schema.Struct({
   include_original: Schema.optional(Schema.Boolean),
 });
 
-type ContextInputValue = Schema.Schema.Type<typeof ContextInput>;
 type ExpandInputValue = Schema.Schema.Type<typeof ExpandInput>;
 type WorkspaceStatusInputValue = Schema.Schema.Type<typeof WorkspaceStatusInput>;
 type MemoryInputValue = Schema.Schema.Type<typeof MemoryInput>;
 
-export type ContextCommandName = 'context_query' | 'context_expand' | 'workspace_status' | 'memory_search';
+export type ContextCommandName = 'context_expand' | 'workspace_status' | 'memory_search';
 
 export interface ContextCommandCall {
   readonly name: string;
@@ -80,7 +44,6 @@ export interface CapabilityReadiness {
 
 export interface ContextCommandPorts extends WorkspaceServicePorts {
   readonly artifacts: ArtifactStore;
-  readonly context?: ContextProvider;
   readonly memory?: MemoryProvider;
   readonly readiness?: () => Readonly<Record<string, CapabilityReadiness>>;
 }
@@ -113,124 +76,6 @@ export const makeContextCommands = (ports: ContextCommandPorts) => ({
   handle: (call: ContextCommandCall): Effect.Effect<ContextCommandResult> =>
     Effect.gen(function* () {
       switch (call.name) {
-        case 'context_query': {
-          const input = decode(ContextInput, call.arguments);
-          if (isErr(input)) return responseError(input);
-          if (input.value.known_bundle_id !== undefined && input.value.known_bundle_id.trim().length === 0) {
-            return responseError(err(domainError('INVALID_INPUT', 'known_bundle_id', 'known bundle id must be non-empty')));
-          }
-          if ((input.value.known_evidence_ids?.length ?? 0) > 1000
-            || input.value.known_evidence_ids?.some((id) => id.trim().length === 0) === true) {
-            return responseError(err(domainError(
-              'INVALID_INPUT',
-              'known_evidence_ids',
-              'known evidence ids must be non-empty and contain at most 1000 receipts',
-            )));
-          }
-          const workspaceId = workspaceIdFrom(input.value.workspace_id);
-          if (isErr(workspaceId)) return responseError(workspaceId);
-          const workspace = yield* ports.store.get(workspaceId.value);
-          if (isErr(workspace)) return responseError(workspace);
-          if (ports.context !== undefined) {
-            const overrides = {
-              ...(input.value.include_code === undefined ? {} : { includeCode: input.value.include_code }),
-              ...(input.value.include_docs === undefined ? {} : { includeDocs: input.value.include_docs }),
-              ...(input.value.include_memory === undefined ? {} : { includeMemory: input.value.include_memory }),
-              ...(input.value.include_history === undefined ? {} : { includeHistory: input.value.include_history }),
-            };
-            const sourceRequirementsResult = input.value.source_obligations === undefined
-              ? (() => {
-                const route = deterministicRoute({
-                  requestId: ports.ids.newRequestId(),
-                  query: input.value.query,
-                  privateCode: true,
-                  jevOptIn: false,
-                });
-                return ok(resolveSourceRequirements(route.sources, overrides));
-              })()
-              : resolveExplicitSourceRequirements(
-                input.value.source_obligations as SourceObligations,
-                overrides,
-              );
-            if (sourceRequirementsResult._tag === 'Err') return responseError(sourceRequirementsResult);
-            // The routed branch is wrapped only to keep one error-shaped
-            // value at this boundary; its resolver is total.
-            const sourceRequirements = sourceRequirementsResult.value;
-            let workingContextHints: WorkingContextHints | undefined;
-            if (input.value.working_context !== undefined) {
-              const focusedPath = input.value.working_context.focused_path === undefined
-                ? undefined
-                : ingestRepoPath(input.value.working_context.focused_path);
-              if (focusedPath?._tag === 'Err') return responseError(focusedPath);
-              const openPaths: RepoPath[] = [];
-              if ((input.value.working_context.open_paths?.length ?? 0) > 100) {
-                return responseError(err(domainError(
-                  'INVALID_INPUT',
-                  'working_context.open_paths',
-                  'at most 100 open paths are allowed',
-                )));
-              }
-              for (const path of input.value.working_context.open_paths ?? []) {
-                const parsed = ingestRepoPath(path);
-                if (parsed._tag === 'Err') return responseError(parsed);
-                openPaths.push(parsed.value);
-              }
-              const focusedRange = input.value.working_context.focused_range;
-              if (focusedRange !== undefined
-                && (!Number.isSafeInteger(focusedRange.start_line)
-                  || !Number.isSafeInteger(focusedRange.end_line)
-                  || focusedRange.start_line < 1
-                  || focusedRange.end_line < focusedRange.start_line)) {
-                return responseError(err(domainError(
-                  'INVALID_INPUT',
-                  'working_context.focused_range',
-                  'focused range must be positive and ordered',
-                )));
-              }
-              workingContextHints = {
-                ...(focusedPath?._tag === 'Ok' ? { focusedPath: focusedPath.value } : {}),
-                ...(openPaths.length === 0 ? {} : { openPaths }),
-                ...(focusedRange === undefined ? {} : {
-                  focusedRange: { startLine: focusedRange.start_line, endLine: focusedRange.end_line },
-                }),
-              };
-            }
-            const result = yield* ports.context.search({
-              workspaceId: workspaceId.value,
-              query: input.value.query,
-              ...(input.value.intent === undefined ? {} : { intent: input.value.intent }),
-              // Caller overrides are represented separately from provider
-              // outcomes. Required branches determine completeness; optional
-              // branches may enrich a bundle without turning an outage into a
-              // false required failure.
-              includeCode: sourceIsRequested(sourceRequirements.code)
-                || sourceIsRequested(sourceRequirements.structural)
-                || sourceIsRequested(sourceRequirements.lsp ?? { requirement: 'not_requested', allowed: true }),
-              includeDocs: sourceIsRequested(sourceRequirements.documentation),
-              includeMemory: sourceIsRequested(sourceRequirements.memory),
-              includeHistory: sourceIsRequested(sourceRequirements.history
-                ?? { requirement: 'not_requested', allowed: true }),
-              sourceRequirements,
-              ...(workingContextHints === undefined ? {} : { workingContextHints }),
-            });
-            if (isErr(result)) return responseError(result);
-            const delivered = projectContextForDelivery(
-              result.value,
-              resolveDeliveryIntent(input.value.intent),
-              {
-                ...(input.value.known_bundle_id === undefined
-                  ? {}
-                  : { knownBundleId: input.value.known_bundle_id }),
-                ...(input.value.known_evidence_ids === undefined
-                  ? {}
-                  : { knownEvidenceIds: input.value.known_evidence_ids }),
-                receiptScope: String(workspaceId.value),
-              },
-            );
-            return { status: 'ok', result: { ...delivered } };
-          }
-          return notReady('unified_context');
-        }
         case 'context_expand': {
           // Retained only for explicit host-side legacy artifact access; the
           // native agent Gateway does not register context_expand as a tool.
@@ -293,8 +138,8 @@ export const makeContextCommands = (ports: ContextCommandPorts) => ({
           if (isErr(workspace)) return responseError(workspace);
           const capabilities = ports.readiness?.() ?? {
             unified_context: {
-              state: ports.context === undefined ? 'not_ready' as const : 'ready' as const,
-              reason: ports.context === undefined ? 'provider_not_configured' : 'provider_injected',
+              state: 'disabled' as const,
+              reason: 'native_agent_owned',
             },
             project_memory: {
               state: ports.memory === undefined ? 'not_ready' as const : 'ready' as const,
@@ -343,4 +188,4 @@ export const makeContextCommands = (ports: ContextCommandPorts) => ({
     }),
 });
 
-export type { ContextInputValue, ExpandInputValue, MemoryInputValue, WorkspaceStatusInputValue };
+export type { ExpandInputValue, MemoryInputValue, WorkspaceStatusInputValue };

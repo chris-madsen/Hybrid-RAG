@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { makeProjectionReceiptClaims } from '../src/application/projection-receipt.js';
-import { alreadyKnownSourceMarker } from '../src/domain/context-delivery.js';
 import { addVerifiedContextToResponses, decodeNativeResponsesBody, validateResponsesProjectionRequest } from '../src/domain/responses-projection.js';
 import { canonicalBenchmarkCandidateId, retrievalBenchmarkStages, sha256, validateRetrievalBenchmarkTraceArtifact,
   type RetrievalBenchmarkTraceEvent, type RetrievalBenchmarkTerminalReceipt } from '../src/domain/retrieval-benchmark.js';
@@ -8,6 +7,9 @@ import { nativeCodeRetrieval } from '../src/domain/retrieval.js';
 import type { RetrievalHoldout, RetrievalHoldoutCase, RetrievalObservation, RetrievalSourceIdentity, RetrievalStrategyRun } from '../src/domain/retrieval-quality-evaluation.js';
 import { ingestRepoPath } from '../src/domain/workspace.js';
 import { assertNativeCandidateLimitEvidence } from './native-holdout-runner-config.mjs';
+
+// Historical v2 evidence encoding; never used to assemble a new agent request.
+const alreadyKnownSourceMarker = '[known source body]';
 
 export const nativeProjectionRunnerVersion = 'native-projection-holdout/v2';
 

@@ -7,20 +7,15 @@ import { validateNativeResponsesStreamingRoutes } from '../src/application/gatew
 import { makeResponsesProjectionService } from '../src/application/responses-projection-service.js';
 import { verifyProjectionReceipt } from '../src/application/projection-receipt.js';
 import { handleContextRpcHttp, createContextRpcServer } from '../src/transport/context-rpc-http.js';
-import { makeContextTransformService, type ContextTransformService, type AceTransformResult } from '../src/application/context-transform-service.js';
+import type { ContextTransformService, AceTransformResult } from '../src/application/context-transform-service.js';
 import type { ResponsesProjectionRequest } from '../src/domain/responses-projection.js';
 import { defaultLocalPolicy } from '../src/domain/policy.js';
 import type { DataClass, ProjectDataPolicy, SafeAuditRecord } from '../src/domain/policy.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
-import type { WorkspaceRecord } from '../src/domain/workspace.js';
-import type { ContextBundle } from '../src/domain/retrieval.js';
-import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
 import { domainError } from '../src/domain/errors.js';
 import { err, ok } from '../src/domain/result.js';
 import type { GatewayProjectionSecurity } from '../src/application/gateway-security-contract.js';
 
-const sourcePlan = resolveExplicitSourceRequirements({ required: ['code'] });
-if (sourcePlan._tag === 'Err') throw new Error(sourcePlan.error.message);
 const hash = (x: string): string => createHash('sha256').update(x).digest('hex');
 const subscriptionResponsesUrl = 'https://chatgpt.com/backend-api/codex/responses';
 const encodeBase64Utf8 = (value: string): string => {
@@ -706,124 +701,3 @@ test('native projection forwards only visible input text to incremental receipt 
   if (response._tag === 'Ok') assert.equal(response.value.kind, 'PREPARED');
   assert.deepEqual(seen, ['find entrypoint', 'entrypoint here']);
 });
-
-test('completed empty retrieval and unavailable retrieval have different outcomes', async () => {
-  const workspaceId = makeWorkspaceId('ws1');
-  assert.equal(workspaceId._tag, 'Ok');
-  if (workspaceId._tag === 'Err') return;
-  const workspace: WorkspaceRecord = {
-    workspaceId: workspaceId.value, rootPath: '/workspace',
-    observationEpoch: 1, createdAtMs: 1,
-  };
-  const makeSearch = (complete: boolean, partialSources: string[] = [], proof = true) =>
-    makeContextTransformService({
-      ids: { newRequestId: () => 'search-generated-id' },
-      store: { get: () => Effect.succeed(ok(workspace)) },
-      context: { search: () => Effect.succeed(ok({
-        requestId: 'search-empty' as ContextBundle['requestId'],
-        query: 'summarize the task', evidence: [], warnings: [],
-        partialSources, complete, sourcePlan: sourcePlan.value,
-        ...(proof ? { sourceCoverage: [{
-          source: 'code' as const, requirement: 'required' as const,
-          status: complete ? 'satisfied' as const : 'unavailable' as const,
-        }] } : {}),
-      })) },
-    });
-  const body = { ...native, input: [{ role: 'user', content: 'summarize the task' }] };
-  const request = req({ query: 'summarize the task' }, body);
-  const success = await Effect.runPromise(make({ context: makeSearch(true) }).projectResponses(request));
-  assert.equal(success._tag, 'Ok');
-  if (success._tag === 'Ok') {
-    assert.equal(success.value.kind, 'PREPARED');
-    if (success.value.kind === 'PREPARED') assert.equal(success.value.bodyBase64, request.bodyBase64);
-  }
-  // A provider's complete:true flag is not itself a source-observation receipt.
-  const unverified = await Effect.runPromise(make({
-    context: makeSearch(true, [], false),
-  }).projectResponses(request));
-  assert.equal(unverified._tag, 'Ok');
-  if (unverified._tag === 'Ok') assert.equal(unverified.value.kind, 'BLOCK');
-  const unavailable = await Effect.runPromise(make({
-    context: makeSearch(false, ['code']),
-  }).projectResponses(request));
-  assert.equal(unavailable._tag, 'Ok');
-  if (unavailable._tag === 'Ok') assert.equal(unavailable.value.kind, 'BLOCK');
-});
-
-test('end-to-end native projection keeps Hermes input and sends only references for already-visible verified code', async () => {
-  const code = 'export function locateEntry() {\n  return true;\n}';
-  const workspaceId = makeWorkspaceId('ws1');
-  if (workspaceId._tag === 'Err') throw Error('invalid workspace fixture');
-  const workspace: WorkspaceRecord = {
-    workspaceId: workspaceId.value,
-    rootPath: '/workspace',
-    observationEpoch: 1,
-    createdAtMs: 1,
-    lastObservation: {
-      headRevision: 'a'.repeat(40), observationEpoch: 1,
-      files: [], removedPaths: [], gitStatus: 'available',
-    },
-  };
-  const providerResult: ContextBundle = {
-    requestId: 'search-1' as ContextBundle['requestId'],
-    query: code,
-    evidence: [{
-      evidenceId: 'evidence-code' as ContextBundle['evidence'][number]['evidenceId'],
-      source: 'code', citation: 'src/entrypoint.ts:1-3', content: code,
-      sourceDigest: 'b'.repeat(64) as never,
-      proofClass: 'direct', freshness: 'current',
-    }],
-    warnings: [], partialSources: [], complete: true, sourcePlan: sourcePlan.value,
-  };
-  let searches = 0;
-  const context = makeContextTransformService({
-    ids: { newRequestId: () => 'search-generated-id' },
-    store: { get: () => Effect.succeed(ok(workspace)) },
-    context: { search: () => {
-      searches += 1;
-      return Effect.succeed(ok(providerResult));
-    } },
-  });
-  const nativeWithCode = {
-    ...native,
-    input: [
-      native.input[0],
-      native.input[1],
-      { type: 'function_call_output', call_id: 'call-1', output: code },
-    ],
-  };
-  const prior = req({ query: code }, nativeWithCode);
-  const decision = await Effect.runPromise(make({ context }).projectResponses(prior));
-  assert.equal(decision._tag, 'Ok');
-  if (decision._tag === 'Err') return;
-  assert.equal(decision.value.kind, 'PREPARED', 'all-known evidence must not BLOCK normal Hermes progression');
-  if (decision.value.kind !== 'PREPARED') return;
-  const parsed = JSON.parse(Buffer.from(decision.value.bodyBase64, 'base64').toString('utf8')) as {
-    input: { role?: string; content?: string }[];
-    reasoning: unknown; tools: unknown; store: boolean;
-  };
-  assert.equal(parsed.input.length, nativeWithCode.input.length + 1);
-  assert.deepEqual(parsed.input.slice(1), nativeWithCode.input);
-  assert.match(parsed.input[0]?.content ?? '', /src\/entrypoint\.ts:1-3/u);
-  assert.match(parsed.input[0]?.content ?? '', /known source body/u);
-  assert.ok(!(parsed.input[0]?.content ?? '').includes(code),
-    'developer evidence item must not repeat the already-visible code body');
-  assert.deepEqual(parsed.reasoning, native.reasoning);
-  assert.deepEqual(parsed.tools, native.tools);
-  assert.equal(parsed.store, false);
-  assert.equal(searches, 1, 'native visibility check must not trigger a second retrieval');
-
-  const unseen = await Effect.runPromise(make({ context }).projectResponses(req()));
-  assert.equal(unseen._tag, 'Ok');
-  if (unseen._tag === 'Ok' && unseen.value.kind === 'PREPARED') {
-    const unchanged = JSON.parse(Buffer.from(unseen.value.bodyBase64, 'base64').toString('utf8')) as {
-      input: { content?: string }[];
-    };
-    assert.match(unchanged.input[0]?.content ?? '', /export function locateEntry/u,
-      'unseen source evidence must still be delivered exactly');
-    assert.equal(searches, 2);
-  } else {
-    assert.fail('normal unseen evidence must prepare successfully');
-  }
-});
-

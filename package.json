@@ -33,7 +33,7 @@
     "report:feedback-summary": "tsx scripts/render-feedback-summary.ts",
     "probe:jev": "bash scripts/jev-readonly-probe.sh",
     "test": "tsx --test test/*.test.ts",
-    "test:cbm-native-contracts": "node --import tsx --test --test-concurrency=1 test/codebase-memory-cli.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts test/cbm-graph-delivery.contracts.test.ts",
+    "test:cbm-native-contracts": "node --import tsx --test --test-concurrency=1 test/codebase-memory-cli.contracts.test.ts test/codebase-memory-graph.contracts.test.ts test/codebase-memory-structural.contracts.test.ts",
     "memory:sync": "npm run build && node dist/bin/ace-memory.js",
     "test:real-same-name": "npm run build && tsx scripts/real-same-name-lsp-e2e.ts",
     "test:real-non-ts-lsp": "npm run build && tsx scripts/non-ts-lsp-conformance.ts",

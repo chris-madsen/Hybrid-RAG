@@ -31,28 +31,15 @@ const fixture = () => {
   return { calls, commands: makeContextCommands(ports) };
 };
 
-test('host context command decoder accepts all existing source literals without broadening the union', async () => {
+test('retired host context query rejects before accessing workspace or artifacts', async () => {
   const { calls, commands } = fixture();
-  for (const source of ['code', 'structural', 'lsp', 'documentation', 'memory', 'history']) {
-    for (const requirement of ['required', 'optional']) {
-      const result = await Effect.runPromise(commands.handle({
-        name: 'context_query',
-        arguments: { workspace_id: 'effect-contract', query: 'find source', source_obligations: { [requirement]: [source] } },
-      }));
-      assert.equal(result.status, 'error');
-      if (result.status === 'error') assert.equal(result.error.code, 'WORKSPACE_NOT_FOUND');
-    }
-  }
-  assert.equal(calls.workspace, 12);
-  for (const source of ['unknown', null, 1, ['code'], { value: 'code' }]) {
-    const result = await Effect.runPromise(commands.handle({
-      name: 'context_query',
-      arguments: { workspace_id: 'effect-contract', query: 'find source', source_obligations: { required: [source] } },
-    }));
-    assert.equal(result.status, 'error');
-    if (result.status === 'error') assert.equal(result.error.code, 'INVALID_INPUT');
-  }
-  assert.equal(calls.workspace, 12, 'invalid literals must fail before reading workspace state');
+  const result = await Effect.runPromise(commands.handle({
+    name: 'context_query',
+    arguments: { workspace_id: 'effect-contract', query: 'find source' },
+  }));
+  assert.equal(result.status, 'error');
+  if (result.status === 'error') assert.equal(result.error.code, 'INVALID_INPUT');
+  assert.deepEqual(calls, { workspace: 0, artifact: 0 });
 });
 
 test('host artifact decoder preserves the base64 and UTF-8 union and optional format', async () => {
