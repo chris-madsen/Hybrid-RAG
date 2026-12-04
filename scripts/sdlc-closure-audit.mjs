@@ -336,8 +336,8 @@ const architectureAuthorityGuard = async () => {
     }
   }
   const required = [
-    ['docs/architecture/01-strategic-ddd.md', 'Translate native Bifröst requests into local context RPC calls'],
-    ['docs/architecture/05-contracts-and-deployment.md', 'Gateway projection surface — sole agent-facing delivery'],
+    ['docs/architecture/01-strategic-ddd.md', 'original upstream CBM tools'],
+    ['docs/architecture/05-contracts-and-deployment.md', 'Internal Gateway policy-admission surface'],
     ['docs/architecture/07-architecture-fitness-contracts.md', 'DBC-09 Gateway/connector conformance'],
   ];
   const missingAuthority = [];
