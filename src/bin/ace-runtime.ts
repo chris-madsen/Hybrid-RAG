@@ -282,8 +282,8 @@ const main = async (): Promise<void> => {
         if (context !== undefined && !closing) return context.search(input);
         // Only a request that passed the projection policy and deadline checks
         // can trigger recovery. This request still receives NOT_READY.
-        if (primary && !closing && initializationFailureCode === 'NOT_READY'
-          && initialization === undefined) {
+        if (primary && !closing && (initializationFailureCode === 'NOT_READY'
+          || initializationFailureCode === 'WORKTREE_RACED') && initialization === undefined) {
           void initialize().catch(() => {
             process.stderr.write('ace-runtime context retry failed; projection remains NOT_READY\n');
           });

@@ -47,4 +47,24 @@ staged_source="$(cat -- "$output_file")"
 [[ ! -e "$staged_source" ]] \
   || { printf 'Temporary flake source was not removed: %s\n' "$staged_source" >&2; exit 1; }
 
+# A tracked regular file can be replaced via a symlinked parent even when
+# the leaf is not itself a symlink. Never copy those external bytes into Nix.
+fixture="$temporary_root/checkout"
+outside="$temporary_root/outside"
+mkdir -p "$fixture/scripts" "$fixture/nix" "$outside"
+cp -- "$repository_root/scripts/local-environment-entrypoint.sh" "$fixture/scripts/"
+touch "$fixture/flake.nix" "$fixture/flake.lock" "$fixture/scripts/local-environment-root.sh"
+printf 'tracked\n' >"$fixture/nix/module.nix"
+git -C "$fixture" init -q
+git -C "$fixture" add flake.nix flake.lock scripts nix
+mv -- "$fixture/nix/module.nix" "$outside/module.nix"
+rmdir -- "$fixture/nix"
+ln -s -- "$outside" "$fixture/nix"
+if rejected="$(NIX_BIN="$fake_nix" bash "$fixture/scripts/local-environment-entrypoint.sh" uninstall 2>&1)"; then
+  printf '%s\n' 'Symlinked Nix ancestor unexpectedly accepted' >&2
+  exit 1
+fi
+[[ "$rejected" == *'Expected a regular flake input without symlinked ancestors at nix/module.nix'* ]] \
+  || { printf 'Unexpected staging rejection: %s\n' "$rejected" >&2; exit 1; }
+
 printf '%s\n' 'local environment flake staging passed'

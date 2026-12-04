@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 const commandArgs = process.argv.slice(2);
 
 const log = (value) => {
@@ -79,6 +80,15 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
       if (notReadyOncePath !== undefined && !existsSync(notReadyOncePath)) {
         writeFileSync(notReadyOncePath, 'transient-not-ready\n');
         process.exit(19);
+      }
+      const raceOncePath = process.env.ACE_CBM_TEST_INDEX_RACE_ONCE_FILE;
+      if (raceOncePath !== undefined && !existsSync(raceOncePath)) {
+        // The runtime has already taken its pre-index snapshot. Add an
+        // ordinary non-code file, leaving its existing source reads intact.
+        writeFileSync(join(argumentsValue.repo_path, 'index-race.txt'), 'new workspace content\n');
+        writeFileSync(raceOncePath, 'workspace-raced\n');
+        data = { status: 'indexed', project: 'test-cbm' };
+        break;
       }
       const startedPath = process.env.ACE_CBM_TEST_INDEX_STARTED_FILE;
       const releasePath = process.env.ACE_CBM_TEST_INDEX_RELEASE_FILE;

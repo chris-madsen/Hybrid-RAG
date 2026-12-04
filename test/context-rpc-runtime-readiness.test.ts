@@ -257,7 +257,8 @@ test('the Gateway stays reachable and blocks while the initial CBM index is held
   }
 });
 
-test('primary Context RPC recovers from a transient CBM NOT_READY without restarting', {
+for (const initialFailure of ['NOT_READY', 'WORKTREE_RACED'] as const) {
+test('primary Context RPC recovers from initial ' + initialFailure + ' without restarting', {
   skip: process.platform === 'win32',
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'ace-gateway-index-retry-'));
@@ -288,7 +289,9 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
       ACE_ARTIFACT_DIR: join(root, 'artifacts'),
       ACE_ENABLE_EXPERIMENTAL_QDRANT: 'false',
       ACE_CBM_COMMAND: cbmCommand,
-      ACE_CBM_TEST_INDEX_NOT_READY_ONCE_FILE: failedOnce,
+      ...(initialFailure === 'NOT_READY'
+        ? { ACE_CBM_TEST_INDEX_NOT_READY_ONCE_FILE: failedOnce }
+        : { ACE_CBM_TEST_INDEX_RACE_ONCE_FILE: failedOnce }),
       ACE_CBM_TEST_INDEX_STARTED_FILE: retryStarted,
       ACE_CBM_TEST_INDEX_RELEASE_FILE: retryRelease,
       ACE_CBM_TEST_LOG: cliLog,
@@ -311,7 +314,7 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
   try {
     await waitForCondition(() => stderr.includes('ace-context-rpc listening'), 'Context RPC listen');
     await waitForCondition(
-      () => existsSync(failedOnce) && stderr.includes('ace-runtime context NOT_READY: native CBM index failed (NOT_READY)'),
+      () => existsSync(failedOnce) && stderr.includes('ace-runtime context NOT_READY: native CBM index failed (' + initialFailure + ')'),
       'transient initial CBM failure',
     );
 
@@ -391,8 +394,9 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
       readonly errorCode?: string;
     });
     const indexResults = trace.filter((entry) => entry.operation === 'index_repository');
-    assert.deepEqual(indexResults.map((entry) => entry.status), ['failure', 'success']);
-    assert.equal(indexResults[0]?.errorCode, 'NOT_READY');
+    assert.deepEqual(indexResults.map((entry) => entry.status),
+      initialFailure === 'NOT_READY' ? ['failure', 'success'] : ['success', 'success']);
+    if (initialFailure === 'NOT_READY') assert.equal(indexResults[0]?.errorCode, 'NOT_READY');
     assert.ok(trace.some((entry) => entry.operation === 'search_graph' && entry.status === 'success'));
   } finally {
     await writeFile(retryRelease, 'continue');
@@ -412,6 +416,7 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
     await rm(root, { recursive: true, force: true });
   }
 });
+}
 
 test('C07 operator guidance pins Bifröst routing and keeps real agent evidence unaccepted', async () => {
   const readiness = await readFile('docs/operations/ace-configuration-and-readiness-matrix.md', 'utf8');
