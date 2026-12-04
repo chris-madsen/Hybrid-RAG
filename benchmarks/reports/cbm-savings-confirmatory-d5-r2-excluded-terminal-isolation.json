@@ -1,0 +1,114 @@
+{
+  "arms": {
+    "ace": {
+      "aceContextEnabled": true,
+      "answerSha256": "d051a486dc079ecebca8aa01a9634b4223347fa863d6fe791495a96d3dd0d597",
+      "auxiliaryApiCalls": 1,
+      "bifrostContentHiddenRows": 12,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 12,
+      "bifrostStatuses": [
+        "success"
+      ],
+      "exclusionReason": "No per-command proof bound the Hermes terminal call to the intended isolated shell.",
+      "executionStatus": "excluded_from_benchmark_metrics",
+      "hermesSessionId": "local-fa3c745d4e9676a222b14a4a8e1cf14e2a74766d5c3d8db8e7aa60d3b9396964",
+      "mainApiCalls": 11,
+      "model": "gpt-6-luna",
+      "provider": "openai-codex",
+      "sessionExportSha256": "018f4dbbfddd1eaba85aae7c11feb191c2b0fc5b862ff0c4f85d9104eca6b8a3",
+      "terminalIsolationVerified": false,
+      "terminalToolCalls": 19,
+      "totalTokensIncludingAuxiliary": 635171,
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "expectedCalls": 12,
+        "expectedCompletionTokens": 18326,
+        "expectedPromptTokens": 616845,
+        "expectedTotalTokens": 635171,
+        "observedCalls": 12,
+        "observedCompletionTokens": 18326,
+        "observedPromptTokens": 616845,
+        "observedTotalTokens": 635171,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "usageSha256": "3f2eb33cb7fc97e1980bcd2fb0fad26f4f6a429fb34a5645516f0e2d4db05610",
+      "wallClockSeconds": 445.06
+    },
+    "baseline": {
+      "aceContextEnabled": false,
+      "answerSha256": "0f1c892553fb0a72d571e4d0fcf54d70dd232c70263d600dd4f8c573eace59a3",
+      "auxiliaryApiCalls": 1,
+      "bifrostContentHiddenRows": 11,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 11,
+      "bifrostStatuses": [
+        "success"
+      ],
+      "exclusionReason": "No per-command proof bound the Hermes terminal call to the intended isolated shell.",
+      "executionStatus": "excluded_from_benchmark_metrics",
+      "hermesSessionId": "local-a60c65633e5461d4d3535ff46eba37fe688bf8bfed2489a0efaf6e25ae29f243",
+      "mainApiCalls": 10,
+      "model": "gpt-6-luna",
+      "provider": "openai-codex",
+      "sessionExportSha256": "31d9895bf4ae6fe76d54aae2302f769e818d247b06682cc7cff81f854fd373d6",
+      "terminalIsolationVerified": false,
+      "terminalToolCalls": 21,
+      "totalTokensIncludingAuxiliary": 385017,
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "expectedCalls": 11,
+        "expectedCompletionTokens": 17808,
+        "expectedPromptTokens": 367209,
+        "expectedTotalTokens": 385017,
+        "observedCalls": 11,
+        "observedCompletionTokens": 17808,
+        "observedPromptTokens": 367209,
+        "observedTotalTokens": 385017,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "usageSha256": "97bf3cee6e25537be1e9d41f2a7722312cf4843c0424816c5fb1ea2d58f5a050",
+      "wallClockSeconds": 353.89
+    }
+  },
+  "attemptNumber": 1,
+  "comparison": {
+    "eligibleForConfirmatoryEconomics": false,
+    "observationStatus": "raw usage only; excluded because terminal isolation was not proven"
+  },
+  "executionStatus": "excluded_from_benchmark_metrics",
+  "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+  "limitations": [
+    "Raw Hermes answers and usage are preserved locally; this report does not include them as benchmark metrics.",
+    "Gateway usage reconciled and content logging was hidden, but that does not prove which shell Hermes executed.",
+    "The attempt is not used for quality or token-savings acceptance; a K3s task-shell rerun is required."
+  ],
+  "order": [
+    "ace",
+    "baseline"
+  ],
+  "pairId": "D5-r2",
+  "planSha256": "cdba905b7a683311772be14e0abfdd7432093dd8b58216997918f4025e2a866e",
+  "qualityAssessment": "NOT_ADMITTED_TO_ACCEPTANCE",
+  "question": {
+    "dimension": "Cross-cutting/semantic",
+    "id": "D5",
+    "sourceCommit": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "sourcePath": "docs/EVALUATION_PLAN.md",
+    "sourceRef": "v0.12.1",
+    "sourceRepository": "DeusData/codebase-memory-mcp"
+  },
+  "questionManifestSha256": "b7f6f103a9807ec9c7bf7956e630cc3d847bd4e08a6c31633f8d5eaf495cbcbd",
+  "retainedEvidencePath": "private local confirmatory-cbm-d1-d5/pairs/D5-r2-attempt-1-excluded-terminal-isolation-unproven",
+  "schemaVersion": 1,
+  "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "title": "Codebase Memory savings evaluation: excluded D5-r2 local-shell attempt"
+}
