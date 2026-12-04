@@ -176,7 +176,9 @@ def verify_native_operations(dispatch, checkout, project, marker):
     # Independent ranked search and native semantic search. Do not equate
     # graph hints with exact source. Semantic scoring is upstream-owned.
     bm25 = call("search_graph", query=marker, label="Function", limit=20)
-    assert contains_symbol(bm25, marker), bm25
+    assert bm25.get("search_mode") == "bm25", bm25
+    qn_index = bm25["cols"].index("qn")
+    assert any(row[qn_index].endswith("." + marker) for row in bm25["rows"]), bm25
     semantic = call("search_graph", semantic_query=[marker], semantic_limit=20)
     sem = semantic["semantic"]
     qn_index = sem["cols"].index("qn")
