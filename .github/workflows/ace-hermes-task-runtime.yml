@@ -9,6 +9,8 @@ on:
       - 'test/hermes_worktree_routing_test.py'
       - 'test/hermes_worktree_plugin_probe.py'
       - 'test/hermes_native_cbm_probe.py'
+      - 'test/hermes_native_cbm_source_view.py'
+      - 'test/hermes_native_cbm_source_view.sh'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'
@@ -73,3 +75,30 @@ jobs:
             "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
             "$PWD/test/hermes_native_cbm_probe.py" --isolated-fixture \
             --upstream "$PWD/.cache/hermes-probe" --native "$ACE_CBM_NATIVE_PROBE_BINARY"
+
+      - name: Qualify two separate native source views without model egress
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d /tmp/ace-cbm-view.XXXXXXXX)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          for side in left right; do
+            mkdir -p "$fixture/jail-$side" "$fixture/state-$side" "$fixture/source-$side/secrets" "$fixture/source-$side/.git/objects"
+            printf 'def ace_view_%s_only():\n    return 1\n' "$side" > "$fixture/source-$side/fixture.py"
+            printf 'fixture_denied_content\n' > "$fixture/source-$side/.env"
+            printf 'fixture_denied_content\n' > "$fixture/source-$side/secrets/private.py"
+          done
+          view() {
+            local side="$1"; shift
+            sudo unshare --mount --pid --net --fork --mount-proc --kill-child -- \
+              bash "$PWD/test/hermes_native_cbm_source_view.sh" \
+              "$fixture/jail-$side" "$fixture/state-$side" "$fixture/source-$side" \
+              "$PWD/.cache/hermes-probe" "$ACE_CBM_NATIVE_PROBE_BINARY" "$PWD/test" \
+              "$(id -u)" "$(id -g)" "$side" "$@"
+          }
+          view left --phase index
+          view right --phase index
+          left="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-left/project.json")"
+          right="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-right/project.json")"
+          test "$left" != "$right"
+          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache"
+          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache"
