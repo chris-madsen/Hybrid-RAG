@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exactUtf8SourceSpan } from '../src/domain/utf8-range.js';
+import { exactUtf8Span, exactUtf8SourceSpan } from '../src/domain/utf8-range.js';
 
 test('reranker freeze uses one-based UTF-8 byte columns for emoji and Cyrillic', () => {
   const source = Buffer.from('first 🐱\r\nпривет🙂 café\r\nend\n', 'utf8');
@@ -39,4 +39,16 @@ test('reranker freeze can capture multi-line text starting with a blank line', (
   assert.equal(exactUtf8SourceSpan(source, {
     startLine: 1, endLine: 1,
   }), undefined);
+});
+
+
+test('exact source spans preserve the BOM bytes, including an interior U+FEFF at the slice boundary', () => {
+  const source = Buffer.from('\uFEFFa\n\uFEFFb');
+  for (const line of [1, 2]) {
+    const range = { startLine: line, endLine: line, startColumn: 1, endColumn: 5 };
+    const exact = exactUtf8Span(source, range);
+    assert.equal(exact, line === 1 ? '\uFEFFa' : '\uFEFFb');
+    assert.equal(exactUtf8SourceSpan(source, range), exact);
+    assert.equal(Buffer.byteLength(exact!), 4);
+  }
 });

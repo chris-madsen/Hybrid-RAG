@@ -299,7 +299,7 @@
             "items": {
               "type": "string",
               "enum": [
-                "bifrost_hook"
+                "native_policy_only"
               ]
             }
           },
@@ -727,8 +727,7 @@
           "reasonCode": {
             "type": "string",
             "enum": [
-              "VERIFIED_CONTEXT_ADDED",
-              "VERIFIED_NO_CONTEXT_NEEDED"
+              "POLICY_ONLY_PREPARED"
             ]
           }
         },
@@ -768,7 +767,6 @@
           "model",
           "bodyBase64",
           "bodySha256",
-          "query",
           "projectionMode",
           "deadlineEpochMs",
           "attestation"
@@ -827,14 +825,10 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
           },
-          "query": {
-            "type": "string",
-            "minLength": 1
-          },
           "projectionMode": {
             "type": "string",
             "enum": [
-              "bifrost_hook"
+              "native_policy_only"
             ]
           },
           "deadlineEpochMs": {

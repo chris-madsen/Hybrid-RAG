@@ -48,7 +48,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
   process.env.ACE_CBM_TEST_LOG = log;
   const graph = makeCodebaseMemoryGraph({
     rootPath: root, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
-    trace: { record: (event) => traces.push(event) }, candidates: () => [],
+    trace: { record: (event) => traces.push(event) },
   });
   try {
     assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
@@ -56,22 +56,18 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     assert.equal((await Effect.runPromise(graph.trace('test-cbm.src.handler')))._tag, 'Ok');
     assert.equal((await Effect.runPromise(graph.queryGraph('MATCH (n) RETURN n LIMIT 1')))._tag, 'Ok');
     assert.equal((await Effect.runPromise(graph.detectChanges('HEAD')))._tag, 'Ok');
-    const searched = await Effect.runPromise(graph.search({
-      query: 'empty lexical', mode: { _tag: 'bm25' }, limit: 2, requestId: 'request-cbm-cli-test',
-    }));
-    assert.equal(searched._tag, 'Ok', JSON.stringify(searched));
     await graph.close();
     assert.deepEqual(traces.map((event) => event.operation).filter((operation) => !operation.endsWith('_request_queued')), [
-      'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes', 'search_graph',
+      'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes',
     ]);
     assert.deepEqual(traces.map((event) => event.operation).filter((operation) => operation.endsWith('_request_queued')),
-      ['index_repository_request_queued', 'search_graph_request_queued']);
+      ['index_repository_request_queued']);
     assert.ok(traces.every((event) => event.providerVersion === 'codebase-memory-mcp/0.12.1'));
     assert.ok(traces.every((event) => !('query' in event) && !('arguments' in event) && !('result' in event)));
     const entries = readLog(log);
     const cliEntries = entries.filter((item) => item.method === 'cli');
     assert.deepEqual(cliEntries.map((item) => item.tool), [
-      'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes', 'search_graph',
+      'index_repository', 'get_file_outline', 'trace_path', 'query_graph', 'detect_changes',
     ]);
     const changeDetection = cliEntries.find((item) => item.tool === 'detect_changes');
     assert.equal(changeDetection?.baseBranch, 'HEAD');
@@ -156,12 +152,11 @@ test('a provider process failure invalidates the published graph until explicit 
   process.env.ACE_CBM_TEST_LOG = log;
   const graph = makeCodebaseMemoryGraph({
     rootPath: root, command: process.execPath, args: [fixture, '--native-bm25'], timeoutMs: 5_000,
-    candidates: () => [],
   });
   try {
     assert.equal((await Effect.runPromise(graph.reindex()))._tag, 'Ok');
     assert.equal(graph.isIndexed(), true);
-    const failed = await Effect.runPromise(graph.search({ query: 'crash-provider', mode: { _tag: 'bm25' }, limit: 2 }));
+    const failed = await Effect.runPromise(graph.queryGraph('crash-provider'));
     assert.equal(failed._tag, 'Err');
     assert.equal(graph.isIndexed(), false);
     assert.equal((await Effect.runPromise(graph.outline('src/app.ts' as never)))._tag, 'Err');

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -39,26 +39,42 @@ const mutations = [
     id: 'MUT-GATEWAY-POLICY-BYPASS',
     file: 'src/application/responses-projection-service.ts',
     test: 'test/responses-projection-service.contracts.test.ts',
-    before: "    if (!base.value.allowed) return block(request, base.value.reasonCode);",
-    after: "    if (false && !base.value.allowed) return block(request, base.value.reasonCode);",
+    before: "    if (!allowed.value.allowed) return block(request, allowed.value.reasonCode);",
+    after: "    if (false && !allowed.value.allowed) return block(request, allowed.value.reasonCode);",
   },
   {
     id: 'MUT-GATEWAY-SECRET-BYPASS',
     file: 'src/application/responses-projection-service.ts',
     test: 'test/responses-projection-service.contracts.test.ts',
-    before: "    if (containsLikelySecret(result.contextText)) {",
-    after: "    if (false && containsLikelySecret(result.contextText)) {",
+    before: "    if (secretDetected) {",
+    after: "    if (false && secretDetected) {",
+  },
+  {
+    id: 'MUT-NATIVE-SOURCE-PROOF-BINDING',
+    file: 'src/application/gateway-attempt-authorization-service.ts',
+    test: 'test/responses-projection-service.contracts.test.ts',
+    before: '|| source.value.proofSha256 !== claims.sourceProofSha256',
+    after: '|| false',
+  },
+  {
+    id: 'MUT-NATIVE-BODY-BINDING',
+    file: 'src/application/gateway-attempt-authorization-service.ts',
+    test: 'test/responses-projection-service.contracts.test.ts',
+    before: 'if (request.bodySha256 !== claims.projectedBodySha256)',
+    after: 'if (false)',
   },
 ];
 
 try {
   await cp(resolve(root, 'src'), resolve(sandbox, 'src'), { recursive: true });
   await cp(resolve(root, 'test'), resolve(sandbox, 'test'), { recursive: true });
+  await mkdir(resolve(sandbox, 'scripts'));
+  await copyFile(resolve(root, 'scripts/real-provider-evidence.mjs'), resolve(sandbox, 'scripts/real-provider-evidence.mjs'));
   await copyFile(resolve(root, 'package.json'), resolve(sandbox, 'package.json'));
   await copyFile(resolve(root, 'tsconfig.json'), resolve(sandbox, 'tsconfig.json'));
   await symlink(nodeModules, resolve(sandbox, 'node_modules'), 'dir');
 
-  const baselineTests = [...new Set(mutations.map(({ test }) => test))];
+  const baselineTests = [...new Set([...mutations.map(({ test }) => test), 'test/native-execution-attribution.contracts.test.ts'])];
   let baselineFailed = false;
   for (const testFile of baselineTests) {
     const baseline = runTest(testFile);

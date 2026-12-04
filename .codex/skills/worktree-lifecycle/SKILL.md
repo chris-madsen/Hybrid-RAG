@@ -8,11 +8,11 @@ description: Use before creating, reusing, auditing, or cleaning Git worktrees i
 Use the project guard for every worktree lifecycle operation:
 
 ```bash
-npm run worktree:audit -- --json
-npm run worktree:preflight -- --task-id <task-id> --json
-npm run worktree:start -- --task-id <task-id> --path <worktree-path> --json
-npm run worktree:status -- --task-id <task-id> --json
-npm run worktree:cleanup -- --task-id <task-id> --json
+pnpm run worktree:audit -- --json
+pnpm run worktree:preflight -- --task-id <task-id> --json
+pnpm run worktree:start -- --task-id <task-id> --path <worktree-path> --json
+pnpm run worktree:status -- --task-id <task-id> --json
+pnpm run worktree:cleanup -- --task-id <task-id> --json
 ```
 
 ## Invariants

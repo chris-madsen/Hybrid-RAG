@@ -1,19 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Effect } from 'effect';
 import { makeVertexRagRetrievalPort } from '../src/adapters/vertex-rag.js';
-import { makeFileArtifactStore } from '../src/adapters/file-artifact-store.js';
-import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
-import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
 import { makeAsyncFileMemoryArchive } from '../src/adapters/file-memory-archive.js';
 import { makeEpisodeId, type SessionEpisode } from '../src/domain/memory.js';
 import { defaultLocalPolicy } from '../src/domain/policy.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
-import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
 import { ok, type Result } from '../src/domain/result.js';
 import type { HttpPort } from '../src/application/ports.js';
 
@@ -91,127 +87,6 @@ test('Vertex empty Europe corpus is a valid empty result, never invented documen
   });
   const result = value(await Effect.runPromise(provider.search({ workspaceId, query: 'synthetic readiness probe', topK: 3 })));
   assert.deepEqual(result, []);
-});
-
-test('AR02 code-only retrieval never renders an unrequested RepoMap or asserts unverified empty', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'ace-repo-map-context-'));
-  try {
-    const workspaceId = value(makeWorkspaceId('repo-map-context-evidence'));
-    let repoMapRenders = 0;
-    const files = makeNodeWorkspacePort({ allowedRoots: [root] });
-    const provider = makeNativeCbmContextProvider({
-      mode: 'cbm',
-      workspaceId,
-      rootPath: root,
-      files,
-      codeGraph: {
-        search: () => Effect.succeed(ok([])),
-      },
-      artifacts: makeFileArtifactStore(join(root, 'artifacts')),
-      semantics: {
-        definition: () => Effect.succeed(ok([])),
-        references: () => Effect.succeed(ok([])),
-        typeInfo: () => Effect.succeed(ok(undefined)),
-        diagnostics: () => Effect.succeed(ok([])),
-      },
-      repoMap: {
-        update: () => Effect.succeed(ok(undefined)),
-        render: () => {
-          repoMapRenders += 1;
-          return Effect.succeed(ok({
-            ranked: [],
-            rendered: 'src/run.ts:\n  src/run.ts:1 function run()',
-            estimatedTokens: 8,
-            truncated: false,
-          }));
-        },
-      } as never,
-      newRequestId: () => 'repo-map-context-request',
-    });
-    const result = await Effect.runPromise(provider.search({
-      workspaceId,
-      query: 'run',
-      includeDocs: false,
-      includeMemory: false,
-      sourceRequirements: value(resolveExplicitSourceRequirements({ required: ['code'] })),
-    }));
-    assert.equal(repoMapRenders, 0, 'code-only source plan does not authorize RepoMap rendering');
-    // No authoritative indexed snapshot was supplied; a zero-hit code search
-    // must also fail closed rather than certify an unverified empty result.
-    assert.equal(result._tag, 'Ok');
-    if (result._tag === 'Ok') {
-      assert.equal(result.value.complete, false);
-      assert.deepEqual(result.value.evidence, []);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('required structural coverage remains partial when only native hints exist', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'ace-structural-coverage-'));
-  try {
-    const workspaceId = value(makeWorkspaceId('structural-coverage'));
-    const source = 'export function run() { return 1; }\n';
-    await mkdir(join(root, 'src'), { recursive: true });
-    await writeFile(join(root, 'src', 'run.ts'), source, 'utf8');
-    const files = makeNodeWorkspacePort({ allowedRoots: [root] });
-    const candidate = {
-      candidateId: 'run-candidate',
-      workspaceId,
-      repoPath: 'src/run.ts',
-      range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: Buffer.byteLength(source.trimEnd(), 'utf8') + 1 },
-      symbolName: 'run',
-      structuralKind: 'function',
-      structuralLanguage: 'typescript',
-      structuralExported: true,
-      semanticAnchor: { line: 1, byteColumn: 17, endLine: 1, endByteColumn: 20 },
-      text: source.trimEnd(),
-      sourceDigest: createHash('sha256').update(source).digest('hex'),
-      generation: 1,
-      indexedAtMs: 1,
-      invalidated: false,
-    } as never;
-    const provider = makeNativeCbmContextProvider({
-      mode: 'cbm',
-      workspaceId,
-      rootPath: root,
-      files,
-      codeGraph: {
-        search: () => Effect.succeed(ok([{ candidate, score: 1, freshness: 'unknown' }] as never)),
-      },
-      artifacts: makeFileArtifactStore(join(root, 'artifacts')),
-      semantics: {
-        definition: () => Effect.succeed(ok([])),
-        references: () => Effect.succeed(ok([])),
-        typeInfo: () => Effect.succeed(ok(undefined)),
-        diagnostics: () => Effect.succeed(ok([])),
-      },
-      newRequestId: () => 'structural-coverage-request',
-    });
-    const result = await Effect.runPromise(provider.search({
-      workspaceId,
-      query: 'run',
-      includeDocs: false,
-      includeMemory: false,
-      sourceRequirements: {
-        code: { requirement: 'optional', allowed: true },
-        structural: { requirement: 'required', allowed: true },
-        lsp: { requirement: 'not_requested', allowed: true },
-        documentation: { requirement: 'not_requested', allowed: true },
-        memory: { requirement: 'not_requested', allowed: true },
-      },
-    }));
-    assert.equal(result._tag, 'Ok');
-    if (result._tag === 'Ok') {
-      const structural = result.value.sourceCoverage?.find((item) => item.source === 'structural');
-      assert.equal(structural?.status, 'partial');
-      assert.equal(result.value.complete, false);
-      assert.ok(result.value.partialSources.includes('structural'));
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 test('Vertex blocks secret-like documentation queries before outbound HTTP even when cloud opt-in is enabled', async () => {

@@ -10,6 +10,30 @@ The experiment uses three fresh paired sessions per question, the fixed model/re
 
 `trpc-05ad118-oracle.json` records verified facts at the pinned source commit, including absent symbols and workspaces, so graders do not assume placeholders in the upstream questions are true.
 
+## Post-merge evidence review of #435
+
+The D1-r3 attempt 2 and D5-r1 attempt 4 reports retain observed usage,
+answers, receipt counts and original reported isolation flags under
+`reviewDisposition`. Their reviewed disposition is blocked pending source
+and isolation evidence, not an accepted paired experiment. The older runtime's
+default workspace identity does not establish that the ACE index used the
+pinned tRPC corpus. Distinct local Gateway endpoints require configuration
+parity evidence; SSH session counts do not prove a fresh task pod, source
+identity or denied network egress. Do not mix the original descriptive
+observations with the confirmatory denominator as accepted tasks. Retain all
+attempts and re-establish source/receipt binding, isolated fresh environments,
+matched settings and blind quality before accepting a paired result.
+
+Queued CBM trace records are not completed provider operations. D1 has 43
+completed operations plus 4 queue records, D5 has 171 plus 21. D1 total
+tokens fell from 60,873 to 35,127, while uncached prompt tokens fell from
+24,662 to 24,240 (about 1.7%). D5 uncached prompt tokens rose from 63,326 to
+1,139,424. Neither ratio is a cash-cost estimate. Subscription inclusion,
+cached token counts and unknown infrastructure costs remain separate.
+
+
+**D2 source-oracle correction.** At the pinned tRPC source, callProcedure has three direct non-HTTP call sites (localLink.ts:128, nextCache.ts:77, ssgProxy.ts:116) and two callers through its callTRPCProcedure alias (ws.ts:617, createOptionsProxy.ts:439). The HTTP request handler resolveResponse does not call callProcedure; it invokes proc(opts) directly. The previous empty directCallSites entry overstated the absence of repository callers. Question bytes and existing raw trials are unchanged.
+
 Upstream references: [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md), [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md).
 ## Frozen SWE-bench Verified input
 

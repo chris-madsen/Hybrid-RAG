@@ -30,9 +30,8 @@ export interface ContextRpcHttpResponse {
 const schemaVersion = 'ace.context.v3';
 const defaultMaxBodyBytes = 4 * 1024 * 1024;
 // The HTTP request is a JSON envelope containing Base64, not raw provider bytes.
-// The query is repeated outside bodyBase64 and can occupy nearly all of the
-// original provider body. Bound both representations, not just encoded bytes.
-export const maxEnvelopeBytesFor = (bodyBytes: number): number => 4 * Math.ceil(bodyBytes / 3) + bodyBytes + 64 * 1024;
+// No duplicated retrieval query; bound the encoded body and metadata.
+export const maxEnvelopeBytesFor = (bodyBytes: number): number => 4 * Math.ceil(bodyBytes / 3) + 64 * 1024;
 export const isLoopbackContextRpcHost = (host: string): boolean => {
   const normalizedHost = host.toLowerCase();
   if (normalizedHost === 'localhost') return true;
@@ -77,7 +76,7 @@ const capabilitiesRoute = async (maxBodyBytes: number): Promise<ContextRpcHttpRe
     // No provider generation route is advertised until final-wire certification.
     routes: [],
     maxBodyBytes,
-    projectionModes: ['bifrost_hook'],
+    projectionModes: [],
     providerWireCertification: 'not_certified',
   };
   return json(wire as unknown as Readonly<Record<string, unknown>>);

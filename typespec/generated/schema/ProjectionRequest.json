@@ -60,13 +60,9 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
         },
-        "query": {
-            "type": "string",
-            "minLength": 1
-        },
         "projectionMode": {
             "type": "string",
-            "const": "bifrost_hook"
+            "const": "native_policy_only"
         },
         "deadlineEpochMs": {
             "type": "integer",
@@ -88,7 +84,6 @@
         "model",
         "bodyBase64",
         "bodySha256",
-        "query",
         "projectionMode",
         "deadlineEpochMs",
         "attestation"

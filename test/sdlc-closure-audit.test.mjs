@@ -48,9 +48,9 @@ test('SDLC closure gate rejects a regression to unconditional OAuth-route denial
     const dir = join(root, 'src', 'application');
     mkdirSync(dir, { recursive: true });
     const current = readFileSync(resolve('src/application/gateway-attempt-authorization-service.ts'), 'utf8');
-    const success = 'return yield* sendAllow(request, security);';
+    const success = 'return yield* sendAllow(request, security, observation);';
     assert.ok(current.includes(success), 'runtime must have a successful policy-authorized send path');
-    const blocked = current.replace(success, "return yield* sendBlock(request, 'OAUTH_ROUTE_UNVERIFIED', security);");
+    const blocked = current.replace(success, "return yield* sendBlock(request, 'OAUTH_ROUTE_UNVERIFIED', security, observation);");
     writeFileSync(join(dir, 'gateway-attempt-authorization-service.ts'), blocked);
     const run = spawnSync(process.execPath, [audit, '--root', root], { encoding: 'utf8' });
     assert.equal(run.status, 1, run.stderr || run.stdout);
@@ -58,7 +58,17 @@ test('SDLC closure gate rejects a regression to unconditional OAuth-route denial
     const guard = result.results.find((entry) => entry.id === 'GATEWAY_PHYSICAL_SEND_POLICY');
     assert.equal(guard?.status, 'FAIL');
     assert.ok(guard?.forbidden?.includes("'OAUTH_ROUTE_UNVERIFIED'"));
-    assert.ok(guard?.missing?.includes('return yield* sendAllow(request, security);'));
+    assert.ok(guard?.missing?.includes('return yield* sendAllow(request, security, observation);'));
+    for (const invariant of ['verifyNativeSourceAccess(request, security)', "'NATIVE_ADMISSION_BODY_CHANGED'"]) {
+      assert.ok(current.includes(invariant));
+      writeFileSync(join(dir, 'gateway-attempt-authorization-service.ts'), current.replaceAll(invariant, 'removed-invariant'));
+      const mutation = spawnSync(process.execPath, [audit, '--root', root], { encoding: 'utf8' });
+      assert.equal(mutation.status, 1, mutation.stderr || mutation.stdout);
+      const result = JSON.parse(mutation.stdout);
+      const gate = result.results.find((entry) => entry.id === 'GATEWAY_PHYSICAL_SEND_POLICY');
+      assert.equal(gate?.status, 'FAIL');
+      assert.ok(gate?.missing?.includes(invariant));
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

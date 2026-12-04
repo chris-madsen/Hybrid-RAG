@@ -19,62 +19,6 @@ export const nativeCodeRetrieval = {
   },
 } as const;
 
-export type NativeCbmSearchMode =
-  | Readonly<{ _tag: 'bm25' }>
-  | Readonly<{ _tag: 'semantic'; keywords: readonly string[] }>;
-
-const nativeCbmSemanticStopWords = new Set([
-  'a', 'about', 'above', 'after', 'again', 'against', 'all', 'am', 'an', 'and', 'any', 'are', 'as', 'at',
-  'be', 'because', 'been', 'before', 'being', 'below', 'between', 'both', 'but', 'by', 'can', 'could',
-  'did', 'do', 'does', 'doing', 'down', 'during', 'each', 'few', 'find', 'for', 'from', 'further',
-  'had', 'has', 'have', 'having', 'he', 'her', 'here', 'hers', 'him', 'his', 'how', 'i', 'if', 'in',
-  'into', 'is', 'it', 'its', 'just', 'may', 'might', 'more', 'most', 'must', 'my', 'no', 'nor', 'not',
-  'of', 'off', 'on', 'once', 'only', 'or', 'other', 'our', 'ours', 'out', 'over', 'own', 'please',
-  'request', 'should', 'show', 'so', 'some', 'such', 'task', 'tell', 'than', 'that', 'the', 'their',
-  'them', 'then', 'there', 'these', 'they', 'this', 'those', 'through', 'to', 'too', 'under', 'until',
-  'up', 'very', 'was', 'we', 'were', 'what', 'when', 'where', 'which', 'while', 'who', 'why', 'with',
-  'would', 'you', 'your', 'describe', 'explain', 'identify', 'system',
-  'а', 'без', 'более', 'бы', 'был', 'была', 'были', 'было', 'в', 'во', 'для', 'до', 'если', 'есть',
-  'и', 'из', 'или', 'как', 'к', 'когда', 'кто', 'ли', 'либо', 'мы', 'на', 'над', 'не', 'но', 'о',
-  'об', 'от', 'по', 'под', 'при', 'с', 'у', 'что', 'чтобы', 'это', 'этот', 'эта', 'эти', 'так',
-  'также', 'то', 'уже', 'все', 'всё', 'всех', 'какой', 'какая', 'какие', 'почему', 'где', 'зачем',
-  'нужно', 'надо', 'может', 'должен', 'объясни', 'найди', 'покажи',
-]);
-
-const hasNativeCbmExactLocator = (query: string): boolean =>
-  /`[^`\r\n]+`/u.test(query)
-  || /(?:^|[\s([{])(?:[\w.-]+[/\\])+[\w.-]+\.[A-Za-z0-9]{1,8}(?=$|[\s),;:])/u.test(query)
-  || /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/u.test(query)
-  || /\b[a-z_$][A-Za-z0-9_$]*_[A-Za-z0-9_$]*\b/u.test(query)
-  || /\b[a-z_$][A-Za-z0-9_$]*[A-Z][A-Za-z0-9_$]*\b/u.test(query)
-  || /\b[A-Za-z_$][A-Za-z0-9_$]*\s*\(\s*\)/u.test(query);
-
-/**
- * DBC-03 intent routing for the pinned native CBM interface. Exact locators
- * stay on its free-text BM25 path; behavior-only text becomes the keyword
- * array required by semantic_query. CBM owns both rankings; ACE never fuses
- * or reranks the native result lists.
- */
-const nativeCbmSemanticKeywordLimit = 4;
-
-export const planNativeCbmSearchMode = (query: string): NativeCbmSearchMode => {
-  if (hasNativeCbmExactLocator(query)) return { _tag: 'bm25' };
-  const tokens = query.normalize('NFKC').match(/[\p{L}\p{N}_]+/gu) ?? [];
-  const seen = new Set<string>();
-  const keywords = tokens.map((token) => token.toLowerCase())
-    .filter((token) => token.length >= 3 && !nativeCbmSemanticStopWords.has(token))
-    .filter((token) => {
-      if (seen.has(token)) return false;
-      seen.add(token);
-      return true;
-    });
-  // CBM v0.12.1 computes min-cosine across every supplied keyword vector.
-  // Limit semantic lookup to the first four content terms so unrelated or
-  // unknown words in a long prompt cannot suppress an otherwise useful match.
-  if (keywords.length === 0 || keywords.length > 32) return { _tag: 'bm25' };
-  return { _tag: 'semantic', keywords: keywords.slice(0, nativeCbmSemanticKeywordLimit) };
-};
-
 export interface SourceRange {
   readonly startLine: number;
   readonly endLine: number;
@@ -118,10 +62,6 @@ export interface RankedCandidate {
   readonly score: number;
   readonly freshness: CandidateFreshness;
   readonly warning?: string;
-}
-
-export interface CurrentDigestLookup {
-  readonly digestFor: (workspaceId: WorkspaceId, repoPath: RepoPath) => ContentDigest | undefined;
 }
 
 export interface CodeIndex {
@@ -353,38 +293,6 @@ export const invalidatePath = (index: CodeIndex, repoPath: RepoPath): CodeIndex 
   candidates: index.candidates.map((candidate) =>
     candidate.repoPath === repoPath ? { ...candidate, invalidated: true } : candidate),
 });
-
-const queryTerms = (query: string): readonly string[] =>
-  [...new Set(query.toLocaleLowerCase().split(/[^\p{L}\p{N}_$.-]+/u).filter((term) => term.length > 0))];
-
-export const searchCode = (
-  index: CodeIndex,
-  workspaceId: WorkspaceId,
-  query: string,
-  current: CurrentDigestLookup,
-): readonly RankedCandidate[] => {
-  const terms = queryTerms(query);
-  return index.candidates
-    .filter((candidate) => candidate.workspaceId === workspaceId && !candidate.invalidated)
-    .map((candidate) => {
-      const haystack = `${candidate.symbolName ?? ''} ${candidate.repoPath} ${candidate.text}`.toLocaleLowerCase();
-      const exactIdentifier = candidate.symbolName !== undefined && terms.includes(candidate.symbolName.toLocaleLowerCase());
-      const matched = terms.filter((term) => haystack.includes(term)).length;
-      const score = (exactIdentifier ? 100 : 0) + matched / Math.max(terms.length, 1);
-      const observed = current.digestFor(workspaceId, candidate.repoPath);
-      const freshness: CandidateFreshness = observed === undefined
-        ? 'unknown'
-        : observed === candidate.sourceDigest ? 'current' : 'stale';
-      return {
-        candidate,
-        score,
-        freshness,
-        ...(freshness === 'stale' ? { warning: 'indexed digest differs from current source' } : {}),
-      };
-    })
-    .filter((candidate) => candidate.score > 0)
-    .sort((left, right) => right.score - left.score || left.candidate.repoPath.localeCompare(right.candidate.repoPath));
-};
 
 export const mergeEvidence = (
   requestId: RequestId,

@@ -29,8 +29,8 @@ stage_flake_input() {
   local relative_path="$1"
   local source_path="$repository_root/$relative_path"
   local target_path="$flake_source/$relative_path"
-  [[ -f "$source_path" && ! -L "$source_path" ]] \
-    || { printf 'Expected a regular flake input at %s\n' "$relative_path" >&2; exit 2; }
+  [[ -f "$source_path" && ! -L "$source_path" && "$(realpath -e -- "$source_path")" == "$source_path" ]] \
+    || { printf 'Expected a regular flake input without symlinked ancestors at %s\n' "$relative_path" >&2; exit 2; }
   install -d -m 700 -- "$(dirname -- "$target_path")"
   install -m 644 -- "$source_path" "$target_path"
 }
