@@ -122,8 +122,6 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
         nativeInput: { receiptPurpose: 'native_policy_only', sessionIdSha256: digest('2'), functionHistoryStatus: 'PARTIAL' },
       },
     };
-    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'),
-      [auditRecord, auditRecord, { ...auditRecord, outcome: 'denied' }].map((record) => JSON.stringify(record)).join('\n') + '\n');
     const nativeAggregate = join(nativeRoot, 'aggregate.json');
     const aceAggregate = join(aceRoot, 'aggregate.json');
     writeFileSync(nativeAggregate, JSON.stringify({ n_total_trials: 1 }));
@@ -161,14 +159,6 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     };
     assert.deepEqual(sessionUsage.trials.map((trial) => [trial.toolCallCount, trial.toolResultCount]), [[2, 2], [4, 4]]);
     assert.ok(sessionUsage.trials.every((trial) => trial.toolLoopStatus === 'complete'));
-    const diagnostic = (sessionUsage.trials[1] as unknown as { nativeAdmissionAudit: Record<string, unknown> }).nativeAdmissionAudit;
-    assert.equal(diagnostic.status, 'DIAGNOSTIC_ONLY');
-    assert.equal(diagnostic.observedAuthorizationAttempts, 1);
-    assert.equal(diagnostic.allowedAuthorizationAttempts, 1);
-    assert.equal(diagnostic.deniedAuthorizationAttempts, 1);
-    assert.equal(diagnostic.visibleHistoryPartial, true);
-    assert.equal(diagnostic.nativeExecutionAttribution, 'UNKNOWN');
-    assert.equal(diagnostic.providerDelivery, 'UNKNOWN');
     assert.equal(metrics.tokenRatio, null, 'projection and retrieval traces cannot attribute model-bound savings');
     assert.equal(metrics.aceCorrelatedCalls, 0);
 
@@ -219,6 +209,14 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
 
     // Native admission has no legacy projection journal. It remains diagnostic
     // even when an authorization attempt was observed and the task passed.
+    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'),
+      [auditRecord, auditRecord, { ...auditRecord, outcome: 'denied' }].map((record) => JSON.stringify(record)).join('\n') + '\n');
+    const mixed = spawnSync(process.execPath, [
+      '--import', 'tsx', 'scripts/collect-feedback-loop.ts', taskManifestPath,
+      experimentPath, nativeAggregate, aceAggregate, join(root, 'mixed-run'),
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60_000 });
+    assert.notEqual(mixed.status, 0);
+    assert.match(mixed.stderr, /mixed legacy projection and native admission journals/u);
     rmSync(join(aceTrialDirectory, 'agent', 'ace-responses-projection.jsonl'));
     const nativeAdmissionRun = join(root, 'native-admission-run');
     const nativeAdmissionCollect = spawnSync(process.execPath, [
@@ -237,6 +235,15 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     assert.equal(nativeAdmissionMetrics.status, 'UNKNOWN');
     assert.equal(nativeAdmissionMetrics.tokenRatio, null);
     assert.equal(nativeAdmissionMetrics.aceCorrelatedCalls, 0);
+    const nativeSessionUsage = JSON.parse(readFileSync(join(nativeAdmissionRun, 'hermes-session-usage.json'), 'utf8')) as typeof sessionUsage;
+    const diagnostic = (nativeSessionUsage.trials[1] as unknown as { nativeAdmissionAudit: Record<string, unknown> }).nativeAdmissionAudit;
+    assert.equal(diagnostic.status, 'DIAGNOSTIC_ONLY');
+    assert.equal(diagnostic.observedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.allowedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.deniedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.visibleHistoryPartial, true);
+    assert.equal(diagnostic.nativeExecutionAttribution, 'UNKNOWN');
+    assert.equal(diagnostic.providerDelivery, 'UNKNOWN');
 
     writeFileSync(join(aceRoot, 'ace-trial', 'result.json'), JSON.stringify({
       trial_id: 'ace-trial-trial',

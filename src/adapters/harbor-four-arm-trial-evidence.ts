@@ -185,6 +185,9 @@ const readResponsesProjections = async (
   if (arm === 'native' && lines.length > 0) {
     throw new Error('BLOCKED: native baseline contains ACE projection evidence');
   }
+  if (nativeAdmission !== undefined && lines.length > 0) {
+    throw new Error('BLOCKED: mixed legacy projection and native admission journals');
+  }
   const requests = new Set<string>();
   return lines.map((line, index) => {
     const parsed = object(JSON.parse(line) as unknown);

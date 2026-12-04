@@ -19,7 +19,7 @@ import {
 } from '../src/domain/feedback-loop-experiment.js';
 import {
   evaluateHermesAgentLoopEvidence,
-  evaluateNativeExecutionAttribution,
+  observeNativeToolVisibility,
   summarizeHermesSessionExport,
   verifyFinalWireEvidenceEnvelope,
   type VerifiedFinalWireReceipt,
@@ -33,7 +33,6 @@ const nonEmpty = (value: unknown): value is string => typeof value === 'string' 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const privateAgentArtifactBasenames = new Set([
   'hermes-session.jsonl',
-  'hermes-native-execution-evidence.jsonl',
   'hermes.txt',
   'ace-responses-projection.jsonl',
   'hermes-context-receipts.jsonl',
@@ -44,7 +43,7 @@ const privateAgentArtifactBasenames = new Set([
 
 const usage = (): never => {
   throw new Error(
-    'Usage: tsx scripts/collect-feedback-loop.ts <task-manifest.json> <experiment-manifest.json> <native-result.json> <ace-result.json> <output-dir> [--final-wire-public-key <public-key.pem>] [--native-host-public-key <public-key.pem>]',
+    'Usage: tsx scripts/collect-feedback-loop.ts <task-manifest.json> <experiment-manifest.json> <native-result.json> <ace-result.json> <output-dir> [--final-wire-public-key <public-key.pem>]',
   );
 };
 
@@ -354,36 +353,6 @@ const agentLoopEvidenceFor = async (
   };
 };
 
-const nativeExecutionEvidenceFor = async (
-  trialDirectory: string,
-  binding: Parameters<typeof evaluateNativeExecutionAttribution>[0]['binding'],
-  admission: Parameters<typeof evaluateNativeExecutionAttribution>[0]['admission'],
-  hostPublicKeyPem: string | undefined,
-  verificationPublicKeyPem: string | undefined,
-): Promise<JsonObject> => {
-  const files = await walkFiles(trialDirectory);
-  const hostEnvelopes: JsonObject[] = [];
-  const finalWireReceipts: VerifiedFinalWireReceipt[] = [];
-  try {
-    for (const file of files) {
-      if (basename(file) === 'hermes-native-execution-evidence.jsonl') {
-        hostEnvelopes.push(...await jsonLines(file, 'native host execution evidence'));
-      } else if (basename(file) === 'ace-final-wire-evidence.jsonl' && verificationPublicKeyPem !== undefined) {
-        for (const envelope of await jsonLines(file, 'final-wire evidence')) {
-          const verified = verifyFinalWireEvidenceEnvelope(envelope, verificationPublicKeyPem, evaluateNativeResponsesFinalWireEvidence);
-          if (verified.receipt.sourceCommit !== binding.sourceCommit) {
-            return { status: 'BLOCKED', reasonCodes: ['FINAL_WIRE_SOURCE_COMMIT_MISMATCH'] };
-          }
-          finalWireReceipts.push(verified.receipt);
-        }
-      }
-    }
-  } catch {
-    return { status: 'BLOCKED', reasonCodes: ['NATIVE_SIGNED_EVIDENCE_INVALID'] };
-  }
-  return evaluateNativeExecutionAttribution({ binding, admission, hostEnvelopes, hostPublicKeyPem, finalWireReceipts });
-};
-
 const rawUsage = (result: JsonObject): {
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
@@ -415,7 +384,6 @@ const observationsFor = async (
   frozenRoot: string,
   outputRoot: string,
   verificationPublicKeyPem: string | undefined,
-  hostPublicKeyPem: string | undefined,
   experimentManifest: FeedbackExperimentManifest,
 ): Promise<{
   readonly observations: readonly FeedbackTrialObservation[];
@@ -444,14 +412,9 @@ const observationsFor = async (
     const task = resolveHarborFeedbackTask(taskManifest, frozenRoot, trial.taskName, result);
     const sessionSummary = await hermesSessionSummaryFor(directory);
     const nativeAdmission = await readNativeAdmissionAudit(directory);
-    const nativeExecution = nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
-      ? await nativeExecutionEvidenceFor(directory, {
-        taskId: task.id, trialId: trial.trialId, sourceCommit: experimentManifest.sourceCommit,
-        sourceRevision: task.sourceRevision, sourceDigest: task.sourceDigest, taskDigest: task.taskDigest,
-        startedAtMs: typeof result.started_at === 'string' ? Date.parse(result.started_at) : NaN,
-        finishedAtMs: typeof result.finished_at === 'string' ? Date.parse(result.finished_at) : NaN,
-      }, nativeAdmission, hostPublicKeyPem, verificationPublicKeyPem)
-      : undefined;
+    const nativeVisibility = observeNativeToolVisibility(sessionSummary, nativeAdmission);
+    const diagnosticAdmission = nativeAdmission?.status === 'DIAGNOSTIC_ONLY'
+      ? { ...nativeAdmission, allowedVisibleAttempts: undefined } : nativeAdmission;
     agentSessionUsage.push({
       arm,
       taskId: task.id,
@@ -461,11 +424,13 @@ const observationsFor = async (
       toolLoopStatus: sessionSummary?.toolLoopStatus ?? 'unknown',
       rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
-      ...(nativeAdmission !== undefined ? { nativeAdmissionAudit: nativeAdmission } : {}),
-      ...(nativeExecution === undefined ? {} : { nativeExecution }),
+      nativeVisibility,
+      ...(diagnosticAdmission !== undefined ? { nativeAdmissionAudit: diagnosticAdmission } : {}),
     });
     const trialAgentLoopEvidence = arm === 'ace_optional'
-      ? nativeExecution ?? await agentLoopEvidenceFor(
+      ? nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
+        ? nativeVisibility
+        : await agentLoopEvidenceFor(
         directory,
         trial.success ? 'pass' : 'fail',
         verificationPublicKeyPem,
@@ -533,24 +498,17 @@ const parseArgs = (): {
   readonly aceResultPath: string;
   readonly outputDirectory: string;
   readonly finalWirePublicKeyPath?: string;
-  readonly nativeHostPublicKeyPath?: string;
 } => {
   const [taskManifest, experimentManifest, nativeResult, aceResult, outputDirectory, ...extra] = process.argv.slice(2);
   if ([taskManifest, experimentManifest, nativeResult, aceResult, outputDirectory].some((value) => value === undefined)) return usage();
-  const keys = new Map<string, string>();
-  for (let index = 0; index < extra.length; index += 2) {
-    const flag = extra[index]; const path = extra[index + 1];
-    if ((flag !== '--final-wire-public-key' && flag !== '--native-host-public-key') || path === undefined || keys.has(flag)) return usage();
-    keys.set(flag, resolve(path));
-  }
+  if (extra.length > 2 || extra.length > 0 && (extra[0] !== '--final-wire-public-key' || extra[1] === undefined)) return usage();
   return {
     taskManifestPath: resolve(taskManifest as string),
     experimentManifestPath: resolve(experimentManifest as string),
     nativeResultPath: resolve(nativeResult as string),
     aceResultPath: resolve(aceResult as string),
     outputDirectory: resolve(outputDirectory as string),
-    ...(keys.has('--final-wire-public-key') ? { finalWirePublicKeyPath: keys.get('--final-wire-public-key')! } : {}),
-    ...(keys.has('--native-host-public-key') ? { nativeHostPublicKeyPath: keys.get('--native-host-public-key')! } : {}),
+    ...(extra[1] === undefined ? {} : { finalWirePublicKeyPath: resolve(extra[1]) }),
   };
 };
 
@@ -565,15 +523,6 @@ const main = async (): Promise<void> => {
     const verificationPublicKeyPem = args.finalWirePublicKeyPath === undefined
       ? undefined
       : await readFile(args.finalWirePublicKeyPath, 'utf8');
-    let hostPublicKeyPem: string | undefined;
-    if (args.nativeHostPublicKeyPath !== undefined) {
-      const keyPath = await realpath(args.nativeHostPublicKeyPath);
-      for (const root of [dirname(args.nativeResultPath), dirname(args.aceResultPath), args.outputDirectory]) {
-        const canonical = await realpath(root).catch(() => resolve(root));
-        if (canonicalPathIsWithin(canonical, keyPath)) throw new Error('BLOCKED: host verification key must be supplied outside trial and output directories');
-      }
-      hostPublicKeyPem = await readFile(keyPath, 'utf8');
-    }
     const taskManifestBytes = await readFile(args.taskManifestPath);
     const taskManifestValue = JSON.parse(taskManifestBytes.toString('utf8')) as unknown;
     const taskManifest = validateFeedbackTaskManifest(taskManifestValue);
@@ -587,8 +536,8 @@ const main = async (): Promise<void> => {
     await writeFile(resolve(args.outputDirectory, 'task-manifest.json'), taskManifestBytes);
     // The pinned SWE-bench freezer writes frozen/task-manifest.json beside tasks/.
     const frozenRoot = dirname(dirname(args.taskManifestPath));
-    const native = await observationsFor('native', args.nativeResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, hostPublicKeyPem, experimentManifest.value);
-    const ace = await observationsFor('ace_optional', args.aceResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, hostPublicKeyPem, experimentManifest.value);
+    const native = await observationsFor('native', args.nativeResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
+    const ace = await observationsFor('ace_optional', args.aceResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
     const report = reconcileFeedbackTrials({ taskManifest: taskManifest.value, native: native.observations, ace: ace.observations });
     if (report._tag === 'Err') throw new Error(`BLOCKED: ${report.error.path}: ${report.error.message}`);
     const finalWireAttemptBindings = ace.observations.flatMap((observation) => observation.finalWireAttemptBindings ?? []);
@@ -663,7 +612,7 @@ const main = async (): Promise<void> => {
       trials: ace.agentLoopEvidence,
       limitations: [
         'Original Hermes session exports remain outside the collection output; only their SHA-256 and redacted structural index are retained.',
-        'Caller session IDs alone prove neither execution nor host transcript. Native signed-fact linkage, where present, remains a candidate and does not attest journal completeness or compaction.',
+        'Caller session IDs and named tool observations are diagnostic only; no host execution, source history or compaction attestation is present.',
         'A candidate final-wire receipt is not real-agent acceptance or owner approval.',
       ],
     };

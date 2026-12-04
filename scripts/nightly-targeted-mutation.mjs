@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -50,26 +50,24 @@ const mutations = [
     after: "    if (false && secretDetected) {",
   },
   {
-    id: 'MUT-NATIVE-ATTRIBUTION-SCOPE-BYPASS',
-    file: 'scripts/real-provider-evidence.mjs',
-    test: 'test/native-execution-attribution.contracts.test.ts',
-    before: '|| fact.event.sourceScopeSha256 !== attempt.sourceScopeSha256',
+    id: 'MUT-NATIVE-SOURCE-PROOF-BINDING',
+    file: 'src/application/gateway-attempt-authorization-service.ts',
+    test: 'test/responses-projection-service.contracts.test.ts',
+    before: '|| source.value.proofSha256 !== claims.sourceProofSha256',
     after: '|| false',
   },
   {
-    id: 'MUT-NATIVE-ATTRIBUTION-SIGNATURE-BYPASS',
-    file: 'scripts/real-provider-evidence.mjs',
-    test: 'test/native-execution-attribution.contracts.test.ts',
-    before: "!verifySignature(null, payloadBytes, publicKey, signature)",
-    after: 'false',
+    id: 'MUT-NATIVE-BODY-BINDING',
+    file: 'src/application/gateway-attempt-authorization-service.ts',
+    test: 'test/responses-projection-service.contracts.test.ts',
+    before: 'if (request.bodySha256 !== claims.projectedBodySha256)',
+    after: 'if (false)',
   },
 ];
 
 try {
   await cp(resolve(root, 'src'), resolve(sandbox, 'src'), { recursive: true });
   await cp(resolve(root, 'test'), resolve(sandbox, 'test'), { recursive: true });
-  await mkdir(resolve(sandbox, 'scripts'));
-  await copyFile(resolve(root, 'scripts/real-provider-evidence.mjs'), resolve(sandbox, 'scripts/real-provider-evidence.mjs'));
   await copyFile(resolve(root, 'package.json'), resolve(sandbox, 'package.json'));
   await copyFile(resolve(root, 'tsconfig.json'), resolve(sandbox, 'tsconfig.json'));
   await symlink(nodeModules, resolve(sandbox, 'node_modules'), 'dir');

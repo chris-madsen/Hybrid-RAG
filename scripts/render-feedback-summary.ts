@@ -129,7 +129,7 @@ const main = async (): Promise<void> => {
   const observedNativeFactCount = (arm: 'native' | 'ace_optional', field: string): number | null => {
     const rows = sessionTrials.map(object).filter((entry) => entry?.arm === arm);
     if (rows.length !== report.value.rows.length) return null;
-    const counts = rows.map((row) => object(row?.nativeExecution)?.[field]);
+    const counts = rows.map((row) => object(row?.nativeVisibility)?.[field]);
     if (counts.some((count) => typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) return null;
     return (counts as number[]).reduce((sum, count) => sum + count, 0);
   };
@@ -164,10 +164,9 @@ const main = async (): Promise<void> => {
     `- Partial-quality trials: native=${nativePartials}; ACE=${acePartials}`,
     `- Full-session Hermes tool calls: native=${report.value.nativeToolCalls ?? 'UNKNOWN'}; ACE=${report.value.aceToolCalls ?? 'UNKNOWN'}`,
     `- Full-session Hermes tool results: native=${report.value.nativeToolResults ?? 'UNKNOWN'}; ACE=${report.value.aceToolResults ?? 'UNKNOWN'}`,
-    `- Signed host tool observations (not completeness proof): ${nativeFactLabel('signedHostCalls')}`,
-    `- Observed native CBM operations, including non-completed outcomes: ${nativeFactLabel('observedCbmCalls')}`,
-    `- Matched visible host results: ${nativeFactLabel('matchedVisibleCalls')}`,
-    `- Discovery calls linked to provider candidates (not causal savings): ${nativeFactLabel('wireLinkedDiscoveryCalls')}`,
+    `- Named native CBM calls in unattested session export: ${nativeFactLabel('nativeNamedCalls')}`,
+    `- Named native CBM calls with a visible result (not execution success): ${nativeFactLabel('nativeNamedCallsWithVisibleResult')}`,
+    `- Matching Gateway-visible calls (not authenticated execution): ${nativeFactLabel('matchingGatewayVisibleCalls')}`,
     `- Native cached-input subset: ${report.value.nativeCachedInputTokens ?? 'UNKNOWN'}; ACE cached-input subset: ${report.value.aceCachedInputTokens ?? 'UNKNOWN'}`,
     `- Native reasoning subset: ${report.value.nativeReasoningOutputTokens ?? 'UNKNOWN'}; ACE reasoning subset: ${report.value.aceReasoningOutputTokens ?? 'UNKNOWN'}`,
     `- Latency: native ${latencyLabel(nativeDurations)}; ACE ${latencyLabel(aceDurations)}`,
