@@ -890,18 +890,24 @@ KUBECTL
     || fail 'uninstall removed releases before detecting a foreign Helm release'
   rm -- "$release_state_dir/bifrost"
 
+  local rendered_values="$test_root/rendered-bifrost-values.yaml"
+  run_local_helm install
+  [[ "$(grep -Fc "value: \"ace-local-workspace-v2\"" "$rendered_values")" -eq 2 ]] \
+    || fail 'the default workspace ID changed during local configuration rendering'
+  [[ "$(grep -Fc "/workspace/Hybrid-RAG" "$rendered_values")" -eq 3 ]] \
+    || fail 'the default workspace container path changed during local configuration rendering'
   local test_workspace_root="$test_root/trpc-workspace"
   local test_workspace_id='ace-cbm-trpc-test-v1'
   mkdir -p -- "$test_workspace_root"
   git -C "$test_workspace_root" init -q
   run_local_helm_with_workspace "$test_workspace_root" "$test_workspace_id" install
-  local rendered_values="$test_root/rendered-bifrost-values.yaml"
   [[ -f "$rendered_values" ]] || fail 'Bifrost values were not captured after rendering'
   rendered_workspace_ids="$(grep -n -A1 'WORKSPACE_ID' "$rendered_values" || true)"
   [[ "$(grep -Fc "value: \"$test_workspace_id\"" "$rendered_values")" -eq 2 ]] \
     || fail "ACE and Bifrost did not receive the same overridden workspace ID: $rendered_workspace_ids"
-  grep -Fq 'value: /workspace/Hybrid-RAG' "$rendered_values" \
-    || fail 'ACE workspace mount path was not rendered'
+  local expected_container_root="/workspace/ace-$test_workspace_id"
+  [[ "$(grep -Fc "$expected_container_root" "$rendered_values")" -eq 3 ]] \
+    || fail 'ACE workspace root, allowed roots, and volume mount do not use the identity-specific container path'
   grep -Fq "path: \"$test_workspace_root\"" "$rendered_values" \
     || fail 'ACE workspace hostPath did not use the pinned task source'
   grep -Fq "mountPath: \"$test_workspace_root\"" "$rendered_values" \
@@ -919,7 +925,7 @@ KUBECTL
   run_local_helm_with_workspace "$test_workspace_root" "$test_workspace_id" install
   [[ "$(sha256sum "$home_path/.config/ace/local-bifrost-context-token" | awk '{print $1}')" == "$token_hash" ]] \
     || fail 'repeated install rotated the internal RPC token'
-  [[ "$(grep -c '^helm .*upgrade --install bifrost .*--force-conflicts$' "$helm_log" || true)" -eq 2 ]] \
+  [[ "$(grep -c '^helm .*upgrade --install bifrost .*--force-conflicts$' "$helm_log" || true)" -eq 3 ]] \
     || fail 'Bifrost reconciliation did not explicitly recover kubectl-set field ownership'
   ! grep -Eq '^helm .*upgrade --install (ace-local-state|falkordb) .*--force-conflicts$' "$helm_log" \
     || fail 'force-conflicts escaped the ACE-owned Bifrost release'
@@ -958,7 +964,7 @@ KUBECTL
   run_local_helm uninstall
   run_local_helm uninstall
   for release in ace-local-state falkordb bifrost; do
-    [[ "$(grep -c "^helm .*upgrade --install $release " "$helm_log")" -eq 2 ]] \
+    [[ "$(grep -c "^helm .*upgrade --install $release " "$helm_log")" -eq 3 ]] \
       || { cat "$helm_log" >&2; fail "install did not reconcile $release twice"; }
     [[ "$(grep -c "^helm .*uninstall $release$" "$helm_log")" -eq 1 ]] \
       || { cat "$helm_log" >&2; fail "uninstall did not remove $release exactly once"; }

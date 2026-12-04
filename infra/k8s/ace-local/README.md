@@ -22,8 +22,11 @@ mounts the ACE checkout read-only at `/workspace/Hybrid-RAG`. For another local
 Git checkout, set `ACE_LOCAL_WORKSPACE_ROOT` to its canonical host path and
 `ACE_LOCAL_WORKSPACE_ID` to a new stable ID before `make install-local`. The
 selected host checkout remains read-only, and the same workspace ID is rendered
-into Bifröst and ACE. Reuse an ID only for the same source root; retained
-workspace records are not reassigned or deleted.
+into Bifrost and ACE. The default ID keeps its existing /workspace/Hybrid-RAG
+container root; another ID receives an isolated /workspace/ace-<id> root so
+persistent workspace records retain their original root binding. Reuse an ID
+only for the same source root; retained workspace records are not reassigned or
+deleted.
 
 The active registration uses the stable ID ace-local-workspace-v2; earlier
 deployments registered the project under /workspace. The old registration

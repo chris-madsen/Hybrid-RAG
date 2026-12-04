@@ -184,8 +184,8 @@ test('ACE Bifrost sidecar mounts linked-worktree Git metadata read-only', () => 
   assert.match(installer, /envsubst "[^"\n]*\$ACE_LOCAL_GIT_COMMON_DIR/u);
   assert.match(values, /- name: ace-git-common\n\s+hostPath:\n\s+path: "\$\{ACE_LOCAL_GIT_COMMON_DIR\}"\n\s+type: Directory/u);
   assert.match(values, /- name: ace-git-common\n\s+mountPath: "\$\{ACE_LOCAL_GIT_COMMON_DIR\}"\n\s+readOnly: true/u);
-  assert.match(values, /- name: ACE_WORKSPACE_ROOT\n\s+value: \/workspace\/Hybrid-RAG/u);
-  assert.match(values, /- name: ACE_ALLOWED_ROOTS\n\s+value: \/workspace\/Hybrid-RAG/u);
+  assert.match(values, /- name: ACE_WORKSPACE_ROOT\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_CONTAINER_ROOT\}"/u);
+  assert.match(values, /- name: ACE_ALLOWED_ROOTS\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_CONTAINER_ROOT\}"/u);
 });
 
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
@@ -495,7 +495,7 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
     'initialize the reviewed gitlink before checking for its chart');
   assert.doesNotMatch(bifrostValues, /ACE_ENABLE_GRAPHITI/u);
   assert.match(localHelm, /upgrade --install bifrost "\$bifrost_chart"/u);
-  assert.match(localHelm, /ACE_LOCAL_IMAGE_TAG=[\s\S]*?ACE_LOCAL_WORKSPACE_ROOT=[\s\S]*?ACE_LOCAL_WORKSPACE_ID=[\s\S]*?ACE_LOCAL_GIT_COMMON_DIR=[\s\S]*?envsubst/u);
+  assert.match(localHelm, /ACE_LOCAL_IMAGE_TAG=[\s\S]*?ACE_LOCAL_WORKSPACE_ROOT=[\s\S]*?ACE_LOCAL_WORKSPACE_ID=[\s\S]*?ACE_LOCAL_WORKSPACE_CONTAINER_ROOT=[\s\S]*?ACE_LOCAL_GIT_COMMON_DIR=[\s\S]*?envsubst/u);
   assert.match(localHelm, /delete secret "\$secret_name" --ignore-not-found/u);
   assert.doesNotMatch(localHelm, /delete pvc/u);
   assert.match(statePvc, /retain:\s*true/u);

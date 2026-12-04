@@ -22,7 +22,12 @@ fi
 ACE_LOCAL_WORKSPACE_ID="${workspace_id_override:-ace-local-workspace-v2}"
 [[ "$ACE_LOCAL_WORKSPACE_ID" =~ ^[A-Za-z0-9._-]{1,128}$ ]] \
   || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ID must be 1-128 ASCII letters, digits, dots, underscores or hyphens.' >&2; exit 2; }
-readonly ACE_LOCAL_WORKSPACE_ROOT ACE_LOCAL_WORKSPACE_ID
+if [[ "$ACE_LOCAL_WORKSPACE_ID" == 'ace-local-workspace-v2' ]]; then
+  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT='/workspace/Hybrid-RAG'
+else
+  ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="/workspace/ace-$ACE_LOCAL_WORKSPACE_ID"
+fi
+readonly ACE_LOCAL_WORKSPACE_ROOT ACE_LOCAL_WORKSPACE_ID ACE_LOCAL_WORKSPACE_CONTAINER_ROOT
 ACE_LOCAL_GIT_COMMON_DIR="$(git -C "$ACE_LOCAL_WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir)"
 ACE_LOCAL_GIT_COMMON_DIR="$(realpath -e -- "$ACE_LOCAL_GIT_COMMON_DIR")"
 [[ -d "$ACE_LOCAL_GIT_COMMON_DIR" && ! -L "$ACE_LOCAL_GIT_COMMON_DIR" && -O "$ACE_LOCAL_GIT_COMMON_DIR" ]] \
@@ -264,8 +269,9 @@ install_local_helm_environment() {
     ACE_LOCAL_IMAGE_TAG="$image_tag" \
     ACE_LOCAL_WORKSPACE_ROOT="$ACE_LOCAL_WORKSPACE_ROOT" \
     ACE_LOCAL_WORKSPACE_ID="$ACE_LOCAL_WORKSPACE_ID" \
+    ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT" \
     ACE_LOCAL_GIT_COMMON_DIR="$ACE_LOCAL_GIT_COMMON_DIR" \
-    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_GIT_COMMON_DIR" \
+    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR" \
       <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts
