@@ -185,7 +185,7 @@ const main = async (): Promise<void> => {
     // by the native host owner at cutover; absent proof must deny transmission.
     const nativeTrustedWorkspace = process.env.ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE === 'true'
       ? { workspaceId: registered.value.workspaceId, scopeSha256: createHash('sha256')
-          .update(JSON.stringify([registered.value.workspaceId, registered.value.rootPath])).digest('hex') }
+        .update(JSON.stringify([registered.value.workspaceId, registered.value.rootPath])).digest('hex') }
       : undefined;
     const gatewaySecurity = {
       ...(nativeTrustedWorkspace === undefined ? {} : { nativeTrustedWorkspace }),

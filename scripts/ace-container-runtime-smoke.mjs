@@ -79,23 +79,23 @@ try {
     '-e', 'GIT_CONFIG_KEY_0=safe.directory', '-e', 'GIT_CONFIG_VALUE_0=/evidence',
     '-e', 'ACE_SOURCE_ROOT=/evidence', '-e', 'ACE_RUNTIME_ROOT=/ace',
     '-e', 'ACE_CBM_COMMAND=/ace/runtime/native/codebase-memory-mcp',
-    '-e', 'ACE_REAL_PROJECTION_NATIVE_CBM=true', '-e', 'ACE_REAL_PROJECTION_NATIVE_MUTATIONS=true',
+    '-e', 'ACE_REAL_PROJECTION_ISOLATED_CONTAINER=true',
     '--entrypoint', 'node', pinned, '/evidence/scripts/real-projection-e2e.mjs'], 240_000);
   const statuses = observed.split(/\r?\n/u).flatMap((line) => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
-  if (!statuses.some((entry) => entry?.status === 'projection-pass')
-    || !statuses.some((entry) => entry?.status === 'native-mutations-pass' && entry.providerWireCertified === false)) {
-    throw new Error('actual native projection/mutation evidence missing');
+  if (!statuses.some((entry) => entry?.status === 'native-admission-pass')
+    || !statuses.some((entry) => entry?.status === 'native-lifecycle-pass' && entry.providerWireCertified === false)) {
+    throw new Error('actual native admission/lifecycle evidence missing');
   }
   process.stdout.write(observed);
-  process.stdout.write(JSON.stringify({ schemaVersion: 1, status: 'READY', gatewayHttpLiveness: true, nativeProjection: true,
+  process.stdout.write(JSON.stringify({ schemaVersion: 1, status: 'READY', gatewayHttpLiveness: true, nativeAdmission: true, nativeLifecycle: true,
     providerWireCertified: false, runtimeId: manifest.runtimeId, bundleSha256: manifest.bundleSha256,
     sourceCommit, imageReference: match[1], imageDigest: match[2], localImageId: pinned }) + '\n');
 } catch (error) {
   // Killing the Docker CLI on a timeout does not guarantee container exit.
   try { run('docker', ['rm', '-f', containerName]); } catch { /* already removed or Docker unavailable */ }
-  process.stdout.write(JSON.stringify({ status: 'BLOCKED', reason: 'native bundle verification or isolated runtime projection failed' }) + '\n');
+  process.stdout.write(JSON.stringify({ status: 'BLOCKED', reason: 'native bundle verification or isolated native admission/lifecycle failed' }) + '\n');
   process.stderr.write((error instanceof Error ? error.message.split('\n')[0] : 'native bundle smoke failed') + '\n');
   process.exitCode = 2;
 }

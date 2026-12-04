@@ -581,7 +581,7 @@ const validateObservation = (observation: FeedbackTrialObservation, path: string
   const projectionRequestIds = new Set([
     ...observation.observedAceRequestIds,
     ...(observation.gatewayProjectionRequestIds ?? []),
-      ...(observation.nativeAdmissionRequestIds ?? []),
+    ...(observation.nativeAdmissionRequestIds ?? []),
   ]);
   if (finalWireAttempts.some((attempt) => !projectionRequestIds.has(attempt.requestId))) {
     return invalid(`${path}.finalWireAttemptBindings`, 'final-wire attempt request IDs must match an observed Gateway projection');

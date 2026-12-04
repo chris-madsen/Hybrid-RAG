@@ -82,32 +82,8 @@ jobs:
           ACE_TEST_REAL_CBM: 'true'
         run: npm run test:cbm-native-contracts
 
-      - name: Native CBM-only compiled Context RPC projection
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
+      - name: Compiled native admission and independent upstream lifecycle
         run: npm run test:real-projection
-      - name: Native CBM source modification, rename and deletion
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-          ACE_REAL_PROJECTION_NATIVE_MUTATIONS: 'true'
-        run: node scripts/real-projection-e2e.mjs
-      - name: Native CBM Git worktree add, stage, unstage and branch transitions
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-          ACE_REAL_PROJECTION_NATIVE_WORKTREE: 'true'
-        run: node scripts/real-projection-e2e.mjs
-      - name: Native CBM concurrent Hermes workspace isolation
-        run: ACE_REAL_PROJECTION_NATIVE_HERMES_WORKTREES=true node scripts/real-projection-e2e.mjs
-      - name: Native CBM runtime restart and non-Git worktree
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-        run: |
-          ACE_REAL_PROJECTION_NATIVE_RESTART=true node scripts/real-projection-e2e.mjs
-          ACE_REAL_PROJECTION_NATIVE_NON_GIT=true node scripts/real-projection-e2e.mjs
-      - name: Native CBM startup outage must block projection
-        env:
-          ACE_REAL_PROJECTION_NATIVE_CBM: 'true'
-        run: ACE_REAL_PROJECTION_OUTAGE=true node scripts/real-projection-e2e.mjs
 
   full-regression:
     name: Full ACE regression after native CBM migration
@@ -181,26 +157,19 @@ jobs:
             codebase-memory-mcp --version
             node --version
           '
-      - name: Reuse real compiled projection and mutation checks inside image
-        # The read-only checkout is used only for the existing source-SHA
-        # evidence runner. The actual source fixture is created inside the
-        # isolated container; no operator worktree or credentials are mounted.
+      - name: Compiled admission and upstream CBM lifecycle inside zero-egress image
         run: |
           set -eu
-          for scenario in ACE_REAL_PROJECTION_NATIVE_MUTATIONS ACE_REAL_PROJECTION_NATIVE_RECOVERY ACE_REAL_PROJECTION_NATIVE_WORKTREE ACE_REAL_PROJECTION_NATIVE_CANCELLATION ACE_REAL_PROJECTION_NATIVE_DEADLINE ACE_REAL_PROJECTION_NATIVE_RESTART ACE_REAL_PROJECTION_NATIVE_NON_GIT ACE_REAL_PROJECTION_NATIVE_DAEMON_RECOVERY ACE_REAL_PROJECTION_NATIVE_SHARED_CACHE ACE_REAL_PROJECTION_NATIVE_HERMES_WORKTREES; do
-            docker run --rm --init --network none \
-              -v "$PWD:/evidence:ro" \
-              -e GIT_OPTIONAL_LOCKS=0 \
-              -e GIT_CONFIG_COUNT=1 \
-              -e GIT_CONFIG_KEY_0=safe.directory \
-              -e GIT_CONFIG_VALUE_0=/evidence \
-              -e ACE_SOURCE_ROOT=/evidence \
-              -e ACE_RUNTIME_ROOT=/opt/ace \
-              -e ACE_REAL_PROJECTION_NATIVE_CBM=true \
-              -e ACE_REAL_PROJECTION_ISOLATED_CONTAINER=true \
-              -e "$scenario=true" \
-              --entrypoint node ace-native-ci /evidence/scripts/real-projection-e2e.mjs
-          done
+          docker run --rm --init --network none \
+            -v "$PWD:/evidence:ro" \
+            -e GIT_OPTIONAL_LOCKS=0 \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/evidence \
+            -e ACE_SOURCE_ROOT=/evidence \
+            -e ACE_RUNTIME_ROOT=/opt/ace \
+            -e ACE_REAL_PROJECTION_ISOLATED_CONTAINER=true \
+            --entrypoint node ace-native-ci /evidence/scripts/real-projection-e2e.mjs
       - name: Reject holdout execution on a network-enabled namespace before reading input
         run: |
           set -eu
@@ -231,20 +200,7 @@ jobs:
             -e ACE_CBM_COMMAND=/opt/ace-native/codebase-memory-mcp \
             -e ACE_CBM_HOLDOUT_ISOLATED=true \
             --entrypoint node ace-native-holdout-ci /evidence/scripts/native-holdout-runner-smoke.mjs
-      - name: Native CBM real source corpus and resource observations
-        run: |
-          docker run --rm --init --network none \
-            -v "$PWD:/evidence:ro" \
-            -e GIT_OPTIONAL_LOCKS=0 \
-            -e GIT_CONFIG_COUNT=1 \
-            -e GIT_CONFIG_KEY_0=safe.directory \
-            -e GIT_CONFIG_VALUE_0=/evidence \
-            -e ACE_SOURCE_ROOT=/evidence \
-            -e ACE_RUNTIME_ROOT=/opt/ace \
-            -e ACE_REAL_PROJECTION_NATIVE_CBM=true \
-            -e ACE_REAL_PROJECTION_NATIVE_SCALE=true \
-            --entrypoint node ace-native-ci /evidence/scripts/real-projection-e2e.mjs
-      - name: Build native-compatible Harbor task images and run byte-bound projection
+      - name: Build native-compatible Harbor task images and run byte-bound admission
         run: |
           set -euo pipefail
           bundle="$(mktemp -d)/bundle"

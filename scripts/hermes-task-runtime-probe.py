@@ -227,7 +227,7 @@ def run_transport(root, endpoint_digest, model, effort):
                 check(error.status_code == expected_status,
                       f"HERMES_UNEXPECTED_DENIAL_STATUS_{error.status_code}")
                 if local_chain:
-                    check("DESTINATION_NOT_ALLOWED" in error.response.text, "HERMES_PHYSICAL_DENIAL_MISSING")
+                    check("STREAMING_ROUTE_NOT_ALLOWED" in error.response.text, "HERMES_PHYSICAL_DENIAL_MISSING")
             else:
                 raise RuntimeError("HERMES_SYNTHETIC_DENIAL_MISSING")
     check(len(seen) == 1, "HERMES_NATIVE_REQUEST_COUNT_MISMATCH")

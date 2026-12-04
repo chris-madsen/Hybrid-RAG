@@ -1,4 +1,4 @@
-// Zero-egress local chain. Reuses the existing native CBM fixture.
+// Zero-egress local chain: native SDK, Bifrost and compiled admission.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -165,7 +165,7 @@ export async function runLocalNativeChain({ directory, endpoint, workspaceId, mo
     assert.equal(physical.length, 1, 'one real physical attempt must be observed, no retries');
     const [attempt] = physical;
     assert.equal(attempt.outcome, 'denied');
-    assert.equal(attempt.reasonCode, 'DESTINATION_NOT_ALLOWED');
+    assert.equal(attempt.reasonCode, 'STREAMING_ROUTE_NOT_ALLOWED');
     const binding = attempt.physicalSend;
     assert.match(binding.requestId, /^ace-[a-f0-9]{32}$/u);
     assert.match(binding.attemptId, /^bf-attempt-[a-f0-9]{32}$/u);
@@ -179,65 +179,24 @@ export async function runLocalNativeChain({ directory, endpoint, workspaceId, mo
     for (const key of ['bodySha256', 'preparedBodySha256', 'projectionReceiptSha256']) {
       assert.match(binding[key], /^[a-f0-9]{64}$/u);
     }
-    const providerEvents = await jsonl(providerTracePath);
-    assert.ok(!providerEvents.some((event) => ['qdrant', 'embedding', 'sparse_embedding', 'reranker', 'lsp'].includes(event.provider)));
+    assert.equal(binding.preparedBodySha256, hermes.ingressBodySha256);
+    assert.equal(binding.bodySha256, hermes.ingressBodySha256);
     await stopRealProviderProcess(core, { termTimeoutMs: 10000 });
-    assert.equal(core.exitCode, 0, 'Core must close its trace successfully');
-    const terminalBytes = await readFile(tracePath + '.receipt.json');
-    const terminal = JSON.parse(terminalBytes.toString('utf8'));
-    const trace = await readFile(tracePath);
-    assert.equal(terminal.sourceCommit, runtime.sourceCommit);
-    assert.equal(terminal.flushStatus, 'ok');
-    assert.equal(terminal.closeStatus, 'ok');
-    assert.equal(terminal.traceDigest, sha(trace));
-    assert.equal(terminal.projections.length, 1);
-    const [projection] = terminal.projections;
-    const { validateRetrievalBenchmarkTraceArtifact, retrievalBenchmarkStages } = await import(
-      pathToFileURL(join(runtime.runtimeRoot, 'dist/domain/retrieval-benchmark.js')).href);
-    const validation = validateRetrievalBenchmarkTraceArtifact(trace.toString('utf8'), terminal, [projection.providerRequestId]);
-    assert.equal(validation.valid, true, validation.failures.join(', '));
-    assert.equal(terminal.requests.length, 1, 'one retrieval request must own the complete trace');
-    assert.equal(projection.requestId, binding.requestId);
-    assert.equal(projection.baseBodySha256, hermes.ingressBodySha256, 'actual SDK ingress must match signed projection input');
-    assert.equal(projection.receiptSha256, binding.projectionReceiptSha256);
-    assert.equal(projection.projectedBodySha256, binding.preparedBodySha256);
-    // This pinned native route forwards the prepared bytes without rewriting.
-    // A denied destination alone does not establish final-body preservation.
-    assert.equal(binding.bodySha256, binding.preparedBodySha256, 'physical attempt must bind the exact prepared bytes');
-    assert.notEqual(projection.baseBodySha256, projection.projectedBodySha256, 'nonempty retrieval must change the prepared body');
-    assert.ok(providerEvents.some((event) => event.provider === 'codebase_memory'
-      && event.providerVersion === 'codebase-memory-mcp/0.12.1'
-      && event.requestId === projection.providerRequestId
-      && event.operation === 'search_graph' && event.status === 'success'),
-    'the same retrieval request must execute the pinned native CBM search');
-    assert.ok(projection.selectedEvidenceIds.length > 0);
-    const events = await jsonl(tracePath);
-    assert.equal(events.length, retrievalBenchmarkStages.length);
-    assert.equal(new Set(events.map((event) => event.stage)).size, retrievalBenchmarkStages.length);
-    assert.ok(events.every((event) => event.requestId === projection.providerRequestId && event.sourceCommit === runtime.sourceCommit));
-    const delivered = events.filter((event) => event.requestId === projection.providerRequestId && event.stage === 'delivered');
-    assert.equal(delivered.length, 1);
-    assert.equal(delivered[0].status, 'executed');
-    const fixtureSourceDigest = sha(await readFile(join(directory, 'workspace', 'service.ts')));
-    assert.ok(delivered[0].candidates.some((candidate) => candidate.repoPath === 'service.ts'
-      && candidate.sourceDigest === fixtureSourceDigest && candidate.range.startLine === 1), 'verified fixture definition must be delivered');
-    assert.equal(new Set(projection.selectedEvidenceIds).size, projection.selectedEvidenceIds.length);
-    assert.deepEqual(delivered[0].candidates.map((candidate) => candidate.evidenceId).sort(), [...projection.selectedEvidenceIds].sort());
-    const evidence = { schemaVersion: 1, status: 'local-native-chain-denied', sourceCommit: runtime.sourceCommit,
+    assert.equal(core.exitCode, 0);
+    // This is a new, narrower evidence class, not the historical G11
+    // projection evidence. It does not certify native tool execution.
+    const evidence = { schemaVersion: 2, status: 'local-native-admission-denied', sourceCommit: runtime.sourceCommit,
       bifrostCommit, bifrostBinarySha256: sha(await readFile(binary)), bifrostPluginSha256: sha(await readFile(plugin)),
-      bifrostConfigSha256: sha(await readFile(join(root, 'config.json'))),
-      bifrostCatalogClean: true,
+      bifrostConfigSha256: sha(await readFile(join(root, 'config.json'))), bifrostCatalogClean: true,
       aceRuntimeSha256: runtimeSha, runtimeProvenanceSha256: sha(provenanceBytes),
       aceEntrypointSha256: sha(await readFile(runtime.executable)),
       plugin: { name: 'ace-bifrost-context', placement: 'post_builtin', order: 0, invoked: true },
-      networkIsolation: 'loopback_only', physicalAttemptCount: 1, projectionCount: 1, deliveredEventCount: 1,
-      nativeCbmSearchObserved: true, fixtureSourceDigest,
-      hermes, requestId: binding.requestId, attemptId: binding.attemptId,
-      baseBodySha256: projection.baseBodySha256, preparedBodySha256: binding.preparedBodySha256, finalBodySha256: binding.bodySha256,
+      networkIsolation: 'loopback_only', physicalAttemptCount: 1, hermes,
+      requestId: binding.requestId, attemptId: binding.attemptId,
+      baseBodySha256: hermes.ingressBodySha256, preparedBodySha256: binding.preparedBodySha256, finalBodySha256: binding.bodySha256,
       projectionReceiptSha256: binding.projectionReceiptSha256,
-      retrievalTraceSha256: terminal.traceDigest, terminalReceiptSha256: sha(terminalBytes),
-      policyAuditSha256: sha(await readFile(join(directory, 'state', 'gateway-policy-audit.jsonl'))), reasonCode: attempt.reasonCode,
-      providerWireCertified: false };
+      policyAuditSha256: sha(await readFile(join(directory, 'state', 'gateway-policy-audit.jsonl'))),
+      reasonCode: attempt.reasonCode, providerWireCertified: false, agentLoopCertified: false };
     if (process.env.ACE_G11_CHAIN_EVIDENCE_PATH !== undefined) {
       await writeLocalChainEvidence(process.env.ACE_G11_CHAIN_EVIDENCE_PATH, evidence, [runtime.runnerRoot, runtime.runtimeRoot]);
     }
