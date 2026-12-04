@@ -86,10 +86,45 @@ def search(binary, project, marker, allowed_root, *, check=True):
 
 
 def contains_symbol(payload, marker):
-    # Inspect the actual returned table, not a query echoed in metadata.
-    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+    # Both upstream search table layouts are native: flat rows and
+    # prefix-grouped rows. Inspect only the declared symbol column, never
+    # echoed query text, a file name or a qualified-name prefix.
+    if not isinstance(payload, dict):
         return False
-    return marker in json.dumps(payload["rows"])
+    cols = payload.get("cols")
+    if not isinstance(cols, list) or "name" not in cols:
+        return False
+    name_index = cols.index("name")
+    tables = []
+    if isinstance(payload.get("rows"), list):
+        tables.append(payload["rows"])
+    if isinstance(payload.get("groups"), list):
+        for group in payload["groups"]:
+            if isinstance(group, dict) and isinstance(group.get("rows"), list):
+                tables.append(group["rows"])
+    return any(
+        isinstance(row, list) and len(row) > name_index and row[name_index] == marker
+        for rows in tables for row in rows
+    )
+
+
+def verify_search_table_oracle():
+    # Reproduce the actual grouped response that failed at 5a1863b.
+    marker = "ace_fixture_left_only"
+    grouped = {
+        "cols": ["name", "label", "lines", "in", "out"],
+        "groups": [{"qn_prefix": "fixture.project", "file": "fixture.py",
+                    "rows": [[marker, "Function", "1-2", 0, 0]]}],
+    }
+    assert contains_symbol(grouped, marker)
+    assert not contains_symbol(grouped, "ace_fixture_right_only")
+    assert not contains_symbol(grouped, "ace_fixture_left")
+    assert contains_symbol({"cols": ["label", "name"], "rows": [["Function", marker]]}, marker)
+    assert not contains_symbol({"cols": ["name", "file"], "rows": [["other", marker]]}, marker)
+    assert not contains_symbol({"cols": ["name"], "groups": [
+        {"qn_prefix": marker, "rows": [["other"]]},
+    ]}, marker)
+    assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
 
 
 def observe_foreign_query(binary, project, marker, allowed_root):
@@ -104,6 +139,7 @@ def observe_foreign_query(binary, project, marker, allowed_root):
 
 
 def main():
+    verify_search_table_oracle()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--native", type=Path, required=True)
