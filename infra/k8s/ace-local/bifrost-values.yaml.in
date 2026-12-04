@@ -141,6 +141,8 @@ extraContainers:
       # Preserve host Git administrative paths for linked Hermes worktrees.
       - name: ACE_HERMES_WORKTREE_ROOT
         value: "${ACE_LOCAL_WORKSPACE_ROOT}"
+      - name: ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE
+        value: "${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE}"
       - name: ACE_CONTEXT_RPC_HOST
         value: 127.0.0.1
       - name: ACE_CONTEXT_RPC_PORT

@@ -567,3 +567,13 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.match(rootless, /harbor-runner-oci\/image\.txt/u);
   assert.match(rootless, /if docker info[^\n]*then exit 1/u);
 });
+
+
+test('native workspace trust is an explicit fail-closed Helm input', () => {
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false'));
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false'));
+  assert.ok(installer.includes('ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE="$native_trusted_workspace"'));
+  assert.ok(values.includes('name: ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE\n        value: "${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE}"'));
+});

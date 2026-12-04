@@ -5,6 +5,9 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
 readonly action="${1:-}"
 if [[ "$action" == 'install' ]]; then
+  native_trusted_workspace="${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false}"
+  [[ "$native_trusted_workspace" == true || "$native_trusted_workspace" == false ]] \
+    || { printf '%s\n' 'ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false.' >&2; exit 2; }
   workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
   [[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
     || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must be an absolute, existing non-symlink directory.' >&2; exit 2; }
@@ -279,7 +282,8 @@ install_local_helm_environment() {
     ACE_LOCAL_WORKSPACE_ID="$ACE_LOCAL_WORKSPACE_ID" \
     ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT" \
     ACE_LOCAL_GIT_COMMON_DIR="$yaml_git_common_dir" \
-    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR" \
+    ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE="$native_trusted_workspace" \
+    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE" \
       <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts

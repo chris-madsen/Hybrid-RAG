@@ -21,7 +21,7 @@ uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and 
 
 .PHONY: enable-hermes-workspaces
 enable-hermes-workspaces: ## Enable native Hermes worktree routing in the installed pinned Hermes profile
-	python3 scripts/install-hermes-worktree-routing.py
+	python3 scripts/install-hermes-worktree-routing.py $(ARGS)
 
 local-forward: ## Forward the local Bifrost service to 127.0.0.1:8080
 	$(NIX) --extra-experimental-features 'nix-command flakes' develop .#default --command kubectl --kubeconfig "$(HOME)/.config/ace/local-kubeconfig" --namespace ace-local port-forward service/bifrost 8080:8080

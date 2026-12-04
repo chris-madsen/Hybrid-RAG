@@ -3,19 +3,11 @@
 The Linux-only local stack runs the ACE context RPC process as a sidecar in the
 pinned upstream Bifrost pod. Both containers share a pod network namespace, so
 the context RPC listens only on loopback and has no Kubernetes Service. The ACE
-workspace is mounted read-only at `/workspace/Hybrid-RAG`, so the pinned
-Codebase Memory runtime receives a project-depth path. Before either application
-container starts, a bounded init container normalizes the retained `ace-local-state`
-PVC root to mode 0755 and prepares owner-private ACE directories. This is required
-because the local-path PVC root is world-writable, which Codebase Memory refuses
-as an ancestor of its private runtime data. The main ACE container remains non-root.
-Its private index cache lives on the PVC at `/var/lib/ace/cbm-cache`, with mode
-0700, so the full graph does not depend on the container's 64 MiB
-`/dev/shm`. Daemon coordination stays under `/dev/shm` and is recreated by CBM itself
-at sidecar startup. The upstream daemon bootstrap creates and validates its
-own private `cbm-daemon-<uid>` directory under the configured runtime
-parent; ACE does not create an unused sibling. The persisted index can be
-reused and updated after a restart.
+workspace is mounted read-only for workspace binding and policy admission.
+The sidecar does not start CBM, build a graph, or inject source into requests.
+The original native CBM runs with host Hermes and its native cache. Retained
+sidecar state is preserved across upgrades; the init container prepares
+owner-private state directories and the main ACE container remains non-root.
 
 The default registration uses the stable ID `ace-local-workspace-v2` and
 mounts the ACE checkout read-only at `/workspace/Hybrid-RAG`. For another local
@@ -144,3 +136,22 @@ single-operator worktree isolation, not hostile multi-tenant isolation.
 Harbor remains optional and may use a separate single-workspace gateway for
 frozen evaluation. Local mock and contract tests do not establish live provider
 or delegated-agent economics certification.
+
+
+## Native CBM activation and workspace authorization
+
+The routing installer alone is not native CBM activation. Run the existing
+installer with `--native-cbm /absolute/path/to/the/pinned-executable` (or
+`make enable-hermes-workspaces ARGS="--native-cbm /absolute/path/to/the/pinned-executable"`).
+The installer verifies the executable, installs the original skill and hook,
+and selects ephemeral Docker terminal execution by default; Docker must be
+available on the Hermes host, or explicitly select `--terminal-backend local`.
+This does not change the k3s image builder.
+
+For a deliberately trusted shared checkout, set
+`ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE=true` before `make install-local`.
+The default is false and absence of an authorized source view denies admission.
+This approval is not independent path isolation or source-history proof.
+Provider, model, destination, data-class and streaming-route allowlists and
+external-LLM opt-in must still be configured separately on the ACE sidecar.
+Trust alone never permits outbound delivery. Health is not provider acceptance.
