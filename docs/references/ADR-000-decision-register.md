@@ -94,3 +94,7 @@ Full observability (OTel, Prometheus/Grafana, Langfuse, etc.), broad multi-agent
 ## Owner clarification — 2026-11-05: Functional DDD + TypeSpec public contracts
 
 - **ADR-019 Accepted.** This records the architecture choices already stated in PR #222 and does not change its SDLC stage/gate semantics.
+
+### 2026-12-04 — native code discovery amendment
+
+ADR-021's automatic code projection and ACE-selected retrieval operations are superseded by original CBM tool discovery in Hermes. ADR-006's no-fixed-cap and exact artifact obligations and ADR-007's fail-closed data policy remain in force. See the current amendment to ADR-021 and the native CBM integration replacement plan; native source and release acceptance remain open.

@@ -4,10 +4,10 @@
 
 ### Requirement: Sole agent-facing delivery path
 
-ACE context SHALL reach participating coding agents only through automatic Bifröst Gateway projection. A model-invoked ACE tool transport or native agent-specific ACE context bridge SHALL NOT be an alternative or fallback delivery path.
+Bifröst SHALL be the sole model generation route. Hermes MAY invoke original upstream CBM tools for native code discovery. Automatic ACE code retrieval and code injection, generic model-invoked ACE tool transport and a native agent-specific ACE context bridge SHALL NOT be alternative or fallback paths.
 
 #### Scenario: missing Gateway projection
-- **WHEN** a supported model request has no valid ACE APPLY receipt
+- **WHEN** a supported model request has no valid policy-only preparation receipt and fresh physical-send authorization
 - **THEN** the provider attempt is blocked
 - **AND** the request is not silently forwarded through another ACE path.
 
@@ -44,53 +44,53 @@ treated as authenticated identity.
 - **AND** any request digest/revision marker is non-authoritative for the coding agent's durable transcript
 - **AND** ACE SHALL NOT infer exclusive host-context or no-compaction ownership from those fields.
 
-#### Scenario: additive delivery with unattested host history
+#### Scenario: unchanged-body admission with unattested host history
 - **WHEN** the exact Bifröst-visible Responses request is bound, provider-managed history is visible, and host transcript state is explicitly unattested
-- **THEN** Gateway MAY add the verified ACE evidence message
+- **THEN** Gateway MAY admit the unchanged native request only under the applicable source policy
 - **AND** the receipt preserves the unknown host-compaction state
 - **AND** no token-savings or exclusive-context claim is implied.
 
 #### Scenario: strict host ownership claim
 - **WHEN** a trusted host-side attestor sets `hostTranscriptAttested=true`
-- **THEN** active compaction or an unknown compaction epoch blocks the request
+- **THEN** unknown or hidden provider-managed history blocks; native host compaction does not by itself establish source authorization or prohibit lossless stateless input
 - **AND** only separately retained G11/benchmark evidence may support an exclusive-context claim.
 
 ### Requirement: Destination authorization before private-source projection
 
-Gateway SHALL know and authorize the exact LLM provider before retrieving or injecting private source context. Automatic provider routing SHALL NOT satisfy this requirement.
+Gateway SHALL know and authorize the exact LLM provider and applicable source/data policy before admitting private source for egress. Automatic provider routing SHALL NOT satisfy this requirement. Gateway SHALL NOT initiate code retrieval.
 
 #### Scenario: provider is not explicitly identified
 - **WHEN** a Gateway Responses request uses an unprefixed model whose provider would be selected later
 - **THEN** the connector rejects the request
-- **AND** ACE does not retrieve private source evidence for that request.
+- **AND** no provider attempt is authorized.
 
 #### Scenario: provider or cloud data class is not authorized
 - **WHEN** the explicit provider is absent from the configured Gateway provider allowlist, cloud opt-in is false, or `private_source` is denied by project policy
-- **THEN** Gateway returns a BLOCK decision before retrieval
+- **THEN** Gateway returns a BLOCK decision before egress
 - **AND** no private ACE context is appended.
 
 #### Scenario: caller declares a lower data class
-- **WHEN** the request declares `public` or another class that is less restrictive than the repository code ACE will retrieve
-- **THEN** Gateway still authorizes `private_source` for the retrieved evidence
+- **WHEN** the request declares `public` or another class that is less restrictive than the repository code carried in the native agent request
+- **THEN** Gateway still authorizes `private_source` for the native source data
 - **AND** the caller declaration cannot downgrade repository evidence classification.
 
-#### Scenario: selected context contains likely secret material
-- **WHEN** retrieved context matches the repository secret-content guard
-- **THEN** Gateway blocks before constructing the provider-bound projected body.
+#### Scenario: native tool result contains likely secret material
+- **WHEN** original request or tool result matches the repository secret-content guard
+- **THEN** Gateway blocks before egress.
 
 #### Scenario: original agent request contains likely secret material
 - **WHEN** the Bifröst-visible provider request already contains likely secret material
-- **THEN** Gateway blocks before retrieval
+- **THEN** Gateway blocks before admission
 - **AND** the secret-bearing request is not authorized for external LLM egress by ACE.
 
 #### Scenario: request references hidden provider-managed continuation state
 - **WHEN** the provider body contains a known continuation/thread identifier such as `previous_response_id`, `conversation`, `conversation_id`, or `thread_id`
-- **THEN** Gateway returns `PROVIDER_MANAGED_STATE_UNKNOWN` before retrieval
+- **THEN** Gateway returns `PROVIDER_MANAGED_STATE_UNKNOWN` before admission
 - **AND** the connector does not claim that the full context is visible.
 
-### Requirement: Protected additive projection
+### Requirement: Protected unchanged-body admission
 
-The native Responses projection SHALL preserve the original provider body except for exactly one ACE verified-evidence developer item.
+Native policy-only admission SHALL preserve the complete original provider request bytes. A signed policy-only receipt is distinct from historical verified-context claims. Unknown source provenance is not automatically allowed.
 
 #### Scenario: protected field mutation
 - **WHEN** a projected body changes the model, tools, stream setting, unknown field, or any original message
@@ -99,7 +99,7 @@ The native Responses projection SHALL preserve the original provider body except
 
 ### Requirement: Provider attempt binding
 
-The first normalized Bifröst provider attempt SHALL match the ACE-authorized normalized model, explicit provider when present, and inserted context. A fallback or repeated attempt SHALL NOT reuse the original admission.
+The first normalized Bifröst provider attempt SHALL match the ACE-authorized normalized model, explicit provider when present, and exact admitted body. A fallback to another route SHALL NOT be allowed; every physical attempt requires fresh single-use authorization bound to the exact admitted body.
 
 #### Scenario: provider or model drift
 - **WHEN** the normalized provider attempt selects a different explicitly requested provider or model

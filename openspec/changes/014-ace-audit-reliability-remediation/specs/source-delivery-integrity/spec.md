@@ -7,13 +7,13 @@
 Optional structural and derived sources SHALL only enter model context when requested, allowed and source-verified.
 
 #### Scenario: REM-003 — Code-only request excludes unrequested structural evidence
-- **WHEN** Gateway requests code only while optional structural evidence is nonempty and unverified
-- **THEN** no unrequested structural bytes reach the Native Responses prepared body
+- **WHEN** a native request carries code or optional derived evidence without the applicable source authorization
+- **THEN** unverified or unauthorized bytes are not admitted for egress
 - **AND** code permission does not grant implicit structural-evidence permission
 
 #### Scenario: REM-004 — Required structural evidence unavailable
 - **WHEN** structural source is required but the derived evidence cannot be verified against its paths/revisions
-- **THEN** Gateway returns typed partial/not-ready rather than promoting unverified map text as ready
+- **THEN** the host reports typed partial/not-ready; Gateway blocks when source authorization cannot be established rather than treating unverified map text as ready
 - **AND** warnings are not silently dropped while their unverified facts remain model-visible
 
 ### Requirement: Exact retrieval artifacts have bounded purpose and lifetime
@@ -26,7 +26,7 @@ Private full-source copies SHALL NOT accumulate indefinitely on a path with no a
 - **AND** exact source/range verification remains intact
 
 #### Scenario: REM-013 — Retired expansion façade is not exposed
-- **WHEN** ACE supplies context exclusively through approved Bifröst Native Responses
+- **WHEN** Hermes obtains native CBM results and sends model requests exclusively through approved Bifröst Native Responses
 - **THEN** no inaccessible model-invoked ace_expand/context-command route is advertised or usable
 - **AND** legitimate exact-source reads must use an actually supported, authorized path
 

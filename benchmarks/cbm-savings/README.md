@@ -4,7 +4,7 @@ This directory contains the pinned upstream Codebase Memory v0.12.1 TypeScript D
 
 The question wording comes from Codebase Memory v0.12.1's working TypeScript evaluation-plan section. That document is a plan rather than a completed result set. The original published 120x five-query report does not include its original questions or raw artifacts, so these tasks must not be presented as an exact reproduction.
 
-The treatment arm uses the normal agent-facing Bifrost route. ACE fetches source context internally through the pinned Codebase Memory CLI. The baseline uses the same Hermes model, tools, task source and Bifrost endpoint with ACE context disabled. No CBM command is exposed to Hermes.
+The historical paired observations used ACE internal CLI retrieval. For the native migration, all arms use the same Bifröst admission and final-send policy. A uses unrestricted native Hermes without CBM; B adds the original CBM tools, skill and hook; C is a separate treatment only if the additional factual control is actually enabled. The native treatment runner and live matched evaluation are not yet qualified. Never run the retired automatic projector to simulate B or C.
 
 The experiment uses three fresh paired sessions per question, the fixed model/reasoning identity in the question manifest, and source-oracle scoring with the upstream PASS/PARTIAL/FAIL rubric. Provider usage and every Hermes tool invocation are captured directly from session exports. Cached and reasoning counts remain subsets. Observed token ratios stay separate from causal attribution and general route certification.
 

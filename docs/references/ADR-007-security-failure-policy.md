@@ -43,3 +43,7 @@ Revisit for enterprise deployments with different IAM/KMS, licensing and data-re
 ## References
 
 - ADR-001, ADR-003, ADR-005, ADR-008
+
+## Native CBM migration clarification — 2026-12-04
+
+The original native agent tools replace automatic code retrieval. A technical CBM failure may degrade to independently authorized direct source reads with an explicit unavailable outcome; it is not permission to bypass source policy. A shared worktree, HMAC, source-shaped tool argument or heuristic secret scan is not independent proof that denied paths are inaccessible. Preserve all existing data and final-send gates; separately qualify any operator-approved trust boundary and disclose its limits. Do not equate its approval with verified paths.

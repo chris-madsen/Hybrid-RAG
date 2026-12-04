@@ -4,32 +4,32 @@
 
 ### Requirement: Agent route must be provider-native Responses
 
-ACE SHALL use **Bifröst as its only agent-facing LLM Gateway**, with its native Responses protocol. The ACE Core and authenticated `ace.context.v3` local HTTP API are **internal context projection and source-policy services**, never provider-facing LLM gateways. Reuse Bifröst's native ChatGPT/Codex subscription passthrough rather than implementing a second model route, proxy, OAuth handler or Chat/Completions converter.
+ACE SHALL use **Bifröst as its only agent-facing LLM Gateway**, with its native Responses protocol. The ACE Core and authenticated `ace.context.v3` local HTTP API are **internal policy-only admission and source-policy services**, never provider-facing LLM gateways. Reuse Bifröst's native ChatGPT/Codex subscription passthrough rather than implementing a second model route, proxy, OAuth handler or Chat/Completions converter.
 
 #### Scenario: RESP-001 — Native Responses is the only generation protocol
 - **WHEN** Hermes sends a model request to the configured Bifröst endpoint
-- **THEN** the supported Bifröst native Responses ingress paths are `POST /v1/responses` (generic native API) and `POST /chatgpt_passthrough/backend-api/codex/responses` (the **only** Hermes subscription route); both use the same Bifröst Gateway pipeline and ACE internal projector
-- **AND** the subscribed request retains its original bare Codex model, ChatGPT bearer and native Responses body, with only verified additive context; it is sent through Bifröst's existing ChatGPT passthrough to `https://chatgpt.com/backend-api/codex/responses`, not an API-key endpoint
+- **THEN** the supported Bifröst native Responses ingress paths are `POST /v1/responses` (generic native API) and `POST /chatgpt_passthrough/backend-api/codex/responses` (the **only** Hermes subscription route); both use the same Bifröst Gateway pipeline and ACE internal admission guard
+- **AND** the subscribed request retains its original bare Codex model, ChatGPT bearer and native Responses body, with the exact original body and no ACE-injected code; it is sent through Bifröst's existing ChatGPT passthrough to `https://chatgpt.com/backend-api/codex/responses`, not an API-key endpoint
 - **AND** every non-Responses route, non-ChatGPT passthrough, protocol converter, automatic provider substitution and unverified route bypass is blocked before provider egress; a valid local `PREPARED` response is not permission to send.
 
 #### Scenario: RESP-002 — Explicit fail-closed capability surface
 - **WHEN** a required native route, model, auth, privacy or per-physical-send guard is missing, or general provider-wire certification is incomplete
 - **THEN** ACE context v3 diagnostics report provider-wire certification as not_certified without advertising any provider route; only Bifröst handles generation, and its send guard blocks traffic lacking the required ACE source-policy authorization
 - **AND** a separately owner-authorized **disposable PUBLIC C03–C05 certification probe** MAY send on native Responses/Bifröst **only after** the exact physical-attempt guard, C04 transmission-time provider/model/destination/data policy, payload integrity and audit are verified. Its test-only admission does not certify general generation or permit unchecked retries
-- **AND** missing retrieval, failed policy, untrusted plugins or invalid body cannot silently forward unprojected requests.
+- **AND** unverified source authorization, failed policy, untrusted plugins or invalid body cannot silently forward requests.
 
 #### Scenario: RESP-003 — Versioned TypeSpec contract migration
 - **WHEN** ACE introduces the native Responses projection request/decision wire
 - **THEN** the internal ace.context.v3 operations and DTOs originate in TypeSpec with pinned generated output, typed mapping and negative compatibility tests
-- **AND** ace.context.v3 is the sole active internal Go↔TypeScript contract for context projection and source-policy authorization; no separate ACE LLM Gateway, obsolete provider-delivery stub, provider proxy route or old-version RPC alias is exposed.
+- **AND** ace.context.v3 is the sole active internal Go↔TypeScript contract for native admission and source-policy authorization; no separate ACE LLM Gateway, obsolete provider-delivery stub, provider proxy route or old-version RPC alias is exposed.
 
 ### Requirement: Preserve the real long agent loop without provider-held implicit state
 
-ACE SHALL preserve all original Responses input items, reasoning and tool-call relations during additive context projection; hidden provider-managed history MUST NOT be treated as verified agent history.
+ACE SHALL preserve all original Responses input items, reasoning and tool-call relations during unchanged-body admission; hidden provider-managed history MUST NOT be treated as verified agent history.
 
 #### Scenario: RESP-004 — Lossless Responses multi-turn input projection
 - **WHEN** Hermes submits stateless Responses input with function_call, function_call_output, matching call_id, reasoning/opaque content, multimodal blocks, streaming and vendor extensions
-- **THEN** ACE inserts only clearly marked untrusted verified source evidence while preserving the full original input-item order and protected provider parameters
+- **THEN** ACE admits only the original bytes with authorized source and data policy, preserving the full input-item order and protected provider parameters; original CBM results are native agent tool results, not injected developer context
 - **AND** does not translate the request into another message format, invent a truncated history, drop model controls or claim a real Hermes loop from synthetic replay alone.
 
 ### Requirement: Provider network sends require independent authorization
@@ -55,10 +55,10 @@ ACE SHALL certify Hermes integration and token-economics claims only from indepe
 
 #### Scenario: RESP-007 — Real Hermes reasoning/tools/streaming loop
 - **WHEN** an owner-authorized disposable repository task runs through real Hermes and pinned Bifröst
-- **THEN** independently observe a multi-turn tool call/result loop, reasoning-compatible Responses stream, ACE source evidence, cancellation/error handling and accepted task output
+- **THEN** independently observe a multi-turn tool call/result loop, reasoning-compatible Responses stream, actual authorized native source/tool evidence, cancellation/error handling and accepted task output
 - **AND** distinguish original Hermes trace and real provider receipts from synthetic fixtures, untrusted session headers and normalized event indexes.
 
 #### Scenario: RESP-008 — Quality-gated Harbor and owner release
 - **WHEN** a route is proposed for G11 release or a >=5x token claim
-- **THEN** use an authorized frozen paired Harbor holdout with matched provider/model/tools/effort, all failures, total external costs and exact usage provenance
+- **THEN** use an authorized frozen Harbor holdout with matched baseline, original native CBM treatment and controlled treatment if enabled with matched provider/model/tools/effort, all failures, total external costs and exact usage provenance
 - **AND** require explicit owner approval, do not double-count cached/reasoning subsets, and never mistake cost/usage differences for proven ACE causality without physical-send receipts.

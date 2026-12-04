@@ -4,20 +4,20 @@
 
 ### Requirement: Native ranking preserves source authority
 
-CBM SHALL own native code ranking. ACE SHALL NOT recreate dense/sparse fusion or an external reranker. Working-context hints MAY disambiguate native candidates but SHALL NOT bypass source verification.
+CBM SHALL own native code ranking. ACE SHALL NOT recreate dense/sparse fusion or an external reranker. The agent selects native operations and arguments; ACE SHALL NOT add a relevance planner, fixed shortlist or candidate ranking. Native working-context selection does not bypass source authorization.
 
 #### Scenario: REM-015 — Working-context hint on native candidates
 - **WHEN** a native candidate is associated with a focused or dirty path
-- **THEN** documented disambiguation preserves verified source identity and does not elevate unrelated or stale evidence
+- **THEN** native discovery and exact verification preserve source identity and do not elevate unrelated or stale evidence
 - **AND** absolute quality of final delivered evidence is evaluated on frozen tasks without comparing retired vector providers
 
 ### Requirement: Delivered evidence and provider provenance are accurate
 
-Retrieval metrics SHALL distinguish shortlist from final verified model-visible evidence; provider identities SHALL describe the actual active implementation.
+Retrieval metrics SHALL distinguish observed native results, model-visible evidence and independently verified source provenance; provider identities SHALL describe the actual active implementation.
 
 #### Scenario: REM-016 — Stale shortlisted hit excluded from delivered stage
-- **WHEN** a hit fails source verification, final reread, dedup or actual delivery
-- **THEN** it is recorded as shortlisted/rejected rather than delivered verified evidence
+- **WHEN** a hit fails source verification or actual delivery
+- **THEN** it is recorded as rejected, unavailable or unverified rather than delivered verified evidence
 - **AND** delivered recall cannot count its missing code body
 
 #### Scenario: REM-017 — Selected runtime provider identity
