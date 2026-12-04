@@ -9,6 +9,9 @@ import argparse
 import importlib.util
 import json
 import os
+import shlex
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +26,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--node", type=Path, required=True)
+    parser.add_argument("--pnpm-dir", type=Path, required=True)
     args = parser.parse_args()
     assert "@sha256:" in args.image, "fixture image must be immutable"
     upstream = args.upstream.resolve(strict=True)
@@ -31,8 +36,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ace-docker-worktree-", dir=Path.home()) as temporary:
         base = Path(temporary).resolve()
         home, profile, source = (base / name for name in ("home", "profile", "source"))
-        for directory in (home, profile, source):
+        store, toolchain = base / "pnpm-store", base / "toolchain"
+        for directory in (home, profile, source, store, toolchain):
             directory.mkdir(mode=0o700)
+        shutil.copy2(args.node.resolve(strict=True), toolchain / "node")
+        shutil.copytree(args.pnpm_dir.resolve(strict=True), toolchain / "pnpm")
+        pnpm = [str(toolchain / "node"), str(toolchain / "pnpm/bin/pnpm.cjs")]
         path = os.environ["PATH"]
         os.environ.clear()
         os.environ.update({
@@ -56,10 +65,27 @@ def main():
 
         git("init", "-q")
         (source / "fixture.py").write_text("def base_fixture():\n    return 0\n")
-        (source / ".gitignore").write_text(".worktrees/\n")
+        (source / ".gitignore").write_text(".worktrees/\nnode_modules/\n")
+        (source / "package.json").write_text(json.dumps({
+            "name": "ace-pnpm-lifecycle-fixture", "version": "1.0.0", "private": True,
+            "dependencies": {"is-number": "7.0.0"},
+        }) + "\n")
+        (source / "pnpm-workspace.yaml").write_text(
+            f"virtualStoreType: global\nnodeLinker: isolated\nstoreDir: {json.dumps(str(store))}\n")
+        # Populate only this disposable store from the public registry. The
+        # execution containers remain network-disabled and use frozen offline installs.
+        pnpm_env = {**os.environ, "CI": "true", "NPM_CONFIG_USERCONFIG": "/dev/null",
+                    "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(home / "cache"),
+                    "XDG_DATA_HOME": str(home / "data")}
+        assert subprocess.check_output([*pnpm, "--version"], env=pnpm_env, text=True).strip() == "11.29.0"
+        subprocess.run([*pnpm, "install", "--no-frozen-lockfile", "--ignore-scripts"],
+                       cwd=source, env=pnpm_env, check=True, timeout=120)
+        assert (source / "pnpm-lock.yaml").is_file()
         git("add", ".")
         git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
-        terminal = routing.docker_worktree_settings(source, {})
+        terminal = routing.docker_worktree_settings(source, {"docker_volumes": [
+            f"{store}:{store}", f"{toolchain}:{toolchain}:ro",
+        ]})
         terminal.update({"docker_image": args.image, "docker_network": False})
         assert terminal["container_persistent"] is False
         assert terminal["docker_persist_across_processes"] is False
@@ -112,6 +138,84 @@ def main():
                 assert git("branch", "--show-current", cwd=checkout) == info["branch"]
                 assert routing.selector_for_backend(source, child, True, child, "docker").endswith("subagent-" + child)
 
+            # Three genuinely concurrent children in the same Docker container.
+            finished = seed(parent, "finish-first")
+            from agent.chat_completion_helpers import cleanup_task_resources
+            from agent.client_lifecycle import ClientLifecycleMixin
+            from tools.process_registry import process_registry
+
+            prefix = " ".join(shlex.quote(x) for x in pnpm)
+            node = shlex.quote(pnpm[0])
+            install = ("env CI=true HOME=/tmp/ace-pnpm-home XDG_CONFIG_HOME=/tmp/ace-pnpm-config "
+                       "XDG_CACHE_HOME=/tmp/ace-pnpm-cache XDG_DATA_HOME=/tmp/ace-pnpm-data "
+                       + prefix + " install --offline --frozen-lockfile --ignore-scripts")
+            resolve = node + " -p " + shlex.quote("require.resolve('is-number')")
+            use = node + " -e " + shlex.quote(
+                "if (!require('is-number')(42) || require('is-number')('abc')) process.exit(1)")
+
+            def install_child(task):
+                command(task, install)
+                command(task, use)
+                return command(task, resolve).strip()
+
+            tasks = ("finish-first", "left", "right")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                resolved = list(pool.map(install_child, tasks))
+            assert len(set(resolved)) == 1, resolved
+            shared_package = Path(resolved[0])
+            assert shared_package.resolve().is_relative_to(store.resolve()), resolved
+            assert shared_package.is_file()
+            package_bytes = shared_package.read_bytes()
+            for info in (finished, left, right):
+                assert Path(info["path"], "node_modules/is-number").is_symlink()
+            assert not git("status", "--porcelain", cwd=Path(finished["path"]))
+
+            owner_key = terminal_tool._resolve_container_task_id(parent)
+            old_container = terminal_tool._active_environments[owner_key]._container_id
+            jobs = {}
+            for task in tasks:
+                assert terminal_tool._resolve_container_task_id(task) == owner_key
+                # A bounded, real background process per child, waiting on a
+                # fixture-only barrier. The first is stopped by native close.
+                result = json.loads(terminal_tool.terminal_tool(
+                    "for i in $(seq 1 300); do "
+                    "if test -f /tmp/ace-release-siblings; then " + use +
+                    "; exit $?; fi; sleep 0.1; done; exit 97",
+                    task_id=task, force=True, background=True, timeout=60))
+                assert result.get("session_id"), result
+                jobs[task] = result["session_id"]
+
+            def running(task):
+                return any(item["session_id"] == jobs[task] and item["status"] == "running"
+                           and item["owner_task_id"] == task
+                           for item in process_registry.list_sessions())
+
+            assert all(running(task) for task in tasks)
+            # Original per-turn cleanup and close resource phase, not a mock
+            # cleanup implementation. The model/agent object itself is a stub.
+            closing = SimpleNamespace(verbose_logging=True, _process_owner_task_ids={"finish-first"})
+            cleanup_task_resources(closing, "finish-first")
+            ClientLifecycleMixin._close_task_resources(closing, "finish-first-session")
+            assert not running("finish-first"), "finished child process leaked"
+            result = subagent_worktree.finalize_subagent_worktree(finished)
+            assert result.get("pruned") is True, result
+            assert not Path(finished["path"]).exists()
+            assert shared_package.read_bytes() == package_bytes
+            for task in ("left", "right"):
+                assert running(task), "sibling process stopped during child cleanup"
+                assert terminal_tool._active_environments[owner_key]._container_id == old_container
+                command(task, use)
+                assert command(task, resolve).strip() == str(shared_package)
+            command(parent, "touch /tmp/ace-release-siblings")
+            for task in ("left", "right"):
+                result = process_registry.wait(jobs[task], timeout=20)
+                assert result.get("status") == "exited" and result.get("exit_code") == 0, result
+            print(json.dumps({"parallel_child_cleanup": "PASS",
+                              "sibling_processes_survived": True,
+                              "native_clean_worktree_pruned": True,
+                              "pnpm_global_store_shared": "PASS",
+                              "pnpm_package_survived_child_prune": True}), flush=True)
+
             nested = seed("left", "left/nested")
             nested_path = Path(nested["path"])
             assert nested_path.parent.parent == Path(left["path"])
@@ -144,6 +248,7 @@ def main():
             assert dirty.read_text().strip() == "persist_fixture"
             assert git("rev-parse", left["branch"]) == left_head
             assert git("rev-parse", right["branch"]) == right_head
+            assert shared_package.read_bytes() == package_bytes
             new_task = "ace-docker-fresh"
             terminal_tool.record_session_cwd(new_task, str(Path(left["path"])))
             routing.bind_docker_session_workspace(source, new_task)
@@ -154,7 +259,14 @@ def main():
             new = terminal_tool._active_environments[
                 terminal_tool._resolve_container_task_id(new_task)]._container_id
             assert old != new
-            print(json.dumps({"ephemeral_container_worktree_persistence": "PASS",
+            command(new_task, use)
+            assert command(new_task, resolve).strip() == str(shared_package)
+            command(new_task, install)
+            command(new_task, use)
+            assert shared_package.read_bytes() == package_bytes
+            print(json.dumps({"pnpm_store_survived_container_removal": "PASS",
+                              "pnpm_reused_by_new_agent": "PASS",
+                              "ephemeral_container_worktree_persistence": "PASS",
                               "old_container_removed": True, "new_container": True,
                               "stock_docker_terminal": "PASS", "native_child_worktree_seed": "PASS",
                               "native_file_tools": "PASS", "nested_delegation": "PASS",
