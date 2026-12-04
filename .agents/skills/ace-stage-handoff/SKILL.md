@@ -5,7 +5,7 @@ description: Harness-neutral ACE stage entry, resume and handoff for any R/S/A/P
 
 # ACE Stage Handoff — review can overlap preparation
 
-**Mode:** explicit one-agent stage transitions, not a daemon, subagent orchestrator or background runner. The active coding agent applies this after every completed stage when the owner's request authorizes continued planning. **Creating a PR is not merge, approval, production acceptance or permission to implement T2.**
+**Mode:** explicit dependency-aware stage transitions, not a second scheduler or daemon. The active coding agent applies this after every completed stage when the owner's request authorizes continued planning. **Creating a PR is not merge, approval, production acceptance or permission to implement T2.**
 
 ## Enter or resume any requested stage (not always R)
 
@@ -31,7 +31,7 @@ For any compatible coding harness, apply [universal stage entry/resume](../../..
 - **Advance only reviewable, self-consistent planning.** Unresolved material owner choices may be documented and investigated, but never silently fixed by the next stage. A dependent design or phase plan remains `PROVISIONAL/BLOCKED` until the relevant choice is made. A checked box, existing G02 table or missing reviewer comment is not approval.
 - **Upstream edits during review:** fetch parent PR head and compare exact input artifact hashes/ACs, not just branch names. If an upstream artifact changed, **mark descendants STALE**; identify affected decisions and repair/rebase the descendants onto the current parent, regenerate their hashes, rerun relevant checks and update PR descriptions. Untouched orthogonal evidence may be reused. Before merge, restack/rebase/retarget dependent PRs so a child diff contains only its own stage; never merge child into main with an unmerged parent.
 - **Hard stops:** a specific new unapproved material G02 decision blocks only the dependent edit; missing provider/model/data permission blocks actual egress, not offline code; unsafe source drift blocks dependent execution; failing semantic acceptance blocks promotion. Agent may continue **independent** research/planning only. Do not configure GitHub required checks, branch protection, automated approvals or auto-merge (owner decision forbids them).
-- The workflow is **sequential within a running authorized agent session**: after publishing reviewable PR, continue automatically to the next permitted planning stage **if the active host session supports it**. If host cannot keep running or lacks PR/write capability, write a durable `progress-checkpoint.md`-shaped handoff with exact next operation and honestly stop. A Markdown skill alone cannot schedule or spawn continued work.
+- The workflow is **dependency-aware within the authorized native harness**: after publishing reviewable PR, continue automatically to the next permitted planning stage **if the active host session supports it**. If host cannot keep running or lacks PR/write capability, write a durable `progress-checkpoint.md`-shaped handoff with exact next operation and honestly stop. A Markdown skill alone cannot schedule or spawn continued work. Qualified native Hermes Kanban may dispatch independent stages/chunks in parallel; any freed eligible slot takes the next ready unclaimed chunk. Protect canonical artifact ownership, dependencies and final integration verification.
 
 ## Minimal handoff ledger (PR body and existing checkpoint, NOT another tracker)
 
