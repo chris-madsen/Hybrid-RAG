@@ -37,7 +37,7 @@ Graphiti/FalkorDB remains local-first target architecture. The current runtime r
 
 ## G11 status and operational checks
 
-PR #442 integrates native bootstrap, workspace routing, CBM-first hooks and byte-bound policy admission. The integrated review records host CI passes for native lifecycle/admission probes at their tested revisions, plus remaining failures and exact-head follow-up work. Re-read hosted checks at the exact source SHA before citing them. Native profile activation, actual model-selected CBM use, complete workspace/path isolation, final provider-wire behavior, live Hermes outcome, streaming/cancellation and distinct-treatment Harbor economics are not all accepted.
+PR #442 integrates native bootstrap, workspace routing, upstream CBM guidance hooks and byte-bound policy admission. The additional CBM-first pre/post tool controller is diagnostic-only; the current installer does not activate it. The integrated review records host CI passes for native lifecycle/admission probes at their tested revisions, plus remaining failures and exact-head follow-up work. Re-read hosted checks at the exact source SHA before citing them. Native profile activation, actual model-selected CBM use, complete workspace/path isolation, final provider-wire behavior, live Hermes outcome, streaming/cancellation and distinct-treatment Harbor economics are not all accepted.
 
 C03-C05 provider/source-policy evidence, C06 streaming, C07 live agent behavior and C08 Harbor quality/economics remain distinct gates. The integrated review marks A10 blocked until Harbor proves distinct baseline/native-CBM treatments. No 5x reduction or production readiness is claimed.
 

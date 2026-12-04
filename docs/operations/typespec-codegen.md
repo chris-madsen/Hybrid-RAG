@@ -4,16 +4,17 @@
 
 ## Prerequisites and local commands
 
-Use Node 22 and the repository-pinned pnpm toolchain. TypeSpec's toolchain is intentionally isolated from the runtime package; `typespec/context-v3.tsp` is the internal context RPC source. Retired optional-tool/Hermes transport schemas are not part of the runnable codegen path. Run from the **repository root**:
+Use Node 22. Agent development uses the repository-pinned pnpm toolchain, but the isolated TypeSpec generator and release/CI dependency provenance still use committed npm lockfiles (see [pnpm worktree qualification](pnpm-worktrees.md)). There is no committed TypeSpec pnpm lockfile; do not generate one as an incidental codegen step. TypeSpec's toolchain is intentionally isolated from the runtime package; `typespec/context-v3.tsp` is the internal context RPC source. Retired optional-tool/Hermes transport schemas are not part of the runnable codegen path. Run from the **repository root**:
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm --dir typespec install --frozen-lockfile --ignore-scripts
-pnpm --dir typespec run generate
-pnpm --dir typespec run check:sdk
-pnpm --dir typespec run check:native-responses
-pnpm --dir typespec run check:context-v3
-pnpm run check:public-contract-types
+npm ci --ignore-scripts --no-audit --no-fund
+npm ci --prefix typespec --ignore-scripts --strict-peer-deps --no-audit --no-fund
+npm audit --prefix typespec --audit-level=high
+npm --prefix typespec run generate
+npm --prefix typespec run check:sdk
+npm --prefix typespec run check:native-responses
+npm --prefix typespec run check:context-v3
+npm run check:public-contract-types
 ./node_modules/.bin/tsx --test test/context-rpc-http.contracts.test.ts test/responses-projection.contracts.test.ts test/responses-projection-service.contracts.test.ts test/context-rpc-schema.contracts.test.ts test/data-class-policy.contracts.test.ts test/bifrost-plugin.contracts.test.ts
 git diff --exit-code -- typespec/package-lock.json typespec/generated src/generated/ace-context
 ```
