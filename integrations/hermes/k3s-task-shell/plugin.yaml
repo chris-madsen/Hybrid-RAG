@@ -1,0 +1,4 @@
+name: k3s-task-shell
+version: "0.1.0"
+description: "Read-only local K3s task workspace over Hermes pinned SSH transport"
+author: "ACE"

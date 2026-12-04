@@ -156,10 +156,41 @@ def validate_endpoint(endpoint):
     return endpoint
 
 
+def active_terminal_backend(child):
+    from tools.subagent_worktree import local_backend_active
+
+    if local_backend_active():
+        return "local"
+    if child:
+        raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
+    try:
+        from hermes_cli.config import load_config_readonly
+        from agent.terminal_env_registry import get_provider
+
+        backend = str((load_config_readonly().get("terminal") or {}).get("backend") or "").strip().lower()
+        provider = get_provider(backend) if backend == "k3s-task-shell" else None
+        if provider is None or provider.name != backend or not provider.is_available():
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE")
+        return backend
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError("ACE_HERMES_TERMINAL_BACKEND_UNAVAILABLE") from exc
+
+
+def selector_for_backend(root, task, child, child_id, backend):
+    if backend == "k3s-task-shell":
+        if child:
+            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
+        # A K3s task pod exposes only this bound, read-only workspace. Its
+        # remote cwd is not a host path and must never select another workspace.
+        return selector_for(root, root, False)
+    return selector_for(root, session_workspace_cwd(task, child), child, child_id)
+
+
 def install_execution_binding(root, endpoint, key):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
-    from tools.subagent_worktree import local_backend_active
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
@@ -176,9 +207,10 @@ def install_execution_binding(root, endpoint, key):
         scope = _SCOPE.get()
         if scope is None:
             raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
-        task, session, selector, child, child_id = scope
-        cwd = session_workspace_cwd(task, child)
-        if selector_for(root, cwd, child, child_id) != selector:
+        task, session, selector, child, child_id, backend = scope
+        if active_terminal_backend(child) != backend:
+            raise RuntimeError("ACE_HERMES_TERMINAL_BACKEND_CHANGED_DURING_TURN")
+        if selector_for_backend(root, task, child, child_id, backend) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
         return selector, session
 
@@ -198,14 +230,14 @@ def install_execution_binding(root, endpoint, key):
         task = bound.arguments.get("task_id")
         session = str(getattr(agent, "session_id", "") or "")
         child = bool(getattr(agent, "is_subagent", False) or is_delegated_child_context())
-        if not task or not session or not local_backend_active():
-            raise RuntimeError("ACE_HERMES_LOCAL_TASK_BINDING_REQUIRED")
-        cwd = session_workspace_cwd(task, child)
+        if not task or not session:
+            raise RuntimeError("ACE_HERMES_TASK_BINDING_REQUIRED")
+        backend = active_terminal_backend(child)
         child_id = getattr(agent, "_subagent_id", None) if child else None
-        selector = selector_for(root, cwd, child, child_id)
+        selector = selector_for_backend(root, task, child, child_id, backend)
         if child and task != child_id:
             raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
-        token = _SCOPE.set((task, session, selector, child, child_id))
+        token = _SCOPE.set((task, session, selector, child, child_id, backend))
         try:
             return native_turn(*args, **kwargs)
         finally:
