@@ -70,3 +70,26 @@ test('pinned task overlay never mutates authoritative inputs through symbolic li
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('overlay returns its checked canonical destination, not a mutable parent alias', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-task-alias-'));
+  try {
+    const source = join(root, 'source');
+    const destination = join(root, 'destination');
+    const alias = join(root, 'alias');
+    const reference = 'swebench/example:latest';
+    await mkdir(source);
+    await mkdir(destination);
+    await writeFile(join(source, 'task.toml'), '[environment]\ndocker_image = "' + reference + '"\n');
+    await symlink(destination, alias);
+    const result = await stagePinnedTaskImageOverlay(source, join(alias, 'task'), reference, 'sha256:' + 'c'.repeat(64));
+    await rm(alias);
+    await symlink(source, alias);
+    assert.equal(await readFile(join(result.taskPath, 'task.toml'), 'utf8'),
+      '[environment]\ndocker_image = "swebench/example@sha256:' + 'c'.repeat(64) + '"\n');
+    assert.equal(existsSync(join(source, 'task')), false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("routing", ROOT / "integrations/hermes/ace-workspace-routing/__init__.py")
@@ -44,6 +45,9 @@ class WorktreeRouting(unittest.TestCase):
                 routing.selector_for(root, children[1], True, "one")
             with self.assertRaisesRegex(RuntimeError, "CHILD_ID_REQUIRED"):
                 routing.selector_for(root, children[0], True)
+            with patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.worktree",
+                                         "GIT_CONFIG_VALUE_0": str(children[0])}):
+                self.assertEqual(routing.selector_for(root, root, False), "root")
             master = bytes(range(32))
             key = routing.workspace_routing_key(master, "fixture-workspace", root)
             self.assertNotEqual(key, routing.workspace_routing_key(master, "other-workspace", root))

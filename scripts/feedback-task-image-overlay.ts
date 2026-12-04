@@ -101,7 +101,7 @@ export const stagePinnedTaskImageOverlay = async (
   await rm(join(canonicalTarget, 'task.toml'));
   await writeFile(join(canonicalTarget, 'task.toml'), effectiveToml, { encoding: 'utf8', flag: 'wx' });
   return {
-    taskPath: target,
+    taskPath: canonicalTarget,
     sourceTaskTomlSha256: sha256(sourceToml),
     effectiveTaskTomlSha256: sha256(Buffer.from(effectiveToml, 'utf8')),
     image: resolvedImageReference,

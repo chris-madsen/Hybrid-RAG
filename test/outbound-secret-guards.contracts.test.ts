@@ -148,3 +148,15 @@ test('outbound text guard catches common credential shapes without leaking fixtu
     'const password = configuration.password;',
   ]) assert.equal(containsLikelySecret(ordinary), false, ordinary);
 });
+
+
+test('credential guard inspects JSON keys and escaped tool-result literals', () => {
+  const password = 'fixture' + '-password-123';
+  const raw = JSON.stringify({ password });
+  for (const payload of [raw, JSON.stringify({ output: raw }),
+    JSON.stringify({ output: 'password = "' + password + '"' }),
+    JSON.stringify({ aws_secret_access_key: 'a'.repeat(40) })]) {
+    assert.equal(containsLikelySecret(payload), true);
+  }
+  assert.equal(containsLikelySecret(JSON.stringify({ output: 'const password = configuration.password;' })), false);
+});

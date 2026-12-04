@@ -37,8 +37,9 @@ _SCOPE = contextvars.ContextVar("ace_hermes_workspace_scope", default=None)
 
 
 def git(root, *args):
-    env = {k: v for k, v in os.environ.items()
-           if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}}
+    # The caller's repository/object/config overrides must not change the
+    # worktree identity checked by the signed selector.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.check_output(
         ["git", "--no-optional-locks", "-C", str(root), *args],
         env=env, text=True, timeout=5, stderr=subprocess.DEVNULL,
