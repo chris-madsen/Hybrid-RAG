@@ -22,3 +22,9 @@ test('policy runtime has no automatic code retrieval or indexing composition', a
   assert.match(runtime, /makeGatewayAttemptAuthorizationService\(gatewaySecurity\)/u);
   assert.match(runtime, /startContextRpcHttpServer\(\{ projectResponses, authorizePhysicalSend \}\)/u);
 });
+
+test('retired semantic planner and automatic ranked context provider are absent', async () => {
+  const retrieval = await readFile('src/domain/retrieval.ts', 'utf8');
+  assert.doesNotMatch(retrieval, /\b(?:planNativeCbmSearchMode|nativeCbmSemanticStopWords|hasNativeCbmExactLocator|nativeCbmSemanticKeywordLimit)\b/u);
+  await assert.rejects(readFile('src/adapters/native-cbm-context-provider.ts', 'utf8'), { code: 'ENOENT' });
+});

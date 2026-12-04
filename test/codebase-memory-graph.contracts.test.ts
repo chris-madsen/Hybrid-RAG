@@ -8,13 +8,10 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
 import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
-import { planNativeCbmSearchMode, type CodeCandidate } from '../src/domain/retrieval.js';
+import type { CodeCandidate } from '../src/domain/retrieval.js';
 import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { makeCodebaseMemoryStructuralPort } from '../src/adapters/codebase-memory-structural.js';
-import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
-import { makeRoutedLspSession } from '../src/application/lsp/routed-semantic.js';
-import { resolveExplicitSourceRequirements } from '../src/domain/source-coverage.js';
 
 test('native semantic result table retains source path and rejects escapes', () => {
   const root = resolve(process.cwd());
@@ -38,8 +35,8 @@ test('native semantic result table retains source path and rejects escapes', () 
 test('native CBM BM25 rows use documented columns without inventing a search rank', () => {
   assert.deepEqual(parseCodebaseMemoryLexicalRows(resolve(process.cwd()), {
     cols: ['qn', 'label', 'file', 'lines', 'rank'],
-    rows: [['ace.makeNativeCbmContextProvider', 'Function', 'adapters/native-cbm-context-provider.ts', '800-870', -7.5]],
-  }), [{ qn: 'ace.makeNativeCbmContextProvider', file: 'adapters/native-cbm-context-provider.ts', score: 7.5 }]);
+    rows: [['ace.registerWorkspace', 'Function', 'application/workspace-service.ts', '800-870', -7.5]],
+  }), [{ qn: 'ace.registerWorkspace', file: 'application/workspace-service.ts', score: 7.5 }]);
 });
 
 test('native outline and graph operations reject results invalidated by a concurrent reindex', async () => {
@@ -311,10 +308,10 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
   // Use an actual ACE file rather than a synthetic benchmark corpus. The
   // upstream binary does all parsing, graph construction and semantic search.
   const root = resolve(process.cwd(), 'src');
-  const path = 'adapters/native-cbm-context-provider.ts';
+  const path = 'application/workspace-service.ts';
   const data = readFileSync(resolve(root, path), 'utf8');
   const lines = data.split('\n');
-  const line = lines.findIndex((item) => item.startsWith('export const makeNativeCbmContextProvider'));
+  const line = lines.findIndex((item) => item.startsWith('export const registerWorkspace'));
   assert.ok(line >= 0);
   const declarationLine = lines[line]!.replace(/\r$/u, '');
   const candidate: CodeCandidate = {
@@ -322,7 +319,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     workspaceId: 'ace-integration-smoke' as CodeCandidate['workspaceId'],
     repoPath: path as CodeCandidate['repoPath'],
     range: { startLine: line + 1, startColumn: 1, endLine: line + 1, endColumn: Buffer.byteLength(declarationLine) + 1 },
-    symbolName: 'makeNativeCbmContextProvider',
+    symbolName: 'registerWorkspace',
     structuralKind: 'function',
     text: declarationLine,
     sourceDigest: createHash('sha256').update(data).digest('hex') as CodeCandidate['sourceDigest'],
@@ -366,7 +363,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     const second = await Effect.runPromise(provider.reindex());
     assert.equal(second._tag, 'Ok', JSON.stringify(second));
     const found = await Effect.runPromise(provider.search({
-      query: 'makeNativeCbmContextProvider', mode: { _tag: 'bm25' }, limit: 100,
+      query: 'registerWorkspace', mode: { _tag: 'bm25' }, limit: 100,
     }));
     assert.equal(found._tag, 'Ok', JSON.stringify(found));
     if (found._tag === 'Ok') {
@@ -376,7 +373,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     const semanticQuery = 'same working tree observation: explain duplicate workspace registration';
     const semantic = await Effect.runPromise(provider.search({
       query: semanticQuery,
-      mode: planNativeCbmSearchMode(semanticQuery),
+      mode: { _tag: 'semantic', keywords: ['same', 'working', 'tree', 'observation'] },
       limit: 1,
     }));
     assert.equal(semantic._tag, 'Ok', JSON.stringify(semantic));
@@ -387,7 +384,7 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
     const outline = await Effect.runPromise(provider.outline(path as never));
     assert.equal(outline._tag, 'Ok', JSON.stringify(outline));
     if (outline._tag === 'Ok') {
-      assert.ok(outline.value.some((item) => item.name.includes('makeNativeCbmContextProvider')),
+      assert.ok(outline.value.some((item) => item.name.includes('registerWorkspace')),
         'native CBM must extract source declarations');
     }
     const graph = await Effect.runPromise(provider.queryGraph(
@@ -408,59 +405,25 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
         + 'a seed-only node lookup is not dependency discovery');
     }
     const exactGraphSymbol = outline._tag === 'Ok'
-      ? outline.value.find((item) => item.name === 'makeNativeCbmContextProvider')?.qualifiedName
+      ? outline.value.find((item) => item.name === 'registerWorkspace')?.qualifiedName
       : undefined;
     assert.ok(exactGraphSymbol, 'real CBM must return the declaration qualified name');
     const trace = await Effect.runPromise(provider.trace(exactGraphSymbol!));
     assert.equal(trace._tag, 'Ok', JSON.stringify(trace));
     const impact = await Effect.runPromise(provider.detectChanges('HEAD'));
     assert.equal(impact._tag, 'Ok', JSON.stringify(impact));
-    // Actual ACE checkout: native CBM -> source-checked symbol spans ->
-    // native candidate inventory; no secondary code vector index.
     const files = makeNodeWorkspacePort({ allowedRoots: [root] });
     const observed = await Effect.runPromise(files.snapshot(root, Date.now()));
-    assert.equal(observed._tag, 'Ok', JSON.stringify(observed._tag === 'Err' ? observed.error : 'ok'));
+    assert.equal(observed._tag, 'Ok');
     if (observed._tag === 'Err') return;
-    // The native path uses the same actual CBM session, with no Qdrant or
-    // embedding port at all. It still reopens the exact source via ACE.
-    const native = makeNativeCbmContextProvider({
-      mode: 'cbm',
-      workspaceId: candidate.workspaceId,
-      rootPath: root,
-      files,
-      semantics: makeRoutedLspSession([]),
-      codeGraph: provider,
-      newRequestId: () => 'native-cbm-real-source',
-      candidateLimit: 100,
-    });
-    const plan = resolveExplicitSourceRequirements({ required: ['code'] });
-    assert.equal(plan._tag, 'Ok');
-    if (plan._tag === 'Err') return;
-    const nativeResult = await Effect.runPromise(native.search({
-      workspaceId: candidate.workspaceId,
-      query: 'makeNativeCbmContextProvider',
-      includeCode: true, includeDocs: false, includeMemory: false,
-      sourceRequirements: plan.value,
-    }));
-    assert.equal(nativeResult._tag, 'Ok', JSON.stringify(nativeResult));
-    if (nativeResult._tag === 'Ok') {
-      assert.equal(nativeResult.value.complete, true, JSON.stringify({
-        sourceCoverage: nativeResult.value.sourceCoverage,
-        partialSources: nativeResult.value.partialSources,
-        warnings: nativeResult.value.warnings,
-      }));
-      assert.ok(nativeResult.value.evidence.some((item) =>
-        item.source === 'code' && item.proofClass === 'direct'
-        && item.citation.startsWith(path + ':')));
-    }
     // CBM indexed the real ACE source tree above. The candidate-extraction
     // smoke reads a bounded, pinned subset of real source files, avoiding
     // hundreds of per-file native CLI invocations in a short PR CI job.
     const included = observed.value.files.filter((file) =>
       file.repoPath.endsWith('.ts'));
     const selected = [
-      ...included.filter((file) => file.repoPath === 'adapters/native-cbm-context-provider.ts'),
-      ...included.filter((file) => file.repoPath !== 'adapters/native-cbm-context-provider.ts').slice(0, 17),
+      ...included.filter((file) => file.repoPath === 'application/workspace-service.ts'),
+      ...included.filter((file) => file.repoPath !== 'application/workspace-service.ts').slice(0, 17),
     ];
     const built = await Effect.runPromise(buildLocalCodeIndex(
       files, 'cbm-actual-source-smoke' as never, root,
@@ -474,16 +437,16 @@ test('installed Codebase Memory indexes ACE and returns source-bound candidates'
       // replacing only its source-bound candidate inventory.
       candidateInventory = built.value.index.candidates;
       const named = await Effect.runPromise(provider.search({
-        query: 'Find makeNativeCbmContextProvider in adapters/native-cbm-context-provider.ts.',
+        query: 'Find registerWorkspace in application/workspace-service.ts.',
         mode: { _tag: 'bm25' }, limit: 6,
       }));
       assert.equal(named._tag, 'Ok');
       if (named._tag === 'Ok') assert.ok(named.value.some((item) => item.candidate.repoPath === path
-        && item.candidate.symbolName === 'makeNativeCbmContextProvider'));
+        && item.candidate.symbolName === 'registerWorkspace'));
       assert.ok(built.value.index.candidates.length > 30,
         'native CBM must supply useful real ACE code candidates');
       assert.ok(built.value.index.candidates.some((item) =>
-        item.repoPath === 'adapters/native-cbm-context-provider.ts'));
+        item.repoPath === 'application/workspace-service.ts'));
     }
   } finally {
     await provider.close();

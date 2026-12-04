@@ -2,36 +2,23 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { Effect } from 'effect';
-import { makeNativeCbmContextProvider } from '../src/adapters/native-cbm-context-provider.js';
+import { makeNonCodeContextProvider } from '../src/adapters/non-code-context-provider.js';
 import {
-  initialSourceCoverage,
-  requiredIncompleteSources,
-  resolveExplicitSourceRequirements,
-  resolveSourceRequirements,
-  setSourceCoverage,
-  sourceCoverageComplete,
-  type SourceRequirements,
+  initialSourceCoverage, requiredIncompleteSources, resolveExplicitSourceRequirements,
+  resolveSourceRequirements, setSourceCoverage, sourceCoverageComplete, type SourceRequirements,
 } from '../src/domain/source-coverage.js';
 import { domainError } from '../src/domain/errors.js';
 import { err, ok, type Result } from '../src/domain/result.js';
-import { makeCandidateId, makeCodeCandidate } from '../src/domain/retrieval.js';
 import { makeWorkspaceId } from '../src/domain/workspace.js';
 import { diffWorkspaceManifests, workspaceManifestFromSnapshot } from '../src/domain/workspace-manifest.js';
-import type {
-  ArtifactStore,
-  CodeGraphCandidatePort,
-  DocumentationPort,
-  MemorySearchPort,
-  SemanticAnalysisPort,
-  WorkspaceFilePort,
-} from '../src/application/ports.js';
+import type { DocumentationPort, MemorySearchPort } from '../src/application/ports.js';
 
 const mustOk = <T, E>(value: Result<T, E>): T => {
   assert.equal(value._tag, 'Ok');
   if (value._tag === 'Err') throw new Error(String(value.error));
   return value.value;
 };
-
+const workspaceId = mustOk(makeWorkspaceId('source-coverage'));
 test('route requirements distinguish required, optional, denied and not-requested sources', () => {
   const rationale = resolveSourceRequirements(['documentation', 'memory']);
   assert.deepEqual(rationale, {
@@ -124,394 +111,69 @@ test('workspace manifest is authoritative when watcher delivery is missing', () 
   assert.equal(initial.contentIdentity === dirty.contentIdentity, false);
 });
 
-test('CBM context refuses an old complete result after a missed watcher event', async () => {
-  let currentSnapshot = {
-    headRevision: 'head-1',
-    files: [{ repoPath: 'src/save.ts' as never, digest: digest as never, sizeBytes: source.length, state: 'tracked' as const, observedAtMs: 1 }],
-    removedPaths: [],
-  };
-  const manifest = workspaceManifestFromSnapshot(currentSnapshot, 'scope-a');
-  const reconciledFiles: WorkspaceFilePort = { ...files, snapshot: () => Effect.succeed(ok(currentSnapshot)) };
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files: reconciledFiles,
-    codeGraph,
-    artifacts,
-    semantics,
-    workspaceManifest: manifest,
-    newRequestId: () => 'manifest-reconcile',
-  });
-  const first = await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'not_requested', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  }));
-  assert.equal(first._tag, 'Ok');
-  currentSnapshot = {
-    ...currentSnapshot,
-    files: [{ ...currentSnapshot.files[0]!, digest: 'f'.repeat(64) as never }],
-  };
-  const dirty = await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'not_requested', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  }));
-  assert.equal(dirty._tag, 'Err');
-  if (dirty._tag === 'Err') assert.equal(dirty.error.code, 'NOT_READY');
-});
-
-test('CBM context accepts an authoritative catch-up only after the hook returns the current manifest', async () => {
-  let currentSnapshot = {
-    headRevision: 'head-1',
-    files: [{ repoPath: 'src/save.ts' as never, digest: digest as never, sizeBytes: source.length, state: 'tracked' as const, observedAtMs: 1 }],
-    removedPaths: [],
-  };
-  let reconcileCalls = 0;
-  const reconciledFiles: WorkspaceFilePort = { ...files, snapshot: () => Effect.succeed(ok(currentSnapshot)) };
-  const initialManifest = workspaceManifestFromSnapshot(currentSnapshot, 'scope-a');
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files: reconciledFiles,
-    codeGraph,
-    artifacts,
-    semantics,
-    workspaceManifest: initialManifest,
-    newRequestId: () => 'manifest-catch-up',
-    reconcile: (currentManifest) => {
-      reconcileCalls += 1;
-      return Effect.succeed(ok({
-        mode: 'cbm' as const,
-        workspaceId,
-        rootPath: '/repo',
-        files: reconciledFiles,
-        codeGraph,
-        artifacts,
-        semantics,
-        workspaceManifest: currentManifest,
-        newRequestId: () => 'manifest-catch-up-after-reconcile',
-      }));
-    },
-  });
-  currentSnapshot = {
-    ...currentSnapshot,
-    files: [{ ...currentSnapshot.files[0]!, digest: 'f'.repeat(64) as never }],
-  };
-  const result = await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'not_requested', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  }));
-  assert.equal(result._tag, 'Ok');
-  assert.equal(reconcileCalls, 1);
-});
-
-test('CBM context rejects a reconciliation result whose manifest is already stale', async () => {
-  let currentSnapshot = {
-    headRevision: 'head-1',
-    files: [{ repoPath: 'src/save.ts' as never, digest: digest as never, sizeBytes: source.length, state: 'tracked' as const, observedAtMs: 1 }],
-    removedPaths: [],
-  };
-  const reconciledFiles: WorkspaceFilePort = { ...files, snapshot: () => Effect.succeed(ok(currentSnapshot)) };
-  const initialManifest = workspaceManifestFromSnapshot(currentSnapshot, 'scope-a');
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files: reconciledFiles,
-    codeGraph,
-    artifacts,
-    semantics,
-    workspaceManifest: initialManifest,
-    newRequestId: () => 'manifest-race',
-    reconcile: () => Effect.succeed(ok({
-      mode: 'cbm' as const,
-      workspaceId,
-      rootPath: '/repo',
-      files: reconciledFiles,
-      codeGraph,
-      artifacts,
-      semantics,
-      workspaceManifest: initialManifest,
-      newRequestId: () => 'manifest-race-after-reconcile',
-    })),
-  });
-  currentSnapshot = {
-    ...currentSnapshot,
-    files: [{ ...currentSnapshot.files[0]!, digest: 'e'.repeat(64) as never }],
-  };
-  const result = await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: false,
-  }));
-  assert.equal(result._tag, 'Err');
-  if (result._tag === 'Err') assert.equal(result.error.code, 'NOT_READY');
-});
-
-const workspaceId = mustOk(makeWorkspaceId('coverage-workspace'));
-const sourceLine = 'export function save(): string { return "ok"; }';
-const source = Buffer.from(sourceLine + '\n');
-const digest = createHash('sha256').update(source).digest('hex');
-const candidate = mustOk(makeCodeCandidate({
-  candidateId: mustOk(makeCandidateId('coverage-save')),
-  workspaceId,
-  repoPath: 'src/save.ts' as never,
-  range: {
-    startLine: 1,
-    endLine: 1,
-    startColumn: 1,
-    endColumn: Buffer.byteLength(sourceLine, 'utf8') + 1,
-  },
-  symbolName: 'save',
-  semanticAnchor: { line: 1, byteColumn: 17, endLine: 1, endByteColumn: 21 },
-  text: sourceLine,
-  sourceDigest: digest as never,
-  generation: 1 as never,
-  indexedAtMs: 1,
-}));
-
-const files: WorkspaceFilePort = {
-  canonicalizeRoot: () => Effect.succeed(ok('/repo')),
-  snapshot: () => { throw new Error('not used'); },
-  readExact: () => Effect.succeed(ok({ bytes: source, digest: digest as never })),
-};
-
-const codeGraph: CodeGraphCandidatePort = {
-  search: () => Effect.succeed(ok([{ candidate, score: 1, freshness: 'unknown' as const }])),
-};
-
-const artifacts: ArtifactStore = {
-  storeExact: () => Effect.succeed(ok({ handle: 'coverage-source', digest: digest as never, sizeBytes: source.length })),
-  readRange: () => Effect.succeed(err(domainError('ARTIFACT_NOT_FOUND', 'handle', 'not used'))),
-};
-
-const semantics: SemanticAnalysisPort = {
-  definition: () => Effect.succeed(ok([{
-    location: { repoPath: 'src/save.ts', startLine: 1, startColumn: 17, endLine: 1, endColumn: 21 },
-    name: 'save',
-    kind: 'function',
-  }])),
-  references: () => Effect.succeed(ok([])),
-  typeInfo: () => Effect.succeed(ok(undefined)),
-  diagnostics: () => Effect.succeed(ok([])),
-};
-
-const staleDocs: DocumentationPort = {
-  search: () => Effect.succeed(ok([{
-    evidenceId: 'coverage-doc' as never,
-    source: 'documentation',
-    citation: 'docs/architecture.md',
-    content: 'Historical documentation evidence.',
-    proofClass: 'derived',
-    freshness: 'unknown',
-  }])),
-};
-
-test('legacy includeCode remains complete when optional LSP enrichment is unavailable', async () => {
-  let semanticCalls = 0;
-  const unavailableSemantics: SemanticAnalysisPort = {
-    definition: () => {
-      semanticCalls += 1;
-      return Effect.succeed(err(domainError('EXTERNAL_UNAVAILABLE', 'lsp', 'offline')));
-    },
-    references: () => Effect.succeed(err(domainError('EXTERNAL_UNAVAILABLE', 'lsp', 'offline'))),
-    typeInfo: () => Effect.succeed(err(domainError('EXTERNAL_UNAVAILABLE', 'lsp', 'offline'))),
-    diagnostics: () => Effect.succeed(err(domainError('EXTERNAL_UNAVAILABLE', 'lsp', 'offline'))),
-  };
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files,
-    codeGraph,
-    artifacts,
-    semantics: unavailableSemantics,
-    newRequestId: () => 'legacy-optional-lsp',
+test('independent non-code sources do not certify missing native code coverage', async () => {
+  const memory: MemorySearchPort = { search: () => Effect.succeed(ok({ hits: [], conflicts: [] })) };
+  const provider = makeNonCodeContextProvider({
+    workspaceId, rootPath: '/repo', memory, newRequestId: () => 'mixed-outage',
   });
   const result = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: false,
+    workspaceId, query: 'implementation and decision',
+    includeCode: true, includeDocs: false, includeMemory: true,
+    sourceRequirements: mustOk(resolveExplicitSourceRequirements({ required: ['code', 'memory'], optional: ['structural'] })),
   })));
-  assert.equal(semanticCalls, 1, 'legacy code may attempt optional semantic enrichment');
-  assert.equal(result.complete, true);
-  assert.deepEqual(result.partialSources, []);
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'code')?.status, 'satisfied');
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'lsp')?.status, 'partial');
-  assert.equal(result.evidence.find((item) => item.source === 'code')?.proofClass, 'direct');
-});
-
-test('optional stale documentation enriches a required code answer without making it incomplete', async () => {
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files,
-    codeGraph,
-    artifacts,
-    semantics,
-    documentation: staleDocs,
-    newRequestId: () => 'optional-docs',
-  });
-  const result = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeCode: true,
-    includeDocs: true,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'optional', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  })));
-  assert.equal(result.complete, true);
-  assert.deepEqual(result.partialSources, []);
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'code')?.status, 'satisfied');
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'documentation')?.status, 'partial');
-});
-
-test('the same stale documentation makes the bundle incomplete when documentation is required', async () => {
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files,
-    codeGraph,
-    artifacts,
-    semantics,
-    documentation: staleDocs,
-    newRequestId: () => 'required-docs',
-  });
-  const result = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'architecture rationale',
-    includeCode: true,
-    includeDocs: true,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'required', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  })));
-  assert.equal(result.complete, false);
-  assert.deepEqual(result.partialSources, ['documentation']);
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'documentation')?.status, 'partial');
-});
-
-test('managed mixed-source request returns truthful partial coverage when code provider is down but memory is healthy', async () => {
-  let graphCalls = 0;
-  const guardedGraph: CodeGraphCandidatePort = {
-    search: () => {
-      graphCalls += 1;
-      return Effect.succeed(err(domainError('EXTERNAL_UNAVAILABLE', 'cbm', 'offline')));
-    },
-  };
-  const memory: MemorySearchPort = {
-    search: () => Effect.succeed(ok({ hits: [], conflicts: [] })),
-  };
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files,
-    codeGraph: guardedGraph,
-    artifacts,
-    semantics,
-    memory,
-    newRequestId: () => 'mixed-outage',
-  });
-  const result = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'implementation and decision',
-    includeCode: true,
-    includeDocs: false,
-    includeMemory: true,
-    sourceRequirements: {
-      code: { requirement: 'required', allowed: true },
-      structural: { requirement: 'optional', allowed: true },
-      documentation: { requirement: 'not_requested', allowed: true },
-      memory: { requirement: 'required', allowed: true },
-    },
-  })));
-  assert.equal(graphCalls, 1);
   assert.equal(result.complete, false);
   assert.deepEqual(result.partialSources, ['code']);
   assert.equal(result.sourceCoverage?.find((item) => item.source === 'code')?.status, 'unavailable');
   assert.equal(result.sourceCoverage?.find((item) => item.source === 'structural')?.status, 'unavailable');
   assert.equal(result.sourceCoverage?.find((item) => item.source === 'memory')?.status, 'satisfied');
+  assert.deepEqual(result.evidence, []);
 });
 
-test('documentation policy denial remains denied rather than technical unavailable', async () => {
-  let graphCalls = 0;
-  const deniedDocs: DocumentationPort = {
-    search: () => Effect.succeed(err(domainError('POLICY_DENIED', 'vertex', 'cloud disabled'))),
-  };
-  const provider = makeNativeCbmContextProvider({
-    mode: 'cbm',
-    workspaceId,
-    rootPath: '/repo',
-    files,
-    codeGraph: { search: () => { graphCalls += 1; return Effect.succeed(ok([])); } },
-    artifacts,
-    semantics,
-    documentation: deniedDocs,
+test('optional stale documentation cannot make healthy required memory incomplete', async () => {
+  const documentation: DocumentationPort = { search: () => Effect.succeed(ok([{
+    evidenceId: 'doc' as never, source: 'documentation', citation: 'docs/architecture.md',
+    content: 'Historical rationale.', proofClass: 'derived', freshness: 'unknown',
+  }])) };
+  const provider = makeNonCodeContextProvider({
+    workspaceId, rootPath: '/repo', documentation,
+    memory: { search: () => Effect.succeed(ok({ hits: [], conflicts: [] })) },
+    newRequestId: () => 'stale-docs',
+  });
+  for (const requiredDocs of [false, true]) {
+    const sourceRequirements = mustOk(resolveExplicitSourceRequirements({
+      required: requiredDocs ? ['memory', 'documentation'] : ['memory'],
+      optional: requiredDocs ? [] : ['documentation'],
+    }));
+    const result = mustOk(await Effect.runPromise(provider.search({
+      workspaceId, query: 'rationale', includeCode: false, includeDocs: true, includeMemory: true, sourceRequirements,
+    })));
+    assert.equal(result.complete, !requiredDocs);
+    assert.deepEqual(result.partialSources, requiredDocs ? ['documentation'] : []);
+    assert.equal(result.sourceCoverage?.find((item) => item.source === 'documentation')?.status, 'partial');
+  }
+});
+
+test('documentation policy denial stays denied and a disabled source is never invoked', async () => {
+  let calls = 0;
+  const provider = makeNonCodeContextProvider({
+    workspaceId, rootPath: '/repo',
+    documentation: { search: () => {
+      calls += 1;
+      return Effect.succeed(err(domainError('POLICY_DENIED', 'vertex', 'cloud disabled')));
+    } },
     newRequestId: () => 'docs-policy-denied',
   });
-  const result = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'architecture rationale',
-    includeCode: false,
-    includeDocs: true,
-    includeMemory: false,
-    sourceRequirements: {
-      code: { requirement: 'not_requested', allowed: true },
-      structural: { requirement: 'not_requested', allowed: true },
-      documentation: { requirement: 'required', allowed: true },
-      memory: { requirement: 'not_requested', allowed: true },
-    },
-  })));
-  assert.equal(graphCalls, 0);
-  assert.equal(result.complete, false);
-  assert.deepEqual(result.partialSources, ['documentation']);
-  assert.equal(result.sourceCoverage?.find((item) => item.source === 'documentation')?.status, 'denied');
+  for (const allowed of [true, false]) {
+    const sourceRequirements = mustOk(resolveExplicitSourceRequirements({ required: ['documentation'] }, { includeDocs: allowed }));
+    const result = mustOk(await Effect.runPromise(provider.search({
+      workspaceId, query: 'architecture rationale', includeCode: false, includeDocs: true, includeMemory: false, sourceRequirements,
+    })));
+    assert.equal(result.complete, false);
+    assert.deepEqual(result.partialSources, ['documentation']);
+    assert.equal(result.sourceCoverage?.find((item) => item.source === 'documentation')?.status, 'denied');
+  }
+  assert.equal(calls, 1);
 });
-
 
 test('Git history affects completeness only when explicitly requested', () => {
   const explicit = resolveExplicitSourceRequirements({
