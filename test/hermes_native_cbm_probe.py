@@ -154,7 +154,8 @@ def main():
         unrelated_skill.parent.mkdir(parents=True)
         unrelated_skill.write_text("---\nname: fixture-unrelated\ndescription: Fixture only\n---\nKeep this.\n")
         saved_skill = unrelated_skill.read_bytes()
-        install = [binary, "install", "--skip-binary", "--clients=hermes", "-y"]
+        install = [binary, "install", "--skip-binary", "--clients=hermes",
+                   "--dir", binary.parent, "-y"]
         before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
         run(install, cwd=root)
         run(install, cwd=root)
@@ -181,6 +182,7 @@ def main():
         assert installed_skill.is_file()
         skill = json.loads(skill_view("codebase-memory", preprocess=False))
         assert skill.get("success") is True, skill
+        assert Path(skill["skill_dir"]).resolve() == installed_skill.parent.resolve()
         assert "search_graph" in skill["content"] and "trace_path" in skill["content"]
         hooks = [spec for spec in shell_hooks.iter_configured_hooks(raw)
                  if spec.event == "pre_llm_call" and
@@ -219,6 +221,28 @@ def main():
         context = (hook.get("parsed") or {}).get("context", "")
         assert "status=indexed" in context and projects[0] in context, context
         assert "check_index_coverage" in context and "search_graph" in context, context
+        # The pinned hook serializer uses process cwd. Deliberately separate
+        # task-local cwd from it; this is a diagnostic, not authorization.
+        from tools.terminal_tool import record_session_cwd, clear_session_cwd
+        task = "ace-fixture-left"
+        record_session_cwd(task, str(left))
+        try:
+            os.chdir(right)
+            mismatched = shell_hooks.run_once(hooks[0], {
+                "session_id": task, "task_id": task,
+                "user_message": "Find the fixture symbol.", "conversation_history": [],
+                "is_first_turn": True, "platform": "cli",
+            })
+            text = (mismatched.get("parsed") or {}).get("context", "")
+            if projects[1] in text:
+                hook_scope = "PROCESS_CWD_FOREIGN_PROJECT_VISIBLE"
+            elif projects[0] in text:
+                hook_scope = "TASK_PROJECT_OBSERVED"
+            else:
+                hook_scope = "UNKNOWN_NO_PROJECT"
+        finally:
+            os.chdir(left)
+            clear_session_cwd(task)
         foreign = observe_foreign_query(binary, projects[1], right_marker, left)
         # A Git worktree does not hide a sibling's filesystem from the same UID.
         sibling_visible = right_marker in (right / "fixture.py").read_text()
@@ -229,6 +253,7 @@ def main():
             "native_installer_reinstall": "PASS", "native_skill_load": "PASS",
             "native_hook_execution": "PASS", "native_cli_own_project": "PASS",
             "foreign_project_query_observation": foreign,
+            "mismatched_hook_cwd_observation": hook_scope,
             "same_uid_sibling_file_visible": sibling_visible,
             "native_hermes_tool_dispatch": "NOT_RUN",
             "source_security_acceptance": "NOT_CERTIFIED",
