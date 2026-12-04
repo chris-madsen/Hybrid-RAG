@@ -1,0 +1,259 @@
+{
+  "aceProjectionEvidence": {
+    "authorizedPhysicalSends": 4,
+    "cbmOperations": {
+      "get_file_outline": 20,
+      "read_exact_final": 19,
+      "search_graph": 4,
+      "search_graph_request_queued": 4
+    },
+    "cbmProviderVersion": "codebase-memory-mcp/0.12.1",
+    "cbmTraceFailures": {},
+    "cbmTraceRecords": 47,
+    "cbmTraceStatuses": {
+      "success": 47
+    },
+    "dataClasses": [
+      "private_conversation",
+      "private_source"
+    ],
+    "physicalAuthorizations": 4,
+    "preparedBodyHashMatchesWireBodyHash": 4,
+    "projectionReceipts": 4,
+    "projectionRequestIds": [
+      "ace-452bc56b3a46221ff183af4e8c938beb",
+      "ace-1c35d0487232c3121fed2bd7cc4d060e",
+      "ace-f009949fd849911ee81f4d809a592904",
+      "ace-12fe03af46d57c7f216a04e0391dded0"
+    ],
+    "workspaceIds": [
+      "ace-local-workspace-v2"
+    ]
+  },
+  "arms": {
+    "ace": {
+      "aceContextEnabled": true,
+      "answer": "| Qualified name | Declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const` builder (`new TRPCBuilder()`), not a function or class | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | class | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server/unstable-core-do-not-import.callProcedure` | async function | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\nThe main `@trpc/server` entry point re-exports `callProcedure` as `callTRPCProcedure`.\n",
+      "answerSha256": "41f2b977c7fa74cb227940c0cfcf66cb3c64665965a32e38c9ab68a3fd423ba9",
+      "bifrostCachedReadTokensSubset": 9472,
+      "bifrostCompletionTokens": 1415,
+      "bifrostContentHiddenResponses": 4,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 4,
+      "bifrostPromptTokensIncludingCached": 33712,
+      "bifrostSuccessfulStreamingResponses": 4,
+      "bifrostTotalTokens": 35127,
+      "gatewayBaseUrl": "http://127.0.0.1:18180/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 3,
+      "hermesAuxiliaryInputTokens": 2029,
+      "hermesAuxiliaryOutputTokens": 14,
+      "hermesCachedReadTokensSubset": 9472,
+      "hermesInputTokensMain": 31683,
+      "hermesOutputTokensMain": 1401,
+      "hermesReasoningTokensSubset": 945,
+      "hermesSessionId": "local-c030f34c375c4b72ab777477fded780f039ccc9f1103e1d27933e4a46f7f9ba0",
+      "hermesTerminalToolCalls": 2,
+      "hermesToolCalls": 2,
+      "model": "gpt-6-luna",
+      "modelInvokedContextToolCalls": 0,
+      "privateEvidenceArtifacts": {
+        "answerSha256": "41f2b977c7fa74cb227940c0cfcf66cb3c64665965a32e38c9ab68a3fd423ba9",
+        "bifrostMetadataSha256": "b087d981fdcfda6c60958c74e153a61f0993985788ccd5751a359ae1584a55f0",
+        "sessionExportSha256": "7d6a235c92f03d27cf1a249d1b7129b9d3116fc586fb657fe3db2afad0083905",
+        "taskShellSummarySha256": "bf967bf990f4c95b6208b591baf4c9bc5d9e0514e1e3d8c46e587b57f221247b",
+        "usageReconciliationSha256": "e470d907fe352fce8e27d58775bdebe46a875515dc12eb0edd6f735bf469c8da",
+        "usageSha256": "a33dd8b3171752646ef05f92555f6721ea48bcbf9ea9d065d9df5f7d40d2e8a9"
+      },
+      "provider": "openai-codex",
+      "qualityResult": "PASS against the pinned D1 source oracle",
+      "qualityScore": 1.0,
+      "reasoningEffort": "xhigh",
+      "sessionExportSha256": "7d6a235c92f03d27cf1a249d1b7129b9d3116fc586fb657fe3db2afad0083905",
+      "taskShellSshSessionStarts": 9,
+      "terminalBackend": "k3s-task-shell",
+      "terminalIsolationVerified": true,
+      "terminalToolCalls": 2,
+      "totalTokensIncludingAuxiliary": 35127,
+      "unsafeTerminalIntents": [],
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "logstoreSettled": true,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "wallClockSeconds": 81.61
+    },
+    "baseline": {
+      "aceContextEnabled": false,
+      "answer": "| Public entry point | Declaration kind | Defining file |\n|---|---|---|\n| `@trpc/server.initTRPC` | `const`, initialized with `new TRPCBuilder()`; it is a builder instance, not a function or class | `packages/server/src/unstable-core-do-not-import/initTRPC.ts:250` |\n| `@trpc/server.TRPCError` | Class | `packages/server/src/unstable-core-do-not-import/error/TRPCError.ts:95` |\n| `@trpc/server.callTRPCProcedure` (source name: `callProcedure`) | Async function | `packages/server/src/unstable-core-do-not-import/router.ts:476` |\n\nThe public server entry re-exports `callProcedure` under the name `callTRPCProcedure` (`packages/server/src/@trpc/server/index.ts:78`). Its source declaration is marked `@internal`.\n",
+      "answerSha256": "80fa377e2d1489ab762193fb5d274a66b67703a23dc43473c5fee411d14be287",
+      "bifrostCachedReadTokensSubset": 33792,
+      "bifrostCompletionTokens": 2419,
+      "bifrostContentHiddenResponses": 7,
+      "bifrostNonemptyRequestResponseBodyFields": 0,
+      "bifrostPhysicalResponses": 7,
+      "bifrostPromptTokensIncludingCached": 58454,
+      "bifrostSuccessfulStreamingResponses": 7,
+      "bifrostTotalTokens": 60873,
+      "gatewayBaseUrl": "http://127.0.0.1:18181/chatgpt_passthrough/backend-api/codex",
+      "hermesApiCallsAuxiliary": 1,
+      "hermesApiCallsMain": 6,
+      "hermesAuxiliaryInputTokens": 312,
+      "hermesAuxiliaryOutputTokens": 14,
+      "hermesCachedReadTokensSubset": 33792,
+      "hermesInputTokensMain": 58142,
+      "hermesOutputTokensMain": 2405,
+      "hermesReasoningTokensSubset": 1284,
+      "hermesSessionId": "local-3862093aae9a3320eda8c9ef34a152d988d90386146e0fd6c588c63a50d980b9",
+      "hermesTerminalToolCalls": 4,
+      "hermesToolCalls": 4,
+      "model": "gpt-6-luna",
+      "modelInvokedContextToolCalls": 0,
+      "privateEvidenceArtifacts": {
+        "answerSha256": "80fa377e2d1489ab762193fb5d274a66b67703a23dc43473c5fee411d14be287",
+        "bifrostMetadataSha256": "3244e14fc322eb9224741809f519d40e9b3eb0761d16ad2e4e9e80c96469179a",
+        "sessionExportSha256": "9a330f1d2ba909f87ba4b5785ac6d0311ea6abad3cc1cea18ca4fcace3d8182f",
+        "taskShellSummarySha256": "48d468d25e6bfb9a76944b25257ef421ea45471d1ba510cd3c2f162d34de47c2",
+        "usageReconciliationSha256": "e470d907fe352fce8e27d58775bdebe46a875515dc12eb0edd6f735bf469c8da",
+        "usageSha256": "9f6d41a5e1ba4617234cf665a3315d0dffa1e12526227e922d0eaf4c6f703953"
+      },
+      "provider": "openai-codex",
+      "qualityResult": "PASS against the pinned D1 source oracle",
+      "qualityScore": 1.0,
+      "reasoningEffort": "xhigh",
+      "sessionExportSha256": "9a330f1d2ba909f87ba4b5785ac6d0311ea6abad3cc1cea18ca4fcace3d8182f",
+      "taskShellSshSessionStarts": 11,
+      "terminalBackend": "k3s-task-shell",
+      "terminalIsolationVerified": true,
+      "terminalToolCalls": 4,
+      "totalTokensIncludingAuxiliary": 60873,
+      "unsafeTerminalIntents": [],
+      "usageReconciliation": {
+        "cachedReadSubset": true,
+        "callCount": true,
+        "completionTokens": true,
+        "contentHidden": true,
+        "logstoreSettled": true,
+        "promptTokens": true,
+        "totalTokens": true
+      },
+      "wallClockSeconds": 62.4
+    }
+  },
+  "attemptNumber": 2,
+  "comparison": {
+    "acePercentAboveBaseline": -42.29,
+    "aceToBaselineTerminalToolCallRatio": 0.5,
+    "aceToBaselineTokenRatio": 0.5771,
+    "aceToBaselineWallClockRatio": 1.3079,
+    "aceTokensAboveBaseline": -25746,
+    "aceTotalTokens": 35127,
+    "baselineTotalTokens": 60873,
+    "benchmarkConclusion": "NOT_EVALUATED; this is one paired row, not the full D1-D5/Harbor result",
+    "eligibleForConfirmatoryEconomics": true,
+    "quality": "PASS in both arms against the pinned D1 source oracle"
+  },
+  "costLedger": {
+    "cashCost": "unknown",
+    "indexAndInfrastructureCost": "unknown",
+    "subscriptionBilling": "included"
+  },
+  "executionStatus": "valid_confirmatory_paired_row",
+  "hermesCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+  "hermesIntegrationSourceCommit": "4b37dd6f85e1f7efab681ebcfb1b7a76086f66a7",
+  "limitations": [
+    "This is one of 15 pre-registered CBM question pairs, not a benchmark-level conclusion.",
+    "The upstream published 120x report is not an exact reproduction because its original prompts and raw artifacts are unavailable.",
+    "Subscription usage is reported as included; no cash price is inferred from the usage response.",
+    "Gateway request and response content logging was disabled; only usage metadata, content-hidden indicators, receipts, hashes and redacted terminal results are retained.",
+    "D1-D5 repetitions beyond this row and the ten paired Harbor tasks remain open."
+  ],
+  "order": [
+    "baseline",
+    "ace"
+  ],
+  "pairId": "D1-r3",
+  "planSha256": "cdba905b7a683311772be14e0abfdd7432093dd8b58216997918f4025e2a866e",
+  "previousAttempt": {
+    "attempt": 1,
+    "evidencePath": "pairs/D1-r3-attempt-1-excluded-terminal-isolation-unproven",
+    "previousReportPath": "benchmarks/reports/cbm-savings-confirmatory-d1-r3.json",
+    "reason": "The local-shell isolation marker was not bound to each Hermes terminal call.",
+    "status": "excluded_from_paired_metrics"
+  },
+  "question": {
+    "dimension": "Definition/API discovery",
+    "id": "D1",
+    "promptSha256": "d827b1fc90bf94d91ca3f64484f569a7dbdc7c5343caa4400a01347e3bd3a9ec",
+    "rubric": "PASS=1, PARTIAL=0.5, FAIL=0; judge each arm against the source oracle and cite evidence.",
+    "sourceCommit": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "sourcePath": "docs/EVALUATION_PLAN.md",
+    "sourceRef": "v0.12.1",
+    "sourceRepository": "DeusData/codebase-memory-mcp"
+  },
+  "questionManifestSha256": "b7f6f103a9807ec9c7bf7956e630cc3d847bd4e08a6c31633f8d5eaf495cbcbd",
+  "schemaVersion": 1,
+  "sourceCommit": "32eac9bda3e74bff0c662757cf2e36a22e6f75de",
+  "storePolicy": {
+    "evidenceType": "pinned Hermes source contract",
+    "requestBodiesRetainedForWireInspection": false,
+    "sourceCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+    "sourceFiles": [
+      "agent/transports/codex.py:784",
+      "agent/codex_responses_adapter.py:1034",
+      "agent/codex_responses_adapter.py:1042"
+    ],
+    "storeFalse": true
+  },
+  "taskShellEvidence": {
+    "backend": "k3s-task-shell",
+    "cbmCliAvailableInPod": false,
+    "hermesFileSyncEnabled": false,
+    "hostTmpdir": "/tmp",
+    "imageId": "sha256:cb64fc9358b40ffe4536fbf6dfa355aeb0a1817631eadecb2502c0e48dfacb0a",
+    "manifestSha256": "be6bed7fd619e4100076a86f65d3b20ff98c177599505875fccef32906a20638",
+    "networkEgress": "blocked by task-pod NetworkPolicy",
+    "nixImageDefinitionSha256": "6d723b09f75fdf25f8bec8bf2575c01a02cfb85e6d89e92ac5e25937b76594d8",
+    "oauthFilesVisible": false,
+    "pod": "c08-hermes-task-shell",
+    "preflightByArm": {
+      "ace": {
+        "arm": "ace",
+        "cbmCliAvailableInPod": false,
+        "fileSyncEnabled": false,
+        "gatewayModelRequests": 0,
+        "oauthFilesVisible": false,
+        "provider": "pinned Hermes SSHEnvironment",
+        "sshPrivateKeyVisible": false,
+        "sshSessionStartDelta": 4,
+        "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+        "terminalBackend": "k3s-task-shell",
+        "tmpdir": "/tmp",
+        "workspaceReadOnly": true
+      },
+      "baseline": {
+        "arm": "baseline",
+        "cbmCliAvailableInPod": false,
+        "fileSyncEnabled": false,
+        "gatewayModelRequests": 0,
+        "oauthFilesVisible": false,
+        "provider": "pinned Hermes SSHEnvironment",
+        "sshPrivateKeyVisible": false,
+        "sshSessionStartDelta": 4,
+        "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+        "terminalBackend": "k3s-task-shell",
+        "tmpdir": "/tmp",
+        "workspaceReadOnly": true
+      }
+    },
+    "provider": "pinned Hermes SSHEnvironment",
+    "sshPrivateKeyVisible": false,
+    "workspaceReadOnly": true
+  },
+  "taskSourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "title": "Codebase Memory savings evaluation: confirmatory D1-r3 paired row (K3s task shell)"
+}
