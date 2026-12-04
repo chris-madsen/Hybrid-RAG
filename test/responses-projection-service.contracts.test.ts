@@ -444,6 +444,25 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
     ...binding, projectionMode: 'native_policy_only' as const,
     bodyBase64: encodeBase64Utf8(bodyText), bodySha256: hash(bodyText),
   };
+  const auditRecords: SafeAuditRecord[] = [];
+  const security = makeSecurity({
+    allowedStreamingRoutes: [{ provider: 'openai', model: native.model, destination: subscriptionResponsesUrl }],
+    audit: { append: (record) => Effect.sync(() => { auditRecords.push(record); return ok(undefined); }) },
+  });
+  const service = makeResponsesProjectionService;
+  const missing = await Effect.runPromise(service(security).projectResponses(request));
+  assert.deepEqual(missing, ok({ kind: 'BLOCK', reasonCode: 'NATIVE_SOURCE_ACCESS_UNVERIFIED', baseBodySha256: request.bodySha256 }));
+  const sourceProof = { scopeSha256: hash('authorized fixture scope'), paths: ['src/main.ts'] };
+  const trusted: GatewayProjectionSecurity = {
+    ...security,
+    nativeSourceAccess: (input) => {
+      assert.equal(input.workspaceId, request.workspaceId);
+      assert.equal(input.agentSessionId, request.agentSessionId);
+      assert.equal(input.bodySha256, request.bodySha256);
+      assert.equal(input.bodyBase64, request.bodyBase64);
+      return Effect.succeed(ok(sourceProof));
+    },
+  };
   for (const nativeSourceAccess of [
     () => { throw new Error('private source boundary details'); },
     () => Effect.succeed(ok(null as never)),

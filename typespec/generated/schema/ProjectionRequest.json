@@ -60,21 +60,9 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
         },
-        "query": {
-            "type": "string",
-            "minLength": 1
-        },
         "projectionMode": {
-            "anyOf": [
-                {
-                    "type": "string",
-                    "const": "bifrost_hook"
-                },
-                {
-                    "type": "string",
-                    "const": "native_policy_only"
-                }
-            ]
+            "type": "string",
+            "const": "native_policy_only"
         },
         "deadlineEpochMs": {
             "type": "integer",

@@ -15,7 +15,7 @@ export type ContextCapabilities = {
     schemaVersion: 'ace.context.v3';
     routes: Array<ContextRouteCapability>;
     maxBodyBytes: number;
-    projectionModes: Array<'bifrost_hook'>;
+    projectionModes: Array<'native_policy_only'>;
     providerWireCertification: 'not_certified';
     [key: string]: unknown;
 };
@@ -111,7 +111,7 @@ export type PreparedProjection = {
     projectedBodySha256: string;
     bodyBase64: string;
     projectionReceipt: string;
-    reasonCode: 'VERIFIED_CONTEXT_ADDED' | 'VERIFIED_NO_CONTEXT_NEEDED' | 'POLICY_ONLY_PREPARED';
+    reasonCode: 'POLICY_ONLY_PREPARED';
     [key: string]: unknown;
 };
 
@@ -133,8 +133,7 @@ export type ProjectionRequest = {
     model: string;
     bodyBase64: string;
     bodySha256: string;
-    query?: string;
-    projectionMode: 'bifrost_hook' | 'native_policy_only';
+    projectionMode: 'native_policy_only';
     deadlineEpochMs: number;
     attestation: HostCompactionAttestation;
     [key: string]: unknown;
