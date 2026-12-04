@@ -158,6 +158,7 @@ let
       pkgs.buildkit
       manager
       pkgs.jq
+      pkgs.yq-go
       pkgs.curl
       pkgs.gnused
       pkgs.gnugrep

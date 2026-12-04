@@ -75,6 +75,8 @@ fi
 test -s pnpm-lock.yaml
 cp pnpm-lock.yaml "$root/b/pnpm-lock.yaml"
 cp pnpm-lock.yaml "$output/pnpm-lock.yaml"
+# Decode the exact committed lock with the pinned standard YAML parser.
+yq -o=json '.' pnpm-lock.yaml > "$output/pnpm-lock.json"
 sha256sum package-lock.json pnpm-lock.yaml > "$output/lockfile-sha256.txt"
 # On ext4, hardlinks demonstrate actual physical file reuse, not just
 # downloaded=0. Other filesystems may choose native CoW via auto.
@@ -99,6 +101,11 @@ done
 # This report separates same-file hardlinks from distinct inodes (which may
 # still share CoW extents). Do not mislabel downloads avoided as bytes saved.
 node "$source_root/scripts/qualify-pnpm-layout.mjs" "$root/a" "$root/b" "$root/store" "$output" "$mode" "$fstype"
+if [[ "$mode" == global && -n "${3:-}" ]]; then
+  # The project-mode run must have completed its checks against the same lock.
+  test -s "$(dirname "$3")/result.txt"
+  cmp "$(dirname "$3")/graph-normalized.json" "$output/graph-normalized.json"
+fi
 # Do not invoke the npm-lock-based production provenance generator against a
 # pnpm installation. Compile A once, check B, then use a bounded test set.
 cd "$root/b"
@@ -109,5 +116,10 @@ node node_modules/typescript-native/bin/tsc -p tsconfig.json
 test -d dist
 test ! -e dist/runtime-provenance.json
 pnpm exec tsx --test test/git-worktree-lifecycle.contracts.test.ts
+# Exercise the complete maintained TypeScript suite on the shared virtual store.
+# This intentionally does not generate npm-based release provenance.
+if [[ "$mode" == global ]]; then
+  pnpm test
+fi
 test ! -e "$root/b/dist"
 printf '%s\n' 'storage-and-smoke-qualified; migration-not-certified' > "$output/result.txt"
