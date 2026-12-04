@@ -500,6 +500,106 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
         shutdown_mcp_servers(names={NATIVE_ID})
 
 
+
+def verify_runtime_binding(binary, workspaces, profile, bootstrap):
+    """Actual ACE turn wrapper and native pre_llm_call lifecycle; no model wire.
+
+    A synthetic relay returns the request headers only. Native Git allocation,
+    indexing, plugin hook dispatch and hook result collection are real.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from agent import conversation_loop, auxiliary_client, shell_hooks
+    from agent.turn_context import _collect_pre_llm_call_context
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.plugins import discover_plugins
+    from tools.subagent_worktree import create_subagent_worktree
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+
+    source = workspaces / "runtime"
+    source.mkdir()
+    run(["git", "init", "-q", source])
+    (source / "fixture.py").write_text("def runtime_base():\n    return 0\n")
+    (source / ".gitignore").write_text(".worktrees/\n")
+    run(["git", "add", "."], cwd=source)
+    run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+         "commit", "-qm", "base"], cwd=source)
+    cases = [("root-runtime", source, False)]
+    for name in ("runtime-left", "runtime-right"):
+        info = create_subagent_worktree(str(source), subagent_id=name)
+        assert info is not None
+        checkout = Path(info["path"])
+        (checkout / "fixture.py").write_text(
+            "def " + name.replace("-", "_") + "():\n    return 1\n")
+        cases.append((name, checkout, True))
+
+    os.environ["CBM_ALLOWED_ROOT"] = str(workspaces)
+    bootstrap.configure_native_profile(binary, profile, source,
+        include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
+    discover_plugins()
+    shell_hooks.register_from_config(load_config_readonly(), accept_hooks=True)
+    spec = importlib.util.spec_from_file_location(
+        "ace_runtime_binding_fixture",
+        Path(__file__).resolve().parents[1] / "integrations/hermes/ace-workspace-routing/__init__.py",
+    )
+    routing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(routing)
+    original_turn = conversation_loop.run_conversation
+    original_relay = auxiliary_client._relay_sync_completion
+
+    def relay(client, request, *args, **kwargs):
+        return request["extra_headers"]
+
+    def turn(agent, user_message, conversation_history=None, stream_callback=None,
+             task_id=None, **kwargs):
+        context = _collect_pre_llm_call_context(
+            agent, effective_task_id=task_id, turn_id="turn-" + task_id,
+            original_user_message=user_message, messages=[], conversation_history=None,
+        )
+        client = SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+        return {"context": context, "headers": auxiliary_client._relay_sync_completion(
+            client, {"extra_headers": {}})}
+
+    conversation_loop.run_conversation = turn
+    auxiliary_client._relay_sync_completion = relay
+    routing.install_execution_binding(source,
+        "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
+        native_binary=binary)
+
+    def invoke(case):
+        task, checkout, child = case
+        record_session_cwd(task, str(checkout))
+        try:
+            agent = SimpleNamespace(session_id=task + "-session", model="fixture",
+                                    is_subagent=child, _subagent_id=task if child else None)
+            return conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+        finally:
+            clear_session_cwd(task)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(invoke, cases))
+    _, listed = native_call(binary, "list_projects", {})
+    by_path = {Path(item["root_path"]).resolve(): item["name"] for item in listed["projects"]}
+    for (task, checkout, child), result in zip(cases, results):
+        project = by_path[checkout.resolve()]
+        context = result["context"]
+        assert project in context and "search_graph" in context, (task, context)
+        assert "check_index_coverage" in context, context
+        expected = "hermes-worktree:" + checkout.relative_to(source).as_posix() if child else "root"
+        assert result["headers"]["x-bf-ace-workspace"] == expected
+        assert result["headers"]["x-bf-session-id"] == task + "-session"
+        # Match the entire quoted project identifier rather than a substring of
+        # a nested project's native name.
+        assert 'graph project="' + project + '"' in context, (task, context)
+    print(json.dumps({"shared_runtime_root_child_binding": "PASS",
+                      "actual_native_pre_llm_dispatch": "PASS",
+                      "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
+    # This fixture process exits next; restore only the explicitly substituted
+    # upstream functions used by the synthetic relay.
+    conversation_loop.run_conversation = original_turn
+    auxiliary_client._relay_sync_completion = original_relay
+
+
 def main():
     verify_search_table_oracle()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -715,6 +815,7 @@ def main():
             "source_security_acceptance": "NOT_CERTIFIED",
             "provider_egress": "NOT_RUN",
         }, sort_keys=True))
+        verify_runtime_binding(binary, workspaces, profile, bootstrap)
         os.chdir(root.parent)
 
 
