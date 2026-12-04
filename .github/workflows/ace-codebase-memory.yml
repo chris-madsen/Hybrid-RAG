@@ -188,7 +188,12 @@ jobs:
             node scripts/ace-container-runtime-smoke.mjs --image "$image" --bundle "$bundle"
           done
 
-      - name: Native-agent holdout qualification (NCBM-A10 remains open)
+      - name: Verify retired holdout and unqualified paired trials fail closed (A10 not certified)
+        # Native admission/lifecycle and actual Hermes client tests have their
+        # own positive oracles. Release economics remains a separate blocked gate.
         run: |
-          echo 'BLOCKED: retired projection holdout is not a native-agent benchmark; a qualified treatment runner is required.' >&2
-          exit 1
+          docker run --rm --init --network none \
+            -v "$PWD:/evidence:ro" \
+            -v "$PWD/node_modules:/evidence/node_modules:ro" \
+            -w /evidence \
+            --entrypoint node ace-native-holdout-ci /evidence/scripts/native-holdout-runner-smoke.mjs

@@ -661,11 +661,23 @@ def main():
         before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
         sys.path.insert(0, str(upstream))
         bootstrap = load_native_bootstrap()
+        # Observe the unrestricted baseline's actual native discovery before
+        # changing the profile; B below uses the upstream installer and hooks.
+        from hermes_cli.config import load_config_readonly
+        from tools.mcp_tool_discovery import discover_mcp_tools
+        baseline = load_config_readonly()
+        assert not any(isinstance(section, dict) and NATIVE_ID in section
+                       for section in baseline.values())
+        assert not any(hook.get("id") == NATIVE_ID for hook in
+                       baseline.get("hooks", {}).get("pre_llm_call", []))
+        assert not (profile / "skills" / "codebase-memory" / "SKILL.md").exists()
+        assert discover_mcp_tools([NATIVE_ID]) == []
+        print(json.dumps({"baseline_native_cbm_disabled": "PASS",
+                          "provider_egress": "NOT_RUN"}), flush=True)
         bootstrap.install_original(binary, profile, root)
         bootstrap.install_original(binary, profile, root)
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
         assert unrelated_skill.read_bytes() == saved_skill
-        from hermes_cli.config import load_config_readonly
         from hermes_constants import get_hermes_home
         from agent import shell_hooks
         from tools.skills_tool import skill_view
