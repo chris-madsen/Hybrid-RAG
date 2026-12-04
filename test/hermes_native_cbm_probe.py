@@ -161,14 +161,13 @@ def main():
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
         assert unrelated_skill.read_bytes() == saved_skill
         sys.path.insert(0, str(upstream))
-        import yaml
         from hermes_cli.config import load_config_readonly
         from hermes_constants import get_hermes_home
         from agent import shell_hooks
         from tools.skills_tool import skill_view
 
         assert get_hermes_home().resolve() == profile
-        raw = yaml.safe_load(config_path.read_text())
+        raw = load_config_readonly()
         # Inspect the native installer's single owned registration; no ACE server
         # schema or config generator is introduced by this probe.
         entries = [section[NATIVE_ID] for section in raw.values()
@@ -183,7 +182,7 @@ def main():
         skill = json.loads(skill_view("codebase-memory", preprocess=False))
         assert skill.get("success") is True, skill
         assert "search_graph" in skill["content"] and "trace_path" in skill["content"]
-        hooks = [spec for spec in shell_hooks.iter_configured_hooks(load_config_readonly())
+        hooks = [spec for spec in shell_hooks.iter_configured_hooks(raw)
                  if spec.event == "pre_llm_call" and
                  Path(shlex.split(spec.command)[0]).resolve() == binary]
         assert len(hooks) == 1, "Hermes did not parse exactly one owned native hook"
