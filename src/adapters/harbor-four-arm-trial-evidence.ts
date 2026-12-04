@@ -59,6 +59,7 @@ export interface NativeAdmissionAttemptObservation {
   readonly workspaceIdSha256: string;
   readonly sessionIdSha256: string;
   readonly bodySha256: string;
+  readonly bodyBytes: number;
   readonly sourceScopeSha256: string;
   readonly occurredAtMs: number;
   readonly provider: string;
@@ -119,6 +120,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
           if (native.functionHistoryStatus !== 'VISIBLE_ONLY' || !hex(native.sourceScopeSha256)
             || typeof record.occurredAtMs !== 'number' || !Number.isSafeInteger(record.occurredAtMs) || record.occurredAtMs < 0
             || typeof physical.provider !== 'string' || typeof physical.model !== 'string' || !hex(physical.destinationSha256)
+            || typeof native.bodyBytes !== 'number' || !Number.isSafeInteger(native.bodyBytes) || native.bodyBytes <= 0
             || physical.preparedBodySha256 !== physical.bodySha256
             || !Array.isArray(native.calls) || !Array.isArray(native.outputs)
             || calls.some((call) => !hex(call?.callIdSha256) || !hex(call?.nameSha256))
@@ -131,7 +133,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
               || new Set(safeOutputs).size !== safeOutputs.length) throw new Error('ambiguous function history');
             const entry: NativeAdmissionAttemptObservation = {
               requestId: physical.requestId, attemptId, workspaceIdSha256: digest(physical.workspaceId as string),
-              sessionIdSha256: native.sessionIdSha256, bodySha256: physical.bodySha256,
+              sessionIdSha256: native.sessionIdSha256, bodySha256: physical.bodySha256, bodyBytes: native.bodyBytes,
               sourceScopeSha256: native.sourceScopeSha256, occurredAtMs: record.occurredAtMs,
               provider: physical.provider, model: physical.model, destinationSha256: physical.destinationSha256,
               calls: safeCalls, outputs: safeOutputs,

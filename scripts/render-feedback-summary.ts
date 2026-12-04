@@ -120,6 +120,21 @@ const main = async (): Promise<void> => {
     }
     if (sha256(bytes) !== artifact.sha256) throw new Error(`BLOCKED: raw artifact digest mismatch: ${artifact.path}`);
   }
+  // This is a redacted diagnostic artifact only. Its contents cannot change
+  // acceptance or replace the independent raw provider/host evidence.
+  const sessionUsageArtifact = artifacts.value.find((entry) => entry.path === 'hermes-session-usage.json');
+  const sessionUsage = sessionUsageArtifact === undefined ? undefined
+    : object(JSON.parse(await readFile(resolve(runDirectory, sessionUsageArtifact.path), 'utf8')) as unknown);
+  const sessionTrials: readonly unknown[] = Array.isArray(sessionUsage?.trials) ? sessionUsage.trials : [];
+  const observedNativeFactCount = (arm: 'native' | 'ace_optional', field: string): number | null => {
+    const rows = sessionTrials.map(object).filter((entry) => entry?.arm === arm);
+    if (rows.length !== report.value.rows.length) return null;
+    const counts = rows.map((row) => object(row?.nativeExecution)?.[field]);
+    if (counts.some((count) => typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)) return null;
+    return (counts as number[]).reduce((sum, count) => sum + count, 0);
+  };
+  const nativeFactLabel = (field: string): string =>
+    `native=${observedNativeFactCount('native', field) ?? 'UNKNOWN'}; ACE=${observedNativeFactCount('ace_optional', field) ?? 'UNKNOWN'}`;
   const nativeResponsesEvidence = object(manifest.nativeResponsesEvidence);
   const costTelemetry = object(manifest.costTelemetry);
   const nonModelCosts = object(costTelemetry?.nonModelExternalAndInfrastructure);
@@ -149,6 +164,10 @@ const main = async (): Promise<void> => {
     `- Partial-quality trials: native=${nativePartials}; ACE=${acePartials}`,
     `- Full-session Hermes tool calls: native=${report.value.nativeToolCalls ?? 'UNKNOWN'}; ACE=${report.value.aceToolCalls ?? 'UNKNOWN'}`,
     `- Full-session Hermes tool results: native=${report.value.nativeToolResults ?? 'UNKNOWN'}; ACE=${report.value.aceToolResults ?? 'UNKNOWN'}`,
+    `- Signed host tool observations (not completeness proof): ${nativeFactLabel('signedHostCalls')}`,
+    `- Observed native CBM operations, including non-completed outcomes: ${nativeFactLabel('observedCbmCalls')}`,
+    `- Matched visible host results: ${nativeFactLabel('matchedVisibleCalls')}`,
+    `- Discovery calls linked to provider candidates (not causal savings): ${nativeFactLabel('wireLinkedDiscoveryCalls')}`,
     `- Native cached-input subset: ${report.value.nativeCachedInputTokens ?? 'UNKNOWN'}; ACE cached-input subset: ${report.value.aceCachedInputTokens ?? 'UNKNOWN'}`,
     `- Native reasoning subset: ${report.value.nativeReasoningOutputTokens ?? 'UNKNOWN'}; ACE reasoning subset: ${report.value.aceReasoningOutputTokens ?? 'UNKNOWN'}`,
     `- Latency: native ${latencyLabel(nativeDurations)}; ACE ${latencyLabel(aceDurations)}`,

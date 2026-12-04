@@ -444,6 +444,14 @@ const observationsFor = async (
     const task = resolveHarborFeedbackTask(taskManifest, frozenRoot, trial.taskName, result);
     const sessionSummary = await hermesSessionSummaryFor(directory);
     const nativeAdmission = await readNativeAdmissionAudit(directory);
+    const nativeExecution = nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
+      ? await nativeExecutionEvidenceFor(directory, {
+        taskId: task.id, trialId: trial.trialId, sourceCommit: experimentManifest.sourceCommit,
+        sourceRevision: task.sourceRevision, sourceDigest: task.sourceDigest, taskDigest: task.taskDigest,
+        startedAtMs: typeof result.started_at === 'string' ? Date.parse(result.started_at) : NaN,
+        finishedAtMs: typeof result.finished_at === 'string' ? Date.parse(result.finished_at) : NaN,
+      }, nativeAdmission, hostPublicKeyPem, verificationPublicKeyPem)
+      : undefined;
     agentSessionUsage.push({
       arm,
       taskId: task.id,
@@ -454,16 +462,10 @@ const observationsFor = async (
       rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
       ...(nativeAdmission !== undefined ? { nativeAdmissionAudit: nativeAdmission } : {}),
+      ...(nativeExecution === undefined ? {} : { nativeExecution }),
     });
     const trialAgentLoopEvidence = arm === 'ace_optional'
-      ? nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
-        ? await nativeExecutionEvidenceFor(directory, {
-          taskId: task.id, trialId: trial.trialId, sourceCommit: experimentManifest.sourceCommit,
-          sourceRevision: task.sourceRevision, sourceDigest: task.sourceDigest, taskDigest: task.taskDigest,
-          startedAtMs: typeof result.started_at === 'string' ? Date.parse(result.started_at) : NaN,
-          finishedAtMs: typeof result.finished_at === 'string' ? Date.parse(result.finished_at) : NaN,
-        }, nativeAdmission, hostPublicKeyPem, verificationPublicKeyPem)
-        : await agentLoopEvidenceFor(
+      ? nativeExecution ?? await agentLoopEvidenceFor(
         directory,
         trial.success ? 'pass' : 'fail',
         verificationPublicKeyPem,

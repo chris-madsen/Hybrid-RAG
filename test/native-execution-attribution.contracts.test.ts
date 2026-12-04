@@ -38,7 +38,7 @@ test('native execution evidence links independent signatures, exact bodies and s
   const attempt = (event: typeof call, id: string, request: string): NativeAdmissionAttemptObservation => ({
     attemptId: 'bf-attempt-' + id.repeat(32), requestId: 'ace-' + request.repeat(32),
     sessionIdSha256: event.sessionIdSha256, workspaceIdSha256: event.workspaceIdSha256,
-    bodySha256: event.visibleBodySha256, sourceScopeSha256: event.sourceScopeSha256, occurredAtMs: 2000,
+    bodySha256: event.visibleBodySha256, bodyBytes: 123, sourceScopeSha256: event.sourceScopeSha256, occurredAtMs: 2000,
     provider: 'openai', model: 'gpt-test', destinationSha256: sha256('https://chatgpt.com/backend-api/codex/responses'),
     calls: [{ callIdSha256: event.callIdSha256, nameSha256: event.nameSha256 }], outputs: [event.callIdSha256],
   });
