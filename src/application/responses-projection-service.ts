@@ -13,6 +13,7 @@ import type { ContextTransformService } from './context-transform-service.js';
 import { authorizeAndAudit } from './policy-service.js';
 import { verifyNativeSourceAccess, type GatewayProjectionSecurity } from './gateway-security-contract.js';
 import { sha256Base64 } from '../domain/gateway-request-binding.js';
+import { nativeSubscriptionResponsesDestination } from '../domain/gateway-attempt-authorization.js';
 import { makePolicyOnlyReceiptClaims, makeProjectionReceiptClaims, signProjectionReceipt } from './projection-receipt.js';
 import { sha256, type BenchmarkProjectionBinding } from '../domain/retrieval-benchmark.js';
 
@@ -89,6 +90,12 @@ const prepareNativePolicyOnly = (
     if (secretDetected) {
       const denied = yield* permitProjection(request, security, true);
       return denied._tag === 'Err' ? denied : block(request, denied.value.reasonCode);
+    }
+    // The first native admission candidate is the already selected Hermes
+    // subscription path. Do not silently mint a permit for another destination.
+    if (request.provider.toLowerCase() !== 'openai'
+      || !security.allowedDestinations.includes(nativeSubscriptionResponsesDestination)) {
+      return block(request, 'NATIVE_ADMISSION_ROUTE_NOT_ALLOWED');
     }
     const source = yield* verifyNativeSourceAccess(request, security);
     if (source._tag === 'Err') {

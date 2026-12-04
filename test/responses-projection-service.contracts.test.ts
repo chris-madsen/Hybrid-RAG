@@ -893,6 +893,7 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
   const claims = verifyGatewayReceipt(decision.projectionReceipt, trusted.receiptSigningKey, Date.now());
   assert.ok(claims._tag === 'Ok' && claims.value.version === 2);
   assert.equal(claims.value.purpose, 'native_policy_only');
+  assert.equal(claims.value.destination, subscriptionResponsesUrl);
   assert.equal(Object.hasOwn(claims.value, 'evidenceIdsSha256'), false);
   assert.equal(verifyProjectionReceipt(decision.projectionReceipt, trusted.receiptSigningKey, Date.now())._tag, 'Err');
 
@@ -905,8 +906,25 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
     preparedBodySha256: request.bodySha256, projectionReceipt: decision.projectionReceipt,
     deadlineEpochMs: request.deadlineEpochMs,
   };
-  const authorized = await Effect.runPromise(makeGatewayAttemptAuthorizationService(trusted).authorizePhysicalSend(send));
+  const authorization = makeGatewayAttemptAuthorizationService(trusted);
+  const authorized = await Effect.runPromise(authorization.authorizePhysicalSend(send));
   assert.ok(authorized._tag === 'Ok' && authorized.value.kind === 'ALLOW');
+  const replay = await Effect.runPromise(authorization.authorizePhysicalSend(send));
+  assert.ok(replay._tag === 'Ok' && replay.value.kind === 'BLOCK');
+  assert.equal(replay.value.reasonCode, 'ATTEMPT_REPLAYED_OR_CAPACITY_EXHAUSTED');
+  assert.equal(auditRecords.find((record) => record.reasonCode === 'ATTEMPT_REPLAYED_OR_CAPACITY_EXHAUSTED')
+    ?.physicalSend?.nativeInput?.receiptPurpose, 'native_policy_only');
+  const alternateDestination = 'https://api.openai.com/v1/responses';
+  const fallback = await Effect.runPromise(makeGatewayAttemptAuthorizationService({
+    ...trusted, allowedDestinations: [subscriptionResponsesUrl, alternateDestination],
+  }).authorizePhysicalSend({ ...send, attemptId: 'bf-attempt-' + '7'.repeat(32), destination: alternateDestination }));
+  assert.ok(fallback._tag === 'Ok' && fallback.value.kind === 'BLOCK');
+  assert.equal(fallback.value.reasonCode, 'NATIVE_ADMISSION_DESTINATION_CHANGED');
+  const foreignWorkspace = await Effect.runPromise(authorization.authorizePhysicalSend({
+    ...send, attemptId: 'bf-attempt-' + '8'.repeat(32), workspaceId: 'ws-other',
+  }));
+  assert.ok(foreignWorkspace._tag === 'Ok' && foreignWorkspace.value.kind === 'BLOCK');
+  assert.equal(foreignWorkspace.value.reasonCode, 'ATTEMPT_BINDING_MISMATCH');
   const observed = auditRecords.find((record) => record.correlationId === send.attemptId && record.outcome === 'allowed');
   assert.deepEqual(observed?.physicalSend?.nativeInput, {
     sessionIdSha256: hash(request.agentSessionId), bodyBytes: Buffer.byteLength(bodyText, 'utf8'),

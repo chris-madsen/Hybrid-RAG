@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
 import type { DataClass } from '../domain/policy.js';
+import { nativeSubscriptionResponsesDestination } from '../domain/gateway-attempt-authorization.js';
 
 interface ReceiptBinding {
   readonly requestId: string;
@@ -26,6 +27,7 @@ export interface ProjectionReceiptClaims extends ReceiptBinding {
 export interface PolicyOnlyReceiptClaims extends ReceiptBinding {
   readonly version: 2;
   readonly purpose: 'native_policy_only';
+  readonly destination: typeof nativeSubscriptionResponsesDestination;
   readonly sourceProofSha256: string;
 }
 export type GatewayReceiptClaims = ProjectionReceiptClaims | PolicyOnlyReceiptClaims;
@@ -37,7 +39,7 @@ const receiptKeys = new Set([
 ]);
 const policyOnlyReceiptKeys = new Set([
   'version', 'purpose', 'requestId', 'attemptGroupId', 'agentSessionId', 'workspaceId', 'dataClass',
-  'provider', 'model', 'baseBodySha256', 'projectedBodySha256', 'sourceProofSha256',
+  'provider', 'model', 'baseBodySha256', 'projectedBodySha256', 'sourceProofSha256', 'destination',
   'policyVersion', 'deadlineEpochMs',
 ]);
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -68,6 +70,7 @@ export const makePolicyOnlyReceiptClaims = (input: Omit<ReceiptBinding, 'project
 }): PolicyOnlyReceiptClaims => ({
   version: 2,
   purpose: 'native_policy_only',
+  destination: nativeSubscriptionResponsesDestination,
   requestId: input.requestId,
   attemptGroupId: input.attemptGroupId,
   agentSessionId: input.agentSessionId,
@@ -137,7 +140,8 @@ export const verifyGatewayReceipt = (
     }
     return ok(claims as unknown as ProjectionReceiptClaims);
   }
-  if (claims.purpose !== 'native_policy_only' || claims.baseBodySha256 !== claims.projectedBodySha256
+  if (claims.purpose !== 'native_policy_only' || claims.destination !== nativeSubscriptionResponsesDestination
+    || claims.provider !== 'openai' || claims.baseBodySha256 !== claims.projectedBodySha256
     || typeof claims.sourceProofSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(claims.sourceProofSha256)) {
     return invalidReceipt();
   }

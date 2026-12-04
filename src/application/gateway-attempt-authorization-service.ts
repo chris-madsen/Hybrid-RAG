@@ -14,6 +14,7 @@ import {
   physicalSendAttemptAllowed,
   physicalSendAttemptBlocked,
   validatePhysicalSendAttemptRequest,
+  nativeSubscriptionResponsesDestination,
 } from '../domain/gateway-attempt-authorization.js';
 import { verifyGatewayReceipt } from './projection-receipt.js';
 
@@ -198,32 +199,36 @@ export const makeGatewayAttemptAuthorizationService = (
         || claims.deadlineEpochMs !== request.deadlineEpochMs) {
         return yield* sendBlock(request, 'ATTEMPT_BINDING_MISMATCH', security);
       }
+      const receiptPurpose = claims.version === 2 ? 'native_policy_only' : 'legacy_projection';
+      let observation = observeNativeInput(request, receiptPurpose);
       if (!claimAttempt(request.attemptId, claims.deadlineEpochMs, now)) {
-        return yield* sendBlock(request, 'ATTEMPT_REPLAYED_OR_CAPACITY_EXHAUSTED', security);
+        return yield* sendBlock(request, 'ATTEMPT_REPLAYED_OR_CAPACITY_EXHAUSTED', security, observation);
+      }
+      if (claims.version === 2 && request.destination !== claims.destination) {
+        return yield* sendBlock(request, 'NATIVE_ADMISSION_DESTINATION_CHANGED', security, observation);
       }
       if (!security.allowedProviders.some((provider) => provider.toLowerCase() === request.provider.toLowerCase())) {
-        return yield* sendBlock(request, 'PROVIDER_NOT_ALLOWED', security);
+        return yield* sendBlock(request, 'PROVIDER_NOT_ALLOWED', security, observation);
       }
       const modelProvider = request.provider.toLowerCase();
       const allowedModels = Object.prototype.hasOwnProperty.call(security.allowedModelsByProvider, modelProvider)
         ? security.allowedModelsByProvider[modelProvider] ?? []
         : [];
-      if (!allowedModels.includes(request.model)) return yield* sendBlock(request, 'MODEL_NOT_ALLOWED', security);
+      if (!allowedModels.includes(request.model)) return yield* sendBlock(request, 'MODEL_NOT_ALLOWED', security, observation);
       if (!security.allowedDestinations.includes(request.destination)) {
-        return yield* sendBlock(request, 'DESTINATION_NOT_ALLOWED', security);
+        return yield* sendBlock(request, 'DESTINATION_NOT_ALLOWED', security, observation);
       }
 
       const bodyText = Buffer.from(request.bodyBase64, 'base64').toString('utf8');
       let body: unknown;
       try { body = JSON.parse(bodyText) as unknown; } catch {
-        return yield* sendBlock(request, 'FINAL_BODY_INVALID', security);
+        return yield* sendBlock(request, 'FINAL_BODY_INVALID', security, observation);
       }
       if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-        return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security);
+        return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security, observation);
       }
       const finalBody = body as Record<string, unknown>;
-      const observation = observeNativeInput(request,
-        claims.version === 2 ? 'native_policy_only' : 'legacy_projection', finalBody.input);
+      observation = observeNativeInput(request, receiptPurpose, finalBody.input);
       const streamValue = finalBody.stream;
       if (finalBody.model !== request.model || finalBody.store !== false
         || (streamValue !== undefined && typeof streamValue !== 'boolean')
@@ -235,7 +240,7 @@ export const makeGatewayAttemptAuthorizationService = (
       // even when the caller omits stream or explicitly sets it false.
       // Gate the effective route, not merely the caller's body flag.
       const effectiveStreaming = streamValue === true
-        || request.destination === 'https://chatgpt.com/backend-api/codex/responses';
+        || request.destination === nativeSubscriptionResponsesDestination;
       if (effectiveStreaming && !security.allowedStreamingRoutes.some((route) =>
         route.provider === request.provider.toLowerCase()
         && route.model === request.model

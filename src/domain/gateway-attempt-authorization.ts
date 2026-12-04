@@ -25,6 +25,8 @@ const rejected = (field: string, reason: string): Result<never, DomainError> =>
 // OpenAI-compatible /v1/responses and the official ChatGPT subscription Codex
 // backend. Credential checks remain the provider's responsibility; ACE's
 // separately configured exact destination allowlist decides admissibility.
+export const nativeSubscriptionResponsesDestination = 'https://chatgpt.com/backend-api/codex/responses';
+
 export const isNativeResponsesDestinationPath = (parsed: URL): boolean =>
   parsed.pathname.replace(/\/+$/u, '').endsWith('/v1/responses')
   || (parsed.origin === 'https://chatgpt.com'

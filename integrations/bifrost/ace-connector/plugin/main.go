@@ -377,6 +377,9 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	// The native path has no search query obligation. Only the retained legacy
 	// mode extracts a query; a policy-only denial can never retry that mode.
 	policyOnly := nativePolicyOnly
+	if policyOnly && req.Path != chatGPTResponsesIngress {
+		return errorResponse(409, "native policy-only preparation requires the ChatGPT subscription route"), nil
+	}
 	var query string
 	if !policyOnly {
 		var ok bool
