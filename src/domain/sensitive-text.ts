@@ -1,18 +1,21 @@
 const genericCredentialAssignmentPattern =
-  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|client[_-]?secret|secret)\b["']?\s*[:=]\s*(?:"([^"\r\n]{1,})"|'([^'\r\n]{1,})'|([A-Za-z0-9_./+=-]{6,})(?=\s*(?:[,;}\]#'"]|$)))/giu;
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|client[_-]?secret|secret)\b["']?\s*[:=]\s*(?:"([^"\r\n]{1,})"|'([^'\r\n]{1,})'|([A-Za-z0-9_./+=-]+)(?=[ \t]*(?:[,;}\]#'"]|[\r\n]|$)))/giu;
 
 const awsSecretKeyPattern =
   /\baws_secret_access_key\b["']?\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})["']?(?=\s*(?:[,;}\]#'"]|$))/iu;
 
-// Generic assignments require a literal or credential-shaped scalar; identifiers
-// and code expressions alone do not prove that a retrieved value is a secret.
+// A bare assignment can contain a short or alphabetic password. Do not
+// treat length or entropy as evidence of safety. Retain the narrow exception
+// for explicit code declarations that assign a qualified member reference.
 const credentialLikeValues = (text: string): boolean =>
-  [...text.matchAll(genericCredentialAssignmentPattern)].some(([, doubleQuoted, singleQuoted, bareValue]) => {
-    const quotedValue = doubleQuoted ?? singleQuoted;
-    if (quotedValue !== undefined) return true;
+  [...text.matchAll(genericCredentialAssignmentPattern)].some((match) => {
+    const [, doubleQuoted, singleQuoted, bareValue] = match;
+    if (doubleQuoted !== undefined || singleQuoted !== undefined) return true;
 
     const value = bareValue ?? '';
-    return /[0-9/+=_-]/u.test(value) || value.length >= 32;
+    const declaration = /\b(?:const|let|var)\s+$/u.test(text.slice(0, match.index));
+    const memberReference = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/u.test(value);
+    return !(declaration && memberReference);
   });
 
 const patterns: readonly RegExp[] = [

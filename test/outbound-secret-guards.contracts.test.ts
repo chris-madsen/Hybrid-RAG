@@ -164,6 +164,8 @@ test('credential guard inspects JSON keys and escaped tool-result literals', () 
 test('explicit short credential literals are not exempt from outbound policy', () => {
   for (const candidate of [
     'password = "abc"', JSON.stringify({ password: 'a' }),
+    'password=abc', 'password=word', 'password=abc.def',
+    'password=a\nother_setting=true',
     JSON.stringify({ output: JSON.stringify({ client_secret: 'xy' }) }),
   ]) assert.equal(containsLikelySecret(candidate), true);
 });
