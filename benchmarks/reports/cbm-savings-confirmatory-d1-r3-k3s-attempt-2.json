@@ -216,7 +216,8 @@
     "hostTmpdir": "/tmp",
     "imageId": "sha256:cb64fc9358b40ffe4536fbf6dfa355aeb0a1817631eadecb2502c0e48dfacb0a",
     "manifestSha256": "be6bed7fd619e4100076a86f65d3b20ff98c177599505875fccef32906a20638",
-    "networkEgress": "blocked by task-pod NetworkPolicy",
+    "networkEgressProbe": "NOT_RUN",
+    "networkPolicyEgress": "deny-all configured in the task-pod NetworkPolicy",
     "nixImageDefinitionSha256": "6d723b09f75fdf25f8bec8bf2575c01a02cfb85e6d89e92ac5e25937b76594d8",
     "oauthFilesVisible": false,
     "pod": "c08-hermes-task-shell",
@@ -250,6 +251,7 @@
         "workspaceReadOnly": true
       }
     },
+    "preflightFailureArtifact": "infra/k3s-task-shell-preflight-attempts.json",
     "provider": "pinned Hermes SSHEnvironment",
     "sshPrivateKeyVisible": false,
     "workspaceReadOnly": true
