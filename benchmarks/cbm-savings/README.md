@@ -31,6 +31,9 @@ tokens fell from 60,873 to 35,127, while uncached prompt tokens fell from
 1,139,424. Neither ratio is a cash-cost estimate. Subscription inclusion,
 cached token counts and unknown infrastructure costs remain separate.
 
+
+**D2 source-oracle correction.** At the pinned tRPC source, callProcedure has three direct non-HTTP call sites (localLink.ts:128, nextCache.ts:77, ssgProxy.ts:116) and two callers through its callTRPCProcedure alias (ws.ts:617, createOptionsProxy.ts:439). The HTTP request handler resolveResponse does not call callProcedure; it invokes proc(opts) directly. The previous empty directCallSites entry overstated the absence of repository callers. Question bytes and existing raw trials are unchanged.
+
 Upstream references: [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md), [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md).
 ## Frozen SWE-bench Verified input
 
