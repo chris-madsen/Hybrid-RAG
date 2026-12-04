@@ -223,7 +223,8 @@ provider = get_provider("k3s-task-shell")
 assert provider is not None, "the selected K3s task-shell provider must be registered"
 assert provider.is_available(), "the selected K3s task-shell provider must be configured"
 assert provider.default_cwd == "/workspace/trpc"
-assert {"HERMES_HOME", "ACE_AGENT_TASK_SHELL_KEY", "ACE_AGENT_GATEWAY_BASE_URL"}.issubset(provider.strip_env_keys)
+assert {"HERMES_HOME", "ACE_AGENT_TASK_SHELL_KEY", "ACE_AGENT_GATEWAY_BASE_URL",
+        "TMPDIR", "TMP", "TEMP"}.issubset(provider.strip_env_keys)
 provider_module = sys.modules[provider.__class__.__module__]
 real_k3s_environment = provider_module.K3sSSHEnvironment
 created_environments = []
