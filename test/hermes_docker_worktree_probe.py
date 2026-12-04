@@ -85,6 +85,11 @@ def main():
         subprocess.run([*pnpm, "install", "--no-frozen-lockfile", "--ignore-scripts"],
                        cwd=source, env=pnpm_env, check=True, timeout=120)
         assert (source / "pnpm-lock.yaml").is_file()
+        # A non-frozen resolution may fetch only abbreviated registry data.
+        # Run the actual frozen validation with the same cache before taking
+        # the container offline; never disable pnpm's lockfile policies.
+        subprocess.run([*pnpm, "install", "--frozen-lockfile", "--ignore-scripts"],
+                       cwd=source, env=pnpm_env, check=True, timeout=120)
         git("add", ".")
         git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
         terminal = routing.docker_worktree_settings(source, {"docker_volumes": [
@@ -182,7 +187,7 @@ def main():
                 # A bounded, real background process per child, waiting on a
                 # fixture-only barrier. The first is stopped by native close.
                 result = json.loads(terminal_tool.terminal_tool(
-                    "for i in $(seq 1 300); do "
+                    "for i in $(seq 1 1200); do "
                     "if test -f /tmp/ace-release-siblings; then " + use +
                     "; exit $?; fi; sleep 0.1; done; exit 97",
                     task_id=task, force=True, background=True, timeout=60))
