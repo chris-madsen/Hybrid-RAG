@@ -217,6 +217,27 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     assert.notEqual(forgedRender.status, 0);
     assert.match(forgedRender.stderr, /does not match independently recomputed evidence/u);
 
+    // Native admission has no legacy projection journal. It remains diagnostic
+    // even when an authorization attempt was observed and the task passed.
+    rmSync(join(aceTrialDirectory, 'agent', 'ace-responses-projection.jsonl'));
+    const nativeAdmissionRun = join(root, 'native-admission-run');
+    const nativeAdmissionCollect = spawnSync(process.execPath, [
+      '--import', 'tsx',
+      'scripts/collect-feedback-loop.ts',
+      taskManifestPath,
+      experimentPath,
+      nativeAggregate,
+      aceAggregate,
+      nativeAdmissionRun,
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60_000 });
+    assert.equal(nativeAdmissionCollect.status, 0, nativeAdmissionCollect.stderr);
+    assert.match(nativeAdmissionCollect.stdout, /"acceptance":"diagnostic-only"/u);
+    assert.match(nativeAdmissionCollect.stdout, /"fiveXClaimAllowed":false/u);
+    const nativeAdmissionMetrics = JSON.parse(readFileSync(join(nativeAdmissionRun, 'metrics.json'), 'utf8')) as Record<string, unknown>;
+    assert.equal(nativeAdmissionMetrics.status, 'UNKNOWN');
+    assert.equal(nativeAdmissionMetrics.tokenRatio, null);
+    assert.equal(nativeAdmissionMetrics.aceCorrelatedCalls, 0);
+
     writeFileSync(join(aceRoot, 'ace-trial', 'result.json'), JSON.stringify({
       trial_id: 'ace-trial-trial',
       task_name: 'task-1',
