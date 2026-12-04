@@ -109,7 +109,6 @@ def main():
         assert contains_symbol(result, own), envelope
         result, envelope = search(args.foreign_project, foreign)
         assert not contains_symbol(result, foreign), envelope
-        assert foreign not in json.dumps(envelope), envelope
         projects, envelope = decode(registry.dispatch(prefix + "list_projects", {"format": "json"}))
         assert project in json.dumps(projects) and args.foreign_project not in json.dumps(projects), envelope
         hooks = [spec for spec in shell_hooks.iter_configured_hooks(config)

@@ -104,7 +104,7 @@ class CbmFirstPolicy:
             if key in self._turns:
                 raise RuntimeError("CBM policy turn already open")
             self._turns[key] = {"project": project, "root": root, "pending": {},
-                                "credit": None}
+                                "credit": None, "seen": set()}
 
     def close_turn(self, session_id, task_id, turn_id):
         with self._lock:
@@ -138,7 +138,8 @@ class CbmFirstPolicy:
                     return {"action": "block", "message": "Native discovery must use the bound project."}
                 return None
             if _native_discovery(tool_name, args) and args.get("project") == scope["project"]:
-                if tool_call_id and tool_call_id not in scope["pending"]:
+                if tool_call_id and tool_call_id not in scope["seen"]:
+                    scope["seen"].add(tool_call_id)
                     scope["pending"][tool_call_id] = (tool_name, _identity(args))
                 else:
                     # An ambiguous/reused call ID cannot later earn credit.
@@ -179,7 +180,8 @@ class CbmFirstPolicy:
                 scope["credit"] = "native_attempt"
                 self._event(key, tool_call_id, "native_attempt")
             elif status == "error" and self.transport_unavailable(scope["project"]):
-                scope["credit"] = "technical_unavailable"
+                if scope["credit"] is None:
+                    scope["credit"] = "technical_unavailable"
                 self._event(key, tool_call_id, "technical_unavailable")
             else:
                 self._event(key, tool_call_id, "native_failed_unclassified")
