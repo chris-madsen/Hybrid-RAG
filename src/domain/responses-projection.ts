@@ -1,6 +1,7 @@
 import { domainError, type DomainError } from './errors.js';
 import { err, ok, type Result } from './result.js';
 import { sha256Base64, validateHostCompactionAttestation } from './gateway-request-binding.js';
+import { containsLikelySecret } from './sensitive-text.js';
 import type {
   ProjectionRequest as GeneratedProjectionRequest,
   ProjectionDecision as GeneratedProjectionDecision,
@@ -101,6 +102,13 @@ export const decodeNativeResponsesBody = (
   }
   return ok(value);
 };
+
+/** Defense in depth: inspect original bytes and decoded JSON using the existing secret guard. */
+export const nativeResponsesContainsLikelySecret = (
+  request: Pick<ResponsesProjectionRequest, 'bodyBase64'>,
+  body: Readonly<Record<string, unknown>>,
+): boolean => containsLikelySecret(Buffer.from(request.bodyBase64, 'base64').toString('utf8'))
+  || containsLikelySecret(JSON.stringify(body));
 
 // Historical projection evidence helpers: no live Gateway consumer.
 const visibleQuery = (body: Record<string, unknown>): string | null => {

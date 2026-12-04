@@ -247,7 +247,7 @@ export const summarizeHermesSessionExport = (rawBytes) => {
   const namedNativeCalls = [...namesByCall].filter(([id, name]) =>
     !ambiguousNames.has(id) && typeof name === 'string' && name.startsWith(nativeNames))
     .map(([id, name]) => ({ callIdSha256: exactDigest(id), nameSha256: exactDigest(name),
-      resultVisible: matchedToolIds.includes(id) }));
+      resultVisible: uniqueToolResults.has(id) }));
   return {
     schemaVersion: 1,
     evidenceKind: 'hermes-session-export-unattested',

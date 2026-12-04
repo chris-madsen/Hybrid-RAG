@@ -169,13 +169,9 @@ func TestValidatePreparedNativeResponsesRejectsUncertifiedFinalBody(t *testing.T
 	}
 }
 
-func TestPhysicalSendAuthorizationBindsExactWireAndPreparedSemantics(t *testing.T) {
+func TestPhysicalSendAuthorizationBindsExactWireBytes(t *testing.T) {
 	prepared := []byte(`{"model":"gpt-test","store":false,"stream":false,"input":[{"role":"developer","content":"[ACE verified context]\nverified source\n[/ACE verified context]"},{"role":"user","content":"question","opaque":9007199254740993}]}`)
 	wire := prepared
-	semanticDigest, err := SemanticBodySHA256(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -214,35 +210,32 @@ func TestPhysicalSendAuthorizationBindsExactWireAndPreparedSemantics(t *testing.
 		WorkspaceID: "workspace-1", DataClass: "private", Provider: "openai", Model: "gpt-test",
 		AttemptID: "bf-attempt-" + strings.Repeat("b", 32), Method: http.MethodPost,
 		Destination: "https://chatgpt.com/backend-api/codex/responses", Body: wire, BodySHA256: digest(wire),
-		PreparedBodySHA256: digest(prepared), PreparedBodySemanticSHA256: semanticDigest,
+		PreparedBodySHA256: digest(prepared),
 		ProjectionReceipt: "signed-receipt", DeadlineEpochMs: time.Now().Add(30 * time.Second).UnixMilli(),
 	}
 	client := Client{Endpoint: server.URL + "/internal/ace-context/v3/project", AuthToken: "local-token"}
 	decision, err := client.AuthorizeNativeResponsesAttempt(context.Background(), request)
 	if err != nil {
-		t.Fatalf("expected exact, semantically unchanged wire request to authorize: %v", err)
+		t.Fatalf("expected exact unchanged wire request to authorize: %v", err)
 	}
 	if decision.Kind != "ALLOW" || calls.Load() != 1 {
 		t.Fatalf("unexpected physical-send authorization: %#v calls=%d", decision, calls.Load())
 	}
 
-	request.Body = []byte(strings.Replace(string(wire), "question", "changed", 1))
+	// Even a JSON whitespace-only change is not the admitted exact wire body.
+	request.Body = append([]byte(" "), wire...)
 	request.BodySHA256 = digest(request.Body)
 	if _, err := client.AuthorizeNativeResponsesAttempt(context.Background(), request); err == nil {
-		t.Fatal("semantically changed body must fail before the authorization endpoint")
+		t.Fatal("byte-changed body must fail before the authorization endpoint")
 	}
 	if calls.Load() != 1 {
-		t.Fatal("semantically changed body reached the ACE authorization endpoint")
+		t.Fatal("byte-changed body reached the ACE authorization endpoint")
 	}
 }
 
 func TestPhysicalSendRouteChangeIsAuditedAndCannotBeAllowed(t *testing.T) {
 	prepared := []byte(`{"model":"gpt-test","store":false,"stream":false,"input":"question"}`)
 	wire := []byte(`{"model":"azure/different-model","store":false,"stream":false,"input":"question"}`)
-	semanticDigest, err := SemanticBodySHA256(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		call := calls.Add(1)
@@ -283,7 +276,7 @@ func TestPhysicalSendRouteChangeIsAuditedAndCannotBeAllowed(t *testing.T) {
 		ExpectedProvider: "openai", ExpectedModel: "gpt-test",
 		AttemptID: "bf-attempt-" + strings.Repeat("c", 32), Method: http.MethodPost,
 		Destination: "https://azure.example/v1/responses", Body: wire, BodySHA256: digest(wire),
-		PreparedBodySHA256: digest(prepared), PreparedBodySemanticSHA256: semanticDigest,
+		PreparedBodySHA256: digest(prepared),
 		ProjectionReceipt: "signed-receipt", DeadlineEpochMs: time.Now().Add(30 * time.Second).UnixMilli(),
 	}
 	client := Client{Endpoint: server.URL + "/internal/ace-context/v3/project", AuthToken: "local-token"}

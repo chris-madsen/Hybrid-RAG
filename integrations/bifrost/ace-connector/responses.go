@@ -69,7 +69,6 @@ type PhysicalSendV2Request struct {
 	Body                       []byte `json:"bodyBase64"`
 	BodySHA256                 string `json:"bodySha256"`
 	PreparedBodySHA256         string `json:"preparedBodySha256"`
-	PreparedBodySemanticSHA256 string `json:"-"`
 	ProjectionReceipt          string `json:"projectionReceipt"`
 	DeadlineEpochMs            int64  `json:"deadlineEpochMs"`
 }
@@ -317,7 +316,7 @@ func (c Client) AuthorizeNativeResponsesAttempt(ctx context.Context, req Physica
 	if req.SchemaVersion != "ace.context.v3" || req.RequestID == "" || req.AttemptGroupID != req.RequestID ||
 		req.AgentSessionID == "" || req.WorkspaceID == "" || req.Provider == "" || req.Model == "" ||
 		req.Method != http.MethodPost || req.AttemptID == "" || req.ProjectionReceipt == "" ||
-		len(req.PreparedBodySHA256) != 64 || len(req.PreparedBodySemanticSHA256) != 64 ||
+		len(req.PreparedBodySHA256) != 64 ||
 		req.DeadlineEpochMs <= time.Now().UnixMilli() || len(req.Body) == 0 || int64(len(req.Body)) > maxBody {
 		return invalid, errors.New("invalid physical-send attempt identity or bounds")
 	}
@@ -351,10 +350,6 @@ func (c Client) AuthorizeNativeResponsesAttempt(ctx context.Context, req Physica
 		}
 		if err := validatePreparedNativeResponses(req.Body, req.Model); err != nil {
 			return invalid, fmt.Errorf("physical-send body validation failed: %w", err)
-		}
-		semanticDigest, err := SemanticBodySHA256(req.Body)
-		if err != nil || semanticDigest != req.PreparedBodySemanticSHA256 {
-			return invalid, errors.New("provider wire body differs from ACE-prepared semantics")
 		}
 	}
 	wire, err := json.Marshal(req)

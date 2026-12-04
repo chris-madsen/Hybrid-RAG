@@ -587,6 +587,13 @@ test('native admission denies old wire modes, hidden history, secrets and disall
   const secret = req({}, { ...native, input: 'deploy with api_key=abcd1234567890' });
   const denied = await Effect.runPromise(make().projectResponses(secret));
   assert.ok(denied._tag === 'Ok' && denied.value.kind === 'BLOCK');
+  // The byte-bound native path must scan decoded strings too; JSON escapes are not a security exception.
+  const escapedText = decodeBase64Utf8(secret.bodyBase64).replace('api_key', '\\u0061pi_key');
+  const escaped = await Effect.runPromise(make().projectResponses({ ...secret,
+    bodyBase64: encodeBase64Utf8(escapedText), bodySha256: hash(escapedText),
+  }));
+  assert.ok(escaped._tag === 'Ok' && escaped.value.kind === 'BLOCK');
+  assert.equal(escaped.value.reasonCode, 'SECRET_DETECTED');
   const hidden = await Effect.runPromise(make().projectResponses(req({
     attestation: { ...ordinary.attestation, providerManagedHistoryCapability: 'hidden' },
   })));

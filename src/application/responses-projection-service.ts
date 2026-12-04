@@ -1,11 +1,10 @@
 import { Effect } from 'effect';
 import type { DataClass } from '../domain/policy.js';
-import { containsLikelySecret } from '../domain/sensitive-text.js';
 import { makeWorkspaceId } from '../domain/workspace.js';
 import { ok, type Result } from '../domain/result.js';
 import type { DomainError } from '../domain/errors.js';
 import {
-  decodeNativeResponsesBody,
+  decodeNativeResponsesBody, nativeResponsesContainsLikelySecret,
   validateResponsesProjectionRequest, type ResponsesProjectionDecision,
   type ResponsesProjectionRequest,
 } from '../domain/responses-projection.js';
@@ -80,7 +79,7 @@ const prepareNativePolicyOnly = (
       || (body.stream !== undefined && typeof body.stream !== 'boolean')) {
       return block(request, 'NATIVE_BODY_NOT_CERTIFIED');
     }
-    const secretDetected = containsLikelySecret(JSON.stringify(body));
+    const secretDetected = nativeResponsesContainsLikelySecret(request, body);
     if (secretDetected) {
       const denied = yield* permitProjection(request, security, true);
       return denied._tag === 'Err' ? denied : block(request, denied.value.reasonCode);

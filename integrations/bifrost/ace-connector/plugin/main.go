@@ -56,7 +56,6 @@ type projectionBinding struct {
 	provider                   string
 	model                      string
 	preparedBodySHA256         string
-	preparedBodySemanticSHA256 string
 	projectionReceipt          string
 
 
@@ -388,7 +387,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	var requestCtx context.Context = ctx
 	client := projectionClient
 	deadline := time.Now().Add(30 * time.Second).UnixMilli()
-	decision, projected, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
+	decision, _, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
 		RequestID: requestID, AttemptGroupID: requestID, AgentSessionID: session,
 		WorkspaceID: workspaceID, DataClass: "private",
 		Provider: provider, Model: normalizedModel, DeadlineEpochMs: deadline,
@@ -404,15 +403,11 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if decision.Kind != "PREPARED" {
 		return errorResponse(409, "native Responses projection is not prepared"), nil
 	}
-	semanticDigest, err := connector.SemanticBodySHA256(projected)
-	if err != nil {
-		return errorResponse(409, "native Responses projection could not be bound to provider semantics"), nil
-	}
 	binding := projectionBinding{
 		requestID: requestID, attemptGroupID: requestID, sessionID: session,
 		workspaceID: workspaceID, dataClass: "private", provider: provider,
 		model: normalizedModel, preparedBodySHA256: decision.ProjectedBodySHA256,
-		preparedBodySemanticSHA256: semanticDigest, projectionReceipt: decision.ProjectionReceipt,
+		projectionReceipt: decision.ProjectionReceipt,
 		deadlineEpochMs: deadline, ingressPath: req.Path,
 	}
 	guard := schemas.PhysicalSendGuard{
@@ -434,7 +429,6 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 				AttemptID: attempt.AttemptID,
 				Method:    attempt.Method, Destination: attempt.Destination, Body: attempt.Body,
 				BodySHA256: attempt.BodySHA256, PreparedBodySHA256: binding.preparedBodySHA256,
-				PreparedBodySemanticSHA256: binding.preparedBodySemanticSHA256,
 				ProjectionReceipt:          binding.projectionReceipt, DeadlineEpochMs: binding.deadlineEpochMs,
 			})
 			if authorizeErr != nil {
@@ -450,7 +444,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 		return errorResponse(409, "native Responses physical-send guard could not be installed"), nil
 	}
 	ctx.SetTrustedValue(projectionBindingKey{}, binding)
-	req.Body = projected
+	// The connector already compared exact bytes; leave the original ingress body untouched.
 	return nil, nil
 }
 

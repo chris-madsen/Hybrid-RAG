@@ -6,7 +6,7 @@ import type {
 } from '../generated/ace-context/v3/types.gen.js';
 import type { DomainError } from '../domain/errors.js';
 import { authorizeOutbound, type DataClass, type SafeNativeInputAuditDetails, type SafePhysicalSendAuditDetails } from '../domain/policy.js';
-import { containsLikelySecret } from '../domain/sensitive-text.js';
+import { decodeNativeResponsesBody, nativeResponsesContainsLikelySecret } from '../domain/responses-projection.js';
 import { makeWorkspaceId } from '../domain/workspace.js';
 import { verifyNativeSourceAccess, type GatewayProjectionSecurity } from './gateway-security-contract.js';
 import { isErr, type Result } from '../domain/result.js';
@@ -219,21 +219,13 @@ export const makeGatewayAttemptAuthorizationService = (
         return yield* sendBlock(request, 'DESTINATION_NOT_ALLOWED', security, observation);
       }
 
-      const bodyText = Buffer.from(request.bodyBase64, 'base64').toString('utf8');
-      let body: unknown;
-      try { body = JSON.parse(bodyText) as unknown; } catch {
-        return yield* sendBlock(request, 'FINAL_BODY_INVALID', security, observation);
-      }
-      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-        return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security, observation);
-      }
-      const finalBody = body as Record<string, unknown>;
+      const decoded = decodeNativeResponsesBody(request);
+      if (decoded._tag === 'Err') return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security, observation);
+      const finalBody = decoded.value;
       observation = observeNativeInput(request, receiptPurpose, finalBody.input);
       const streamValue = finalBody.stream;
-      if (finalBody.model !== request.model || finalBody.store !== false
-        || (streamValue !== undefined && typeof streamValue !== 'boolean')
-        || ['previous_response_id', 'conversation', 'conversation_id', 'thread_id']
-          .some((field) => finalBody[field] !== undefined)) {
+      if ((typeof finalBody.input === 'string' && !finalBody.input.trim())
+        || (streamValue !== undefined && typeof streamValue !== 'boolean')) {
         return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security, observation);
       }
       // Bifröst's native ChatGPT passthrough always uses PassthroughStream,
@@ -247,7 +239,7 @@ export const makeGatewayAttemptAuthorizationService = (
         && route.destination === request.destination)) {
         return yield* sendBlock(request, 'STREAMING_ROUTE_NOT_ALLOWED', security, observation);
       }
-      const secretDetected = containsLikelySecret(bodyText);
+      const secretDetected = nativeResponsesContainsLikelySecret(request, finalBody);
       if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security, observation);
       if (request.bodySha256 !== claims.projectedBodySha256) {
         return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security, observation);
