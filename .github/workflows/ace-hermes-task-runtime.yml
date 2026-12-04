@@ -9,6 +9,7 @@ on:
       - 'test/hermes_worktree_routing_test.py'
       - 'test/hermes_worktree_plugin_probe.py'
       - 'test/hermes_native_cbm_probe.py'
+      - 'test/hermes_docker_worktree_probe.py'
       - 'test/hermes_native_cbm_source_view.py'
       - 'test/hermes_native_cbm_source_view.sh'
       - 'test/hermes_cbm_policy_test.py'
@@ -106,3 +107,15 @@ jobs:
           test "$left" != "$right"
           view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache"
           view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache"
+
+      - name: Exercise stock Hermes Docker execution with writable native worktrees
+        if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          # Public test fixture only, no agent credentials or provider requests.
+          image=mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+          docker pull "$image"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
+          "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
+            "$PWD/test/hermes_docker_worktree_probe.py" --upstream "$PWD/.cache/hermes-probe" \
+            --image "$digest"
