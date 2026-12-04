@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,8 +27,6 @@ type ResponsesV2Request struct {
 	DataClass       string
 	Provider        string
 	Model           string
-	Query           string
-	PolicyOnly      bool // Explicit local mode; never inferred from provider content.
 	DeadlineEpochMs int64
 	Body            []byte
 	Attestation     json.RawMessage
@@ -74,8 +71,6 @@ type PhysicalSendV2Request struct {
 	PreparedBodySHA256         string `json:"preparedBodySha256"`
 	PreparedBodySemanticSHA256 string `json:"-"`
 	ProjectionReceipt          string `json:"projectionReceipt"`
-	NoContextNeeded            bool   `json:"-"` // Trusted local legacy decision.
-	PolicyOnly                 bool   `json:"-"` // Trusted local policy-only decision.
 	DeadlineEpochMs            int64  `json:"deadlineEpochMs"`
 }
 
@@ -106,62 +101,6 @@ func normalizedJSON(body []byte) (map[string]any, error) {
 	return v, nil
 }
 
-// Verify the exact native input-item chain and every top-level non-input
-// setting (tools/reasoning/stream/store/opaque fields) survived unchanged.
-func validateNativeResponsesProjection(original, projected []byte) error {
-	before, err := normalizedJSON(original)
-	if err != nil {
-		return err
-	}
-	after, err := normalizedJSON(projected)
-	if err != nil {
-		return err
-	}
-	if before["store"] != false || after["store"] != false {
-		return errors.New("Responses projection requires explicit store:false")
-	}
-	beforeInput, ok := before["input"]
-	if !ok {
-		return errors.New("native Responses input missing")
-	}
-	afterInput, ok := after["input"].([]any)
-	if !ok {
-		return errors.New("native Responses output must use input array")
-	}
-	var prior []any
-	switch typed := beforeInput.(type) {
-	case string:
-		prior = []any{map[string]any{"role": "user", "content": typed}}
-	case []any:
-		prior = typed
-	default:
-		return errors.New("unsupported native Responses input")
-	}
-	if len(afterInput) != len(prior)+1 {
-		return errors.New("only one developer context item may be added")
-	}
-	dev, ok := afterInput[0].(map[string]any)
-	if !ok || len(dev) != 2 || dev["role"] != "developer" {
-		return errors.New("ACE context must be an isolated developer item")
-	}
-	context, ok := dev["content"].(string)
-	if !ok || !strings.Contains(context, "[ACE verified context]\n") ||
-		!strings.HasSuffix(context, "\n[/ACE verified context]") {
-		return errors.New("ACE context lacks verified evidence markers")
-	}
-	for i, item := range prior {
-		if !reflect.DeepEqual(item, afterInput[i+1]) {
-			return errors.New("projection changed protected tool/reasoning/input item")
-		}
-	}
-	delete(before, "input")
-	delete(after, "input")
-	if !reflect.DeepEqual(before, after) {
-		return errors.New("projection changed protected provider parameters")
-	}
-	return nil
-}
-
 // Decode a bounded PREPARED decision and check all original and projected
 // bytes. This is not a receipt granting permission to send to a provider.
 func ApplyNativeResponses(original []byte, decision ResponsesV2Decision) ([]byte, error) {
@@ -169,8 +108,7 @@ func ApplyNativeResponses(original []byte, decision ResponsesV2Decision) ([]byte
 	if decision.BaseBodySHA256 != hex.EncodeToString(sum[:]) {
 		return nil, errors.New("native Responses base digest mismatch")
 	}
-	if decision.Kind != "PREPARED" || (decision.ReasonCode != "VERIFIED_CONTEXT_ADDED" &&
-		decision.ReasonCode != "VERIFIED_NO_CONTEXT_NEEDED" && decision.ReasonCode != "POLICY_ONLY_PREPARED") {
+	if decision.Kind != "PREPARED" || decision.ReasonCode != "POLICY_ONLY_PREPARED" {
 		return nil, errors.New("native Responses projection is not prepared")
 	}
 	if strings.TrimSpace(decision.ProjectionReceipt) == "" || len(decision.ProjectionReceipt) > 16*1024 {
@@ -187,96 +125,41 @@ func ApplyNativeResponses(original []byte, decision ResponsesV2Decision) ([]byte
 	if decision.ProjectedBodySHA256 != hex.EncodeToString(out[:]) {
 		return nil, errors.New("native projected digest mismatch")
 	}
-	if decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED" || decision.ReasonCode == "POLICY_ONLY_PREPARED" {
-		if !bytes.Equal(original, body) {
-			return nil, errors.New("no-addition projection changed native body bytes")
-		}
-		decoded, err := normalizedJSON(body)
-		if err != nil || decoded["store"] != false {
-			return nil, errors.New("no-addition projection requires explicit store:false")
-		}
-		if decision.ReasonCode == "POLICY_ONLY_PREPARED" {
-			model, ok := decoded["model"].(string)
-			if !ok || model == "" { return nil, errors.New("policy-only native model missing") }
-			if err := validatePreparedNativeResponsesForDecision(body, model, true); err != nil { return nil, err }
-		}
-		return body, nil
+	if !bytes.Equal(original, body) {
+		return nil, errors.New("policy-only admission changed native body bytes")
 	}
-	if err := validateNativeResponsesProjection(original, body); err != nil {
-		return nil, err
-	}
+	decoded, err := normalizedJSON(body)
+	if err != nil { return nil, err }
+	model, ok := decoded["model"].(string)
+	if !ok || model == "" { return nil, errors.New("policy-only native model missing") }
+	if err := validatePreparedNativeResponses(body, model); err != nil { return nil, err }
 	return body, nil
 }
 
-// Keep the additive-only validator as a stable boundary for existing callers
-// and tests; no-context is allowed only by the trusted projection decision.
-func validatePreparedNativeResponses(projected []byte, model string) error {
-	return validatePreparedNativeResponsesForDecision(projected, model, false)
-}
-
-func validatePreparedNativeResponsesForDecision(projected []byte, model string, allowNoContext bool) error {
-	after, err := normalizedJSON(projected)
-	if err != nil {
-		return err
-	}
-	stream, hasStream := after["stream"]
-	if after["model"] != model || after["store"] != false {
+func validatePreparedNativeResponses(body []byte, model string) error {
+	value, err := normalizedJSON(body)
+	if err != nil { return err }
+	if value["model"] != model || value["store"] != false {
 		return errors.New("physical-send body changed its model or stateless mode")
 	}
-	if hasStream {
-		if _, ok := stream.(bool); !ok {
-			return errors.New("physical-send body has an invalid native stream flag")
-		}
+	if stream, present := value["stream"]; present {
+		if _, ok := stream.(bool); !ok { return errors.New("invalid native stream flag") }
 	}
 	for _, field := range []string{"previous_response_id", "conversation", "conversation_id", "thread_id"} {
-		if _, present := after[field]; present {
-			return errors.New("physical-send body contains uncertified provider state")
+		if _, present := value[field]; present { return errors.New("uncertified provider state") }
+	}
+	switch input := value["input"].(type) {
+	case string:
+		if strings.TrimSpace(input) == "" { return errors.New("native input is blank") }
+	case []any:
+		if len(input) == 0 { return errors.New("native input list is empty") }
+		for _, item := range input {
+			if _, ok := item.(map[string]any); !ok { return errors.New("invalid native input item") }
 		}
+	default:
+		return errors.New("native input is unsupported")
 	}
-	if allowNoContext {
-		// The gateway's signed projection receipt and prepared-body semantic
-		// digest remain mandatory even when no source evidence was needed.
-		// A raw, stateless native input may be either a string or an item array.
-		switch input := after["input"].(type) {
-		case string:
-			if strings.TrimSpace(input) == "" { return errors.New("no-context native input is blank") }
-		case []any:
-			if len(input) == 0 { return errors.New("no-context native item list is empty") }
-		default:
-			return errors.New("no-context native input is not supported")
-		}
-		return nil
-	}
-	items, ok := after["input"].([]any)
-	if !ok || len(items) < 2 {
-		return errors.New("physical-send body lacks its additive ACE context item")
-	}
-	aceItems := 0
-	for _, item := range items {
-		message, ok := item.(map[string]any)
-		if !ok || message["role"] != "developer" {
-			continue
-		}
-		content, _ := message["content"].(string)
-		if strings.Contains(content, "[ACE verified context]\n") && strings.Contains(content, "\n[/ACE verified context]") {
-			aceItems++
-		}
-	}
-	if aceItems != 1 {
-		return errors.New("physical-send body must contain exactly one ACE evidence item")
-	}
-	original := make(map[string]any, len(after))
-	for key, value := range after {
-		original[key] = value
-	}
-	originalItems := make([]any, len(items)-1)
-	copy(originalItems, items[1:])
-	original["input"] = originalItems
-	originalBytes, err := json.Marshal(original)
-	if err != nil {
-		return errors.New("physical-send body could not be validated")
-	}
-	return validateNativeResponsesProjection(originalBytes, projected)
+	return nil
 }
 
 // SemanticBodySHA256 hashes the provider request's parsed JSON value. Object
@@ -318,8 +201,7 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 	}
 	if len(req.Body) == 0 || int64(len(req.Body)) > maxBody ||
 		req.AgentSessionID == "" || req.WorkspaceID == "" || req.RequestID == "" ||
-		req.AttemptGroupID == "" || req.Provider == "" || req.Model == "" ||
-		(req.PolicyOnly && req.Query != "") || (!req.PolicyOnly && req.Query == "") {
+		req.AttemptGroupID != req.RequestID || req.Provider == "" || req.Model == "" {
 		return invalid, nil, errors.New("invalid native Responses projection identity or bounds")
 	}
 	if req.DeadlineEpochMs <= time.Now().UnixMilli() {
@@ -343,13 +225,8 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 		"dataClass": req.DataClass, "provider": req.Provider, "model": req.Model,
 		"bodyBase64": base64.StdEncoding.EncodeToString(req.Body),
 		"bodySha256": hex.EncodeToString(sum[:]),
-		"projectionMode": "bifrost_hook", "deadlineEpochMs": req.DeadlineEpochMs,
+		"projectionMode": "native_policy_only", "deadlineEpochMs": req.DeadlineEpochMs,
 		"attestation": req.Attestation,
-	}
-	if req.PolicyOnly {
-		envelope["projectionMode"] = "native_policy_only"
-	} else {
-		envelope["query"] = req.Query
 	}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
@@ -405,9 +282,6 @@ func (c Client) ProjectNativeResponsesAndApply(ctx context.Context, req Response
 			return invalid, nil, errors.New("native Responses BLOCK is missing a bounded reason")
 		}
 		return invalid, nil, &ProjectionDeniedError{ReasonCode: decision.ReasonCode}
-	}
-	if req.PolicyOnly != (decision.ReasonCode == "POLICY_ONLY_PREPARED") {
-		return invalid, nil, errors.New("native Responses preparation mode mismatch")
 	}
 	projected, err := ApplyNativeResponses(req.Body, decision)
 	if err != nil { return invalid, nil, err }
@@ -472,10 +346,10 @@ func (c Client) AuthorizeNativeResponsesAttempt(ctx context.Context, req Physica
 		return invalid, errors.New("physical-send attempt body is not the authorized stateless Responses body")
 	}
 	if !routeChanged {
-		if req.PolicyOnly && req.BodySHA256 != req.PreparedBodySHA256 {
+		if req.BodySHA256 != req.PreparedBodySHA256 {
 			return invalid, errors.New("policy-only physical body changed")
 		}
-		if err := validatePreparedNativeResponsesForDecision(req.Body, req.Model, req.NoContextNeeded || req.PolicyOnly); err != nil {
+		if err := validatePreparedNativeResponses(req.Body, req.Model); err != nil {
 			return invalid, fmt.Errorf("physical-send body validation failed: %w", err)
 		}
 		semanticDigest, err := SemanticBodySHA256(req.Body)
@@ -535,7 +409,7 @@ func (c Client) AuthorizeNativeResponsesAttempt(ctx context.Context, req Physica
 		}
 		return decision, nil
 	case "ALLOW":
-		if routeChanged {
+		if routeChanged || req.Destination != "https://chatgpt.com/backend-api/codex/responses" {
 			return invalid, errors.New("authorizer allowed a provider/model change bound to another projection receipt")
 		}
 		if decision.ReasonCode != "AUTHORIZED" || decision.Provider != req.Provider ||
