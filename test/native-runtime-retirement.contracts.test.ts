@@ -15,3 +15,10 @@ test('retired local lexical ranker and degraded context provider cannot reappear
   assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms)\b/u);
   await assert.rejects(readFile('src/adapters/local-context-provider.ts', 'utf8'), { code: 'ENOENT' });
 });
+
+test('policy runtime has no automatic code retrieval or indexing composition', async () => {
+  const runtime = await readFile('src/bin/ace-runtime.ts', 'utf8');
+  assert.doesNotMatch(runtime, /\b(?:makeCodebaseMemoryGraph|makeCodebaseMemoryStructuralPort|buildLocalCodeIndex|makeNativeCbmContextProvider|makeWorkspaceSync|makeContextTransformService|makeContextAssembler|candidateLimit|observeWorkspace)\b/u);
+  assert.match(runtime, /makeGatewayAttemptAuthorizationService\(gatewaySecurity\)/u);
+  assert.match(runtime, /startContextRpcHttpServer\(\{ projectResponses, authorizePhysicalSend \}\)/u);
+});

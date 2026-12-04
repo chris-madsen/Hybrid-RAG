@@ -8,7 +8,6 @@ import { Effect } from 'effect';
 import { exportCodexHistory } from '../src/adapters/codex-session-history.js';
 import { makeAsyncFileMemoryArchive } from '../src/adapters/file-memory-archive.js';
 import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
-import { makeLocalContextProvider } from '../src/adapters/local-context-provider.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { cbmOutlineToAnalysis } from '../src/adapters/codebase-memory-structural.js';
 import { makeTypeScriptLanguageServicePort } from '../src/adapters/typescript-language-service.js';
@@ -59,19 +58,6 @@ test('DBC-02 parsed TS function has an exact span, not a whole-file-per-symbol p
   assert.equal(match.sourceDigest, sha(Buffer.from(full)));
   assert.ok(!match.text.includes('unrelated line'));
 
-  const requestFiles = {
-    ...files,
-    snapshot: () => { throw new Error('retrieval must not snapshot the entire worktree'); },
-  };
-  const provider = makeLocalContextProvider({
-    workspaceId, rootPath: root, files: requestFiles, index: indexed.index,
-    newRequestId: () => 'dbc02-retrieval',
-  });
-  const bundle = mustOk(await Effect.runPromise(provider.search({
-    workspaceId, query: 'reconnect', includeDocs: false, includeMemory: false,
-  })));
-  assert.equal(bundle.evidence[0]?.content, functionText + '\n');
-  assert.equal(bundle.complete, false, 'local fallback is not an approved Qdrant semantic provider');
 });
 
 test('DBC-06 a missing required source makes context incomplete even with fresh evidence', () => {
@@ -131,14 +117,15 @@ test('DBC-11 deleting one episode never deletes shared content needed by another
 
 test('native CBM is the single production structural owner', async () => {
   const runtime = await readFile(join(process.cwd(), 'src/bin/ace-runtime.ts'), 'utf8');
-  assert.match(runtime, /makeCodebaseMemoryStructuralPort/u);
+  assert.doesNotMatch(runtime, /makeCodebaseMemoryStructuralPort|makeCodebaseMemoryGraph|buildLocalCodeIndex|makeNativeCbmContextProvider/u);
   assert.doesNotMatch(runtime, /makeAstGrepStructuralPort|buildRepoMapDelta|makeRepoMapService/u);
 });
 
 test('Bifröst-only composition cannot start an optional model tool transport', async () => {
   const runtime = await readFile(join(process.cwd(), 'src/bin/ace-runtime.ts'), 'utf8');
   const gateway = await readFile(join(process.cwd(), 'src/transport/context-rpc-http.ts'), 'utf8');
-  assert.match(runtime, /const projection = makeResponsesProjectionService\(contextBridge, gatewaySecurity, benchmarkTrace\?\.recordProjection\)/u);
+  assert.match(runtime, /const projection = makeResponsesProjectionService\(/u);
+  assert.doesNotMatch(runtime, /makeContextTransformService|makeContextAssembler/u);
   assert.match(runtime, /const attemptAuthorization = makeGatewayAttemptAuthorizationService\(gatewaySecurity\)/u);
   assert.match(runtime, /startContextRpcHttpServer\(\{ projectResponses, authorizePhysicalSend \}\)/u);
   assert.match(gateway, /\/internal\/ace-context\/v3\/project/u);
