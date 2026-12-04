@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const optionalStat = async (path: string) => {
@@ -21,9 +21,17 @@ const assertOverlayInputs = async (task: string): Promise<void> => {
     throw new Error('BLOCKED: task environment directory must not be a symlink');
   }
 };
-const inside = (parent: string, child: string): boolean => {
+const isInside = (parent: string, child: string): boolean => {
   const path = relative(parent, child);
   return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith('../') && !path.startsWith('..\\'));
+};
+
+// Resolve the nearest existing ancestor before creating any directories.
+const resolveOverlayTarget = async (path: string): Promise<string> => {
+  if (await optionalStat(path) !== undefined) return realpath(path);
+  const parent = dirname(path);
+  if (parent === path) throw new Error('BLOCKED: runtime task overlay has no existing ancestor');
+  return join(await resolveOverlayTarget(parent), basename(path));
 };
 
 export interface PinnedTaskImageOverlay {
@@ -72,10 +80,15 @@ export const stagePinnedTaskImageOverlay = async (
   const effectiveToml = [...before, `docker_image = "${resolvedImageReference}"`, ...inside, ...after].join('\n');
   // Check lexical and canonical placement before copying. A symlinked
   // output parent must not turn a derivative into a source-tree mutation.
-  if (inside(canonicalSource, resolve(target))) throw new Error('BLOCKED: runtime task overlay must be outside the source task');
-  await mkdir(join(target, '..'), { recursive: true });
-  const canonicalTarget = join(await realpath(join(target, '..')), relative(join(target, '..'), target));
-  if (inside(canonicalSource, canonicalTarget)) throw new Error('BLOCKED: runtime task overlay must be outside the source task');
+  const canonicalTarget = await resolveOverlayTarget(resolve(target));
+  if (isInside(canonicalSource, resolve(target)) || isInside(canonicalSource, canonicalTarget)) {
+    throw new Error('BLOCKED: runtime task overlay must be outside the source task');
+  }
+  await mkdir(dirname(canonicalTarget), { recursive: true });
+  if (await realpath(dirname(canonicalTarget)) !== dirname(canonicalTarget)) {
+    throw new Error('BLOCKED: runtime task overlay parent changed during staging');
+  }
+  await mkdir(canonicalTarget);
   await cp(canonicalSource, canonicalTarget, { recursive: true, force: false, errorOnExist: true, dereference: false });
   // Recheck the copied leaves before any mutation; do not follow a copied
   // symlink if the authoritative input changed during copying.

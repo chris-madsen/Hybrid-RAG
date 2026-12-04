@@ -63,6 +63,8 @@ test('pinned task overlay never mutates authoritative inputs through symbolic li
     await symlink(source, join(root, 'output-link'));
     await assert.rejects(() => stagePinnedTaskImageOverlay(source, join(root, 'output-link', 'derived'), reference, digest), /outside the source task/u);
     assert.equal(existsSync(join(source, 'derived')), false);
+    await assert.rejects(() => stagePinnedTaskImageOverlay(source, join(root, 'output-link', 'new-parent', 'derived'), reference, digest), /outside the source task/u);
+    assert.equal(existsSync(join(source, 'new-parent')), false);
     assert.equal(await readFile(join(source, 'task.toml'), 'utf8'), toml);
   } finally {
     await rm(root, { recursive: true, force: true });
