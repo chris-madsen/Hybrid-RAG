@@ -335,7 +335,7 @@ assert len(relay_calls) == 1, "the rejected child must not reach the Gateway"
 print("K3s task-shell workspace routing and child isolation: PASS")
 """
     subprocess.run(
-        [sys.executable, "-B", "-c", k3s_script, str(UPSTREAM)],
+        [sys.executable, "-B", "-c", k3s_script, str(UPSTREAM), str(ROOT)],
         env=env,
         cwd=ROOT,
         check=True,

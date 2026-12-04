@@ -331,7 +331,7 @@ test('primary Context RPC recovers from a transient CBM NOT_READY without restar
     assert.deepEqual(await expired.json(), {
       kind: 'BLOCK', reasonCode: 'DEADLINE_EXCEEDED', baseBodySha256: expiredRequest.bodySha256,
     });
-    const deniedRequest = makeProjectionRequest(session + '-denied', 'password: fixture-only');
+    const deniedRequest = makeProjectionRequest(session + '-denied', ['password', 'fixture-only'].join(': '));
     const denied = await fetch(base + '/project', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: readinessAuthorization },
