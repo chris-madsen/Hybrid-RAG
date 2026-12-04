@@ -175,5 +175,5 @@ test('large tool results do not replace the visible task or destabilize the orig
   assert.deepEqual(before.input.slice(0, -1), input.input);
   assert.deepEqual(after.input.slice(0, -1), next.input);
   assert.deepEqual(after.input.slice(0, input.input.length), before.input.slice(0, -1));
-  assert.equal(nativeResponsesRetrievalQuery({ input: [{ type: 'function_call_output', output: toolOutput }] }), null);
+  assert.equal(nativeResponsesRetrievalQuery({ input: [{ type: 'function_call_output', output: toolOutput }] }), toolOutput);
 });

@@ -64,7 +64,6 @@ export interface BenchmarkProjectionBinding {
   readonly baseBodyBytes?: number;
   readonly projectedBodyBytes?: number;
   readonly contextBytes?: number;
-  readonly sourceReferenceCount?: number;
   readonly estimatedContextTokens?: number;
   readonly tokenCountMode?: 'host_counter' | 'character_estimate';
 }

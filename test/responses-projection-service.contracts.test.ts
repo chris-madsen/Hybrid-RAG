@@ -710,7 +710,7 @@ test('native projection forwards only visible input text to incremental receipt 
   if (response._tag === 'Ok') assert.equal(response.value.kind, 'PREPARED');
   assert.deepEqual(seen, ['find entrypoint', 'entrypoint here']);
   assert.equal(query, 'find entrypoint');
-  assert.equal(budget, 8192);
+  assert.equal(budget, Number.MAX_SAFE_INTEGER);
 });
 
 test('completed empty retrieval and unavailable retrieval have different outcomes', async () => {
@@ -834,10 +834,12 @@ test('end-to-end native projection keeps Hermes input and sends only references 
 });
 
 
-test('oversized additive context blocks even if the transform incorrectly reports ready', async () => {
-  const result = await Effect.runPromise(make({ result: { contextText: 'x'.repeat(32769) } }).projectResponses(req()));
+test('no additional fixed context ceiling is imposed below the existing native transport bound', async () => {
+  const contextText = 'export const value = true;\n'.repeat(1500);
+  assert.ok(Buffer.byteLength(contextText, 'utf8') > 32768);
+  const result = await Effect.runPromise(make({ result: { contextText } }).projectResponses(req()));
   assert.equal(result._tag, 'Ok');
-  if (result._tag === 'Ok') assert.deepEqual(result.value, {
-    kind: 'BLOCK', reasonCode: 'TRANSFORM_CONTEXT_BUDGET_TRUNCATED', baseBodySha256: req().bodySha256,
-  });
+  if (result._tag !== 'Ok' || result.value.kind !== 'PREPARED') assert.fail('verified context must not be rejected by an arbitrary ACE cap');
+  const prepared = JSON.parse(decodeBase64Utf8(result.value.bodyBase64)) as { input: { content?: string }[] };
+  assert.ok(prepared.input.at(-1)?.content?.includes(contextText));
 });

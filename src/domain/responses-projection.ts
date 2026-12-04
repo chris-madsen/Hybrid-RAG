@@ -140,22 +140,10 @@ export const bodyQueryMatches = (body: Record<string, unknown>, query: string): 
 export const nativeResponsesRetrievalQuery = (body: Record<string, unknown>): string | null => {
   const task = latestUserQuery(body);
   if (task !== null && task.trim()) return task;
-  // Output-only continuations have no visible task anchor. Retain the existing
-  // compatibility path only for bounded text, not an arbitrary source dump.
-  const fallback = visibleQuery(body);
-  return fallback !== null && Buffer.byteLength(fallback, 'utf8') <= 4096 ? fallback : null;
+  // Legacy output-only compatibility: no visible user task is available.
+  // This is not a native CBM planning mechanism.
+  return visibleQuery(body);
 };
-
-export const nativeResponsesSourceReaderAdvertised = (body: Readonly<Record<string, unknown>>): boolean =>
-  Array.isArray(body.tools) && body.tools.some((tool: unknown) => {
-    if (!object(tool) || tool.type !== 'function' || tool.name !== 'terminal' || !object(tool.parameters)) return false;
-    const properties = tool.parameters.properties;
-    return object(properties) && object(properties.command) && properties.command.type === 'string';
-  });
-
-export const nativeResponsesDeliveryIntent = (query: string): 'inspect' | 'locate' =>
-  /\b(?:full|exact|complete|entire)\s+(?:source|code|body|implementation)\b|\b(?:function|method|class)\s+body\b/iu.test(query)
-    ? 'inspect' : 'locate';
 
 /**
  * Only text actually visible in this native Responses input. Never infer

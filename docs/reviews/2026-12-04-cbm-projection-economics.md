@@ -1,27 +1,29 @@
-# CBM integration economics: source audit and corrective candidate
+# CBM integration economics: source audit and narrowed corrective candidate
 
 ## Observation and limits
 
-The D5-r1 attempt 4 report records 1,218,230 total ACE tokens versus 379,515 baseline (3.21x), and 1,139,424 versus 63,326 uncached prompt tokens (17.99x). Treatment used 18 model responses versus 11, and 23 terminal calls versus 18. D1-r3 attempt 2 reports 35,127 versus 60,873 total tokens, but uncached prompt input differs by only 422 tokens. Both rows remain descriptive, not accepted economics. The private per-request raw artifacts and live cluster are not available in this review environment.
+D5-r1 attempt 4 reports 1,218,230 total ACE tokens versus 379,515 baseline (3.21x), and 1,139,424 versus 63,326 uncached prompt tokens (17.99x). Treatment used 18 model responses versus 11 and 23 terminal calls versus 18. These are descriptive observations; private per-request raw artifacts and the live cluster are not available in this review environment.
 
-Upstream's [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md) compares graph tools against file exploration. The [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md) expects different operations for D1–D5 (search, graph traversal, exact snippets, architecture, semantic search). ACE is an automatic additive projector, not that graph-tool agent. The published 120x figure is a distinct five-query observation, not a universal target or reproducible result with the available inputs.
+The pinned [CBM design](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/README.md#how-it-works) explicitly puts operation selection in the MCP client/agent. CBM itself provides native graph, ranking, compact output, exact source lookup and continuation. The [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md) exercises different native operations rather than one mandatory top-k search. The published 120x figure is a distinct five-query observation, not a universal target.
 
 ## Static root causes at 8bfa1a3
 
-- Every tool result became the next CBM search query, including full file and grep output, instead of the visible user task.
-- Every request added a potentially different developer message at input index zero, disrupting the native transcript prefix and therefore likely reducing cache reuse. Actual provider cache behavior still needs measurement.
-- Native Gateway passed Number.MAX_SAFE_INTEGER as the evidence budget; code-only retrieval materialized entire ranked spans because native expansion handles were retired. This could create very large additive contexts. No per-request byte/token attribution is present in the published D5 aggregate.
-- The explicit semantic concept in a mixed natural-language/symbol query was overridden by the generic exact-locator rule.
-- The default provider calls search_graph and reads ranked source; it does not yet execute the complete upstream D1–D5 graph operation repertoire. This remains a distinct capability gap, not authorization to add a model-facing CBM tool.
+- Every tool result became the next CBM search query instead of the visible user task.
+- Every request added a potentially different developer message at input index zero, disrupting the native transcript prefix. The provider-cache effect requires live measurement.
+- Native code retrieval automatically calls search_graph and materializes ranked spans; the application does not implement the upstream agent-selected graph exploration loop.
+- The application-owned planNativeCbmSearchMode uses locator heuristics, a stop-word list and keyword limits. This is not upstream operation selection.
+- Bifröst owns the provider transport and policy hook, not semantic ranking. The current projection hook does initiate retrieval on each model request.
 
-## Corrective contract
+## Owner correction (2026-12-04)
 
-Preserve the visible task as the retrieval anchor; legacy exact wire-query validation remains body-bound and output-only continuations are bounded. Put the verified evidence at the end of the original input chain; both Go validators must preserve the complete original input prefix and protected provider fields. Keep the native Responses contract, receipt/attempt authorization, privacy, source verification and fail-closed behavior.
+Do not add independent semantic routing or fixed context ceilings in ACE to force token reductions. The previous PR candidate's 8192 estimated token/32 KiB context caps, 4096-byte fallback bound, terminal-schema heuristic, source-reference delivery mode and explicit-concept regex have been withdrawn. Preserve full verified context under the pre-existing protocol bounds; do not infer source-reader capability from a tool schema. No production claim is made. Existing main-branch retrieval heuristics are not endorsed as the final architecture.
 
-Bound additive evidence to 8192 estimated assembly tokens and 32 KiB context UTF-8 bytes (local budget, not model tokenizer/window). For navigation with an advertised native terminal, retain all verified ranked citations, inline at most two short bodies and label other bodies explicitly not delivered. No new tool/handle, no fabricated source bytes. Full/explicit exact source requests and clients without that reader remain lossless or block on budget. Actual terminal availability and matching workspace must be verified by the operator; a schema is not attestation. Respect explicit semantic concepts with the existing native CBM semantic mode; no new ranker or provider.
+This narrowed PR retains only the original transcript prefix, visible-user task anchoring for the existing compatibility path, and source-redacted byte telemetry. It does not claim to implement native CBM exploration. Output-only requests retain pre-existing compatibility. The existing required retrieval and policy checks are not weakened. ACE and Bifröst must be deployed together for the suffix-placement invariant.
 
-Record query digest, ingress/projected bytes, context bytes, estimate mode and source-reference count in the existing projection evidence. These are not provider usage. Preserve historical benchmark artifacts; fresh paired trials require verified workspace isolation, matched settings and independent quality, with per-request input/cached/output counters and receipt-correlated byte observations.
+## Architecture decision still required
 
-## Verification and release
+The existing AGENTS.md prohibits agent/model-selected CBM tools and assigns operation selection to ACE. That is incompatible with upstream's original MCP agent loop unless the owner explicitly revises the earlier decision. The owner now requires upstream-native behavior and a transport-only Bifröst. The preferred proposal is Hermes' existing native MCP client connected to the pinned workspace-scoped CBM runtime, with Bifröst remaining the single LLM egress route. Do not invent a second semantic planner, synthetic tool responses or redundant context-injection path. Before implementing, explicitly reconcile the old prohibition, worktree/project binding, source-policy and final-send authorization, and read-only versus mutating native tools. Preserve the existing source isolation and security invariants.
 
-Regression cases cover stable prefixes, task anchor after large tool output, bounded output-only compatibility, oversize denial, native navigation versus inspect/no reader, and explicit semantic concepts. Source audit is static; target symptom has not been reproduced live. Run focused CI and the pinned real CBM suite, then real Hermes/Bifröst paired trials in fresh task environments. Compare accepted quality, calls, input/cached/output tokens, latency and all failures. Do not tune against frozen holdout labels or assert a 5x/120x improvement from byte reduction. No provider egress or live operator changes were performed for this candidate.
+## Verification
+
+Run the focused PR gate on the exact new head. The earlier candidate's results do not certify the narrowed change. Live Hermes/CBM integration and paired token/quality experiments remain NOT RUN here. No benchmark or production approval is implied.

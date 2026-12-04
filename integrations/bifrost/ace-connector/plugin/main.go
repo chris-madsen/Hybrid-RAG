@@ -522,14 +522,11 @@ func nativeResponsesQuery(raw json.RawMessage) (string, bool) {
 		}
 	}
 	// A continuation may contain only a tool result. Preserve the existing
-	// bounded compatibility case without using full source dumps as queries.
+	// compatibility case when no user task is visible.
 	for i := len(items) - 1; i >= 0; i-- {
 		var kind, output string
 		_ = json.Unmarshal(items[i]["type"], &kind)
 		if kind == "function_call_output" && json.Unmarshal(items[i]["output"], &output) == nil && strings.TrimSpace(output) != "" {
-			if len(output) > 4096 {
-				return "", false
-			}
 			return output, true
 		}
 	}

@@ -249,21 +249,3 @@ test('AR06 Native Responses source map never promises the retired model-invoked 
   });
   assert.doesNotMatch(contextTransportText(reused as unknown as Readonly<Record<string, unknown>>), /ace_expand/u);
 });
-
-test('advertised native reader permits explicit verified navigation references, not fake expansion handles', () => {
-  const native = { ...bundle, evidence: evidence.map((item) => {
-    const { expansionHandle, ...rest } = item;
-    assert.ok(expansionHandle);
-    return rest;
-  }) };
-  const compact = projectContextForDelivery(native, 'locate', { nativeSourceReaderAdvertised: true });
-  assert.equal(compact.evidence.length, native.evidence.length);
-  assert.equal(compact.evidence[0]?.content, bodies[0]);
-  assert.equal(compact.evidence[1]?.content, bodies[1]);
-  assert.equal(compact.evidence[2]?.contentDelivery, 'source_reference');
-  assert.equal(compact.evidence[2]?.expansionHandle, undefined);
-  assert.equal(compact.evidence[2]?.citation, native.evidence[2]?.citation);
-  assert.ok((compact.deliveryMetrics?.newContextBytes ?? Infinity) < (compact.deliveryMetrics?.initialEvidenceBytes ?? 0) / 3);
-  assert.equal(projectContextForDelivery(native, 'inspect', { nativeSourceReaderAdvertised: true }).evidence[2]?.content, bodies[2]);
-  assert.equal(projectContextForDelivery(native, 'locate').evidence[2]?.content, bodies[2]);
-});

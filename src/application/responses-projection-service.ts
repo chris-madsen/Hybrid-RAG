@@ -6,7 +6,7 @@ import { ok, type Result } from '../domain/result.js';
 import type { DomainError } from '../domain/errors.js';
 import {
   addVerifiedContextToResponses, bodyQueryMatches, decodeNativeResponsesBody, nativeResponsesVisibleText,
-  nativeResponsesRetrievalQuery, nativeResponsesSourceReaderAdvertised, nativeResponsesDeliveryIntent,
+  nativeResponsesRetrievalQuery,
   validateResponsesProjectionRequest, type ResponsesProjectionDecision,
   type ResponsesProjectionRequest,
 } from '../domain/responses-projection.js';
@@ -22,9 +22,6 @@ import { sha256, type BenchmarkProjectionBinding } from '../domain/retrieval-ben
 export interface ResponsesProjectionService {
   readonly projectResponses: (value: unknown) => Effect.Effect<Result<ResponsesProjectionDecision, DomainError>>;
 }
-// Local additive-evidence budget, not the provider's context window or exact tokenizer.
-const projectionBudgetTokens = 8192;
-const projectionMaxContextBytes = 32 * 1024;
 const block = (req: ResponsesProjectionRequest, reasonCode: string): Result<ResponsesProjectionDecision, DomainError> =>
   ok({ kind: 'BLOCK', reasonCode, baseBodySha256: req.bodySha256 });
 const classify = (req: ResponsesProjectionRequest): readonly DataClass[] => {
@@ -119,9 +116,7 @@ export const makeResponsesProjectionService = (
     const timed = yield* Effect.timeoutOption(context.transform({
       schemaVersion: 1, requestId: request.requestId, sessionId: request.agentSessionId,
       turnId: request.attemptGroupId, workspaceId: request.workspaceId,
-      query: retrievalQuery, budgetTokens: projectionBudgetTokens,
-      intent: nativeResponsesDeliveryIntent(retrievalQuery),
-      nativeSourceReaderAdvertised: nativeResponsesSourceReaderAdvertised(body.value),
+      query: retrievalQuery, budgetTokens: Number.MAX_SAFE_INTEGER,
       sourceObligations: { required: ['code'] },
       visibleNativeInputText: nativeResponsesVisibleText(body.value),
     }), Math.min(remainingMs, 2_147_483_647));
@@ -130,9 +125,6 @@ export const makeResponsesProjectionService = (
     if (transformed._tag === 'Err') return block(request, transformed.error.code);
     if (request.deadlineEpochMs <= Date.now()) return block(request, 'DEADLINE_EXCEEDED');
     const result = transformed.value;
-    if (Buffer.byteLength(result.contextText, 'utf8') > projectionMaxContextBytes) {
-      return block(request, 'TRANSFORM_CONTEXT_BUDGET_TRUNCATED');
-    }
     if (result.requestId !== request.requestId || result.sessionId !== request.agentSessionId
       || result.turnId !== request.attemptGroupId || result.workspaceId !== request.workspaceId) {
       return block(request, 'TRANSFORM_IDENTITY_MISMATCH');
@@ -152,7 +144,6 @@ export const makeResponsesProjectionService = (
       retrievalQuerySha256: sha256(retrievalQuery),
       baseBodyBytes: Buffer.from(request.bodyBase64, 'base64').length,
       contextBytes: Buffer.byteLength(result.contextText, 'utf8'),
-      sourceReferenceCount: result.evidence.filter((item) => item.contentDelivery === 'source_reference').length,
       estimatedContextTokens: result.estimatedTokens,
       tokenCountMode: result.tokenCountMode,
     };
