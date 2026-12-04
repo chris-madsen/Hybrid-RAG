@@ -114,6 +114,16 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
       cost_usd: 0.005,
     }, projectionRequestId);
     writeHermesSession(aceTrialDirectory, 4);
+    const attemptId = 'bf-attempt-' + 'b'.repeat(32);
+    const auditRecord = {
+      component: 'gateway-physical-send', correlationId: attemptId, outcome: 'allowed',
+      physicalSend: {
+        attemptId, requestId: projectionRequestId, workspaceId: 'ws-one', bodySha256: digest('1'),
+        nativeInput: { receiptPurpose: 'native_policy_only', sessionIdSha256: digest('2'), functionHistoryStatus: 'PARTIAL' },
+      },
+    };
+    writeFileSync(join(aceTrialDirectory, 'agent', 'gateway-policy-audit.jsonl'),
+      [auditRecord, auditRecord, { ...auditRecord, outcome: 'denied' }].map((record) => JSON.stringify(record)).join('\n') + '\n');
     const nativeAggregate = join(nativeRoot, 'aggregate.json');
     const aceAggregate = join(aceRoot, 'aggregate.json');
     writeFileSync(nativeAggregate, JSON.stringify({ n_total_trials: 1 }));
@@ -151,6 +161,14 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
     };
     assert.deepEqual(sessionUsage.trials.map((trial) => [trial.toolCallCount, trial.toolResultCount]), [[2, 2], [4, 4]]);
     assert.ok(sessionUsage.trials.every((trial) => trial.toolLoopStatus === 'complete'));
+    const diagnostic = (sessionUsage.trials[1] as unknown as { nativeAdmissionAudit: Record<string, unknown> }).nativeAdmissionAudit;
+    assert.equal(diagnostic.status, 'DIAGNOSTIC_ONLY');
+    assert.equal(diagnostic.observedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.allowedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.deniedAuthorizationAttempts, 1);
+    assert.equal(diagnostic.visibleHistoryPartial, true);
+    assert.equal(diagnostic.nativeExecutionAttribution, 'UNKNOWN');
+    assert.equal(diagnostic.providerDelivery, 'UNKNOWN');
     assert.equal(metrics.tokenRatio, null, 'projection and retrieval traces cannot attribute model-bound savings');
     assert.equal(metrics.aceCorrelatedCalls, 0);
 

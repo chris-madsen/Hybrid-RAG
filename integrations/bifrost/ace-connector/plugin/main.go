@@ -37,6 +37,8 @@ const (
 )
 
 var projectionClient connector.Client
+// Temporary operator-selected transition mode; never read from ingress headers.
+var nativePolicyOnly bool
 var defaultWorkspaceID string
 var workspaceRoutingKey []byte
 
@@ -59,6 +61,7 @@ type projectionBinding struct {
 	preparedBodySemanticSHA256 string
 	projectionReceipt          string
 	noContextNeeded            bool
+	policyOnly                 bool
 	deadlineEpochMs            int64
 	ingressPath                string
 }
@@ -76,9 +79,21 @@ func Init(config any) error {
 		return errors.New("ACE Bifröst source commit provenance is unavailable")
 	}
 	endpoint := os.Getenv("ACE_CONTEXT_RPC_URL")
+	policyOnly := false
 	if values, ok := config.(map[string]any); ok {
 		if _, deprecated := values["responses_projection_url"]; deprecated {
 			return errors.New("deprecated responses_projection_url is unsupported; configure context_rpc_url for the v3 ACE context contract")
+		}
+		if configured, present := values["preparation_mode"]; present {
+			value, ok := configured.(string)
+			if !ok { return errors.New("ACE preparation_mode must be a string") }
+			switch value {
+			case "native_policy_only":
+				policyOnly = true
+			case "bifrost_hook":
+			default:
+				return errors.New("unsupported ACE preparation_mode")
+			}
 		}
 		if configured, present := values["context_rpc_url"]; present {
 			value, ok := configured.(string)
@@ -119,6 +134,7 @@ func Init(config any) error {
 		return errors.New("ACE_BIFROST_WORKSPACE_ID must identify the primary workspace")
 	}
 	workspaceRoutingKey = routingKey
+	nativePolicyOnly = policyOnly
 	return nil
 }
 
@@ -358,9 +374,16 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	if err := json.Unmarshal(body["model"], &rawModel); err != nil || rawModel == "" {
 		return errorResponse(400, "native Responses model must be explicitly specified"), nil
 	}
-	query, ok := nativeResponsesQuery(body["input"])
-	if !ok {
-		return errorResponse(422, "native Responses input contains no visible query"), nil
+	// The native path has no search query obligation. Only the retained legacy
+	// mode extracts a query; a policy-only denial can never retry that mode.
+	policyOnly := nativePolicyOnly
+	var query string
+	if !policyOnly {
+		var ok bool
+		query, ok = nativeResponsesQuery(body["input"])
+		if !ok {
+			return errorResponse(422, "native Responses input contains no visible query"), nil
+		}
 	}
 	if defaultWorkspaceID == "" {
 		return errorResponse(503, "ACE workspace identity is unavailable"), nil
@@ -398,7 +421,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	var requestCtx context.Context = ctx
 	client := projectionClient
 	projectionTimeout := 30 * time.Second
-	if strings.HasPrefix(workspaceID, "hermes-worktree:") {
+	if !policyOnly && strings.HasPrefix(workspaceID, "hermes-worktree:") {
 		projectionTimeout = 180 * time.Second
 		client.ProjectionTimeout = projectionTimeout
 	}
@@ -406,7 +429,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 	decision, projected, err := client.ProjectNativeResponsesAndApply(requestCtx, connector.ResponsesV2Request{
 		RequestID: requestID, AttemptGroupID: requestID, AgentSessionID: session,
 		WorkspaceID: workspaceID, DataClass: "private",
-		Provider: provider, Model: normalizedModel, Query: query, DeadlineEpochMs: deadline,
+		Provider: provider, Model: normalizedModel, Query: query, PolicyOnly: policyOnly, DeadlineEpochMs: deadline,
 		Body: normalizedBody, Attestation: attestation,
 	})
 	if err != nil {
@@ -429,6 +452,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 		model: normalizedModel, preparedBodySHA256: decision.ProjectedBodySHA256,
 		preparedBodySemanticSHA256: semanticDigest, projectionReceipt: decision.ProjectionReceipt,
 		noContextNeeded: decision.ReasonCode == "VERIFIED_NO_CONTEXT_NEEDED",
+		policyOnly: policyOnly,
 		deadlineEpochMs: deadline, ingressPath: req.Path,
 	}
 	guard := schemas.PhysicalSendGuard{
@@ -453,6 +477,7 @@ func prepareNativeResponses(ctx *schemas.BifrostContext, req *schemas.HTTPReques
 				PreparedBodySemanticSHA256: binding.preparedBodySemanticSHA256,
 				ProjectionReceipt:          binding.projectionReceipt, DeadlineEpochMs: binding.deadlineEpochMs,
 				NoContextNeeded: binding.noContextNeeded,
+				PolicyOnly: binding.policyOnly,
 			})
 			if authorizeErr != nil {
 				return providerUtils.NewPhysicalSendAuthorizationError(503, "AUTHORIZATION_UNAVAILABLE", authorizeErr)

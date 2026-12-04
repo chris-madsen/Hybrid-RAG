@@ -76,6 +76,10 @@ const readResponsesProjections = async (
       || !decision || !['PREPARED', 'BLOCK'].includes(String(kind)) || requestId === undefined) {
       throw new Error(`BLOCKED: malformed native Responses projection evidence ${index + 1}`);
     }
+    if (parsed.projectionMode === 'native_policy_only' || decision.reasonCode === 'POLICY_ONLY_PREPARED'
+      || parsed.reasonCode === 'POLICY_ONLY_PREPARED') {
+      throw new Error('BLOCKED: native policy-only admission requires native execution attribution; legacy projection ledger is not evidence');
+    }
     if (requests.has(requestId)) throw new Error('BLOCKED: duplicate native Responses projection request identity');
     requests.add(requestId);
     return parsed;

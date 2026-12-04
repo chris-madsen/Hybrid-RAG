@@ -617,10 +617,10 @@ func TestInitRejectsMissingBifrostBuildProvenance(t *testing.T) {
 
 func TestInitValidatesContextV3URLAndRejectsStaleConfigAtStartup(t *testing.T) {
 	originalACE, originalBifrost := aceSourceCommit, aceBifrostCommit
-	originalClient, originalWorkspace := projectionClient, defaultWorkspaceID
+	originalClient, originalWorkspace, originalMode := projectionClient, defaultWorkspaceID, nativePolicyOnly
 	t.Cleanup(func() {
 		aceSourceCommit, aceBifrostCommit = originalACE, originalBifrost
-		projectionClient, defaultWorkspaceID = originalClient, originalWorkspace
+		projectionClient, defaultWorkspaceID, nativePolicyOnly = originalClient, originalWorkspace, originalMode
 	})
 	aceSourceCommit, aceBifrostCommit = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	t.Setenv("ACE_CONTEXT_RPC_URL", "http://127.0.0.1:8765/internal/ace-context/v3/project")
@@ -642,26 +642,58 @@ func TestInitValidatesContextV3URLAndRejectsStaleConfigAtStartup(t *testing.T) {
 	if err := Init(map[string]any{"context_rpc_url": "http://127.0.0.1:8765/internal/ace-context/v3/project"}); err != nil {
 		t.Fatalf("valid co-located ACE v3 sidecar must be accepted: %v", err)
 	}
+	if nativePolicyOnly { t.Fatal("existing configuration must not silently switch mode") }
+	for _, mode := range []any{"invalid", true, []string{"native_policy_only"}} {
+		if err := Init(map[string]any{"preparation_mode": mode}); err == nil {
+			t.Fatal("invalid preparation mode must fail at startup")
+		}
+	}
+	if err := Init(map[string]any{"preparation_mode": "native_policy_only"}); err != nil || !nativePolicyOnly {
+		t.Fatalf("explicit native mode was not selected: %v", err)
+	}
 }
 
 func TestChatGPTSubscriptionPassthroughUsesExistingNativePluginAndTerminalGuard(t *testing.T) {
+	for _, policyOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("policy-only=%t", policyOnly), func(t *testing.T) {
+			checkChatGPTSubscriptionFinalWire(t, policyOnly)
+		})
+	}
+}
+
+func checkChatGPTSubscriptionFinalWire(t *testing.T, policyOnly bool) {
 	model := "gpt-5.6-sol"
 	original := []byte(`{"model":"gpt-5.6-sol","store":false,"stream":false,"input":[{"role":"user","content":"find entrypoint"}]}`)
 	projected := []byte(`{"model":"gpt-5.6-sol","store":false,"stream":false,"input":[{"role":"developer","content":"[ACE verified context]\nsource reference\n[/ACE verified context]"},{"role":"user","content":"find entrypoint"}]}`)
+	reason, mode := "VERIFIED_CONTEXT_ADDED", "bifrost_hook"
+	if policyOnly {
+		// No visible query: opaque reasoning, tool-call replay, and a
+		// structured tool result must survive the native transport verbatim.
+		original = []byte(`{"model":"gpt-5.6-sol","store":false,"stream":false,"opaque":9007199254740993,"input":[{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"native output"}]}]}`)
+		projected = original
+		reason, mode = "POLICY_ONLY_PREPARED", "native_policy_only"
+	}
 	var calls atomic.Int32
+	var preparations atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer local-connector-secret" {
 			t.Errorf("internal ACE connection lost its connector authentication")
 		}
 		switch r.URL.Path {
 		case "/internal/ace-context/v3/project":
+			preparations.Add(1)
 			var request struct {
 				Provider   string `json:"provider"`
 				Model      string `json:"model"`
 				BodyBase64 string `json:"bodyBase64"`
+				Mode       string `json:"projectionMode"`
+				Query      json.RawMessage `json:"query"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Errorf("decode projection: %v", err)
+			}
+			if request.Mode != mode || (policyOnly && request.Query != nil) || (!policyOnly && request.Query == nil) {
+				t.Error("preparation mode or query differs from selected local mode")
 			}
 			body, err := base64.StdEncoding.DecodeString(request.BodyBase64)
 			if err != nil || request.Provider != "openai" || request.Model != model || !bytes.Equal(body, original) {
@@ -671,7 +703,7 @@ func TestChatGPTSubscriptionPassthroughUsesExistingNativePluginAndTerminalGuard(
 				Kind: "PREPARED", BaseBodySHA256: sha256Hex(body),
 				ProjectedBodySHA256: sha256Hex(projected),
 				BodyBase64: base64.StdEncoding.EncodeToString(projected),
-				ProjectionReceipt: "synthetic-signed-receipt", ReasonCode: "VERIFIED_CONTEXT_ADDED",
+				ProjectionReceipt: "synthetic-signed-receipt", ReasonCode: reason,
 			})
 		case "/internal/ace-context/v3/authorize-attempt":
 			var attempt connector.PhysicalSendV2Request
@@ -705,7 +737,9 @@ func TestChatGPTSubscriptionPassthroughUsesExistingNativePluginAndTerminalGuard(
 		AuthToken: "local-connector-secret", MaxBodyBytes: connector.DefaultMaxBodyBytes,
 	}
 	defaultWorkspaceID = "single-workspace"
-	t.Cleanup(func() { projectionClient, defaultWorkspaceID = oldClient, oldWorkspace })
+	oldMode := nativePolicyOnly
+	nativePolicyOnly = policyOnly
+	t.Cleanup(func() { projectionClient, defaultWorkspaceID, nativePolicyOnly = oldClient, oldWorkspace, oldMode })
 
 	ctx := schemas.NewBifrostContext(context.Background(), time.Now().Add(30*time.Second))
 	defer ctx.Cancel()
@@ -794,8 +828,23 @@ func TestChatGPTSubscriptionPassthroughUsesExistingNativePluginAndTerminalGuard(
 	case <-time.After(5 * time.Second):
 		t.Fatal("guarded subscription request did not reach the local mock TLS provider")
 	}
-	if dials.Load() != 1 {
-		t.Fatalf("expected one allowed physical send, got %d", dials.Load())
+	if dials.Load() != 1 || preparations.Load() != 1 {
+		t.Fatalf("expected one preparation and one allowed physical send, got %d/%d", preparations.Load(), dials.Load())
+	}
+	if policyOnly {
+		guard, _ := ctx.PhysicalSendGuard()
+		changed := bytes.Replace(original, []byte("native output"), []byte("changed output"), 1)
+		attempt := schemas.PhysicalSendAttempt{
+			AttemptID: "bf-attempt-" + strings.Repeat("a", 32), Provider: schemas.OpenAI, Model: model,
+			Method: http.MethodPost, Destination: chatGPTProviderOrigin + chatGPTResponsesPath,
+			Body: changed, BodySHA256: sha256Hex(changed),
+		}
+		if err := guard.Authorize(ctx, attempt); err == nil {
+			t.Fatal("later mutation must not pass policy-only physical-send guard")
+		}
+		if calls.Load() != 1 || preparations.Load() != 1 {
+			t.Fatal("mutation triggered another preparation or authorized attempt")
+		}
 	}
 }
 
