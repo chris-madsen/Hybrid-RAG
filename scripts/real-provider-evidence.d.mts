@@ -78,3 +78,19 @@ export declare function verifyFinalWireEvidenceEnvelope(
   proof: NativeResponsesFinalWireProof;
   receipt: VerifiedFinalWireReceipt;
 }>;
+
+/** Offline diagnostic; signed native facts are not a release attestation. */
+export declare function evaluateNativeExecutionAttribution(input: Readonly<{
+  binding: Readonly<{
+    taskId: string; trialId: string; sourceCommit: string; sourceRevision: string;
+    sourceDigest: string; taskDigest: string; startedAtMs: number; finishedAtMs: number;
+  }>;
+  admission: import('../src/adapters/harbor-four-arm-trial-evidence.js').NativeAdmissionAudit | undefined;
+  hostEnvelopes: readonly unknown[];
+  hostPublicKeyPem: string | undefined;
+  finalWireReceipts: readonly VerifiedFinalWireReceipt[];
+}>): Readonly<Record<string, unknown> & {
+  status: HermesAgentLoopEvidenceStatus;
+  nativeExecutionAttribution: 'UNKNOWN' | 'CANDIDATE';
+  providerDelivery: 'UNKNOWN' | 'CANDIDATE';
+}>;
