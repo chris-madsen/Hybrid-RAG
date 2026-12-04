@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -249,6 +250,79 @@ def verify_native_operations(dispatch, checkout, project, marker):
     }, sort_keys=True), flush=True)
 
 
+def verify_cbm_first_policy(checkout, project, marker, prefix):
+    # Attach the policy to Hermes's real plugin context and invoke the real
+    # dispatcher (not registry.dispatch, which skips pre/post callbacks).
+    from hermes_cli.plugins import PluginContext, PluginManifest, get_plugin_manager, discover_plugins
+    from model_tools import handle_function_call
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+
+    path = (Path(__file__).resolve().parents[1] / "integrations" / "hermes" /
+            "ace-workspace-routing" / "cbm_policy.py")
+    spec = importlib.util.spec_from_file_location("ace_cbm_policy_fixture", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    discover_plugins()
+    ctx = PluginContext(PluginManifest(name="ace-cbm-policy-fixture"), get_plugin_manager())
+    events = []
+    policy = module.CbmFirstPolicy("control", events.append, lambda _: False)
+    handles = policy.attach(ctx)
+    session, task, turn = "fixture-policy-session", "fixture-policy-task", "fixture-policy-turn"
+    policy.open_turn(session, task, turn, project, str(checkout))
+    record_session_cwd(task, str(checkout))
+    broad = {"target": "files", "pattern": "*.py", "path": str(checkout)}
+    counter = 0
+
+    def invoke(tool, args, *, active_turn=turn, skip=False):
+        nonlocal counter
+        counter += 1
+        raw = handle_function_call(tool, args, task_id=task, session_id=session,
+                                   turn_id=active_turn, tool_call_id=f"fixture-{counter}",
+                                   skip_pre_tool_call_hook=skip)
+        return json.loads(raw)
+
+    try:
+        blocked = invoke("search_files", broad)
+        assert "Use the native CBM" in blocked.get("error", ""), blocked
+        # Merely inspecting status must not count as discovery.
+        assert "error" not in invoke(prefix + "index_status", {"project": project, "format": "json"})
+        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        # A foreign project is not credited, and a skipped hook does not
+        # retroactively count as a controlled attempt.
+        assert "bound project" in invoke(prefix + "search_graph", {
+            "project": "fixture-foreign", "name_pattern": marker, "format": "json"
+        }).get("error", "")
+        own = {"project": project, "name_pattern": marker, "format": "json"}
+        assert "error" not in invoke(prefix + "search_graph", own, skip=True)
+        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        result = invoke(prefix + "search_graph", own)
+        assert contains_symbol(json.loads(result["result"]), marker), result
+        allowed = invoke("search_files", broad)
+        assert "error" not in allowed and "fixture.py" in json.dumps(allowed), allowed
+        # A later turn never inherits the preceding discovery credit.
+        policy.close_turn(session, task, turn)
+        other = "fixture-next-turn"
+        policy.open_turn(session, task, other, project, str(checkout))
+        try:
+            assert "Use the native CBM" in invoke("search_files", broad, active_turn=other).get("error", "")
+            literal = invoke("search_files", {"pattern": marker, "target": "content",
+                                              "path": str(checkout)}, active_turn=other)
+            assert "error" not in literal and marker in json.dumps(literal), literal
+        finally:
+            policy.close_turn(session, task, other)
+        outcomes = {event["outcome"] for event in events}
+        assert {"blocked_before_native_attempt", "foreign_project", "native_attempt",
+                "uncontrolled_native_outcome", "fallback_native_attempt"} <= outcomes, events
+        print(json.dumps({"native_dispatcher_cbm_first": "PASS",
+                          "policy_outcomes": sorted(outcomes),
+                          "security_boundary": "NOT_CERTIFIED"}, sort_keys=True), flush=True)
+    finally:
+        policy.close_turn(session, task, turn)
+        clear_session_cwd(task)
+        for handle in reversed(handles):
+            handle.close()
+
+
 def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
     # Use the original installed server and actual pinned Hermes client. This
     # is a public offline fixture, not an operator profile or production route.
@@ -332,6 +406,7 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
             return payload
 
         verify_native_operations(dispatch, checkout, project, marker)
+        verify_cbm_first_policy(checkout, project, marker, prefix)
         wrong, envelope = graph_result(project, foreign_marker)
         assert wrong is not None and not contains_symbol(wrong, foreign_marker), envelope
         foreign, envelope = graph_result(foreign_project, foreign_marker)
