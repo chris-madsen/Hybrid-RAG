@@ -45,6 +45,8 @@ export interface SafeNativeInputAuditDetails {
   readonly functionHistoryStatus: 'VISIBLE_ONLY' | 'PARTIAL' | 'UNKNOWN';
   /** Independently verified source scope, attached only after actual source authorization. */
   readonly sourceScopeSha256?: string;
+  /** Original admission class, not an inferred provider classification. */
+  readonly dataClass?: 'private' | 'project_document' | 'public';
   readonly calls: readonly { readonly callIdSha256: string; readonly nameSha256: string }[];
   readonly outputs: readonly string[];
 }

@@ -541,7 +541,7 @@ export const evaluateNativeExecutionAttribution = ({
     // the provider trust status.
     const wire = receipt?.status === 'REAL_PROVIDER_CANDIDATE'
       && receipt.requestId === attempt.requestId && receipt.sourceCommit === binding.sourceCommit
-      && receipt.provider === attempt.provider && receipt.model === attempt.model
+      && receipt.provider === attempt.provider && receipt.model === attempt.model && receipt.dataClass === attempt.dataClass
       && receipt.destinationSha256 === attempt.destinationSha256
       && receipt.ingressBodySha256 === attempt.bodySha256 && receipt.preparedBodySha256 === attempt.bodySha256
       && receipt.finalWireBodySha256 === attempt.bodySha256

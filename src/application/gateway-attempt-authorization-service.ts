@@ -256,7 +256,7 @@ export const makeGatewayAttemptAuthorizationService = (
       if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
         return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security, observation);
       }
-      observation = { ...observation, sourceScopeSha256: source.value.scopeSha256 };
+      observation = { ...observation, sourceScopeSha256: source.value.scopeSha256, dataClass: request.dataClass };
       const paths = source.value.paths;
       if (request.deadlineEpochMs <= security.clock.nowMs()) {
         return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security, observation);

@@ -60,6 +60,7 @@ export interface NativeAdmissionAttemptObservation {
   readonly sessionIdSha256: string;
   readonly bodySha256: string;
   readonly bodyBytes: number;
+  readonly dataClass: 'private' | 'project_document' | 'public';
   readonly sourceScopeSha256: string;
   readonly occurredAtMs: number;
   readonly provider: string;
@@ -120,6 +121,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
           if (native.functionHistoryStatus !== 'VISIBLE_ONLY' || !hex(native.sourceScopeSha256)
             || typeof record.occurredAtMs !== 'number' || !Number.isSafeInteger(record.occurredAtMs) || record.occurredAtMs < 0
             || typeof physical.provider !== 'string' || typeof physical.model !== 'string' || !hex(physical.destinationSha256)
+            || (native.dataClass !== 'private' && native.dataClass !== 'project_document' && native.dataClass !== 'public')
             || typeof native.bodyBytes !== 'number' || !Number.isSafeInteger(native.bodyBytes) || native.bodyBytes <= 0
             || physical.preparedBodySha256 !== physical.bodySha256
             || !Array.isArray(native.calls) || !Array.isArray(native.outputs)
@@ -134,7 +136,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
             const entry: NativeAdmissionAttemptObservation = {
               requestId: physical.requestId, attemptId, workspaceIdSha256: digest(physical.workspaceId as string),
               sessionIdSha256: native.sessionIdSha256, bodySha256: physical.bodySha256, bodyBytes: native.bodyBytes,
-              sourceScopeSha256: native.sourceScopeSha256, occurredAtMs: record.occurredAtMs,
+              sourceScopeSha256: native.sourceScopeSha256, dataClass: native.dataClass, occurredAtMs: record.occurredAtMs,
               provider: physical.provider, model: physical.model, destinationSha256: physical.destinationSha256,
               calls: safeCalls, outputs: safeOutputs,
             };

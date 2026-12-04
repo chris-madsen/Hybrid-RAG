@@ -524,7 +524,7 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
   assert.deepEqual(observed?.physicalSend?.nativeInput, {
     sessionIdSha256: hash(request.agentSessionId), bodyBytes: Buffer.byteLength(bodyText, 'utf8'),
     receiptPurpose: 'native_policy_only', functionHistoryStatus: 'VISIBLE_ONLY',
-    sourceScopeSha256: sourceProof.scopeSha256,
+    sourceScopeSha256: sourceProof.scopeSha256, dataClass: request.dataClass,
     calls: [], outputs: [hash('call-1')],
   });
   assert.equal(JSON.stringify(observed).includes('native tool result'), false);

@@ -38,7 +38,7 @@ test('native execution evidence links independent signatures, exact bodies and s
   const attempt = (event: typeof call, id: string, request: string): NativeAdmissionAttemptObservation => ({
     attemptId: 'bf-attempt-' + id.repeat(32), requestId: 'ace-' + request.repeat(32),
     sessionIdSha256: event.sessionIdSha256, workspaceIdSha256: event.workspaceIdSha256,
-    bodySha256: event.visibleBodySha256, bodyBytes: 123, sourceScopeSha256: event.sourceScopeSha256, occurredAtMs: 2000,
+    bodySha256: event.visibleBodySha256, bodyBytes: 123, dataClass: 'public', sourceScopeSha256: event.sourceScopeSha256, occurredAtMs: 2000,
     provider: 'openai', model: 'gpt-test', destinationSha256: sha256('https://chatgpt.com/backend-api/codex/responses'),
     calls: [{ callIdSha256: event.callIdSha256, nameSha256: event.nameSha256 }], outputs: [event.callIdSha256],
   });
@@ -98,6 +98,7 @@ test('native execution evidence links independent signatures, exact bodies and s
     { ...inputs, hostEnvelopes: [envelope({ ...call, operation: 'terminal', coverage: 'unknown' }), envelope(child)] },
     { ...inputs, hostEnvelopes: [envelope({ ...call, outcome: 'blocked', visibleBodySha256: null }), envelope(child)] },
     { ...inputs, admission: { ...admission, visibleHistoryPartial: true } },
+    { ...inputs, admission: { ...admission, allowedVisibleAttempts: [{ ...a, dataClass: 'private' as const }, replay, b] } },
     { ...inputs, finalWireReceipts: [] },
     { ...inputs, finalWireReceipts: [verifiedWire(a), verifiedWire(a)] },
     { ...inputs, finalWireReceipts: [verifiedWire({ ...a, bodySha256: sha256('changed body') }), verifiedWire(replay), verifiedWire(b)] },
