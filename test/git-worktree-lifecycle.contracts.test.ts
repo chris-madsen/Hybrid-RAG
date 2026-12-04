@@ -215,6 +215,38 @@ test('merged clean cleanup removes only the local worktree and branch', async (t
   assert.equal(git(checkout, ['ls-remote', '--heads', 'origin', branch]), '');
 });
 
+test('cleanup removes a clean merged worktree with a tracked submodule', async (t) => {
+  const fixture = await createRepository();
+  t.after(async () => rm(fixture.root, { recursive: true, force: true }));
+  const checkout = join(fixture.root, 'checkout');
+  const submodule = join(fixture.root, 'bifrost-submodule');
+  const worktree = join(fixture.root, 'submodule-task');
+  const branch = 'codex/submodule-task';
+  execFileSync('git', ['init', '-b', 'main', submodule], { encoding: 'utf8' });
+  for (const [key, value] of [['user.name', 'Lifecycle Test'], ['user.email', 'lifecycle@example.test']]) {
+    git(submodule, ['config', key, value]);
+  }
+  await writeFile(join(submodule, 'README.md'), 'pinned submodule\n');
+  git(submodule, ['add', 'README.md']);
+  git(submodule, ['commit', '-m', 'submodule fixture']);
+  git(checkout, ['-c', 'protocol.file.allow=always', 'submodule', 'add', submodule, 'infra/upstream/bifrost']);
+  git(checkout, ['commit', '-m', 'pin Bifrost submodule']);
+  git(checkout, ['push', 'origin', 'main']);
+
+  const start = runCli(checkout, ['start', '--task-id', 'submodule-task', '--path', worktree, '--json']);
+  assert.equal(start.status, 0, start.stderr);
+  git(worktree, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init']);
+  const branchHead = git(worktree, ['rev-parse', 'HEAD']);
+  assert.equal(git(worktree, ['status', '--porcelain']), '');
+
+  const cleanup = runCli(checkout, ['cleanup', '--task-id', 'submodule-task', '--json'],
+    [branchPr(branch, 'MERGED', branchHead)]);
+  assert.equal(cleanup.status, 0, cleanup.stderr);
+  assert.equal(cleanup.json.deletedLocalBranch, true);
+  assert.equal(git(checkout, ['worktree', 'list', '--porcelain']).includes(worktree), false);
+  assert.notEqual(gitResult(checkout, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status, 0);
+});
+
 test('merged dirty cleanup preserves local work and records merged-dirty', async (t) => {
   const fixture = await createRepository();
   t.after(async () => rm(fixture.root, { recursive: true, force: true }));
