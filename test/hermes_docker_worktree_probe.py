@@ -60,8 +60,9 @@ def main():
         git("add", ".")
         git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
         terminal = routing.docker_worktree_settings(source, {})
-        terminal.update({"docker_image": args.image, "docker_network": False,
-                         "docker_persist_across_processes": False})
+        terminal.update({"docker_image": args.image, "docker_network": False})
+        assert terminal["container_persistent"] is False
+        assert terminal["docker_persist_across_processes"] is False
         save_config({"terminal": terminal, "delegation": {"worktree_isolation": True}},
                     merge_existing=True, strip_defaults=False)
         routing.check_docker_worktrees(source, load_config_readonly()["terminal"])
@@ -85,6 +86,7 @@ def main():
         try:
             parent = "ace-docker-parent"
             terminal_tool.record_session_cwd(parent, str(source))
+            routing.bind_docker_session_workspace(source, parent)
             output = command(parent, "test -f /.dockerenv && pwd && git rev-parse --show-toplevel")
             assert "/workspace" in output, output
             assert routing.active_terminal_backend(False, source) == "docker"
@@ -125,13 +127,44 @@ def main():
             # Original finalize remains the only worktree lifecycle owner.
             result = subagent_worktree.finalize_subagent_worktree(nested, prune=False)
             assert not result.get("inspection_failed"), result
-            print(json.dumps({"stock_docker_terminal": "PASS", "native_child_worktree_seed": "PASS",
+            # Prove container deletion does not delete dirty source or committed
+            # branch history. Reopen through a fresh native session, not a clone.
+            from tools.environments.docker import DockerEnvironment
+            old = terminal_tool._active_environments[
+                terminal_tool._resolve_container_task_id(parent)]._container_id
+            dirty = Path(left["path"], "uncommitted.py")
+            assert "persist_fixture" in command("left", "printf 'persist_fixture\\n' > uncommitted.py && cat uncommitted.py")
+            assert dirty.read_text().strip() == "persist_fixture"
+            left_head = git("rev-parse", left["branch"])
+            right_head = git("rev-parse", right["branch"])
+            terminal_tool.cleanup_all_environments()
+            assert DockerEnvironment.wait_for_all_teardowns(timeout=60), "container teardown timed out"
+            gone = subprocess.run(["docker", "container", "inspect", old], capture_output=True)
+            assert gone.returncode != 0, "original execution container still exists"
+            assert dirty.read_text().strip() == "persist_fixture"
+            assert git("rev-parse", left["branch"]) == left_head
+            assert git("rev-parse", right["branch"]) == right_head
+            new_task = "ace-docker-fresh"
+            terminal_tool.record_session_cwd(new_task, str(Path(left["path"])))
+            routing.bind_docker_session_workspace(source, new_task)
+            # Native cwd must translate to the preserved worktree on the first
+            # command in a newly created execution container.
+            output = command(new_task, "pwd && git rev-parse HEAD && cat uncommitted.py")
+            assert left_head in output and "persist_fixture" in output, output
+            new = terminal_tool._active_environments[
+                terminal_tool._resolve_container_task_id(new_task)]._container_id
+            assert old != new
+            print(json.dumps({"ephemeral_container_worktree_persistence": "PASS",
+                              "old_container_removed": True, "new_container": True,
+                              "stock_docker_terminal": "PASS", "native_child_worktree_seed": "PASS",
                               "native_file_tools": "PASS", "nested_delegation": "PASS",
                               "shared_git_metadata": "PASS", "provider_egress": "NOT_RUN",
                               "image": args.image}), flush=True)
         finally:
             delegate_tool_child_run._create_isolated_worktree = original
             terminal_tool.cleanup_all_environments()
+            from tools.environments.docker import DockerEnvironment
+            assert DockerEnvironment.wait_for_all_teardowns(timeout=60)
 
 
 if __name__ == "__main__":

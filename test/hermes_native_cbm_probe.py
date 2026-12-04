@@ -534,6 +534,11 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         cases.append((name, checkout, True))
 
     os.environ["CBM_ALLOWED_ROOT"] = str(workspaces)
+    # Obtain exact project identities from the native index operation before
+    # exercising the turn's own refresh and hook. A list-projects CLI response
+    # returned empty stdout in hosted CI; do not treat that as a graph result.
+    by_path = {checkout.resolve(): bootstrap.refresh_workspace(binary, workspaces, checkout)
+               for _, checkout, _ in cases}
     bootstrap.configure_native_profile(binary, profile, source,
         include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
     discover_plugins()
@@ -578,8 +583,6 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(invoke, cases))
-    _, listed = native_call(binary, "list_projects", {})
-    by_path = {Path(item["root_path"]).resolve(): item["name"] for item in listed["projects"]}
     for (task, checkout, child), result in zip(cases, results):
         project = by_path[checkout.resolve()]
         context = result["context"]

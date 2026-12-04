@@ -21,6 +21,8 @@ class WorktreeRouting(unittest.TestCase):
             self.assertEqual(cfg["docker_volumes"], [
                 f"{root}:/workspace", f"{root}:{root}", "cache:/cache"])
             self.assertTrue(cfg["docker_run_as_host_user"])
+            self.assertIs(cfg["container_persistent"], False)
+            self.assertIs(cfg["docker_persist_across_processes"], False)
             routing.check_docker_worktrees(root, cfg)
             self.assertEqual(routing.docker_host_cwd(root, "/workspace/.worktrees/subagent-left"),
                              root / ".worktrees/subagent-left")

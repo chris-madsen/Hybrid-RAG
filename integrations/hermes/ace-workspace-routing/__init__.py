@@ -187,7 +187,8 @@ def docker_worktree_settings(root, terminal):
         "docker_mount_cwd_to_workspace": True,
         "docker_volumes": required + extra,
         "docker_run_as_host_user": True,
-        "container_persistent": True,
+        "container_persistent": False,
+        "docker_persist_across_processes": False,
     }
 
 
@@ -202,6 +203,27 @@ def check_docker_worktrees(root, terminal):
     expected = docker_worktree_settings(root, terminal)
     if any(terminal.get(name) != value for name, value in expected.items()):
         raise RuntimeError("ACE_HERMES_DOCKER_WORKTREE_CONFIG_REQUIRED")
+
+
+def bind_docker_session_workspace(root, task):
+    """Use Hermes's native per-session mount registration, including CLI tasks.
+
+    Nonpersistent Docker does not infer a mount from the launch process cwd.
+    Register the fixed checkout root so child aliases can translate host paths
+    into /workspace. Explicit repository mounts survive container cleanup.
+    """
+    from tools.terminal_tool import (
+        get_session_cwd, record_session_cwd, register_task_env_overrides,
+        resolve_task_overrides,
+    )
+    root = str(Path(root).resolve(strict=True))
+    current = resolve_task_overrides(task)
+    if current.get("cwd") == root and current.get("cwd_source") == "session":
+        return
+    cwd = get_session_cwd(task)
+    register_task_env_overrides(task, {**current, "cwd": root, "cwd_source": "session"})
+    if cwd:
+        record_session_cwd(task, cwd)
 
 
 def install_docker_worktree_binding(root):
@@ -352,6 +374,8 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
         selector = selector_for_backend(root, task, child, child_id, backend)
         if child and task != child_id:
             raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
+        if backend == "docker" and not child:
+            bind_docker_session_workspace(root, task)
         token = _SCOPE.set((task, session, selector, child, child_id, backend))
         try:
             if native is not None:
