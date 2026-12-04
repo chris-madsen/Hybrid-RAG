@@ -1,7 +1,5 @@
 # retrieval-quality-provenance — Audit Remediation Delta
 
-> **Native CBM scope amendment (2026-12-04):** Hermes invokes original upstream CBM tools; ACE does not query, rank or inject code for each model request. Preserve these quality/provenance obligations for native CBM results and authorized model-bound requests. ACE policy receipts do not prove source provenance, path isolation or retrieval success. Scenarios that mention ACE shortlist, delivered projection or source verification apply only to a currently wired owner; do not infer such an owner from retained adapters or historical projection tests.
-
 ## ADDED Requirements
 
 ### Requirement: Native ranking preserves source authority

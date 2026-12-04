@@ -1,7 +1,5 @@
 # gateway-attempt-reauthorization — Spec Delta
 
-> **Native CBM architecture (2026-12-04):** The admitted body is the original Hermes/Bifröst request, including any native CBM tool conversation. ACE admission is policy-only and does not add code. A policy receipt never substitutes for a fresh physical-send authorization.
-
 ## ADDED Requirements
 
 ### Requirement: Authorization belongs to each actual attempt

@@ -1,7 +1,5 @@
 # gateway-final-wire — Spec Delta
 
-> **Native CBM architecture (2026-12-04):** Hermes invokes the original upstream CBM tools. ACE admits the original Responses request unchanged; it does not retrieve code or insert evidence. A policy-only receipt is not a retrieval or provider-delivery receipt. Bifröst must authorize every final physical attempt.
-
 ## ADDED Requirements
 
 ### Requirement: Final-send observation, not hook inference

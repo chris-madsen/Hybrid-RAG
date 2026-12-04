@@ -1,7 +1,5 @@
 # gateway-streaming — Spec Delta
 
-> **Native CBM architecture (2026-12-04):** Bifröst streams the original native Responses request and response. ACE policy admission leaves the body unchanged; it does not insert code. Hermes owns the CBM tool loop, and its tool-call/result events remain native agent behavior.
-
 ## ADDED Requirements
 
 ### Requirement: Streaming is separately certifiable
@@ -21,7 +19,7 @@ The native Hermes/CBM integration SHALL satisfy the following observable G11 cri
 
 ### Requirement: Cancellation and partial failures
 
-Cancellation, partial provider delivery and missing usage must remain explicit and bound to the exact attempt.
+Cancellation, partial provider delivery and missing usage SHALL remain explicit and bound to the exact attempt.
 
 #### Scenario: G11-007 — Client cancellation or deadline
 - **WHEN** a client disconnects, a deadline expires or cancellation arrives before dispatch or during a streaming response

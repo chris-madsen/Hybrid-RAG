@@ -1,7 +1,5 @@
 # workspace-snapshot-correctness — Audit Remediation Delta
 
-> **Native CBM scope amendment (2026-12-04):** CBM owns its native index and cache lifecycle; Hermes invokes the upstream tools. ACE policy-only Gateway admission does not publish retrieval results or prove source freshness. Apply the source-observation, race and failure obligations to any currently wired workspace/source owner; historical WorkspaceSync projection tests do not certify native Hermes/CBM behavior.
-
 ## ADDED Requirements
 
 ### Requirement: Verified freshness for complete source search
