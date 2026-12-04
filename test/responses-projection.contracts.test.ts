@@ -181,19 +181,19 @@ test('large tool results do not replace the visible task or destabilize the orig
 
 test('interim task anchoring never substitutes an older task for a newer non-text user item', () => {
   for (const content of ['  ', [{ type: 'input_image', image_url: 'data:image/png;base64,AA==' }]]) {
-    const body = { input: [
+    const requestBody = { input: [
       { role: 'user', content: 'old task' },
       { role: 'user', content },
       { type: 'function_call_output', output: 'old result' },
     ] };
-    assert.equal(nativeResponsesRetrievalQuery(body), null);
-    assert.equal(bodyQueryMatches(body, 'old task'), false);
-    assert.equal(bodyQueryMatches(body, 'old result'), false);
+    assert.equal(nativeResponsesRetrievalQuery(requestBody), null);
+    assert.equal(bodyQueryMatches(requestBody, 'old task'), false);
+    assert.equal(bodyQueryMatches(requestBody, 'old result'), false);
   }
-  const body = { input: [{ role: 'user', content: [
+  const requestBody = { input: [{ role: 'user', content: [
     { type: 'input_text', text: null }, { type: 'input_text', text: 4 },
     { type: 'input_text', text: 'actual task' },
   ] }] };
-  assert.equal(nativeResponsesRetrievalQuery(body), 'actual task');
-  assert.equal(bodyQueryMatches(body, 'actual task'), true);
+  assert.equal(nativeResponsesRetrievalQuery(requestBody), 'actual task');
+  assert.equal(bodyQueryMatches(requestBody, 'actual task'), true);
 });
