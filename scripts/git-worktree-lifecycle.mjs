@@ -644,8 +644,27 @@ const cleanup = async (context, options) => {
       throw new LifecycleError('RIFTRI_REMOVAL_UNPROVEN', 'preserving branch until journaled removal is confirmed');
     }
   } else {
-    // Clean, exact-head submodule worktrees still require --force for Git removal.
-    git(['worktree', 'remove', '--force', worktree.path], context.root);
+    // Only Git's submodule refusal requires force. Ordinary worktrees keep
+    // Git's own final clean/locked check. Never let a submodule ignore setting
+    // or ignored local artifacts turn a destructive operation into data loss.
+    const gitlinks = git(['ls-files', '--stage', '-z'], worktree.path).stdout
+      .split('\0').some((entry) => entry.startsWith('160000 '));
+    if (gitlinks) {
+      if (worktree.locked || requireGit(['rev-parse', 'HEAD'], worktree.path) !== expectedHead
+        || requireGit(['status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'], worktree.path) !== '') {
+        throw new LifecycleError('WORKTREE_NOT_CLEAN', 'refusing forced submodule worktree removal with unproven clean state');
+      }
+      const submoduleStatus = git(['submodule', 'foreach', '--quiet', '--recursive',
+        'test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching --ignore-submodules=none)" && git status --porcelain=v1 --ignore-submodules=none >/dev/null'],
+        worktree.path, { allowFailure: true });
+      if (submoduleStatus.status !== 0) {
+        throw new LifecycleError('WORKTREE_NOT_CLEAN', 'refusing forced removal of submodule with local changes or ignored files');
+      }
+      // Git checks the lock again; --force is used once, never twice.
+      git(['worktree', 'remove', '--force', worktree.path], context.root);
+    } else {
+      git(['worktree', 'remove', worktree.path], context.root);
+    }
   }
   // A merged PR may have been squash-merged, so ancestry-based `git branch -d`
   // is not a valid deletion proof. Delete the local ref with an expected-old

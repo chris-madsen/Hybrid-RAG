@@ -239,6 +239,17 @@ test('cleanup removes a clean merged worktree with a tracked submodule', async (
   const branchHead = git(worktree, ['rev-parse', 'HEAD']);
   assert.equal(git(worktree, ['status', '--porcelain']), '');
 
+  const submoduleRoot = join(worktree, 'infra/upstream/bifrost');
+  await writeFile(join(submoduleRoot, 'local-only.txt'), 'must survive\n');
+  git(worktree, ['config', 'submodule.infra/upstream/bifrost.ignore', 'all']);
+  const refused = runCli(checkout, ['cleanup', '--task-id', 'submodule-task', '--json'],
+    [branchPr(branch, 'MERGED', branchHead)]);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /WORKTREE_NOT_CLEAN/u);
+  assert.equal(await readFile(join(submoduleRoot, 'local-only.txt'), 'utf8'), 'must survive\n');
+  await rm(join(submoduleRoot, 'local-only.txt'));
+  git(worktree, ['config', '--unset', 'submodule.infra/upstream/bifrost.ignore']);
+
   const cleanup = runCli(checkout, ['cleanup', '--task-id', 'submodule-task', '--json'],
     [branchPr(branch, 'MERGED', branchHead)]);
   assert.equal(cleanup.status, 0, cleanup.stderr);

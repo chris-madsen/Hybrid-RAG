@@ -1,5 +1,5 @@
 const genericCredentialAssignmentPattern =
-  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|client[_-]?secret|secret)\b["']?\s*[:=]\s*(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([A-Za-z0-9_./+=-]{6,})(?=\s*(?:[,;}\]#'"]|$)))/giu;
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|client[_-]?secret|secret)\b["']?\s*[:=]\s*(?:"([^"\r\n]{1,})"|'([^'\r\n]{1,})'|([A-Za-z0-9_./+=-]{6,})(?=\s*(?:[,;}\]#'"]|$)))/giu;
 
 const awsSecretKeyPattern =
   /\baws_secret_access_key\b["']?\s*[:=]\s*["']?([A-Za-z0-9/+=]{40})["']?(?=\s*(?:[,;}\]#'"]|$))/iu;
