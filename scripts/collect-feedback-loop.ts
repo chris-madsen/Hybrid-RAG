@@ -1,3 +1,4 @@
+import { readNativeAdmissionAudit } from '../src/adapters/harbor-four-arm-trial-evidence.js';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
@@ -233,59 +234,6 @@ const gatewayRequestsFor = async (trialDirectory: string): Promise<{
   return { requests, sha256: sha256(bytes) };
 };
 
-const nativeAdmissionAuditFor = async (trialDirectory: string): Promise<JsonObject> => {
-  const paths = (await walkFiles(trialDirectory)).filter((path) => basename(path) === 'gateway-policy-audit.jsonl');
-  if (paths.length === 0) return { status: 'UNKNOWN', reasonCode: 'GATEWAY_AUDIT_NOT_OBSERVED' };
-  const attempts = new Map<string, { readonly binding: string; readonly allowed: boolean; readonly denied: boolean }>();
-  const journals: string[] = [];
-  let partialHistory = false;
-  try {
-    for (const path of paths) {
-      const bytes = await readFile(path);
-      journals.push(sha256(bytes));
-      for (const line of bytes.toString('utf8').split(/\r?\n/u)) {
-        if (!line.trim()) continue;
-        const record = object(JSON.parse(line) as unknown);
-        if (record === undefined) throw new Error('invalid audit record');
-        if (record.component !== 'gateway-physical-send') continue;
-        const physical = object(record.physicalSend);
-        const native = object(physical?.nativeInput);
-        if (native?.receiptPurpose !== 'native_policy_only') continue;
-        const attemptId = physical?.attemptId;
-        if (typeof attemptId !== 'string' || !/^bf-attempt-[a-f0-9]{32}$/u.test(attemptId)
-          || record.correlationId !== attemptId || typeof physical?.requestId !== 'string'
-          || !/^ace-[a-f0-9]{32}$/u.test(physical.requestId) || !nonEmpty(physical.workspaceId)
-          || typeof native.sessionIdSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(native.sessionIdSha256)
-          || typeof physical.bodySha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(physical.bodySha256)
-          || (record.outcome !== 'allowed' && record.outcome !== 'denied')) {
-          throw new Error('invalid native attempt binding');
-        }
-        const binding = JSON.stringify([physical.requestId, physical.workspaceId, native.sessionIdSha256, physical.bodySha256]);
-        const prior = attempts.get(attemptId);
-        if (prior !== undefined && prior.binding !== binding) throw new Error('conflicting native attempt identity');
-        if (native.functionHistoryStatus !== 'VISIBLE_ONLY') partialHistory = true;
-        attempts.set(attemptId, {
-          binding, allowed: prior?.allowed === true || record.outcome === 'allowed',
-          denied: prior?.denied === true || record.outcome === 'denied',
-        });
-      }
-    }
-  } catch {
-    return { status: 'UNKNOWN', reasonCode: 'GATEWAY_AUDIT_INVALID' };
-  }
-  if (attempts.size === 0) return { status: 'UNKNOWN', reasonCode: 'NATIVE_ADMISSION_NOT_OBSERVED' };
-  return {
-    status: 'DIAGNOSTIC_ONLY',
-    journalSha256: journals.sort(),
-    observedAuthorizationAttempts: attempts.size,
-    allowedAuthorizationAttempts: [...attempts.values()].filter((item) => item.allowed).length,
-    deniedAuthorizationAttempts: [...attempts.values()].filter((item) => item.denied).length,
-    visibleHistoryPartial: partialHistory,
-    nativeExecutionAttribution: 'UNKNOWN',
-    providerDelivery: 'UNKNOWN',
-  };
-};
-
 const agentLoopEvidenceFor = async (
   trialDirectory: string,
   taskOutcome: 'pass' | 'fail' | 'unknown',
@@ -462,6 +410,7 @@ const observationsFor = async (
     const result = await readJson(join(directory, 'result.json'));
     const task = resolveHarborFeedbackTask(taskManifest, frozenRoot, trial.taskName, result);
     const sessionSummary = await hermesSessionSummaryFor(directory);
+    const nativeAdmission = await readNativeAdmissionAudit(directory);
     agentSessionUsage.push({
       arm,
       taskId: task.id,
@@ -471,10 +420,12 @@ const observationsFor = async (
       toolLoopStatus: sessionSummary?.toolLoopStatus ?? 'unknown',
       rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
-      ...(arm === 'ace_optional' ? { nativeAdmissionAudit: await nativeAdmissionAuditFor(directory) } : {}),
+      ...(nativeAdmission !== undefined ? { nativeAdmissionAudit: nativeAdmission } : {}),
     });
     const trialAgentLoopEvidence = arm === 'ace_optional'
-      ? await agentLoopEvidenceFor(
+      ? nativeAdmission !== undefined && (trial.gatewayProjectionRequestIds?.length ?? 0) === 0
+        ? { status: 'NOT_RUN', reasonCode: 'NATIVE_HOST_EXECUTION_ATTESTATION_NOT_OBSERVED' }
+        : await agentLoopEvidenceFor(
         directory,
         trial.success ? 'pass' : 'fail',
         verificationPublicKeyPem,
@@ -523,11 +474,12 @@ const observationsFor = async (
       observedAceContextCalls: arm === 'native' ? 0 : trial.observedAceContextCalls,
       observedAceRequestIds: arm === 'native' ? [] : observedRequestIds,
       gatewayProjectionRequestIds: arm === 'native' ? [] : trial.gatewayProjectionRequestIds ?? [],
+      ...(trial.nativeAdmissionRequestIds === undefined ? {} : { nativeAdmissionRequestIds: trial.nativeAdmissionRequestIds }),
       finalWireAttemptBindings: arm === 'native' ? [] : finalWireAttemptBindings,
       ...(arm === 'native' || contextTransformRequestIds.length === 0 ? {} : { contextTransformRequestIds }),
       ...(arm === 'native' || hermesContextEvidence.length === 0 ? {} : { hermesContextEvidence }),
       providerTraceRequestIds: arm === 'native' ? [] : await providerTraceRequestIds(directory),
-      nativeResponsesStreamReceipts: arm === 'native' ? [] : trial.nativeResponsesStreamReceipts,
+      nativeResponsesStreamReceipts: trial.nativeResponsesStreamReceipts,
       rawArtifactHashes: artifacts,
     });
   }

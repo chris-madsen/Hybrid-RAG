@@ -17,6 +17,8 @@ export interface HarborFourArmTrialObservation {
   readonly successfulAceToolCalls?: number;
   /** Automatic Bifröst/Gateway projections, distinct from model-invoked ACE tool calls. */
   readonly gatewayProjectionRequestIds?: readonly string[];
+  /** Diagnostic policy authorization identities; not retrieval or execution proof. */
+  readonly nativeAdmissionRequestIds?: readonly string[];
   readonly rawInputTokens: number | null;
   readonly rawOutputTokens: number | null;
   readonly cachedInputTokens: number | null;

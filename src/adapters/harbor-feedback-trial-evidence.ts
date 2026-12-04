@@ -128,8 +128,8 @@ export const readHarborFeedbackTrialObservations = async (
       throw new Error('BLOCKED: feedback trial identity changed while receipts were being read');
     }
     const streamReceipts = await readStreamReceipts(join(directory, 'agent', 'ace-native-responses-stream-receipts.jsonl'));
-    const projectionRequestIds = new Set(observation.gatewayProjectionRequestIds ?? []);
-    if (arm === 'native' && streamReceipts.length > 0) {
+    const projectionRequestIds = new Set([...(observation.gatewayProjectionRequestIds ?? []), ...(observation.nativeAdmissionRequestIds ?? [])]);
+    if (arm === 'native' && observation.nativeAdmissionRequestIds === undefined && streamReceipts.length > 0) {
       throw new Error('BLOCKED: native baseline contains ACE stream receipts');
     }
     if (streamReceipts.some((receipt) => !projectionRequestIds.has(receipt.requestId))) {
