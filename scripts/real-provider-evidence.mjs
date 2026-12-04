@@ -521,6 +521,9 @@ export const evaluateNativeExecutionAttribution = ({
 
   const allowed = admission?.status === 'DIAGNOSTIC_ONLY' ? admission.allowedVisibleAttempts : [];
   if (allowed.length === 0) reasons.add('NATIVE_ALLOWED_VISIBLE_HISTORY_NOT_OBSERVED');
+  if (admission?.status === 'DIAGNOSTIC_ONLY' && allowed.length !== admission.allowedAuthorizationAttempts) {
+    reasons.add('NATIVE_ALLOWED_ATTEMPT_COVERAGE_INCOMPLETE');
+  }
   if (admission?.visibleHistoryPartial !== false) reasons.add('NATIVE_VISIBLE_HISTORY_PARTIAL');
   const receipts = new Map();
   for (const receipt of finalWireReceipts ?? []) {
@@ -554,6 +557,9 @@ export const evaluateNativeExecutionAttribution = ({
       });
     }
     const visibleCalls = new Map(attempt.calls.map((call) => [call.callIdSha256, call.nameSha256]));
+    if (attempt.calls.some((call) => !attempt.outputs.includes(call.callIdSha256))) {
+      reasons.add('NATIVE_CALL_OUTPUT_LINK_UNVERIFIED');
+    }
     for (const callId of attempt.outputs) {
       const id = JSON.stringify([attempt.sessionIdSha256, attempt.workspaceIdSha256, callId]);
       const fact = facts.get(id);

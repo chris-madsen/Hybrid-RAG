@@ -113,7 +113,6 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
         const binding = JSON.stringify([physical.requestId, physical.workspaceId, native.sessionIdSha256, physical.bodySha256]);
         const prior = attempts.get(attemptId);
         if (prior !== undefined && prior.binding !== binding) throw new Error('conflicting native attempt identity');
-        if (native.functionHistoryStatus !== 'VISIBLE_ONLY') partialHistory = true;
         if (record.outcome === 'allowed') {
           const calls = Array.isArray(native.calls) ? native.calls.map(object) : [];
           const outputs: unknown[] = Array.isArray(native.outputs) ? native.outputs : [];
