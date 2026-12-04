@@ -33,7 +33,7 @@ The native source boundary is not qualified as multi-tenant filesystem isolation
 
 Vertex requires both provider enablement and explicit cloud-document opt-in, an authorized project/corpus and the corresponding data-class policy. This permits only the configured documentation source; it does not authorize source-code or conversation upload and does not combine Vertex output with native CBM tool results.
 
-Graphiti/FalkorDB remains local-first target architecture. The current ACE Gateway runtime rejects the retired Graphiti tool-server setting because no Gateway-native memory provider is configured. Archive CLI and reconciliation evidence do not certify temporal recall.
+Graphiti/FalkorDB remains local-first target architecture. The current runtime rejects the retired Graphiti tool-server setting because no Gateway-native memory provider is configured. Archive CLI and reconciliation evidence do not certify temporal recall.
 
 ## G11 status and operational checks
 
