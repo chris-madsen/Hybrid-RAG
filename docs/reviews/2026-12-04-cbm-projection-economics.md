@@ -4,7 +4,7 @@
 
 D5-r1 attempt 4 reports 1,218,230 total ACE tokens versus 379,515 baseline (3.21x), and 1,139,424 versus 63,326 uncached prompt tokens (17.99x). Treatment used 18 model responses versus 11 and 23 terminal calls versus 18. These are descriptive observations; private per-request raw artifacts and the live cluster are not available in this review environment.
 
-The pinned [CBM design](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/README.md#how-it-works) explicitly puts operation selection in the MCP client/agent. CBM itself provides native graph, ranking, compact output, exact source lookup and continuation. The [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md) exercises different native operations rather than one mandatory top-k search. The published 120x figure is a distinct five-query observation, not a universal target.
+The pinned [CBM design](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/README.md#how-it-works) explicitly puts operation selection in the native tool client/agent. CBM itself provides native graph, ranking, compact output, exact source lookup and continuation. The [evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md) exercises different native operations rather than one mandatory top-k search. The published 120x figure is a distinct five-query observation, not a universal target.
 
 ## Static root causes at 8bfa1a3
 
@@ -22,7 +22,7 @@ This narrowed PR retains only the original transcript prefix, visible-user task 
 
 ## Architecture decision still required
 
-The existing AGENTS.md prohibits agent/model-selected CBM tools and assigns operation selection to ACE. That is incompatible with upstream's original MCP agent loop unless the owner explicitly revises the earlier decision. The owner now requires upstream-native behavior and a transport-only Bifröst. The preferred proposal is Hermes' existing native MCP client connected to the pinned workspace-scoped CBM runtime, with Bifröst remaining the single LLM egress route. Do not invent a second semantic planner, synthetic tool responses or redundant context-injection path. Before implementing, explicitly reconcile the old prohibition, worktree/project binding, source-policy and final-send authorization, and read-only versus mutating native tools. Preserve the existing source isolation and security invariants.
+The existing AGENTS.md prohibits agent/model-selected CBM tools and assigns operation selection to ACE. That is incompatible with upstream's original agent-selected tool loop unless the owner explicitly revises the earlier decision. The owner now requires upstream-native behavior and a transport-only Bifröst. The preferred proposal is Hermes' existing native tool client connected to the pinned workspace-scoped CBM runtime, with Bifröst remaining the single LLM egress route. Do not invent a second semantic planner, synthetic tool responses or redundant context-injection path. Before implementing, explicitly reconcile the old prohibition, worktree/project binding, source-policy and final-send authorization, and read-only versus mutating native tools. Preserve the existing source isolation and security invariants.
 
 ## Verification
 
