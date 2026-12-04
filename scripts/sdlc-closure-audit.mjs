@@ -96,7 +96,7 @@ const requirements = [
     file: 'integrations/bifrost/ace-connector/plugin/main.go',
     contains: [
       'func HTTPTransportPreHook',
-      'case "/v1/responses":',
+      'case chatGPTResponsesIngress:',
       'func prepareNativeResponses',
       'Bifröst native Responses route is unsupported by the ACE context extension',
       'ctx.SetPhysicalSendGuard(guard)',

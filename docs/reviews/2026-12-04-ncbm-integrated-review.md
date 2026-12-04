@@ -1,0 +1,32 @@
+# NCBM integrated review — 2026-12-04
+
+Reviewed combined candidate #442 and workstreams #439, #440, #441, plus security/lifecycle changes #436. #437 is the superseded automatic projection implementation, not a component of the migration. The authority is [the replacement plan](../plans/2026-12-04-native-cbm-integration-replacement.md), including its owner clarifications. No separate source replicas, alternative semantic retrieval, extra context limits, custom index or orchestration are introduced.
+
+## Acceptance crosswalk
+
+| Gate | Review disposition |
+| --- | --- |
+| A01 | Combined normative changes reviewed; exact-head structural gates still required. |
+| A02 | Upstream native activation, skill and hooks implemented; actual host activation and model-selected calls need qualification. |
+| A03 | Workspace identity, scoped routing, receipt and shared-worktree checks implemented. Explicit trusted-workspace approval is not independent path-isolation proof. |
+| A04 | Native graph tools and upstream CLI exercised; full real-agent continuation/compaction evidence not established. |
+| A05 | Upstream hook/skill default; no additional semantic controller. Do not invent a separate treatment C absent a distinct enabled policy. |
+| A06 | Byte-preserving subscription-only admission, provider/model/destination/data/secret authorization and single-use physical-send receipts implemented. Direct local ALLOW is not actual upstream delivery. |
+| A07 | Unattested named-call visibility and audit reconciliation; UNKNOWN remains distinct from explicit non-use; no candidate execution provenance invented. |
+| A08 | Active automatic projection, semantic planner and duplicate index removed. Independent structural, LSP and historical readers retained. Retired holdout not callable as an active benchmark. |
+| A09 | Real compiled admission and native edit/rename/delete probes pass in host CI; zero-egress container, full suite and real subscription/agent loop not yet accepted. |
+| A10 | BLOCKED: existing Harbor adapter/preflight do not establish different baseline/native CBM treatments, so old paired jobs must not report READY. No valid token/quality comparison. |
+| A11 | BLOCKED: exact-head CI and actual evaluation/release evidence absent. Do not merge/deploy. |
+
+## Integration corrections
+
+- 9a3dc65: repair duplicate Go merge content, native route oracles, source-authorization mutation anchor and unknown evaluation state.
+- 14dfd48: Helm passes explicit trusted-workspace configuration, default false; expose original native activation through existing installer. External egress still requires independent allowlists and approval.
+- 38acfde: replace the retired compiled projection E2E with actual byte-bound RPC admission and independent upstream CBM lifecycle; exercise replay, mutated body, forged receipt, child worktree and restart checks; update G11 local denial without claiming provider delivery.
+- Follow-up: align structural audit with the subscription route, use existing iproute2-equipped diagnostic image and add iproute2 to disposable Harbor fixture images, fail closed for unqualified paired jobs. Move obsolete holdout obstruction after actual native image smoke and expose explicit A10 failure, not a skipped or passing holdout.
+
+## Evidence and remaining work
+
+At 9a3dc65 the full TypeScript test section reported 695 passed, zero failed, eight skipped; lint then failed and was corrected. At 38acfde, GitHub Actions reported success for real CBM v0.12.1 and upstream lifecycle (job 145290695489), pinned Bifröst build, connector, contract codegen, targeted mutations, Linux reflink/overlay and macOS APFS qualification. CI tested the generated merge revision; the host probe emitted both native-admission-pass and native-lifecycle-pass. The zero-egress job failed because ip was unavailable (145290695597), and the full suite failed at an outdated structural route assertion (145290695108); fixes above are pending exact-head verification. The Hermes runtime probe failed to resolve is-number from /usr/local/bin/[eval] in a sibling terminal (145290695235). This and pnpm migration graph/integrity/platform parity remain open. The earlier macOS dirty-worktree failure was not waived; the later qualification passed. Do not infer platform-wide readiness.
+
+The remaining native-agent benchmark needs an explicit, source-bound A/B treatment activation using the original Hermes/CBM installer and equivalent tasks, model, route, compaction, dependency cache and execution environment. Run real tasks and retain complete usage/quality evidence; test tool continuation and actual provider bytes, streaming, retry/cancellation and real denial. Owner-approved trust is not source-history proof. Do not claim C or 5x without evidence. The review did not use live provider credentials, deploy, merge or run paid trials. Local Git checkout was unavailable (DNS); all observed tests above are hosted CI evidence.

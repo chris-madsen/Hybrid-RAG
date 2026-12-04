@@ -169,37 +169,7 @@ jobs:
             -e ACE_SOURCE_ROOT=/evidence \
             -e ACE_RUNTIME_ROOT=/opt/ace \
             -e ACE_REAL_PROJECTION_ISOLATED_CONTAINER=true \
-            --entrypoint node ace-native-ci /evidence/scripts/real-projection-e2e.mjs
-      - name: Reject holdout execution on a network-enabled namespace before reading input
-        run: |
-          set -eu
-          set +e
-          output="$(docker run --rm --init --network bridge \
-            -v "$PWD:/evidence:ro" \
-            -v "$PWD/node_modules:/evidence/node_modules:ro" \
-            -w /evidence \
-            -e ACE_CBM_HOLDOUT_ISOLATED=true \
-            --entrypoint node ace-native-holdout-ci --import tsx /evidence/scripts/run-native-retrieval-holdout.ts /nonexistent/holdout /nonexistent/manifest fixture /nonexistent/checkout /nonexistent/output 2>&1)"
-          status=$?
-          set -e
-          test "$status" -ne 0
-          printf '%s\n' "$output" | grep -F NETWORK_NAMESPACE_NOT_LOOPBACK_ONLY
-      - name: Real native holdout collection, merge and gate on disposable synthetic partitions
-        # Read-only source and CI-installed dev tooling; no real corpus, secrets
-        # or network. This validates the runner, not release-quality labels.
-        run: |
-          docker run --rm --init --network none \
-            -v "$PWD:/evidence:ro" \
-            -v "$PWD/node_modules:/evidence/node_modules:ro" \
-            -e GIT_OPTIONAL_LOCKS=0 \
-            -e GIT_CONFIG_COUNT=1 \
-            -e GIT_CONFIG_KEY_0=safe.directory \
-            -e GIT_CONFIG_VALUE_0=/evidence \
-            -e ACE_SOURCE_ROOT=/evidence \
-            -e ACE_RUNTIME_ROOT=/opt/ace \
-            -e ACE_CBM_COMMAND=/opt/ace-native/codebase-memory-mcp \
-            -e ACE_CBM_HOLDOUT_ISOLATED=true \
-            --entrypoint node ace-native-holdout-ci /evidence/scripts/native-holdout-runner-smoke.mjs
+            --entrypoint node ace-native-holdout-ci /evidence/scripts/real-projection-e2e.mjs
       - name: Build native-compatible Harbor task images and run byte-bound admission
         run: |
           set -euo pipefail
@@ -217,3 +187,8 @@ jobs:
           for image in "${images[@]}"; do
             node scripts/ace-container-runtime-smoke.mjs --image "$image" --bundle "$bundle"
           done
+
+      - name: Native-agent holdout qualification (NCBM-A10 remains open)
+        run: |
+          echo 'BLOCKED: retired projection holdout is not a native-agent benchmark; a qualified treatment runner is required.' >&2
+          exit 1
