@@ -36,7 +36,13 @@ test('native contract properties accept declared enum strings and reject coercio
   })) {
     assert.ok(allowed?.length, `schema enum missing for ${field}`);
     for (const value of allowed) {
-      assert.equal(validateResponsesProjectionRequest({ ...validRequest(), [field]: value })._tag, 'Ok');
+      const request = { ...validRequest(), [field]: value };
+      if (field === 'projectionMode' && value === 'native_policy_only') {
+        delete request.query;
+        request.requestId = 'ace-' + 'a'.repeat(32);
+        request.attemptGroupId = request.requestId;
+      }
+      assert.equal(validateResponsesProjectionRequest(request)._tag, 'Ok');
     }
     for (const value of [[allowed[0]], { value: allowed[0] }, null, 0, `unknown-${field}`]) {
       assert.equal(validateResponsesProjectionRequest({ ...validRequest(), [field]: value })._tag, 'Err');
@@ -83,4 +89,23 @@ test('bounded unknown-field generation is rejected at both strict object boundar
     request.attestation = { ...attestation(), [field]: index };
     assert.equal(validateResponsesProjectionRequest(request)._tag, 'Err');
   }
+});
+
+test('projection mode enforces the query and native request identity independently of enum validity', () => {
+  const legacy = validRequest();
+  delete legacy.query;
+  assert.equal(validateResponsesProjectionRequest(legacy)._tag, 'Err');
+
+  const native = validRequest();
+  native.projectionMode = 'native_policy_only';
+  assert.equal(validateResponsesProjectionRequest(native)._tag, 'Err');
+  delete native.query;
+  assert.equal(validateResponsesProjectionRequest(native)._tag, 'Err');
+  native.requestId = 'ace-' + 'a'.repeat(32);
+  native.attemptGroupId = native.requestId;
+  assert.equal(validateResponsesProjectionRequest(native)._tag, 'Ok');
+  for (const query of ['not permitted', '', null]) {
+    assert.equal(validateResponsesProjectionRequest({ ...native, query })._tag, 'Err');
+  }
+  assert.equal(validateResponsesProjectionRequest({ ...native, attemptGroupId: 'other' })._tag, 'Err');
 });
