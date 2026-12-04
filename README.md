@@ -28,7 +28,7 @@ flowchart LR
 
 Hermes chooses native CBM operations and receives CBM results in its own tool loop. Bifröst sends every model request over the supported subscription route. ACE checks the original request and authorizes each physical provider attempt; it does not query CBM for each request or modify the request body.
 
-ACE is **not another coding agent**, scheduler, model proxy or generic model-tool server. The native CBM tools are the upstream discovery surface approved for Hermes. Bifröst remains the single model-generation route, while Hermes owns its native tools, reasoning, execution and workflow.
+ACE is **not another coding agent**, scheduler, second model proxy or generic model-tool server. Bifröst is a component of the ACE system, not a competing system. The target developer-side SDLC integration uses native Hermes Kanban; ACE Core does not own worker dispatch. The native CBM tools are the upstream discovery surface approved for Hermes. Bifröst remains the single model-generation route, while Hermes owns its native tools, reasoning, execution and workflow.
 
 ## Agent compatibility
 
@@ -182,6 +182,8 @@ Local preparation and deterministic checks are distinct from live acceptance. Th
 ## AI-assisted SDLC and contribution
 
 Read [AGENTS.md](AGENTS.md) before editing. The repository uses risk-based T0/T1/T2 routing, OpenSpec behavioral contracts, functional DDD/Event Storming, TypeSpec code generation, Meyer Design by Contract and explicit evidence gates. The harness-neutral R/S/A/P/X/I/V process starts at the requested stage and reuses verified prior artifacts, rather than restarting research on every session. New unresolved material T2 architecture choices require owner G02 review; code/CI evidence cannot substitute for that decision.
+
+Parallel-first development is now the policy: split plans into dependency-aware chunks, dispatch ready chunks as slots free up, isolate worktrees, and verify combined changes. T0/T1/T2 and risk-aware Hotfix routes preserve explicit stage/resume, G02, egress and owner merge gates. See the [Hermes-native parallel SDLC roadmap](docs/plans/hermes-native-parallel-sdlc.md) for target implementation and separate acceptance; runtime enforcement is not yet established.
 
 Use the [ACE SDLC skill](.agents/skills/ace-sdlc/SKILL.md) and the [local agent trial](docs/operations/local-agent-sdlc-trial.md):
 
