@@ -69,7 +69,15 @@ def fixture_worktrees(root):
         checkout = root / side
         marker = "ace_fixture_" + side + "_only"
         run(["git", "worktree", "add", "-q", "--detach", checkout, "HEAD"], cwd=source)
-        (checkout / "fixture.py").write_text(f"def {marker}():\n    return 1\n")
+        # Each linked checkout has a distinct known graph and a long source
+        # body with exact line oracles. No generated retrieval result.
+        (checkout / "fixture.py").write_text(
+            f"def {marker}():\n    return 1\n\n"
+            f"def ace_fixture_caller():\n    return {marker}()\n\n"
+            "def ace_fixture_long():\n"
+            + "".join(f'    value_{i:03d} = "' + ("x" * 224) + '"\n' for i in range(260))
+            + "    return value_259\n"
+        )
         run(["git", "add", "fixture.py"], cwd=checkout)
         run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
              "commit", "-qm", side], cwd=checkout)
@@ -136,6 +144,109 @@ def observe_foreign_query(binary, project, marker, allowed_root):
     if status != 0:
         return "NONZERO_EXIT_NOT_AUTHORIZATION_PROOF"
     return "UNKNOWN_NO_SENTINEL"
+
+
+def verify_native_operations(dispatch, checkout, project, marker):
+    """Known source/graph oracles through the original Hermes tool handlers."""
+    def call(tool, **args):
+        return dispatch(tool, {"project": project, "format": "json", **args})
+
+    def names(payload):
+        return {name for name in (marker, "ace_fixture_caller", "ace_fixture_long")
+                if contains_symbol(payload, name)}
+
+    # Native structural paging: prove all known rows are recovered without
+    # duplicates, and consume only the offsets returned by upstream.
+    seen = set()
+    offset = 0
+    while True:
+        page = call("search_graph", label="Function",
+                    name_pattern="^ace_fixture_.*", limit=1, offset=offset)
+        page_names = names(page)
+        assert len(page_names) == 1 and not seen.intersection(page_names), page
+        seen.update(page_names)
+        if not page.get("has_more"):
+            break
+        next_offset = page["next_offset"]
+        assert next_offset > offset and len(seen) < 4, page
+        offset = next_offset
+    assert seen == {marker, "ace_fixture_caller", "ace_fixture_long"}, seen
+
+    # Independent ranked search and native semantic search. Do not equate
+    # graph hints with exact source. Semantic scoring is upstream-owned.
+    bm25 = call("search_graph", query=marker, label="Function", limit=20)
+    assert contains_symbol(bm25, marker), bm25
+    semantic = call("search_graph", semantic_query=[marker], semantic_limit=20)
+    sem = semantic["semantic"]
+    qn_index = sem["cols"].index("qn")
+    assert any(row[qn_index].endswith("." + marker) for row in sem["rows"]), semantic
+
+    grep = call("search_code", pattern=marker, mode="full")
+    assert "fixture.py" in json.dumps(grep) and marker in json.dumps(grep), grep
+    trace = call("trace_path", function_name="ace_fixture_caller",
+                 direction="outbound", mode="calls", depth=1)
+    assert trace["callees_total"] > 0 and marker in json.dumps(trace["callees"]), trace
+    dataflow = call("trace_path", function_name="ace_fixture_caller",
+                    direction="outbound", mode="data_flow", depth=1)
+    assert dataflow.get("mode") == "data_flow", dataflow
+    schema = call("get_graph_schema")
+    assert "Function" in json.dumps(schema), schema
+    query = call("query_graph", query="MATCH (f:Function) RETURN f.name", max_rows=1)
+    rows = list(query["rows"])
+    cursors = set()
+    while query.get("has_more"):
+        cursor = query["next_cursor"]
+        assert cursor not in cursors and len(cursors) < 10, query
+        cursors.add(cursor)
+        query = call("query_graph", query="MATCH (f:Function) RETURN f.name",
+                     max_rows=1, cursor=cursor)
+        rows.extend(query["rows"])
+    assert sorted(row[0] for row in rows) == sorted(seen), rows
+    outline = call("get_file_outline", file_path="fixture.py", labels=["Function"], limit=1)
+    assert marker in json.dumps(outline), outline
+    architecture = call("get_architecture", aspects=["languages"])
+    assert architecture, architecture
+    coverage = call("check_index_coverage", paths=["fixture.py"])
+    assert "fixture.py" in json.dumps(coverage), coverage
+    status = call("index_status")
+    assert status, status
+
+    # Exact long source, retrieved by native line continuation. Compare each
+    # byte range with the actual checked-out source, not a graph projection.
+    # Deliberately keep both small and >50k-character native response cases.
+    lines = (checkout / "fixture.py").read_text().splitlines(keepends=True)
+    full = call("get_code_snippet", qualified_name="ace_fixture_long",
+                source_mode="full", max_lines=500)
+    start, end = full["start_line"], full["end_line"]
+    expected = "".join(lines[start - 1:end])
+    assert full["source"] == expected, (start, end, len(full["source"]), len(expected))
+    assert len(full["source"].encode()) > 50000, len(full["source"])
+    parts = []
+    next_line = start
+    while True:
+        part = call("get_code_snippet", qualified_name=full["qualified_name"],
+                    source_mode="full", start_line=next_line, max_lines=70)
+        assert part["start_line"] == next_line
+        assert part["source"] == "".join(lines[next_line - 1:part["end_line"]])
+        parts.append(part["source"])
+        if not part.get("source_truncated"):
+            break
+        assert part["next_start_line"] == part["end_line"] + 1
+        assert part["next_start_line"] > next_line and len(parts) < 10
+        next_line = part["next_start_line"]
+    assert "".join(parts) == full["source"]
+    missing = call("search_graph", label="Function", name_pattern="^not_a_fixture_symbol$")
+    assert missing.get("returned", missing.get("count")) == 0, missing
+
+    print(json.dumps({
+        "native_operation_oracles": "PASS",
+        "structural_paged_symbols": sorted(seen),
+        "native_cursor_pages": len(cursors) + 1,
+        "native_long_source_bytes": len(full["source"].encode()),
+        "native_long_source_sha256": hashlib.sha256(full["source"].encode()).hexdigest(),
+        "native_source_pages": len(parts),
+        "model_spill_and_final_wire": "NOT_RUN",
+    }, sort_keys=True), flush=True)
 
 
 def native_client_probe(raw, checkout, project, marker, foreign_project, foreign_marker):
@@ -208,6 +319,19 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
 
         own, envelope = graph_result(project, marker)
         assert contains_symbol(own, marker), envelope
+
+        def dispatch(tool, args):
+            envelope = json.loads(registry.dispatch(prefix + tool, args,
+                                                    task_id="ace-fixture-left"))
+            assert "error" not in envelope, (tool, envelope)
+            payload = envelope.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict), (tool, envelope)
+            assert "error" not in payload and payload.get("isError") is not True, (tool, payload)
+            return payload
+
+        verify_native_operations(dispatch, checkout, project, marker)
         wrong, envelope = graph_result(project, foreign_marker)
         assert wrong is not None and not contains_symbol(wrong, foreign_marker), envelope
         foreign, envelope = graph_result(foreign_project, foreign_marker)
