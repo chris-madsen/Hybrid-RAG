@@ -18,6 +18,7 @@ root="$(mktemp -d)"
 trap 'rm -rf -- "$root"' EXIT
 # Do not reuse the operator's pnpm configuration/cache or expose its auth file.
 # This qualification only downloads the public dependency set from npmjs.
+unset PNPM_CONFIG_STORE_DIR PNPM_CONFIG_CACHE_DIR
 export CI=true XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" XDG_DATA_HOME="$root/data" PNPM_HOME="$root/pnpm-home" NPM_CONFIG_USERCONFIG=/dev/null
 git clone -q --no-hardlinks --no-checkout "$source_root" "$root/repo"
 for checkout in a b; do
@@ -25,11 +26,9 @@ for checkout in a b; do
   test "$(git -C "$root/$checkout" rev-parse HEAD)" = "$source_sha"
   test ! -e "$root/$checkout/node_modules"
   printf '\nstoreDir: "%s"\n' "$root/store" >> "$root/$checkout/pnpm-workspace.yaml"
-  if [[ "$mode" == global ]]; then
-    # Change only the disposable qualification copies, not the repository default.
-    sed -i 's/^enableGlobalVirtualStore: false$/virtualStoreType: global/' "$root/$checkout/pnpm-workspace.yaml"
-    grep -qx 'virtualStoreType: global' "$root/$checkout/pnpm-workspace.yaml"
-  fi
+  # Exercise both native layouts. The repository/agent default is now global.
+  sed -i "s/^virtualStoreType: global$/virtualStoreType: $mode/" "$root/$checkout/pnpm-workspace.yaml"
+  grep -qx "virtualStoreType: $mode" "$root/$checkout/pnpm-workspace.yaml"
 done
 mkdir -p "$output"
 # Registry packument data can disagree with the published, integrity-locked

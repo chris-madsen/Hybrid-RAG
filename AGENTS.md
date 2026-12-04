@@ -4,6 +4,12 @@ These instructions apply to **all work in this repository** (`src/`, `test/`, `s
 
 **This is a durable rules document, not a sprint plan, task queue, progress report, or a substitute for OpenSpec.** Do not add a current milestone, one-time execution instructions, dated status updates, checklists to complete this week, or links directing the agent to execute one particular change. Put those in the relevant OpenSpec `proposal.md` / `design.md` / `tasks.md` or a separate execution plan.
 
+## Package-manager policy
+
+- Use pinned pnpm 11.29.0 for all agent JavaScript/TypeScript development: `pnpm install --frozen-lockfile --ignore-scripts`, `pnpm run <script>`, `pnpm exec <tool>`; do not install with npm or use npx in agent worktrees.
+- Use the global virtual store and persistent shared store/registry cache outside all disposable worktrees. Never share a writable node_modules wholesale, mix npm and pnpm installations, or prune the shared store as part of task cleanup.
+- Explicit legacy npm release/CI/provenance qualification remains a separate disposable environment until its lock/provenance migration is accepted. Do not change the npm lock or publish a release as pnpm-certified merely because agent development now defaults to pnpm.
+
 ## Repository language policy
 
 - **Write all new or edited repository-maintained prose in English**, including Markdown, ADR/OpenSpec, SDLC instructions, code comments, user-facing messages, GitHub issue/PR titles and bodies, and review discussion. The language of the owner's chat request does not change the language required in GitHub.
@@ -120,7 +126,7 @@ For material T2 changes, reuse the G02 Design Consistency crosswalk and explicit
 four distinct BUILD/ARCH/SEC/PLAN reviews backed by observed evidence.
 This is the established one-agent process, not a new orchestrator or authority
 over accepted ADR/OpenSpec. The optional local diagnostic
-`npm run sdlc:preflight` records facts and possible blockers only;
+`pnpm run sdlc:preflight` records facts and possible blockers only;
 it never certifies G02 approval, tests, CI or production readiness.
 
 Before changing code:
@@ -140,8 +146,8 @@ For concurrency, crash, recovery and provider-boundary defects, prefer determini
 - Treat tests as a **maintained portfolio, not an append-only log**. A bug does not automatically justify a new test file or the same assertion at unit, contract and E2E layers.
 - Before adding a regression test, search for the existing cheapest test that owns the invariant. Prefer adding a focused table/case there. Keep a higher-level test only when it proves unique wiring, provider, process, crash or agent behavior that the lower layer cannot prove.
 - It is valid and desirable for a change to **merge or delete redundant tests** when equivalent protection remains. Test count is not a quality metric.
-- During the edit/fix inner loop use `npm run test:affected` (or an even narrower explicit test command). **Do not run the full suite after every edit.**
-- `npm run verify:pr` is the **bounded PR gate**: typecheck, affected deterministic tests, lint, architecture and local SDLC checks, including the structural/process closure audit. `npm run check:sdlc-closure` may support a claim that the repository SDLC/structural refactor is integrated; it **never** certifies real provider bytes, real-agent behavior, retry/streaming, or benchmark economics. Do **not** silently escalate a PR (including a package/config/workflow change) to `npm test` or real CBM/LSP/agent E2E. For broad config edits use a small declared smoke set plus known affected tests and flag any untested risk. Run `npm run verify:full` and expensive real-provider suites in the **scheduled nightly/manual full scope**, not as an automatic per-PR or push-to-main requirement. Explicit capability-specific acceptance before release remains mandatory where relevant.
+- During the edit/fix inner loop use `pnpm run test:affected` (or an even narrower explicit test command). **Do not run the full suite after every edit.**
+- `pnpm run verify:pr` is the **bounded PR gate**: typecheck, affected deterministic tests, lint, architecture and local SDLC checks, including the structural/process closure audit. `pnpm run check:sdlc-closure` may support a claim that the repository SDLC/structural refactor is integrated; it **never** certifies real provider bytes, real-agent behavior, retry/streaming, or benchmark economics. Do **not** silently escalate a PR (including a package/config/workflow change) to `npm test` or real CBM/LSP/agent E2E. For broad config edits use a small declared smoke set plus known affected tests and flag any untested risk. Run `pnpm run verify:full` and expensive real-provider suites in the **scheduled nightly/manual full scope**, not as an automatic per-PR or push-to-main requirement. Explicit capability-specific acceptance before release remains mandatory where relevant.
 - The affected-test selector is an optimization, **not a completeness certificate**: source changes use reverse imports; script changes use direct references; build/config changes add bounded smoke tests. If no test is selected, print the missing-coverage limitation rather than claiming behavior is verified. Preserve exact SHA and report individual unrun or failing gates truthfully.
 - **Owner decision (2026-11-24): protect `main` with a pull-request requirement and required scoped CI checks.** This supersedes the 2026-11-12 no-protection decision. Keep direct pushes, force pushes, and branch deletion blocked, including for administrators. For this solo-maintainer repository, do not require an independent reviewer unless the owner explicitly requests it. Use the [branch protection configuration](docs/operations/testing-strategy.md#main-branch-protection) for stable, always-created checks; never require path-filtered workflows that can remain pending forever. Report actual hosted settings and exact-head CI conclusions; documentation alone does not establish enforcement. Full/nightly and external provider acceptance remain separate evidence gates, as do T2 G02 decisions.
 - In clean CI environments install locked dependencies **once** with `npm ci --ignore-scripts`. Do not rerun `npm ci` between test stages or after ordinary source edits in an already-installed workspace.
@@ -158,11 +164,11 @@ For concurrency, crash, recovery and provider-boundary defects, prefer determini
 
 ### Git worktree lifecycle
 
-- For task work that needs isolation, run `npm run worktree:audit` or `npm run worktree:preflight -- --task-id <task-id>` before creating or reusing a branch/worktree.
-- Use `npm run worktree:start -- --task-id <task-id> --path <path>` instead of raw `git worktree add`. The task ID deterministically maps to one `codex/<task-id>` branch; an existing branch, worktree, or open PR must be reused rather than duplicated.
+- For task work that needs isolation, run `pnpm run worktree:audit` or `pnpm run worktree:preflight -- --task-id <task-id>` before creating or reusing a branch/worktree.
+- Use `pnpm run worktree:start -- --task-id <task-id> --path <path>` instead of raw `git worktree add`. The task ID deterministically maps to one `codex/<task-id>` branch; an existing branch, worktree, or open PR must be reused rather than duplicated.
 - New task worktrees must be based on `origin/main`. A dirty checkout, unresolved index entries, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, or `REBASE_HEAD` is a recovery state and must not be used as a creation base.
-- `npm run worktree:audit` is read-only: it must not stop agents, switch branches, mutate existing worktrees, or remove legacy worktrees. Existing unregistered worktrees are reported as `legacy-unclassified` for owner review.
-- Register progress with `npm run worktree:status -- --task-id <task-id>`. After a PR is merged, `npm run worktree:cleanup -- --task-id <task-id>` may remove only a verified clean worktree and its local branch. Never delete a remote branch automatically; never clean a dirty or conflicted worktree automatically.
+- `pnpm run worktree:audit` is read-only: it must not stop agents, switch branches, mutate existing worktrees, or remove legacy worktrees. Existing unregistered worktrees are reported as `legacy-unclassified` for owner review.
+- Register progress with `pnpm run worktree:status -- --task-id <task-id>`. After a PR is merged, `pnpm run worktree:cleanup -- --task-id <task-id>` may remove only a verified clean worktree and its local branch. Never delete a remote branch automatically; never clean a dirty or conflicted worktree automatically.
 
 ## 9. Documentation placement and status discipline
 

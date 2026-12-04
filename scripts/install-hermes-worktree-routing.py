@@ -48,6 +48,7 @@ def main():
     parser.add_argument("--source", type=Path, help="Pinned Hermes install directory")
     parser.add_argument("--native-cbm", type=Path,
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
+    parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
     parser.add_argument("--terminal-backend", choices=("docker", "local"),
                         help="Native terminal execution; defaults to docker for --native-cbm")
     parser.add_argument("--verify-source", action="store_true", help="Check upstream seams without installing")
@@ -80,6 +81,8 @@ def main():
             arguments += ["--native-cbm", str(args.native_cbm.resolve(strict=True))]
         if args.terminal_backend:
             arguments += ["--terminal-backend", args.terminal_backend]
+        if args.pnpm_archive:
+            arguments += ["--pnpm-archive", str(args.pnpm_archive.resolve(strict=True))]
         os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
@@ -123,6 +126,25 @@ def main():
                 binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
     if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker"}:
         raise RuntimeError("Native editable worktrees require the Hermes local or Docker backend")
+    if binding.get("nativeCbmBinary"):
+        spec = importlib.util.spec_from_file_location("ace_pnpm_runtime", PLUGIN / "pnpm_runtime.py")
+        pnpm_runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pnpm_runtime)
+        state = Path.home() / ".local/share/ace/pnpm"
+        store, cache = pnpm_runtime.state_dirs(state, ROOT)
+        if terminal_backend == "docker":
+            distribution, launcher = pnpm_runtime.prepare_distribution(state, args.pnpm_archive)
+            terminal_update = pnpm_runtime.docker_settings(
+                terminal_update, store, cache, distribution, launcher)
+            terminal_update["docker_env"] = {
+                **(terminal.get("docker_env") or {}), **terminal_update["docker_env"]}
+        else:
+            pnpm_runtime.verify_host_pnpm()
+        for name, value in pnpm_runtime.environment(store, cache).items():
+            save_env_value(name, value)
+        soul = home / "SOUL.md"
+        previous = soul.read_text(encoding="utf-8") if soul.exists() else ""
+        atomic_write(soul, pnpm_runtime.profile_guidance(previous).encode("utf-8"))
     atomic_write(destination / "binding.json", (json.dumps(binding) + "\n").encode())
     plugins = cfg.get("plugins") or {}
     enabled = list(plugins.get("enabled") or [])
