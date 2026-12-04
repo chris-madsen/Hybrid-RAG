@@ -70,3 +70,34 @@ Owner instruction: complete the Worker 1 scoped work (NCBM-01 through NCBM-04) i
 
 The supported production boundary must isolate the **entire** Hermes task execution (including native client, hook, cache, source and spill artifacts), not just its terminal. The test demonstrates a feasible frozen view with standard OS primitives. For editable linked worktrees, a protected source view must also reconcile native Git operations with the existing denied .git source class and shared object exposure. A full-agent per-task K3s/container or equivalent service-identity boundary is a concrete candidate, not silently chosen production architecture. Coordinator must settle that material topology and its Git metadata access policy before activating the target profile. Existing Gateway worker must keep the native source-access dependency fail closed until real body/history/source proof is supplied. Continue independent conformance and behavioral tests without treating that dependency as acceptance.
 
+
+
+## Owner-directed functional cutover — shared worktrees and native terminal backend
+
+The owner's subsequent decision supersedes the proposed full-agent isolation topology above: preserve the existing linked Git worktrees, shared object database, CoW and separate branches; keep Hermes on the host; use Hermes's own terminal backend configuration for container execution, with explicit host execution for tasks that need it. Do not add a separate retrieval/index/cache manager, clone lifecycle, or full Hermes container. This section records functional evidence, not a new source-security certification.
+
+### Implementation
+
+- `efdf27f`: original CBM installation and native profile configuration, explicit native indexing of the task checkout at the turn boundary (the root watcher alone does not establish a fresh child index), shared account cache and daemon. The pinned Hermes hook serializer receives the bound task's checkout instead of process cwd. Original hook command, result and skill remain unchanged. No global chdir. A failed native index refresh is explicit and does not substitute a parent graph.
+- `b1a2951`: stock Hermes Docker terminal configuration on explicit native CBM activation. Host mode is selectable via `--terminal-backend local`. The workspace and the same absolute host root are mounted so linked Git metadata resolves correctly. The upstream allocator, child seed, branch and finalization remain native; a narrow compatibility adapter permits worktree allocation with the Docker backend, which the pinned upstream otherwise skips. Native child terminal sessions can share the parent container. There is no separate per-child container security claim.
+- `b05eea2`: real Docker terminal and writable sibling/nested worktree regression probe, using a public fixture image with recorded resolved digest. No external model traffic.
+- `7ad61b3`: concurrent real native pre-LLM hook dispatch through the existing root/child execution binding, with a synthetic relay to check outgoing workspace/session headers.
+- `74f3c04`: consent only to the exact pinned original CBM shell hook via Hermes's native consent mechanism. Unrelated hooks are not auto-approved. The experimental hard-enforcement policy is retained for diagnostic tests, not installed into the target runtime; the original hook and skill provide native CBM-first guidance.
+
+After coordinated integration and on an authorized profile, enable the candidate with:
+
+```sh
+python scripts/install-hermes-worktree-routing.py --native-cbm "$(command -v codebase-memory-mcp)"
+```
+
+Append `--terminal-backend local` for explicitly host-bound execution. Docker/Podman runtime availability and the real host profile must be checked before activation. Existing legacy installation without `--native-cbm` retains its previous default. No live operator profile was modified in this work.
+
+### Observed results and remaining acceptance
+
+- [47350097326](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47350097326): PASS for native spill recovery and original renderer limit fixture.
+- [47362609483](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47362609483), exact `efdf27f`: PASS, including original shared-worktree indexing/activation, concurrent task hook cwd and stock CBM-first guidance.
+- [47363499319](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47363499319), exact `b1a2951`: SUCCESS; native operation, spill, shared-worktree activation, config/path unit tests and previous runtime regressions passed. Actual Docker execution probe was added later and is not certified by this run.
+- [47363722554](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47363722554), [47363982666](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47363982666), [47364400121](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47364400121): Docker execution, actual root/child hook dispatch and exact native consent respectively are additional candidate changes; queued when this record was written. Do not infer success from earlier heads.
+- [47364400009](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47364400009): existing single-Gateway lexical architecture audit fails on the native protocol references; common policy/audit reconciliation remains coordinator-owned. No bypass.
+
+Worker 1 implementation is published for integration; final scoped runtime acceptance still depends on the latest hosted results. Shared Git visibility is an explicit owner trade-off, not proven isolation. Gateway source-access proof/contract changes, removal of old retrieval and full model-driven acceptance belong to the coordinated cutover. No full model-driven E2E, live deployment, final-wire compaction, or token-savings benchmark was executed here. The original source-view qualification remains historical diagnostic evidence, not a requirement to build an additional container manager.
