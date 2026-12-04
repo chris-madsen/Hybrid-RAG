@@ -61,6 +61,11 @@ export declare function evaluateHermesAgentLoopEvidence(input: Readonly<{
   reasonCodes: readonly string[];
 }>;
 
+export declare function verifySignedEvidencePayload(raw: unknown, verificationPublicKeyPem: string): Readonly<{
+  payload: unknown;
+  signerKeySha256: string;
+}>;
+
 export declare function verifyFinalWireEvidenceEnvelope(
   raw: unknown,
   verificationPublicKeyPem: string,

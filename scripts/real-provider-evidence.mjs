@@ -7,16 +7,16 @@ const canonicalBase64 = (value) => typeof value === 'string'
   && /^[A-Za-z0-9+/]+={0,2}$/u.test(value)
   && Buffer.from(value, 'base64').toString('base64') === value;
 
-// The verification key is supplied separately; signature integrity alone is not provider trust.
-export const verifyFinalWireEvidenceEnvelope = (raw, verificationPublicKeyPem, evaluateEvidence) => {
+// Shared offline evidence envelope. The operator supplies the verification key
+// independently of the trial. A signature is not itself runtime certification.
+export const verifySignedEvidencePayload = (raw, verificationPublicKeyPem) => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)
     || Object.keys(raw).some((key) => !finalWireEnvelopeFields.has(key))
     || raw.schemaVersion !== 1
     || !canonicalBase64(raw.payloadBase64)
     || typeof verificationPublicKeyPem !== 'string'
     || !verificationPublicKeyPem.includes('-----BEGIN PUBLIC KEY-----')
-    || verificationPublicKeyPem.includes('PRIVATE KEY')
-    || typeof evaluateEvidence !== 'function') {
+    || verificationPublicKeyPem.includes('PRIVATE KEY')) {
     throw new Error('final-wire evidence envelope is invalid');
   }
   if (!canonicalBase64(raw.signatureBase64)) {
@@ -52,6 +52,12 @@ export const verifyFinalWireEvidenceEnvelope = (raw, verificationPublicKeyPem, e
   const signerKeySha256 = createHash('sha256')
     .update(publicKey.export({ type: 'spki', format: 'der' }))
     .digest('hex');
+  return { payload, signerKeySha256 };
+};
+
+export const verifyFinalWireEvidenceEnvelope = (raw, verificationPublicKeyPem, evaluateEvidence) => {
+  if (typeof evaluateEvidence !== 'function') throw new Error('final-wire evaluator is missing');
+  const { payload, signerKeySha256 } = verifySignedEvidencePayload(raw, verificationPublicKeyPem);
   // A caller can sign arbitrary mock claims with its own key; that is
   // signature integrity, not an independent mock-server capture. Preserve
   // the distinction so a self-signed JSON manifest cannot certify mock wire.

@@ -43,6 +43,8 @@ export interface SafeNativeInputAuditDetails {
   readonly bodyBytes: number;
   readonly receiptPurpose: 'legacy_projection' | 'native_policy_only' | 'unknown';
   readonly functionHistoryStatus: 'VISIBLE_ONLY' | 'PARTIAL' | 'UNKNOWN';
+  /** Independently verified source scope, attached only after actual source authorization. */
+  readonly sourceScopeSha256?: string;
   readonly calls: readonly { readonly callIdSha256: string; readonly nameSha256: string }[];
   readonly outputs: readonly string[];
 }

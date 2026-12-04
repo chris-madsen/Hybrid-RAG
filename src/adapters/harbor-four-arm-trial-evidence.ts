@@ -53,12 +53,28 @@ export const readHarborFourArmTrialDirectories = async (aggregatePath: string): 
   return dirs;
 };
 
+export interface NativeAdmissionAttemptObservation {
+  readonly requestId: string;
+  readonly attemptId: string;
+  readonly workspaceIdSha256: string;
+  readonly sessionIdSha256: string;
+  readonly bodySha256: string;
+  readonly sourceScopeSha256: string;
+  readonly occurredAtMs: number;
+  readonly provider: string;
+  readonly model: string;
+  readonly destinationSha256: string;
+  readonly calls: readonly { readonly callIdSha256: string; readonly nameSha256: string }[];
+  readonly outputs: readonly string[];
+}
+
 export type NativeAdmissionAudit =
   | { readonly status: 'UNKNOWN'; readonly reasonCode: string; readonly requestIds: readonly string[] }
   | { readonly status: 'DIAGNOSTIC_ONLY'; readonly requestIds: readonly string[];
     readonly journalSha256: readonly string[]; readonly observedAuthorizationAttempts: number;
     readonly allowedAuthorizationAttempts: number; readonly deniedAuthorizationAttempts: number;
     readonly visibleHistoryPartial: boolean; readonly nativeExecutionAttribution: 'UNKNOWN';
+    readonly allowedVisibleAttempts: readonly NativeAdmissionAttemptObservation[];
     readonly providerDelivery: 'UNKNOWN' };
 
 // This is a trial-local, untrusted diagnostic journal, not a signed execution receipt.
@@ -67,6 +83,9 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
   if (!existsSync(path)) return undefined;
   const attempts = new Map<string, { readonly binding: string; readonly allowed: boolean; readonly denied: boolean }>();
   const journals: string[] = [];
+  const visible = new Map<string, NativeAdmissionAttemptObservation>();
+  const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+  const hex = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
   const requestIds = new Set<string>();
   let partialHistory = false;
   try {
@@ -95,6 +114,36 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
         const prior = attempts.get(attemptId);
         if (prior !== undefined && prior.binding !== binding) throw new Error('conflicting native attempt identity');
         if (native.functionHistoryStatus !== 'VISIBLE_ONLY') partialHistory = true;
+        if (record.outcome === 'allowed') {
+          const calls = Array.isArray(native.calls) ? native.calls.map(object) : [];
+          const outputs: unknown[] = Array.isArray(native.outputs) ? native.outputs : [];
+          if (native.functionHistoryStatus !== 'VISIBLE_ONLY' || !hex(native.sourceScopeSha256)
+            || typeof record.occurredAtMs !== 'number' || !Number.isSafeInteger(record.occurredAtMs) || record.occurredAtMs < 0
+            || typeof physical.provider !== 'string' || typeof physical.model !== 'string' || !hex(physical.destinationSha256)
+            || physical.preparedBodySha256 !== physical.bodySha256
+            || !Array.isArray(native.calls) || !Array.isArray(native.outputs)
+            || calls.some((call) => !hex(call?.callIdSha256) || !hex(call?.nameSha256))
+            || outputs.some((id) => !hex(id))) {
+            partialHistory = true;
+          } else {
+            const safeCalls = calls.map((call) => ({ callIdSha256: call!.callIdSha256 as string, nameSha256: call!.nameSha256 as string }));
+            const safeOutputs = outputs as string[];
+            if (new Set(safeCalls.map((call) => call.callIdSha256)).size !== safeCalls.length
+              || new Set(safeOutputs).size !== safeOutputs.length) throw new Error('ambiguous function history');
+            const entry: NativeAdmissionAttemptObservation = {
+              requestId: physical.requestId, attemptId, workspaceIdSha256: digest(physical.workspaceId as string),
+              sessionIdSha256: native.sessionIdSha256, bodySha256: physical.bodySha256,
+              sourceScopeSha256: native.sourceScopeSha256, occurredAtMs: record.occurredAtMs,
+              provider: physical.provider, model: physical.model, destinationSha256: physical.destinationSha256,
+              calls: safeCalls, outputs: safeOutputs,
+            };
+            const previous = visible.get(attemptId);
+            if (previous !== undefined && JSON.stringify(previous) !== JSON.stringify(entry)) {
+              throw new Error('conflicting allowed native observation');
+            }
+            visible.set(attemptId, entry);
+          }
+        }
         attempts.set(attemptId, {
           binding, allowed: prior?.allowed === true || record.outcome === 'allowed',
           denied: prior?.denied === true || record.outcome === 'denied',
@@ -113,6 +162,7 @@ export const readNativeAdmissionAudit = async (trialDirectory: string): Promise<
     allowedAuthorizationAttempts: [...attempts.values()].filter((item) => item.allowed).length,
     deniedAuthorizationAttempts: [...attempts.values()].filter((item) => item.denied).length,
     visibleHistoryPartial: partialHistory,
+    allowedVisibleAttempts: [...visible.values()].sort((a, b) => a.attemptId.localeCompare(b.attemptId)),
     nativeExecutionAttribution: 'UNKNOWN',
     providerDelivery: 'UNKNOWN',
   };
