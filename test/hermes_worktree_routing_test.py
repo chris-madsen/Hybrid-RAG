@@ -13,6 +13,33 @@ spec.loader.exec_module(routing)
 
 
 class WorktreeRouting(unittest.TestCase):
+    def test_pnpm_shared_defaults_and_profile_guidance(self):
+        spec = importlib.util.spec_from_file_location(
+            "ace_pnpm_runtime", ROOT / "integrations/hermes/ace-workspace-routing/pnpm_runtime.py")
+        pm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pm)
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "repository"
+            root.mkdir()
+            store, cache = pm.state_dirs(base / "pnpm", root)
+            cfg = routing.docker_worktree_settings(root, {"docker_env": {"OTHER": "keep"}})
+            cfg["docker_env"] = {"OTHER": "keep"}
+            cfg = pm.docker_settings(cfg, store, cache, base / "dist", base / "launcher")
+            self.assertIn(f"{store}:{store}", cfg["docker_volumes"])
+            self.assertIn(f"{cache}:{cache}", cfg["docker_volumes"])
+            self.assertIn(f"{root}:/workspace", cfg["docker_volumes"])
+            self.assertEqual(cfg["docker_env"], {"OTHER": "keep", **pm.environment(store, cache)})
+            self.assertEqual(pm.docker_settings(cfg, store, cache, base / "dist", base / "launcher"), cfg)
+            self.assertFalse(cfg["container_persistent"])
+            with self.assertRaises(RuntimeError):
+                pm.state_dirs(root / "disposable", root)
+        previous = "User-authored identity.\n"
+        guidance = pm.profile_guidance(previous)
+        self.assertTrue(guidance.startswith(previous))
+        self.assertIn("use pnpm, not npm or npx", guidance)
+        self.assertEqual(pm.profile_guidance(guidance), guidance)
+
     def test_native_docker_worktree_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

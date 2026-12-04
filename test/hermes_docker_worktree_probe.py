@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--node", type=Path, required=True)
-    parser.add_argument("--pnpm-dir", type=Path, required=True)
+    parser.add_argument("--pnpm-archive", type=Path, required=True)
     args = parser.parse_args()
     assert "@sha256:" in args.image, "fixture image must be immutable"
     upstream = args.upstream.resolve(strict=True)
@@ -36,16 +36,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ace-docker-worktree-", dir=Path.home()) as temporary:
         base = Path(temporary).resolve()
         home, profile, source = (base / name for name in ("home", "profile", "source"))
-        store, cache, toolchain = base / "pnpm-store", base / "pnpm-cache", base / "toolchain"
-        for directory in (home, profile, source, store, cache, toolchain):
+        state = base / "pnpm-state"
+        for directory in (home, profile, source):
             directory.mkdir(mode=0o700)
-        shutil.copy2(args.node.resolve(strict=True), toolchain / "node")
-        shutil.copytree(args.pnpm_dir.resolve(strict=True), toolchain / "pnpm")
-        manifest = json.loads((toolchain / "pnpm/package.json").read_text())
-        assert manifest["version"] == "11.29.0"
-        entry = (toolchain / "pnpm" / manifest["bin"]["pnpm"]).resolve(strict=True)
-        assert entry.is_relative_to(toolchain / "pnpm")
-        pnpm = [str(toolchain / "node"), str(entry)]
+        spec = importlib.util.spec_from_file_location(
+            "ace_pnpm_runtime", ROOT / "integrations/hermes/ace-workspace-routing/pnpm_runtime.py")
+        package_manager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package_manager)
+        store, cache = package_manager.state_dirs(state, source)
+        distribution, launcher = package_manager.prepare_distribution(state, args.pnpm_archive)
+        # The stock devcontainer fixture does not necessarily ship Node.
+        # Only the test supplies the runner's pinned Node as an image-local executable.
+        node_fixture = base / "node"
+        shutil.copy2(args.node.resolve(strict=True), node_fixture)
+        pnpm = [str(launcher)]
         path = os.environ["PATH"]
         os.environ.clear()
         os.environ.update({
@@ -75,12 +79,12 @@ def main():
             "dependencies": {"is-number": "7.0.0"},
         }) + "\n")
         (source / "pnpm-workspace.yaml").write_text(
-            f"virtualStoreType: global\nnodeLinker: isolated\nstoreDir: {json.dumps(str(store))}\n")
+            "virtualStoreType: global\nnodeLinker: isolated\n")
         # Populate only this disposable store from the public registry. The
         # execution containers remain network-disabled and use frozen offline installs.
-        pnpm_env = {**os.environ, "CI": "true", "NPM_CONFIG_USERCONFIG": "/dev/null",
-                    "XDG_CONFIG_HOME": str(home / "config"), "XDG_CACHE_HOME": str(cache),
-                    "XDG_DATA_HOME": str(home / "data")}
+        pnpm_env = {**os.environ, **package_manager.environment(store, cache),
+                    "CI": "true", "NPM_CONFIG_USERCONFIG": "/dev/null",
+                    "XDG_CONFIG_HOME": str(home / "config"), "XDG_DATA_HOME": str(home / "data")}
         assert subprocess.check_output([*pnpm, "--version"], env=pnpm_env, text=True).strip() == "11.29.0"
         subprocess.run([*pnpm, "install", "--no-frozen-lockfile", "--ignore-scripts"],
                        cwd=source, env=pnpm_env, check=True, timeout=120)
@@ -92,9 +96,10 @@ def main():
                        cwd=source, env=pnpm_env, check=True, timeout=120)
         git("add", ".")
         git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
-        terminal = routing.docker_worktree_settings(source, {"docker_volumes": [
-            f"{store}:{store}", f"{cache}:{cache}", f"{toolchain}:{toolchain}:ro",
-        ]})
+        terminal = package_manager.docker_settings(
+            routing.docker_worktree_settings(source, {"docker_volumes": [
+                f"{node_fixture}:/usr/local/bin/node:ro",
+            ]}), store, cache, distribution, launcher)
         terminal.update({"docker_image": args.image, "docker_network": False})
         assert terminal["container_persistent"] is False
         assert terminal["docker_persist_across_processes"] is False
@@ -153,11 +158,13 @@ def main():
             from agent.client_lifecycle import ClientLifecycleMixin
             from tools.process_registry import process_registry
 
-            prefix = " ".join(shlex.quote(x) for x in pnpm)
-            node = shlex.quote(pnpm[0])
+            assert command(parent, "pnpm --version").strip() == "11.29.0"
+            assert command(parent, "pnpm config get storeDir").strip() == str(store)
+            assert command(parent, "pnpm config get cacheDir").strip() == str(cache)
+            node = "node"
             install = ("env CI=true HOME=/tmp/ace-pnpm-home XDG_CONFIG_HOME=/tmp/ace-pnpm-config "
-                       "XDG_CACHE_HOME=" + shlex.quote(str(cache)) + " XDG_DATA_HOME=/tmp/ace-pnpm-data "
-                       + prefix + " install --offline --frozen-lockfile --ignore-scripts")
+                       "XDG_DATA_HOME=/tmp/ace-pnpm-data "
+                       "pnpm install --offline --frozen-lockfile --ignore-scripts")
             resolve = node + " -p " + shlex.quote("require.resolve('is-number')")
             use = node + " -e " + shlex.quote(
                 "if (!require('is-number')(42) || require('is-number')('abc')) process.exit(1)")

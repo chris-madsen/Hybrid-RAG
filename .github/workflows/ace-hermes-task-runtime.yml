@@ -118,12 +118,9 @@ jobs:
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
           # Same pnpm version and tarball digest as nix/pnpm.nix. No global install.
           archive="$RUNNER_TEMP/ace-pnpm-11.29.0.tgz"
-          pnpm_dir="$RUNNER_TEMP/ace-pnpm-11.29.0"
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
             https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz -o "$archive"
           test "$(openssl dgst -sha256 -binary "$archive" | openssl base64 -A)" = 'KRC2QNZQT2gqEbSzvKlmj/gS1B3XojzRWWlExEIU23E='
-          mkdir -p "$pnpm_dir"
-          tar -xzf "$archive" --strip-components=1 -C "$pnpm_dir"
           "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
             "$PWD/test/hermes_docker_worktree_probe.py" --upstream "$PWD/.cache/hermes-probe" \
-            --image "$digest" --node "$(command -v node)" --pnpm-dir "$pnpm_dir"
+            --image "$digest" --node "$(command -v node)" --pnpm-archive "$archive"
