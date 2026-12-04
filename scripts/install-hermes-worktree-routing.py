@@ -48,6 +48,8 @@ def main():
     parser.add_argument("--source", type=Path, help="Pinned Hermes install directory")
     parser.add_argument("--native-cbm", type=Path,
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
+    parser.add_argument("--terminal-backend", choices=("docker", "local"),
+                        help="Native terminal execution; defaults to docker for --native-cbm")
     parser.add_argument("--verify-source", action="store_true", help="Check upstream seams without installing")
     parser.add_argument("--runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
@@ -76,6 +78,8 @@ def main():
                      "--source", str(source), "--endpoint", endpoint]
         if args.native_cbm:
             arguments += ["--native-cbm", str(args.native_cbm.resolve(strict=True))]
+        if args.terminal_backend:
+            arguments += ["--terminal-backend", args.terminal_backend]
         os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
@@ -83,9 +87,13 @@ def main():
     home = get_hermes_home()
     cfg = load_config_readonly()
     terminal = cfg.get("terminal") or {}
-    terminal_backend = str(terminal.get("backend") or "local").strip().lower()
-    if terminal_backend not in {"local", "k3s-task-shell"}:
-        raise RuntimeError("ACE workspace routing requires local or K3s task-shell execution")
+    terminal_backend = args.terminal_backend or ("docker" if args.native_cbm else
+                          str(terminal.get("backend") or "local").strip().lower())
+    if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
+        raise RuntimeError("Unsupported Hermes workspace terminal backend")
+    terminal_update = (plugin.docker_worktree_settings(ROOT.resolve(), terminal)
+                       if terminal_backend == "docker" else
+                       {"backend": "local"} if args.terminal_backend == "local" else {})
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.read_key(key_file)
     # Native plugin installation into the active profile; never rewrite Hermes.
@@ -99,8 +107,8 @@ def main():
         atomic_write(destination / name, (PLUGIN / name).read_bytes())
     binding = {"root": str(ROOT.resolve()), "endpoint": endpoint, "keyFile": str(key_file)}
     if args.native_cbm:
-        if terminal_backend != "local":
-            raise RuntimeError("Native editable worktrees currently require the Hermes local backend")
+        if terminal_backend not in {"local", "docker"}:
+            raise RuntimeError("Native editable worktrees require the Hermes local or Docker backend")
         bootstrap = plugin.load_native_bootstrap()
         binary = bootstrap.verify_binary(args.native_cbm)
         bootstrap.activate_shared_profile(binary, home, ROOT.resolve())
@@ -129,9 +137,12 @@ def main():
             enabled.insert(0, "k3s-task-shell")
     if "ace-workspace-routing" not in enabled:
         enabled.append("ace-workspace-routing")
-    save_config({"model": {"base_url": endpoint},
-                 "delegation": {"worktree_isolation": True},
-                 "plugins": {"enabled": enabled, "disabled": disabled}},
+    update = {"model": {"base_url": endpoint},
+              "delegation": {"worktree_isolation": True},
+              "plugins": {"enabled": enabled, "disabled": disabled}}
+    if terminal_update:
+        update["terminal"] = terminal_update
+    save_config(update,
                 merge_existing=True, preserve_keys={("delegation", "worktree_isolation")})
     remove_env_value("HERMES_CODEX_BASE_URL")
     save_env_value("ACE_AGENT_GATEWAY_BASE_URL", endpoint)
@@ -140,6 +151,8 @@ def main():
             "ace-workspace-routing" not in current.get("plugins", {}).get("enabled", []) or \
             (current.get("model") or {}).get("base_url") != endpoint:
         raise RuntimeError("Hermes configuration did not retain the workspace activation")
+    if terminal_backend == "docker":
+        plugin.check_docker_worktrees(ROOT.resolve(), current.get("terminal") or {})
     if terminal_backend == "k3s-task-shell":
         from agent.terminal_env_registry import get_provider
         from hermes_cli.plugins import discover_plugins

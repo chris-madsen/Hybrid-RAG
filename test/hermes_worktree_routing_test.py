@@ -13,6 +13,21 @@ spec.loader.exec_module(routing)
 
 
 class WorktreeRouting(unittest.TestCase):
+    def test_native_docker_worktree_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cfg = routing.docker_worktree_settings(root, {"docker_volumes": ["cache:/cache"]})
+            self.assertEqual(cfg["backend"], "docker")
+            self.assertEqual(cfg["docker_volumes"], [
+                f"{root}:/workspace", f"{root}:{root}", "cache:/cache"])
+            self.assertTrue(cfg["docker_run_as_host_user"])
+            routing.check_docker_worktrees(root, cfg)
+            self.assertEqual(routing.docker_host_cwd(root, "/workspace/.worktrees/subagent-left"),
+                             root / ".worktrees/subagent-left")
+            self.assertEqual(routing.docker_host_cwd(root, root), root)
+            with self.assertRaisesRegex(RuntimeError, "MOUNT_CONFLICT"):
+                routing.docker_worktree_settings(root, {"docker_volumes": ["elsewhere:/workspace"]})
+
     def test_native_git_worktrees_and_signed_requests(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
