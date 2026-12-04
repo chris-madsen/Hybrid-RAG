@@ -31,7 +31,7 @@ ENV ACE_STATE_DIR=/var/lib/ace/state \
     ACE_ARTIFACT_DIR=/var/lib/ace/artifacts \
     TMPDIR=/tmp
 
-# Native code retrieval only; no separate vector service or Python workers.
+# Keep the pinned binary for independent native conformance probes; the Gateway does not launch it.
 FROM ace-base AS native-cbm-runtime
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git procps \
@@ -46,9 +46,8 @@ RUN apt-get update \
   && chown node:node /var/lib/ace/native-home
 ENV HOME=/var/lib/ace/native-home
 USER node
-# Warm the upstream coordination daemon at the dedicated container boundary,
-# never in a workspace CLI client. Container teardown owns the process tree.
-CMD ["sh", "-ec", "codebase-memory-mcp daemon start; exec node /opt/ace/dist/bin/ace-runtime.js"]
+# The native agent owns CBM lifetime. The Gateway starts only its policy runtime.
+CMD ["node", "/opt/ace/dist/bin/ace-runtime.js"]
 
 
 # Test-only image: reuse the existing netlink namespace oracle for private holdouts.

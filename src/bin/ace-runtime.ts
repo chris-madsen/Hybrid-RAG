@@ -110,6 +110,9 @@ const main = async (): Promise<void> => {
     || (process.env.ACE_RERANKER_MODE?.trim() || 'disabled') !== 'disabled') {
     throw new Error('Only native CBM code retrieval is supported');
   }
+  if (process.env.ACE_CONTEXT_CANDIDATE_LIMIT?.trim()) {
+    throw new Error('ACE_CONTEXT_CANDIDATE_LIMIT is retired; code discovery belongs to the native agent');
+  }
   if (process.env.ACE_WORKTREE_HELPER_URL?.trim()) {
     throw new Error('Native CBM requires an ACE-local workspace; remote helper topology is not accepted');
   }
