@@ -5,7 +5,7 @@ description: Automatically size ACE OpenSpec implementation slices around 1,000 
 
 # ACE To Tickets — automatic one-pass implementation slicing
 
-Use this **ACE-specific planning skill** whenever the owner asks to turn accepted or proposed requirements/specs into implementation phases, asks for `to-tickets`, or enters the ACE SDLC Plan stage for T1/T2 work. This is a one-agent instruction workflow, not an autonomous task runner, estimator or proof of agent execution. **Do not implement source code in this skill.**
+Use this **ACE-specific planning skill** whenever the owner asks to turn accepted or proposed requirements/specs into implementation phases, asks for `to-tickets`, or enters the ACE SDLC Plan stage for T1/T2 work. This is a planning instruction workflow, not an autonomous task runner, estimator or proof of agent execution. **Do not implement source code in this skill.**
 
 ## Authority and inputs
 
@@ -23,7 +23,9 @@ Use this **ACE-specific planning skill** whenever the owner asks to turn accepte
 - **Risk trumps LOC:** split much earlier if a slice spans incompatible trust boundaries, unrelated contract changes, uncontrolled upstream hooks, several owner approvals or multiple expensive/long-lived external trials. A 100-line new concurrency/authorization boundary may be harder than a 1,000-line mechanical change. Never weaken G02, authorization, G11, secret handling or test depth for the target.
 - **Forecast, not measurement:** LOC estimates are approximate until implementation. Do not claim a plan is mechanically proven to fit a context window. If implementation discovers a genuinely larger blast radius, checkpoint the outcome and re-slice only that affected frontier; preserve completed ACs and dependencies rather than restarting the interview.
 
-## Decomposition algorithm (single agent, automatic)
+## Decomposition algorithm (parallel-first, automatic)
+
+Prefer independently verifiable concurrent vertical slices over arbitrary sequential batches. Record separate code prerequisite, integration/acceptance and conflicting-write dependencies; include writable scope, stable interfaces and resource constraints. Identify the ready frontier and critical path. A single coherent chunk is valid when splitting adds conflict or overhead. Native Hermes Kanban is the target executor of the canonical DAG; one phase per isolated worker and a freed eligible slot takes the next ready unclaimed chunk. No scheduler or duplicate tracker in this skill.
 
 1. Build a deduplicated acceptance-ID map from existing OpenSpec specs and G02 crosswalk (when T2), then identify actual runtime/test/provider ownership. Preserve historical accepted behavior, exact provider identities and compatibility. Mark unknown upstream hooks or external credentials as `UNKNOWN`/`BLOCKED`, not as solved.
 2. Write the **fewest coherent, complete vertical tracer bullets** that each deliver observable behavior or a separately attestable real-provider/Harbor milestone. Specify the smallest live boundary: request/agent → domain/application/adapters → actual output or safe denial → owning negative/positive oracles. Avoid horizontal-only “write types” or “add tests” tickets.
