@@ -195,7 +195,10 @@ def main():
                 # fixture-only barrier. The first is stopped by native close.
                 result = json.loads(terminal_tool.terminal_tool(
                     "for i in $(seq 1 1200); do "
-                    "if test -f /tmp/ace-release-siblings; then " + use +
+                    "if test -f /tmp/ace-release-siblings; then " +
+                    "test \"$(git branch --show-current)\" = " + shlex.quote(
+                        dict((name, info["branch"]) for name, info in (("finish-first", finished), ("left", left), ("right", right)))[task]) +
+                    " && " + use +
                     "; exit $?; fi; sleep 0.1; done; exit 97",
                     task_id=task, force=True, background=True, timeout=60))
                 assert result.get("session_id"), result

@@ -41,6 +41,21 @@ class WorktreeRouting(unittest.TestCase):
         self.assertIn("use pnpm, not npm or npx", guidance)
         self.assertEqual(pm.profile_guidance(guidance), guidance)
 
+    def test_native_background_cwd_is_quoted_and_failure_never_runs_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child = Path(directory) / "child's worktree"
+            child.mkdir()
+            command = routing.native_background_command('printf "%s" "$PWD"', str(child))
+            result = subprocess.run(["bash", "-lc", command], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, str(child))
+            result = subprocess.run(["bash", "-lc", routing.native_background_command(
+                "printf forbidden", str(child / "missing"))], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+        with self.assertRaises(RuntimeError):
+            routing.native_background_command("true", "relative/path")
+
     def test_native_docker_worktree_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

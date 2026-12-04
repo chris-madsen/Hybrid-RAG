@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import time
@@ -33,6 +34,8 @@ PINNED_BLOBS = {
     "tools/delegate_tool_child_run.py": "4ee0b12bc33df95c642759e54efa4e91e8db6c48",
     "tools/subagent_worktree.py": "684f9fbf235b2c996832cc20b6fe4cae648e1987",
     "tools/terminal_tool.py": "f1624611b6b986b989d3971f21c61518255c7b41",
+    "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
+    "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
@@ -237,6 +240,38 @@ def bind_docker_session_workspace(root, task):
         record_session_cwd(task, cwd)
 
 
+def native_background_command(command, cwd):
+    # The pinned registry stores cwd on ProcessSession but omits it from
+    # env.execute. Its inner login shell must enter the resolved native
+    # command directory before running any user command. No shared chdir.
+    if not isinstance(cwd, str) or not cwd.startswith("/") or "\0" in cwd:
+        raise RuntimeError("ACE_HERMES_BACKGROUND_CWD_REQUIRED")
+    return "cd -- " + shlex.quote(cwd) + " || exit $?;\n" + command
+
+
+def install_docker_background_cwd():
+    """Temporary pinned upstream cwd correction; retain native process lifecycle."""
+    from tools.process_registry import process_registry
+    from tools.environments.docker import DockerEnvironment
+    original = process_registry.spawn_via_env
+    if getattr(original, "_ace_docker_background_cwd", False):
+        return None
+    signature = inspect.signature(original)
+
+    @functools.wraps(original)
+    def spawn(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        if isinstance(bound.arguments["env"], DockerEnvironment):
+            bound.arguments["command"] = native_background_command(
+                bound.arguments["command"], bound.arguments["cwd"])
+        return original(*bound.args, **bound.kwargs)
+
+    spawn._ace_docker_background_cwd = True
+    process_registry.spawn_via_env = spawn
+    return original
+
+
 def install_docker_worktree_binding(root):
     """Bridge the pinned local-only allocation guard, not the allocator.
 
@@ -269,6 +304,7 @@ def install_docker_worktree_binding(root):
 
     allocate._ace_docker_worktree_binding = str(root)
     delegate_tool_child_run._create_isolated_worktree = allocate
+    install_docker_background_cwd()
     return original
 
 
