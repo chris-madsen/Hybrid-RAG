@@ -846,9 +846,11 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
     transforms += 1;
     return Effect.succeed(err(domainError('NOT_READY', 'context', 'legacy retrieval must not run')));
   } };
+  const auditRecords: SafeAuditRecord[] = [];
   const security = makeSecurity({
     allowedDataClasses: ['private_source', 'private_conversation'],
     allowedStreamingRoutes: [{ provider: 'openai', model: native.model, destination: subscriptionResponsesUrl }],
+    audit: { append: (record) => Effect.sync(() => { auditRecords.push(record); return ok(undefined); }) },
   });
   const service = (policy: GatewayProjectionSecurity) =>
     makeResponsesProjectionService(context, policy, () => { projections += 1; });
@@ -866,6 +868,14 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
       return Effect.succeed(ok(sourceProof));
     },
   };
+  for (const nativeSourceAccess of [
+    () => { throw new Error('private source boundary details'); },
+    () => Effect.succeed(ok(null as never)),
+    () => Effect.succeed(ok({ ...sourceProof, paths: ['../outside.ts'] })),
+  ]) {
+    const invalid = await Effect.runPromise(service({ ...security, nativeSourceAccess }).projectResponses(request));
+    assert.deepEqual(invalid, ok({ kind: 'BLOCK', reasonCode: 'NATIVE_SOURCE_ACCESS_UNVERIFIED', baseBodySha256: request.bodySha256 }));
+  }
   const forged = await Effect.runPromise(service(security).projectResponses({ ...request, sourceProofSha256: hash('forged') }));
   assert.equal(forged._tag, 'Err');
   const queryInjected = await Effect.runPromise(service(trusted).projectResponses({ ...request, query: 'dummy' }));
@@ -897,6 +907,13 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
   };
   const authorized = await Effect.runPromise(makeGatewayAttemptAuthorizationService(trusted).authorizePhysicalSend(send));
   assert.ok(authorized._tag === 'Ok' && authorized.value.kind === 'ALLOW');
+  const observed = auditRecords.find((record) => record.correlationId === send.attemptId && record.outcome === 'allowed');
+  assert.deepEqual(observed?.physicalSend?.nativeInput, {
+    sessionIdSha256: hash(request.agentSessionId), bodyBytes: Buffer.byteLength(bodyText, 'utf8'),
+    receiptPurpose: 'native_policy_only', functionHistoryStatus: 'VISIBLE_ONLY',
+    calls: [], outputs: [hash('call-1')],
+  });
+  assert.equal(JSON.stringify(observed).includes('native tool result'), false);
   const noProofAtSend = await Effect.runPromise(makeGatewayAttemptAuthorizationService(security).authorizePhysicalSend(send));
   assert.ok(noProofAtSend._tag === 'Ok' && noProofAtSend.value.kind === 'BLOCK');
   assert.equal(noProofAtSend.value.reasonCode, 'NATIVE_SOURCE_ACCESS_UNVERIFIED');
@@ -911,6 +928,36 @@ test('native policy-only preparation is query-free, byte-exact and gated by inde
   }));
   assert.ok(changed._tag === 'Ok' && changed.value.kind === 'BLOCK');
   assert.equal(changed.value.reasonCode, 'NATIVE_ADMISSION_BODY_CHANGED');
+  // Repeated visible history is not repeated execution, and a conflicting
+  // call ID is not a reliable host attribution fact.
+  const call = { type: 'function_call', call_id: 'repeat-id', name: 'native_search', arguments: '{"query":"private text"}' };
+  const output = { type: 'function_call_output', call_id: 'repeat-id', output: 'private result' };
+  const repeated = req({ requestId, attemptGroupId: requestId }, {
+    ...native, input: [call, output, call, output,
+      { ...call, call_id: 'ambiguous-id' }, { ...call, call_id: 'ambiguous-id', name: 'other_tool' }],
+  });
+  const { query: repeatedQuery, ...repeatedBinding } = repeated;
+  assert.equal(repeatedQuery, query);
+  const repeatedRequest = { ...repeatedBinding, projectionMode: 'native_policy_only' as const };
+  const repeatedSecurity = { ...security, nativeSourceAccess: () => Effect.succeed(ok(sourceProof)) };
+  const repeatedPrepared = await Effect.runPromise(service(repeatedSecurity).projectResponses(repeatedRequest));
+  assert.ok(repeatedPrepared._tag === 'Ok' && repeatedPrepared.value.kind === 'PREPARED');
+  const repeatedSend = {
+    ...send, attemptId: 'bf-attempt-' + 'd'.repeat(32), bodyBase64: repeatedRequest.bodyBase64,
+    bodySha256: repeatedRequest.bodySha256, preparedBodySha256: repeatedRequest.bodySha256,
+    projectionReceipt: repeatedPrepared.value.projectionReceipt, deadlineEpochMs: repeatedRequest.deadlineEpochMs,
+  };
+  const repeatedResult = await Effect.runPromise(makeGatewayAttemptAuthorizationService(repeatedSecurity)
+    .authorizePhysicalSend(repeatedSend));
+  assert.ok(repeatedResult._tag === 'Ok' && repeatedResult.value.kind === 'ALLOW');
+  const repeatedAudit = auditRecords.find((record) => record.correlationId === repeatedSend.attemptId);
+  assert.equal(repeatedAudit?.physicalSend?.nativeInput?.functionHistoryStatus, 'PARTIAL');
+  assert.deepEqual(repeatedAudit?.physicalSend?.nativeInput?.calls, [
+    { callIdSha256: hash('repeat-id'), nameSha256: hash('native_search') },
+  ]);
+  assert.deepEqual(repeatedAudit?.physicalSend?.nativeInput?.outputs, [hash('repeat-id')]);
+  assert.equal(JSON.stringify(repeatedAudit).includes('private result'), false);
+  assert.equal(JSON.stringify(repeatedAudit).includes('private text'), false);
   assert.equal(transforms, 0);
   assert.equal(projections, 0, 'policy-only admission is not a legacy retrieval evidence event');
 });

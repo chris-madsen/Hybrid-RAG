@@ -37,6 +37,16 @@ export interface AccessDecision {
   readonly destination: Destination;
 }
 
+/** Observation of function items in one provider-bound input, never a host execution receipt. */
+export interface SafeNativeInputAuditDetails {
+  readonly sessionIdSha256: string;
+  readonly bodyBytes: number;
+  readonly receiptPurpose: 'legacy_projection' | 'native_policy_only' | 'unknown';
+  readonly functionHistoryStatus: 'VISIBLE_ONLY' | 'PARTIAL' | 'UNKNOWN';
+  readonly calls: readonly { readonly callIdSha256: string; readonly nameSha256: string }[];
+  readonly outputs: readonly string[];
+}
+
 export interface SafePhysicalSendAuditDetails {
   readonly attemptId: string;
   readonly requestId: string;
@@ -49,6 +59,8 @@ export interface SafePhysicalSendAuditDetails {
   readonly bodySha256: string;
   readonly preparedBodySha256: string;
   readonly projectionReceiptSha256: string;
+  /** Optional for historical audit records written before native admission. */
+  readonly nativeInput?: SafeNativeInputAuditDetails;
 }
 
 export interface SafeSecretDetectionEvidence {

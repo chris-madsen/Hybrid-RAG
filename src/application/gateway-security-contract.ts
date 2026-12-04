@@ -96,7 +96,7 @@ export const verifyNativeSourceAccess = (
       deadlineEpochMs: request.deadlineEpochMs, policyVersion: security.policy.policyVersion,
     };
     const outcome = yield* Effect.timeoutOption(
-      Effect.catchAllDefect(Effect.suspend(() => verify(binding)),
+      Effect.catchDefect(Effect.suspend(() => verify(binding)),
         () => Effect.succeed(sourceAccessUnavailable())),
       Math.min(remaining, 2_147_483_647),
     );
@@ -104,12 +104,13 @@ export const verifyNativeSourceAccess = (
       || request.deadlineEpochMs <= security.clock.nowMs()) return sourceAccessUnavailable();
     const proof = outcome.value.value;
     if (typeof proof !== 'object' || proof === null || typeof proof.scopeSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(proof.scopeSha256)
-      || !Array.isArray(proof.paths) || proof.paths.some((path: unknown) =>
-        typeof path !== 'string' || /[\\:\u0000-\u001f]/u.test(path)
+      || !Array.isArray(proof.paths) || Array.from(proof.paths).some((path: unknown) =>
+        typeof path !== 'string' || path.includes('\\') || path.includes(':')
+        || [...path].some((character) => character.charCodeAt(0) < 32)
         || path.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
       return sourceAccessUnavailable();
     }
-    const paths = [...new Set(proof.paths)].sort();
+    const paths = [...new Set<string>(proof.paths)].sort();
     const proofSha256 = createHash('sha256').update(JSON.stringify([proof.scopeSha256, paths]), 'utf8').digest('hex');
     return ok({ scopeSha256: proof.scopeSha256, paths, proofSha256 });
   });

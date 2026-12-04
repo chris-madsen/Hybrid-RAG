@@ -5,7 +5,7 @@ import type {
   PhysicalSendAttemptRequest as GeneratedPhysicalSendAttemptRequest,
 } from '../generated/ace-context/v3/types.gen.js';
 import type { DomainError } from '../domain/errors.js';
-import { authorizeOutbound, type DataClass, type SafePhysicalSendAuditDetails } from '../domain/policy.js';
+import { authorizeOutbound, type DataClass, type SafeNativeInputAuditDetails, type SafePhysicalSendAuditDetails } from '../domain/policy.js';
 import { containsLikelySecret } from '../domain/sensitive-text.js';
 import { makeWorkspaceId } from '../domain/workspace.js';
 import { verifyNativeSourceAccess, type GatewayProjectionSecurity } from './gateway-security-contract.js';
@@ -25,6 +25,7 @@ const sendBlock = (
   request: GeneratedPhysicalSendAttemptRequest,
   reasonCode: string,
   security: GatewayProjectionSecurity,
+  observation?: SafeNativeInputAuditDetails,
 ): Effect.Effect<Result<GeneratedPhysicalSendAttemptDecision, DomainError>> =>
   Effect.gen(function* () {
     const written = yield* security.audit.append({
@@ -35,7 +36,7 @@ const sendBlock = (
       policyVersion: security.policy.policyVersion,
       outcome: 'denied',
       reasonCode,
-      physicalSend: attemptAuditDetails(request),
+      physicalSend: attemptAuditDetails(request, observation),
     });
     if (isErr(written)) return written;
     return physicalSendAttemptBlocked(request, reasonCode);
@@ -44,6 +45,7 @@ const sendBlock = (
 const sendAllow = (
   request: GeneratedPhysicalSendAttemptRequest,
   security: GatewayProjectionSecurity,
+  observation: SafeNativeInputAuditDetails,
 ): Effect.Effect<Result<GeneratedPhysicalSendAttemptDecision, DomainError>> =>
   Effect.gen(function* () {
     // The model provider validates subscription OAuth itself. ACE verifies
@@ -58,14 +60,73 @@ const sendAllow = (
       policyVersion: security.policy.policyVersion,
       outcome: 'allowed',
       reasonCode: 'AUTHORIZED',
-      physicalSend: attemptAuditDetails(request),
+      physicalSend: attemptAuditDetails(request, observation),
     });
     if (isErr(written)) return written;
     return physicalSendAttemptAllowed(request);
   });
 
+const digestText = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+
+// Observe only visible native function items. Replayed calls/results are
+// deduplicated within the request; cross-attempt host correlation is a later
+// evidence operation. No command, tool arguments, output or name is retained.
+const observeNativeInput = (
+  request: GeneratedPhysicalSendAttemptRequest,
+  receiptPurpose: SafeNativeInputAuditDetails['receiptPurpose'] = 'unknown',
+  input?: unknown,
+): SafeNativeInputAuditDetails => {
+  const calls = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  const outputs = new Set<string>();
+  let status: SafeNativeInputAuditDetails['functionHistoryStatus'] =
+    typeof input === 'string' || Array.isArray(input) ? 'VISIBLE_ONLY' : 'UNKNOWN';
+  if (Array.isArray(input)) {
+    for (const raw of input) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        status = 'PARTIAL';
+        continue;
+      }
+      const item = raw as Record<string, unknown>;
+      if (item.type !== 'function_call' && item.type !== 'function_call_output') continue;
+      if (typeof item.call_id !== 'string' || !item.call_id.trim()) {
+        status = 'PARTIAL';
+        continue;
+      }
+      const id = digestText(item.call_id);
+      if (item.type === 'function_call_output') {
+        outputs.add(id);
+        continue;
+      }
+      if (typeof item.name !== 'string' || !item.name.trim()) {
+        status = 'PARTIAL';
+        calls.delete(id);
+        ambiguous.add(id);
+        continue;
+      }
+      const name = digestText(item.name);
+      const prior = calls.get(id);
+      if (ambiguous.has(id) || (prior !== undefined && prior !== name)) {
+        status = 'PARTIAL';
+        calls.delete(id);
+        ambiguous.add(id);
+      } else {
+        calls.set(id, name);
+      }
+    }
+  }
+  return {
+    sessionIdSha256: digestText(request.agentSessionId),
+    bodyBytes: Buffer.byteLength(request.bodyBase64, 'base64'),
+    receiptPurpose, functionHistoryStatus: status,
+    calls: [...calls].map(([callIdSha256, nameSha256]) => ({ callIdSha256, nameSha256 })),
+    outputs: [...outputs],
+  };
+};
+
 const attemptAuditDetails = (
   request: GeneratedPhysicalSendAttemptRequest,
+  observation = observeNativeInput(request),
 ): SafePhysicalSendAuditDetails => ({
   attemptId: request.attemptId,
   requestId: request.requestId,
@@ -77,7 +138,8 @@ const attemptAuditDetails = (
   dataClasses: dataClassesFor(request.dataClass),
   bodySha256: request.bodySha256,
   preparedBodySha256: request.preparedBodySha256,
-  projectionReceiptSha256: createHash('sha256').update(request.projectionReceipt, 'utf8').digest('hex'),
+  projectionReceiptSha256: digestText(request.projectionReceipt),
+  nativeInput: observation,
 });
 
 const dataClassesFor = (
@@ -160,12 +222,14 @@ export const makeGatewayAttemptAuthorizationService = (
         return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security);
       }
       const finalBody = body as Record<string, unknown>;
+      const observation = observeNativeInput(request,
+        claims.version === 2 ? 'native_policy_only' : 'legacy_projection', finalBody.input);
       const streamValue = finalBody.stream;
       if (finalBody.model !== request.model || finalBody.store !== false
         || (streamValue !== undefined && typeof streamValue !== 'boolean')
         || ['previous_response_id', 'conversation', 'conversation_id', 'thread_id']
           .some((field) => finalBody[field] !== undefined)) {
-        return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security);
+        return yield* sendBlock(request, 'FINAL_BODY_NOT_CERTIFIED', security, observation);
       }
       // Bifröst's native ChatGPT passthrough always uses PassthroughStream,
       // even when the caller omits stream or explicitly sets it false.
@@ -176,7 +240,7 @@ export const makeGatewayAttemptAuthorizationService = (
         route.provider === request.provider.toLowerCase()
         && route.model === request.model
         && route.destination === request.destination)) {
-        return yield* sendBlock(request, 'STREAMING_ROUTE_NOT_ALLOWED', security);
+        return yield* sendBlock(request, 'STREAMING_ROUTE_NOT_ALLOWED', security, observation);
       }
       const secretDetected = containsLikelySecret(bodyText);
       let paths: readonly string[] = [];
@@ -184,16 +248,16 @@ export const makeGatewayAttemptAuthorizationService = (
         // This initial offline contract requires exact prepared bytes. Only
         // a qualified final-wire capture may justify broader normalization.
         if (request.bodySha256 !== claims.projectedBodySha256) {
-          return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security);
+          return yield* sendBlock(request, 'NATIVE_ADMISSION_BODY_CHANGED', security, observation);
         }
-        if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security);
+        if (secretDetected) return yield* sendBlock(request, 'SECRET_DETECTED', security, observation);
         const source = yield* verifyNativeSourceAccess(request, security);
         if (source._tag === 'Err' || source.value.proofSha256 !== claims.sourceProofSha256) {
-          return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security);
+          return yield* sendBlock(request, 'NATIVE_SOURCE_ACCESS_UNVERIFIED', security, observation);
         }
         paths = source.value.paths;
         if (request.deadlineEpochMs <= security.clock.nowMs()) {
-          return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security);
+          return yield* sendBlock(request, 'DEADLINE_EXCEEDED', security, observation);
         }
       }
       const workspace = makeWorkspaceId(request.workspaceId);
@@ -207,12 +271,12 @@ export const makeGatewayAttemptAuthorizationService = (
         secretDetected,
       }, security.policy);
       if (policyDecision._tag === 'Err') {
-        return yield* sendBlock(request, 'POLICY_AUTHORIZATION_FAILED', security);
+        return yield* sendBlock(request, 'POLICY_AUTHORIZATION_FAILED', security, observation);
       }
       if (policyDecision.value.outcome === 'denied') {
-        return yield* sendBlock(request, policyDecision.value.reasonCode, security);
+        return yield* sendBlock(request, policyDecision.value.reasonCode, security, observation);
       }
-      return yield* sendAllow(request, security);
+      return yield* sendAllow(request, security, observation);
     }),
   };
 };
