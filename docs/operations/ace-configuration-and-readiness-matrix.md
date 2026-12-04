@@ -46,6 +46,14 @@ These are the policy-only TypeScript runtime settings at the source baseline, no
 
 Do not set trust or egress flags simply to obtain a successful probe. They are distinct from source isolation, real provider acceptance and release authorization.
 
+## Hermes / Harbor operator configuration and evidence
+
+The Harbor Hermes adapter requires `ACE_AGENT_GATEWAY_BASE_URL` to point to the approved Bifröst `/chatgpt_passthrough/backend-api/codex` base (without `/responses`), validates the `bifrost_endpoint_sha256` experiment pin and uses `ACE_AGENT_GATEWAY_ALLOWED_HOSTS` for explicitly allowed gateway hosts. It maps the validated endpoint to the child-process `HERMES_CODEX_BASE_URL`; a missing, direct-provider or conflicting endpoint must not be used. Endpoint identity and local preflight readiness do not attest the listener or authorize a physical provider send.
+
+A missing provider-native token counter or context-window value is **UNKNOWN telemetry**, not zero usage, a guessed token ceiling, or a successful economics result. The existing feedback collector writes redacted `agent-loop-evidence.json` as diagnostic/candidate evidence; it does not attest native CBM activation, source scope, host execution or independent task acceptance. Historical feedback treatments must be requalified for distinct native-CBM activation before using them for C08.
+
+Real C03–C05 public synthetic subscriber probes are owner-authorized only under the verified per-physical-send guard, exact approved provider/model/destination, source/data policy and `store:false`; ordinary generation and external C06–C08 acceptance are separately gated. At the current native-CBM acceptance baseline, full real C07 Hermes/Harbor trials and C08 release acceptance remain NOT_RUN for the new native-CBM treatment; A10 is BLOCKED until treatment distinction is proven. Earlier live or offline evidence does not establish these gates.
+
 ## Documents and memory
 
 The independent Vertex adapter requires provider enablement, explicit cloud-document opt-in, an authorized project/corpus and the corresponding data-class policy. The current policy-only Gateway runtime does not compose that adapter; old activation flags alone cannot activate document retrieval. Independent permission covers only the configured documentation source, not source-code or conversation upload, and does not combine Vertex output with native CBM tool results.
