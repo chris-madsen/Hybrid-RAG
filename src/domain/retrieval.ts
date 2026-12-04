@@ -120,10 +120,6 @@ export interface RankedCandidate {
   readonly warning?: string;
 }
 
-export interface CurrentDigestLookup {
-  readonly digestFor: (workspaceId: WorkspaceId, repoPath: RepoPath) => ContentDigest | undefined;
-}
-
 export interface CodeIndex {
   readonly generation: Generation;
   readonly candidates: readonly CodeCandidate[];
@@ -353,38 +349,6 @@ export const invalidatePath = (index: CodeIndex, repoPath: RepoPath): CodeIndex 
   candidates: index.candidates.map((candidate) =>
     candidate.repoPath === repoPath ? { ...candidate, invalidated: true } : candidate),
 });
-
-const queryTerms = (query: string): readonly string[] =>
-  [...new Set(query.toLocaleLowerCase().split(/[^\p{L}\p{N}_$.-]+/u).filter((term) => term.length > 0))];
-
-export const searchCode = (
-  index: CodeIndex,
-  workspaceId: WorkspaceId,
-  query: string,
-  current: CurrentDigestLookup,
-): readonly RankedCandidate[] => {
-  const terms = queryTerms(query);
-  return index.candidates
-    .filter((candidate) => candidate.workspaceId === workspaceId && !candidate.invalidated)
-    .map((candidate) => {
-      const haystack = `${candidate.symbolName ?? ''} ${candidate.repoPath} ${candidate.text}`.toLocaleLowerCase();
-      const exactIdentifier = candidate.symbolName !== undefined && terms.includes(candidate.symbolName.toLocaleLowerCase());
-      const matched = terms.filter((term) => haystack.includes(term)).length;
-      const score = (exactIdentifier ? 100 : 0) + matched / Math.max(terms.length, 1);
-      const observed = current.digestFor(workspaceId, candidate.repoPath);
-      const freshness: CandidateFreshness = observed === undefined
-        ? 'unknown'
-        : observed === candidate.sourceDigest ? 'current' : 'stale';
-      return {
-        candidate,
-        score,
-        freshness,
-        ...(freshness === 'stale' ? { warning: 'indexed digest differs from current source' } : {}),
-      };
-    })
-    .filter((candidate) => candidate.score > 0)
-    .sort((left, right) => right.score - left.score || left.candidate.repoPath.localeCompare(right.candidate.repoPath));
-};
 
 export const mergeEvidence = (
   requestId: RequestId,

@@ -9,3 +9,9 @@ test('native runtime rejects historical failpoints and has no vector composition
   const capture = await readFile('scripts/runtime-config-evidence.ts', 'utf8');
   assert.match(capture, /refuses environments with ACE test failpoints enabled/u);
 });
+
+test('retired local lexical ranker and degraded context provider cannot reappear in production source', async () => {
+  const retrieval = await readFile('src/domain/retrieval.ts', 'utf8');
+  assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms)\b/u);
+  await assert.rejects(readFile('src/adapters/local-context-provider.ts', 'utf8'), { code: 'ENOENT' });
+});

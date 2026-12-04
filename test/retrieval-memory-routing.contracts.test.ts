@@ -16,12 +16,10 @@ import {
   makeCodeCandidate,
   makeRequestId,
   mergeEvidence,
-  searchCode,
   type CodeCandidate,
 } from '../src/domain/retrieval.js';
 import { makeAsyncFileMemoryArchive } from '../src/adapters/file-memory-archive.js';
 import { buildLocalCodeIndex } from '../src/adapters/local-code-index.js';
-import { makeLocalContextProvider } from '../src/adapters/local-context-provider.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
 import { cbmOutlineToAnalysis } from '../src/adapters/codebase-memory-structural.js';
 import {
@@ -71,14 +69,11 @@ const candidate = (text = 'export function save(value: string) { return value; }
   indexedAtMs: 1_700_000_000_000,
 }));
 
-test('RVC-01 local lexical retrieval ranks exact symbols and marks stale candidates', () => {
-  let index = mustOk(createCodeIndex(1));
-  index = mustOk(indexCandidate(index, candidate()));
-  const current = searchCode(index, workspaceId, 'save function', { digestFor: () => digest('changed source') });
-  assert.equal(current[0]?.freshness, 'stale');
-  assert.equal(current[0]?.score, 100 + 1);
-  assert.equal(current[0]?.candidate.repoPath, 'src/save.ts');
+test('RVC-01 structural candidate identities cannot be inserted twice', () => {
+  const index = mustOk(indexCandidate(mustOk(createCodeIndex(1)), candidate()));
+  assert.equal(index.candidates.length, 1);
   assert.equal(mustErr(indexCandidate(index, candidate())).code, 'INVALID_RETRIEVAL');
+  assert.equal(mustErr(createCodeIndex(1, [candidate(), candidate()])).code, 'INVALID_RETRIEVAL');
 });
 
 test('RVC-02 context merge deduplicates but exposes non-current evidence', () => {
@@ -104,12 +99,7 @@ test('CORE-01 warnings and verified cross-source conflicts do not masquerade as 
   assert.equal(mergeEvidence(request, 'retry', [code, differentProof]).evidence.length, 2);
 });
 
-test('CORE-02 short and Unicode lexical identifiers remain searchable', () => {
-  const index = mustOk(createCodeIndex(1, [candidate('export function x() { return "мир"; }')]));
-  assert.equal(searchCode(index, workspaceId, 'x', { digestFor: () => undefined }).length, 1);
-  assert.equal(searchCode(index, workspaceId, 'мир', { digestFor: () => undefined }).length, 1);
-});
-test('RVC-03 filesystem indexer uses exact workspace reads and exposes stale source after mutation', async () => {
+test('RVC-03 filesystem indexer binds structural candidates to the observed source bytes', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'ace-index-'));
   const root = join(parent, 'repo');
   await mkdir(join(root, 'src'), { recursive: true });
@@ -128,28 +118,19 @@ test('RVC-03 filesystem indexer uses exact workspace reads and exposes stale sou
   const result = mustOk(built);
   assert.equal(result.index.candidates.length, 1);
   assert.equal(result.index.candidates[0]?.symbolName, 'save');
-  await writeFile(join(root, 'src', 'save.ts'), 'export function save(value: string) { return value.trim(); }\n', 'utf8');
-  const observed = await Effect.runPromise(files.snapshot(root, 1_700_000_000_000));
-  const current = mustOk(observed);
-  const digestByPath = new Map(current.files.map((item) => [item.repoPath, item.digest]));
-  const ranked = searchCode(result.index, workspaceId, 'save', { digestFor: (_workspace, path) => digestByPath.get(path) });
-  assert.equal(ranked[0]?.freshness, 'stale');
-  const provider = makeLocalContextProvider({
-    workspaceId,
-    rootPath: root,
-    index: result.index,
-    files,
-    newRequestId: () => 'local-request-1',
-  });
-  const bundle = mustOk(await Effect.runPromise(provider.search({
-    workspaceId,
-    query: 'save',
-    includeDocs: true,
-    includeMemory: false,
-  })));
-  assert.equal(bundle.complete, false);
-  assert.equal(bundle.evidence[0]?.freshness, 'stale');
-  assert.ok(bundle.warnings.includes('documentation provider unavailable'));
+  const indexed = result.index.candidates[0];
+  const repoPath = 'src/save.ts' as RepoPath;
+  const original = mustOk(await Effect.runPromise(files.readExact(root, repoPath)));
+  assert.equal(indexed?.sourceDigest, original.digest);
+  assert.equal(indexed?.text, Buffer.from(original.bytes).toString('utf8'));
+  const changedSource = 'export function save(value: string) { return value.trim(); }\n';
+  await writeFile(join(root, 'src', 'save.ts'), changedSource, 'utf8');
+  const current = mustOk(await Effect.runPromise(files.snapshot(root, 1_700_000_000_000)));
+  const changed = mustOk(await Effect.runPromise(files.readExact(root, repoPath)));
+  assert.equal(changed.digest, digest(changedSource));
+  assert.equal(current.files.find((item) => item.repoPath === repoPath)?.digest, changed.digest);
+  assert.notEqual(indexed?.sourceDigest, changed.digest);
+  assert.equal(Buffer.from(changed.bytes).toString('utf8'), changedSource);
 });
 
 test('MVC-01 archive preserves exact bytes, is idempotent, and tombstones deletion', async () => {
