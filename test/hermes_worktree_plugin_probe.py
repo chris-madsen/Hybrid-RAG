@@ -47,7 +47,9 @@ def fake_relay(client, request, *args, **kwargs):
     relay_calls["request"] = request
     return request
 def fake_turn(agent, user_message, conversation_history=None, stream_callback=None, task_id=None, **kwargs):
-    client = types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+    client = auxiliary_client.CodexAuxiliaryClient(types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
+    if getattr(agent, "raw_aux_fixture", False):
+        client = client._real_client
     return auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
 conversation_loop.run_conversation = fake_turn
 auxiliary_client._relay_sync_completion = fake_relay
@@ -73,8 +75,18 @@ assert conversation_loop.perform_api_call is turn_api_call.perform_api_call
 assert hasattr(auxiliary_client._relay_sync_completion, "__wrapped__")
 assert hasattr(auxiliary_client._relay_async_completion, "__wrapped__")
 assert hasattr(auxiliary_client._relay_sync_stream, "__wrapped__")
+assert hasattr(auxiliary_client._resolve_codex_credential_and_base, "__wrapped__")
+# A fixture token exercises the actual native singleton resolution and config
+# helper; no auth.json, refresh, provider call or external network is involved.
+from unittest.mock import patch
+with patch.object(auxiliary_client, "_select_pool_entry", return_value=(False, None)), \
+        patch.object(auxiliary_client, "_read_codex_singleton_token", return_value="fixture"):
+    credential, aux_base = auxiliary_client._resolve_codex_credential_and_base()
+    assert credential == "fixture"
+    assert aux_base == cfg["model"]["base_url"]
+
 # A request outside an admitted turn must not accidentally use the root.
-client = types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+client = auxiliary_client.CodexAuxiliaryClient(types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
 try:
     auxiliary_client._relay_sync_completion(client, {})
 except RuntimeError as exc:
@@ -117,6 +129,16 @@ with tempfile.TemporaryDirectory() as repo:
     assert headers["x-bf-session-id"] == "root-session"
     assert headers["x-bf-ace-workspace-proof"].startswith("v1:")
     assert "request" in relay_calls
+    root_agent.raw_aux_fixture = True
+    try:
+        conversation_loop.run_conversation(root_agent, "raw auxiliary fixture", task_id="root-signed-turn")
+    except RuntimeError as exc:
+        assert str(exc) == "ACE_HERMES_AUX_NATIVE_RESPONSES_REQUIRED"
+    else:
+        raise AssertionError("raw Chat-shaped auxiliary client was admitted")
+    finally:
+        root_agent.raw_aux_fixture = False
+
     record_session_cwd("root-recorded-turn", str(Path(sys.argv[2])))
     assert routing.session_workspace_cwd("root-recorded-turn", False) == str(Path(sys.argv[2]))
     clear_session_cwd("root-recorded-turn")
@@ -276,7 +298,7 @@ def fake_relay(client, request, *args, **kwargs):
     relay_calls.append(request)
     return request
 def fake_turn(agent, user_message, conversation_history=None, stream_callback=None, task_id=None, **kwargs):
-    client = types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+    client = auxiliary_client.CodexAuxiliaryClient(types.SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
     return auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
 conversation_loop.run_conversation = fake_turn
 auxiliary_client._relay_sync_completion = fake_relay
