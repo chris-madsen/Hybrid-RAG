@@ -361,6 +361,21 @@ jobs:
           set -euo pipefail
           # Never rebase a previously built digest onto unverified new source.
           # The repository must require up-to-date branches; no bypass.
+          # A new PR can briefly have no check-runs while GitHub schedules its workflows.
+          # Wait for the first check-run before asking gh to watch the required checks.
+          check_runs_path="repos/${GITHUB_REPOSITORY}/commits/${PROMOTION_HEAD}/check-runs?per_page=100"
+          check_run_deadline=$((SECONDS + 600))
+          while true; do
+            check_run_count=$(gh api "$check_runs_path" --jq '.total_count')
+            if [[ "$check_run_count" =~ ^[0-9]+$ ]] && (( check_run_count > 0 )); then
+              break
+            fi
+            if (( SECONDS >= check_run_deadline )); then
+              echo 'No PR check-runs were reported within 10 minutes; leaving the promotion open.' >&2
+              exit 1
+            fi
+            sleep 5
+          done
           gh pr checks "$PR_URL" --required --watch
           git fetch --no-tags origin main
           test "$(git rev-parse origin/main)" = "$PROMOTION_BASE" || {

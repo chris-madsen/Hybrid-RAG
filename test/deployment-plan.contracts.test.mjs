@@ -7,6 +7,19 @@ const runPlan = (...args) => spawnSync(process.execPath, ['scripts/deployment-pl
   encoding: 'utf8',
 });
 
+const placeholderDeploymentSource = (target) => {
+  const zeroDigest = 'sha256:' + '0'.repeat(64);
+  const zeroSourceSha = '0'.repeat(40);
+  const sourceVariable = (digestVariable) => digestVariable.replace(/_DIGEST$/u, '_SOURCE_SHA');
+
+  return [
+    `${target.imageDigestVariables.ace}: "${zeroDigest}"`,
+    `${target.imageDigestVariables.bifrost}: "${zeroDigest}"`,
+    `${sourceVariable(target.imageDigestVariables.ace)}: "${zeroSourceSha}"`,
+    `${sourceVariable(target.imageDigestVariables.bifrost)}: "${zeroSourceSha}"`,
+  ].join('\n') + '\n';
+};
+
 test('documentation-only changes select no application images', () => {
   const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
     'README.md',
@@ -101,7 +114,12 @@ test('the local Flux target contains one independently updateable marker per ima
   const deploymentPlan = await import('../scripts/deployment-plan.mjs');
   const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
   const target = targetConfig.targets['local-k3s'];
-  const source = readFileSync(target.digestFile, 'utf8');
+  const deployedSource = readFileSync(target.digestFile, 'utf8');
+  for (const variableName of Object.values(target.imageDigestVariables)) {
+    const marker = new RegExp(`^\\s*${variableName}:\\s*"sha256:[a-f0-9]{64}"`, 'gmu');
+    assert.equal([...deployedSource.matchAll(marker)].length, 1, `${variableName} must occur exactly once`);
+  }
+  const source = placeholderDeploymentSource(target);
   const aceDigest = 'sha256:' + 'a'.repeat(64);
   const bifrostDigest = 'sha256:' + 'b'.repeat(64);
 
@@ -116,7 +134,7 @@ test('Flux bootstrap rejects unpublished or placeholder image digests', async ()
   const deploymentPlan = await import('../scripts/deployment-plan.mjs');
   const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
   const target = targetConfig.targets['local-k3s'];
-  const source = readFileSync(target.digestFile, 'utf8');
+  const source = placeholderDeploymentSource(target);
 
   assert.throws(() => deploymentPlan.validateImageDigests('local-k3s', source), /ACE image digest is not publishable/u);
   const aceUpdated = deploymentPlan.updateDigestVariable(source, 'ACE_IMAGE_DIGEST', 'sha256:' + 'a'.repeat(64));
@@ -130,7 +148,9 @@ test('Flux bootstrap rejects unpublished or placeholder image digests', async ()
 
 test('pending selection catches up failed builds, preserves separate component sources, and ignores empty diffs', async () => {
   const { selectPendingImages, selectImageTargets, updateSourceVariable } = await import('../scripts/deployment-plan.mjs');
-  const source = readFileSync('infra/k8s/flux/clusters/local-k3s/apps.yaml', 'utf8');
+  const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
+  const target = targetConfig.targets['local-k3s'];
+  const source = placeholderDeploymentSource(target);
   assert.deepEqual(selectPendingImages('local-k3s', source, () => { throw new Error('first publication needs no old source'); }), ['ace', 'bifrost']);
   const ace = 'a'.repeat(40);
   const bifrost = 'b'.repeat(40);
