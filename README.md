@@ -2,15 +2,15 @@
 
 **Give AI coding agents the right context, not more context.**
 
-ACE is open-source, agent-agnostic context engineering infrastructure for AI coding agents. Its hybrid retrieval architecture combines structural code intelligence, project documentation and persistent project memory, with context delivered at the LLM gateway rather than through a separate integration for every agent. The current native Responses projection delivers verified code context; document and memory delivery are separate integration stages.
+ACE is open-source, agent-neutral context engineering infrastructure for AI coding agents. Its current Hermes integration uses the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE applies policy to the original request and does not automatically retrieve or inject code. Project-document and temporal-memory delivery remain separate capabilities with their own acceptance gates.
 
-Coding agents are good at reasoning about code, but finding the right code can be expensive. They repeatedly search files, rediscover dependencies, read documentation and reconstruct decisions from previous sessions. ACE is designed to turn that exploration into focused, source-verified evidence, leaving more of the context window for solving the actual task.
+Coding agents are good at reasoning about code, but finding relevant code can be expensive. ACE's current Hermes path gives the agent access to CBM's native structural and graph discovery while keeping indexing, ranking and result continuation in the maintained upstream engine.
 
-- **Understand unfamiliar code faster:** find relevant functions, callers, dependencies and implementation paths instead of reading files one by one.
-- **Spend fewer tokens on discovery:** deliver compact, relevant evidence and preserve access to complete authorized originals.
-- **Ground changes in project requirements:** the documentation layer is designed to retrieve specifications, architecture decisions and technical guides alongside code.
-- **Carry knowledge across tasks:** the temporal-memory design lets agents recover earlier decisions, rejected approaches and the reasons behind them.
-- **Keep your preferred agent:** context delivery happens through the LLM gateway; the agent retains its own tools, reasoning and workflow.
+- **Explore code relationships:** use native CBM operations to locate symbols, callers, dependencies and implementation paths.
+- **Keep source and policy boundaries explicit:** CBM results return through Hermes' native tool loop; Bifröst and ACE enforce request and physical-send policy without injecting code.
+- **Ground changes in project requirements:** authorized project-document retrieval is a separate Vertex integration and is not yet combined with native CBM results.
+- **Carry knowledge across tasks:** temporal project memory remains a target backed by immutable original records, not an enabled Gateway feature.
+- **Keep the native agent loop:** Hermes retains its tools, reasoning, execution and workflow; all model generation goes through Bifröst.
 
 [How it works](#how-it-works) · [Agent compatibility](#agent-compatibility) · [Three layers of context](#three-layers-of-context) · [Token efficiency](#token-efficiency) · [Get started](#local-development)
 
@@ -18,25 +18,25 @@ Coding agents are good at reasoning about code, but finding the right code can b
 
 ```mermaid
 flowchart LR
-    A["AI coding agent"] --> G["Bifröst LLM Gateway"]
-    G <-->|"Context RPC"| E["ACE Core"]
-    E --> C["Codebase Memory<br/>Code intelligence"]
-    E -.-> D["Vertex AI RAG<br/>Document delivery (target)"]
-    E -.-> M["Graphiti + FalkorDB<br/>Temporal memory (target)"]
-    G -->|"Authorized native request"| L["LLM provider"]
+    A["Hermes agent loop"] <-->|"Original native tools / results"| C["Codebase Memory"]
+    A -->|"Native Responses request"| G["Bifröst LLM Gateway"]
+    G <-->|"Unchanged-body policy admission"| E["ACE Core + Go connector"]
+    G -->|"Per-send authorized request"| L["ChatGPT/Codex subscription"]
+    D["Vertex AI RAG<br/>separate authorized documents"] -.-> A
+    M["Graphiti + FalkorDB<br/>target memory"] -.-> A
 ```
 
-The gateway receives the agent's request. ACE identifies relevant evidence, checks source identity and access policy, and prepares context for the same model request. Bifröst delivers that request only after an independent physical-send authorization. The model can continue using its ordinary tools to investigate, edit files and run tests.
+Hermes chooses native CBM operations and receives CBM results in its own tool loop. Bifröst sends every model request over the supported subscription route. ACE checks the original request and authorizes each physical provider attempt; it does not query CBM for each request or modify the request body.
 
-This is **not another coding agent**, an agent scheduler, or a tool server that the model must remember to call. Retrieval is controlled by the application at the gateway boundary. The core is independent of the agent's UI, planning strategy and tool loop.
+ACE is **not another coding agent**, scheduler, model proxy or generic model-tool server. The native CBM tools are the upstream discovery surface approved for Hermes. Bifröst remains the single model-generation route, while Hermes owns its native tools, reasoning, execution and workflow.
 
 ## Agent compatibility
 
-ACE is designed around **one context engine, many agent harnesses**. A gateway integration can serve multiple clients that use the same supported wire protocol; adding a client should not require another RAG engine, code index or memory store.
+ACE keeps one model-generation boundary through Bifröst. Hermes is the currently integrated agent for native CBM discovery. Other harnesses are compatibility candidates only after their endpoint, protocol, tool behavior and data-policy boundaries are independently verified.
 
 | Agent / harness | Integration direction |
 | --- | --- |
-| Hermes | Current reference integration: native ChatGPT/Codex Responses with Hermes-owned subscription OAuth. |
+| Hermes | Current reference integration: native ChatGPT/Codex Responses through Bifröst, Hermes-owned subscription OAuth, and the original upstream CBM tools/skill/hooks for code discovery. |
 | OpenAI Codex | Natural candidate for a compatible native Responses endpoint; separate client verification required. |
 | Aider | Candidate via a configurable LLM endpoint and a supported request protocol. |
 | OpenCode | Candidate via custom provider configuration and a supported request protocol. |
@@ -51,9 +51,9 @@ Bifröst supports a wider provider ecosystem than the current ACE integration. A
 
 [Codebase Memory](https://github.com/DeusData/codebase-memory-mcp) builds a persistent local knowledge graph from source code using Tree-sitter. Its structural, semantic and lexical discovery can identify relevant symbols, follow call chains, explore dependencies and help assess the impact of changes.
 
-**Example:** ask an agent to change the connection retry policy without affecting payment retries. Instead of guessing filenames or reading every networking module, graph discovery can identify the retry implementation, its callers and adjacent dependencies. ACE can deliver selected source-verified snippets to the model, while the agent can still inspect complete files and run tests.
+**Example:** ask Hermes to change the connection retry policy without affecting payment retries. Hermes can choose CBM's native graph and source operations to identify the retry implementation, its callers and adjacent dependencies, then inspect files, edit and test using its ordinary local tools.
 
-ACE uses CBM as its sole code retrieval engine, including native semantic search and SQLite FTS5/BM25. It checks the selected evidence against the current working tree, verifies exact UTF-8 source ranges and SHA-256 digests, and rejects stale or unauthorized evidence. Graph relationships are discovery hints, not substitutes for the actual source.
+CBM owns code parsing, indexing, structural/semantic/lexical discovery, ranking and native result continuation. ACE does not build a parallel retrieval planner or inject selected snippets into Responses requests. Workspace binding, source authorization and provider-send policy remain separate constraints; a native tool result or trusted-workspace approval alone does not prove path isolation or production acceptance.
 
 ### 2. Project documentation — know what the software is supposed to do
 
@@ -61,7 +61,7 @@ ACE uses CBM as its sole code retrieval engine, including native semantic search
 
 **Example:** an agent implementing a new payment operation needs to understand not only existing code, but also the documented idempotency contract, retry limits and security requirements. In the target combined delivery path, relevant passages from the configured corpus accompany code evidence, so the model can reason about both implementation and intended behavior.
 
-ACE has a Vertex retrieval adapter for an explicitly configured corpus; document ingestion and corpus management use [Vertex's supported facilities](https://docs.cloud.google.com/gemini-enterprise-agent-platform/build/rag-engine/use-data-ingestion). Cloud document retrieval is opt-in and scoped to authorized project documents. It does not authorize uploading private source code, credentials or conversations. **Current scope:** the native Responses projection requests code only and rejects non-code evidence. Combining Vertex passages with code in the outbound request requires its own integration and acceptance.
+ACE has a Vertex retrieval adapter for an explicitly configured corpus; document ingestion and corpus management use [Vertex's supported facilities](https://docs.cloud.google.com/gemini-enterprise-agent-platform/build/rag-engine/use-data-ingestion). Cloud document retrieval is opt-in and scoped to authorized project documents. It does not authorize uploading private source code, credentials or conversations. **Current scope:** Vertex is not part of the native Hermes/CBM code-discovery flow. Combining authorized document results with the agent's native CBM loop requires a separately designed and accepted integration.
 
 ### 3. Persistent project memory — remember why decisions were made
 
@@ -99,7 +99,7 @@ ACE targets a **5× reduction in total model tokens per accepted coding task**, 
 
 The [Architecture Description](docs/architecture/README.md) contains the ISO/IEC/IEEE 42010:2022-aligned views, decisions and traceability. The [current runtime architecture](docs/operations/current-architecture.md) distinguishes implemented components from target capabilities.
 
-ACE is neither an agent scheduler nor a second model proxy. Hermes owns its subscription OAuth; Bifröst forwards the bearer on its existing native subscription route. ACE never authenticates to ChatGPT on the agent's behalf, chooses billing credentials, generates model responses, or exposes retrieval tools for discretionary model invocation. No API-key or legacy Chat/Completions fallback is permitted for the subscription path.
+ACE is neither an agent scheduler nor a second model proxy. Hermes owns its subscription OAuth, native agent loop and upstream CBM tool interaction; Bifröst forwards the bearer on its existing native subscription route. ACE never authenticates to ChatGPT on Hermes' behalf, chooses billing credentials, generates model responses, or exposes an ACE-owned retrieval tool. No API-key or legacy Chat/Completions fallback is permitted for the subscription path.
 
 The ACE internal interface is TypeSpec-defined `ace.context.v3` HTTP/JSON RPC, with generated TypeScript, OpenAPI, JSON Schema and SDK artifacts. Its four operations are:
 
@@ -110,57 +110,47 @@ The ACE internal interface is TypeSpec-defined `ace.context.v3` HTTP/JSON RPC, w
 | POST | `/project` |
 | POST | `/authorize-attempt` |
 
-The Go plugin applies context to the **same** native Responses request. Projection preserves the original input items and opaque fields, and adds verified evidence rather than replacing the agent's history. `PREPARED` is not permission to send: each physical attempt requires a fresh, single-use authorization bound to the protected final request, route, model and source/data policy. Unknown or denied attempts fail closed.
+The Go plugin applies policy to the **same, unchanged** native Responses request. The legacy `project` operation now returns policy-only admission; it does not retrieve or add code. Its receipt is not a CBM result, verified-context receipt or provider-delivery receipt. `PREPARED` is not permission to send: each physical attempt requires fresh single-use authorization bound to the final request bytes, route, model and source/data policy. Unknown or denied attempts fail closed.
 
 See [ADR-021: single Bifröst Gateway](docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md), [ADR-020: native Responses](docs/references/ADR-020-native-responses-only.md), [current architecture](docs/operations/current-architecture.md) and the [Go connector](integrations/bifrost/ace-connector/README.md).
 
 ### Source fidelity and privacy
 
-Current verified source is authoritative for implementation facts; documented requirements and historical decisions provide different evidence, not replacements for current source bytes. ACE verifies workspace membership, original bytes and source ranges; required-source coverage and uncertainty determine completeness. Large authorized originals remain accessible without silently truncating them. Provider outages and denied requests are explicit failures, not successful empty results.
+Current source bytes are authoritative for implementation facts. Native CBM discovery and its tool results do not replace exact-source and workspace-policy obligations, and a Gateway policy receipt does not prove the provenance or isolation of a CBM result. Native tool failures, policy denial and provider outages must remain explicit outcomes, never successful empty retrievals.
 
-Code indexing is local by default. External retrieval and model-bound transmission require separate data-class and destination authorization. The gateway checks each protected physical attempt, including retries, rather than treating a prepared projection as permission to send.
+Code indexing is local by default. Model-bound transmission requires separate data-class and destination authorization. Bifröst checks each protected physical attempt, including retries; a prepared policy receipt alone is not permission to send.
 
 ## Project status
 
-ACE is under active development. Native code retrieval, the internal context RPC, source verification and gateway policy contracts are implemented. The current reference path is Hermes through Bifröst; live agent acceptance, independent retrieval and token-economics evaluation, and gateway-native document and temporal-memory delivery have separate acceptance gates. See the [readiness matrix](docs/operations/ace-configuration-and-readiness-matrix.md), [OpenSpec gateway acceptance](openspec/changes/013-gateway-g11-production-acceptance/tasks.md) and [reliability acceptance](openspec/changes/014-ace-audit-reliability-remediation/tasks.md) for the authoritative status instead of a dated changelog here.
+ACE is under active development. The native Hermes/CBM integration and policy-only Bifröst admission are present on main as implementation candidates. Native profile activation, source/path isolation, final provider-wire behavior, live agent acceptance and token economics remain separate acceptance gates; Vertex document delivery and Graphiti temporal recall are not combined into the current code-discovery flow. See the [readiness matrix](docs/operations/ace-configuration-and-readiness-matrix.md), [OpenSpec gateway acceptance](openspec/changes/013-gateway-g11-production-acceptance/tasks.md), [integrated migration review](docs/reviews/2026-12-04-ncbm-integrated-review.md) and [reliability acceptance](openspec/changes/014-ace-audit-reliability-remediation/tasks.md) for current status.
 
 ## Local development
 
 Node.js/TypeScript and Effect implement the core modular monolith using functional DDD; Go is the Bifröst integration boundary. Python remains available for independent memory, HTTP and evaluation tooling. The #408 candidate uses k3s/containerd and native BuildKit for local deployment and OCI packaging. Full local lifecycle and production Harbor acceptance remain separate gates.
 
 ```bash
-npm ci
-npm run check
-npm run lint
-npm run test:affected
-npm run verify:pr
-# Full deterministic verification (scheduled/manual scope)
-npm run verify:full
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run check
+pnpm run lint
+pnpm run test:affected
+pnpm run verify:pr
 # Read-only provider/environment probe
-npm run probe:providers
+pnpm run probe:providers
 npm install --global codebase-memory-mcp@0.12.1
 codebase-memory-mcp --version
 ```
 
-Use the [configuration matrix](docs/operations/ace-configuration-and-readiness-matrix.md) for the native local path. No external embedding worker, Qdrant service or LSP is needed for native code-only projection.
+Full deterministic verification includes runtime provenance generation, which is still npm-lock-based. Run `npm ci --ignore-scripts --no-audit --no-fund` followed by `npm run verify:full` in a separate disposable checkout for scheduled/manual release qualification; do not generate npm-based release provenance from the shared pnpm agent-development installation. See [pnpm worktree qualification](docs/operations/pnpm-worktrees.md).
 
-### Local context RPC and hybrid retrieval
+Use the [configuration matrix](docs/operations/ace-configuration-and-readiness-matrix.md) for the supported local setup. Native code discovery uses the original CBM tools, skill and hooks in Hermes; ACE does not run an automatic code retrieval or projection path.
 
-Start the local context engine with the configured retrieval providers:
+### Local policy RPC and Bifröst
 
-```bash
-export ACE_WORKSPACE_ROOT=/absolute/path/to/repo
-export ACE_ALLOWED_ROOTS=/absolute/path/to
-# Optional ACE_CBM_COMMAND: absolute path to the pinned native executable.
-# Supply ACE_CONTEXT_RPC_SHARED_SECRET securely, outside version control.
-npm run context:rpc
-```
+The authenticated loopback context v3 service is an internal policy boundary used by the colocated Bifröst plugin. It admits the original Responses request without changing its body and authorizes physical provider attempts; it is not a Hermes endpoint or a CBM retrieval provider. Supply the process-to-process secret securely and bind the RPC to loopback. Configure Hermes with the Bifröst `/chatgpt_passthrough/backend-api/codex` SDK base prefix, never the ACE RPC or a direct provider endpoint.
 
-The native runtime is the default and only code retrieval path. It requires an ACE-local authorized workspace, rejects remote helper and legacy provider enablement, and never falls back to another code engine. By default the internal RPC listens on loopback port 8765. Configure the colocated Bifröst plugin with `ACE_CONTEXT_RPC_URL=http://127.0.0.1:8765/internal/ace-context/v3/project`, matching `ACE_CONTEXT_RPC_TOKEN` and the registered workspace/single-workspace tenancy configuration. A missing secret leaves projection unavailable; incorrect bearer credentials are rejected. Hermes must target Bifröst's `/chatgpt_passthrough/backend-api/codex` SDK base prefix, never the ACE RPC or a direct provider endpoint.
+Use the [subscription route runbook](docs/operations/gateway-subscription-oauth.md) for current deployment and policy requirements. Deploy the v3 service and plugin together; there is no compatibility alias or silent provider fallback. A policy receipt does not prove CBM source provenance, workspace path isolation, provider delivery or agent success.
 
-Use the [subscription OAuth runbook](docs/operations/gateway-subscription-oauth.md) for exact pinned build, route, workspace and data-policy configuration. The v3 endpoint, generated types and plugin must be deployed atomically; there is no compatibility alias or silent provider fallback. Without real required retrieval providers, the service reports not-ready rather than simulating production search.
-
-Vertex requires both `ACE_ENABLE_VERTEX=true` and `ACE_CLOUD_DOCS_OPT_IN=true`, with `ACE_VERTEX_PROJECT`, `ACE_VERTEX_CORPUS_ID` and the applicable location (default `europe-west4`). Permission covers authorized `project_document` only. `ACE_ENABLE_GRAPHITI=true` intentionally fails startup until an active context RPC memory provider exists.
+Vertex is the selected independent document adapter, not an active provider in the current policy-only Gateway composition. Earlier Vertex activation flags do not enable document retrieval in that runtime. Any independent Vertex use requires explicit cloud-document opt-in, an authorized project/corpus and document-only data policy. `ACE_ENABLE_GRAPHITI=true` intentionally fails Gateway startup until an active context RPC memory provider exists.
 
 ### Source-verified OCI image
 
@@ -176,19 +166,18 @@ For the ordinary local installer, the candidate creates a disposable trusted roo
 
 | Scope | Entry point | What it establishes |
 | --- | --- | --- |
-| Deterministic PR | `npm run verify:pr` | Typecheck, affected tests, lint, architecture and SDLC checks |
-| Full local | `npm run verify:full` | Full deterministic suite, build and property tests; not live E2E |
-| Bifröst boundary | `npm run check:bifrost-context` | Single model gateway and internal context RPC architecture |
-| Native CBM | [Pinned real-CBM CI](.github/workflows/ace-codebase-memory.yml) | Real structural/graph provider integration |
-| Local code retrieval | `ACE_REAL_PROJECTION_NATIVE_CBM=true npm run test:real-projection`; see native CI for fault scenarios | Real local retrieval and source/failure behavior, not model egress |
-| Archive and LSP | `npm run test:memory-process`, `npm run test:real-same-name`, `npm run test:real-non-ts-lsp` | Archive/process and symbol verification within their respective scopes |
-| Container | `npm run test:ace-container-runtime -- --image <pinned>@sha256:<digest> --bundle <dir>` | Compiled context service liveness |
-| Real subscription / Hermes / Harbor | [Acceptance runbook](docs/operations/2026-11-21-hermes-e2e-repair-runbook.md) | Separate exact-route, physical provider wire, SSE, multi-turn tools and independently scored tasks |
-| Release | `npm run release:preflight -- ...` | Evidence-gated release evaluation, not an override for missing proofs |
+| Deterministic PR | `pnpm run verify:pr` | Typecheck, affected tests, lint, architecture and SDLC checks |
+| Full local (isolated npm release/CI environment) | `npm run verify:full` | Full deterministic suite, build and property tests; not live E2E |
+| Native CBM | [Pinned real-CBM CI](.github/workflows/ace-codebase-memory.yml) and [integrated review](docs/reviews/2026-12-04-ncbm-integrated-review.md) | Tested native lifecycle/admission components at their recorded revisions; not actual model-selected Hermes calls or provider egress |
+| Bifröst policy-only admission | `pnpm run check:bifrost-context`, Go connector contracts and retained exact-head CI evidence | Single model gateway, unchanged request-body binding and attempt policy; not context injection, source isolation or a real provider response |
+| Archive and LSP | `pnpm run test:memory-process`, `pnpm run test:real-same-name`, `pnpm run test:real-non-ts-lsp` | Archive/process and symbol verification within their respective scopes |
+| Container | `pnpm run test:ace-container-runtime -- --image <pinned>@sha256:<digest> --bundle <dir>` | Compiled context service liveness |
+| Real subscription / Hermes / Harbor | [Native Hermes probe](docs/operations/hermes-task-runtime-probe.md) and [G11 tracker](openspec/changes/013-gateway-g11-production-acceptance/tasks.md) | Separate native CBM activation, exact provider route, final wire, streaming, task quality and economics acceptance |
+| Release | `pnpm run release:preflight -- ...` | Evidence-gated release evaluation, not an override for missing proofs |
 
-Evaluate retrieval independently with upstream Agent Retrieval Bench, ContextBench and CodeGraph Bench; evaluate end-to-end agent behavior and economics with Harbor using matched frozen tasks, model/effort, tools and source budgets. Count retries, failed attempts and total usage; unknown telemetry is not zero. Require independent task correctness before drawing accepted-task token conclusions. Use the [testing strategy](docs/operations/testing-strategy.md) and [current Harbor acceptance specification](openspec/changes/013-gateway-g11-production-acceptance/phases/C08.md).
+Evaluate native CBM discovery independently from end-to-end agent behavior. Use Harbor with frozen tasks and matched model/effort, permissions, environment and cache policy; prove that baseline and native-CBM treatments are actually distinct before comparing outcomes. Count retries, failed attempts and total usage; unknown telemetry is not zero. Require independent task correctness before drawing accepted-task token conclusions. See the [testing strategy](docs/operations/testing-strategy.md), [native integration review](docs/reviews/2026-12-04-ncbm-integrated-review.md), and [C08 acceptance specification](openspec/changes/013-gateway-g11-production-acceptance/phases/C08.md).
 
-See the [acceptance runbook](docs/operations/2026-11-21-hermes-e2e-repair-runbook.md) for real task and provider verification. Local preparation and deterministic checks are distinct from live acceptance.
+Local preparation and deterministic checks are distinct from live acceptance. The C08 distinct-treatment gate is currently blocked; no savings or release claim is established.
 
 ## AI-assisted SDLC and contribution
 
@@ -197,8 +186,8 @@ Read [AGENTS.md](AGENTS.md) before editing. The repository uses risk-based T0/T1
 Use the [ACE SDLC skill](.agents/skills/ace-sdlc/SKILL.md) and the [local agent trial](docs/operations/local-agent-sdlc-trial.md):
 
 ```bash
-npm run test:sdlc-preflight
-npm run sdlc:preflight -- --tier T0 --stage research --json
+pnpm run test:sdlc-preflight
+pnpm run sdlc:preflight -- --tier T0 --stage research --json
 ```
 
 For implementation, supply the explicit task ID, existing plan and applicable G02 evidence. Follow the [operational SDLC](docs/operations/ai-assisted-sdlc.md) and [stage entry/resume](docs/operations/implementation-entry-resume.md). Publish reviewable PRs targeting main and report actual check/evidence states; merge remains the owner's decision. Do not turn deterministic checks into production certification.

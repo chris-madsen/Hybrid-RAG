@@ -2,55 +2,55 @@
 
 **Governing viewpoint:** VP-01 · **Model kinds:** MK-01, MK-09 · **Concerns:** C-01, C-04, C-05.
 
-**Identity/version:** V-01 v1.2; ACE-AD-001 v1.2; 2026-11-25. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-05. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-01 v1.3; ACE-AD-001 v1.5; 2026-12-04. **Perspectives:** SP-01, SP-02, SP-03. **Aspects:** AS-01, AS-05. **Scope:** current Hermes native code-discovery and Bifröst model-generation boundaries, within the [AD boundary](../architecture-description.md).
 
 ## Context model
 
 ~~~mermaid
 flowchart LR
-    User["Developer / coding agent user"] --> Hermes["Hermes"]
-    Hermes -->|"native Responses / own subscription bearer"| Bifrost["Bifröst (sole model gateway)"]
+    User["Developer"] --> Hermes["Hermes agent loop"]
+    Hermes <-->|"Original upstream CBM tools / results"| CBM["Codebase Memory"]
+    Hermes -->|"Native Responses + subscription bearer"| Bifrost["Bifröst (sole model gateway)"]
     subgraph ACE["ACE integration scope"]
         Connector["Go connector"]
-        Core["TS / Effect context engine"]
-        Connector <-->|"authenticated local context RPC"| Core
+        Core["TypeScript / Effect policy service"]
+        Connector <-->|"authenticated loopback policy RPC"| Core
     end
-    Bifrost <-->|"post-auth and physical-send hooks"| Connector
-    Bifrost -->|"authorized final native request"| Provider["ChatGPT / Codex provider"]
-    Core -->|"read and verify"| Workspace["Workspace / original source"]
-    Core --> CBM["Codebase Memory"]
-    Core -.-> LSP["Independent language-server research"]
-    Core -.->|"separate authorized document adapter"| Vertex["Vertex AI RAG"]
-    Core --> Archive["Immutable local archive"]
-    Core -. "target temporal recall" .-> Memory["Graphiti / FalkorDB"]
-    Harbor["Harbor evaluation"] --> Hermes
+    Bifrost <-->|"unchanged-body admission / attempt authorization"| Connector
+    Bifrost -->|"authorized unchanged native request"| Provider["ChatGPT / Codex subscription provider"]
+    Vertex["Vertex AI RAG (separately authorized documents)"] -.-> Hermes
+    Memory["Graphiti + FalkorDB (target memory)"] -.-> Hermes
 ~~~
 
-Solid connections describe source-level integration boundaries, not certification of a live route. The dashed connection is the selected target; live temporal retrieval is not active.
+Solid connections describe the implemented integration boundary, not a certified live route. Native CBM tool results return through Hermes' ordinary tool loop. ACE does not retrieve or inject code into model requests. The dotted document and memory links are separate capabilities, not current combined delivery.
 
-| Boundary | Ownership |
-| --- | --- |
-| Agent and human | Task intent, model reasoning, tool invocation and code edits |
-| Bifröst | Agent-facing endpoint, provider routing, bearer forwarding, physical retry and streaming/accounting |
-| ACE connector and engine | Context projection, exact-source verification and request-bound policy |
-| Retrieval providers | Provider-specific discovery; original verified source remains authoritative |
-| Harbor | Independent agent-task execution and evaluation; not model-request transport |
+## Ownership and boundary table
+
+| Entity | Owns | Does not establish |
+|---|---|---|
+| Hermes | Subscription OAuth, native agent/tool loop, local execution, compaction and delegation | CBM path isolation or provider delivery merely from profile configuration |
+| Codebase Memory | Native code index, discovery, ranking, results and continuation | ACE policy permission or a verified filesystem boundary |
+| Bifröst | Model ingress, subscription forwarding, retries, streaming, provider dispatch and usage | ACE source authorization without its required policy decision |
+| ACE Go + TypeScript | Internal unchanged-body admission, source/data policy and per-attempt authorization | Code retrieval, additive context injection, agent-tool service or model-provider dispatch |
+| Vertex AI RAG | Separately authorized project-document search | Authorization to upload private source/conversations or combined native delivery |
+| Graphiti + FalkorDB | Selected local-first temporal-memory target | Active Gateway-native memory retrieval |
+| Harbor | Independent agent-task execution and evaluation | Model request transport or task correctness without its verifier |
 
 ## Supporting sources and evaluation references
 
-[ADR-021](../../references/ADR-021-bifrost-single-gateway-ace-context-service.md) defines the accepted boundary. [Current architecture](../../operations/current-architecture.md) records implementation and readiness; [connector documentation](../../../integrations/bifrost/ace-connector/README.md) identifies the integration interface.
+[ADR-021](../../references/ADR-021-bifrost-single-gateway-ace-context-service.md) defines current ownership. [Current architecture](../../operations/current-architecture.md) records implementation and readiness; [CBM integration](../../operations/codebase-memory-provider.md) and [connector documentation](../../../integrations/bifrost/ace-connector/README.md) identify runtime boundaries.
 
-Verify that V-04 uses the same endpoint and ownership, V-05 has no unauthorized trust crossing, and V-06 keeps the local context service internal (CR-01, CR-03, CR-05). Full live delivery remains subject to OpenSpec 013.
+Verify that V-04 uses the same ownership, V-05 has no unauthorized trust crossing, and V-06 keeps the ACE policy service internal (CR-01, CR-03, CR-05). Live provider and native-agent acceptance remain subject to OpenSpec 013.
 
 ## Identified view components
 
 | Component / version | Contents in this view | Governing model kind |
-| --- | --- | --- |
-| VC-01A v1.2 | Context diagram | MK-01 |
-| VC-01B v1.2 | Boundary ownership table | MK-09 |
+|---|---|---|
+| VC-01A v1.3 | Native discovery and generation context diagram | MK-01 |
+| VC-01B v1.3 | Boundary ownership table | MK-09 |
 
-The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-01, CR-03, CR-05.
+The [versioned catalog](../viewpoints.md) supplies conventions and interpretation. Correspondence methods: CR-01, CR-03, CR-05.
 
 ## Known issues
 
-Live final-provider route and tenant isolation evidence remain open. See the [correspondence results and inconsistency register](../correspondences.md). No additional deviation from the governing notation conventions is identified in this documentation review.
+Live final-provider route, native tool activation and source-path isolation evidence remain open. See the [correspondence results](../correspondences.md).

@@ -1,5 +1,7 @@
 # Proposal — ACE source-integrity, recovery and evidence remediation
 
+> **Native CBM clarification (2026-12-04):** The prohibition on model-invoked ACE tools remains. Hermes may use the original upstream CBM tools for native code discovery; Bifröst remains the sole model-generation route; ACE admission is policy-only and does not inject code. OpenSpec 014 source, failure and provenance requirements remain applicable, but former ACE retrieval/projection scenarios do not prove native acceptance.
+
 ## Why
 
 Completed Research in audit PR #290 (audited main `bd170d197dcafc5cd30d0b8d6220ba6eca4fde5b`) found source-path failures: unsafe concurrent Qdrant changed-path pruning (F1), incomplete non-Git freshness (F2), crash-vulnerable memory archive/proof (F3/F4), unverified optional RepoMap sent as ready (F5), unbounded source artifacts (F6), and ranking/provenance/economics gaps (F7–F13). See `docs/reviews/2026-11-19-astra-static-code-review.md`, other PR #290 appendices and `docs/reviews/2026-11-20-ace-remediation-engineering-decisions.md`. Research is complete at that source SHA, not re-run by this change.

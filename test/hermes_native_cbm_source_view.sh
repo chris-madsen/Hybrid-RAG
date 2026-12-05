@@ -36,7 +36,7 @@ fi
 if [[ -n "$nix_store_closure" ]]; then
   while IFS= read -r store_path; do
     [[ -n "$store_path" ]] || continue
-    [[ "$store_path" == /nix/store/* && -e "$store_path" && ! -L "$store_path" ]] \
+    [[ "$store_path" =~ ^/nix/store/[0-9a-z]{32}-[^/]+$ && -e "$store_path" && ! -L "$store_path" ]] \
       || { echo "invalid Nix runtime closure path" >&2; exit 2; }
     bind_ro "$store_path" "$store_path"
   done < "$nix_store_closure"

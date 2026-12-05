@@ -50,7 +50,7 @@ def main():
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
     parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
     parser.add_argument("--terminal-backend", choices=("docker", "local", "k3s-task-shell"),
-                        help="Native terminal execution; defaults to docker for --native-cbm")
+                        help="Native terminal execution; inherits the configured backend, otherwise defaults to docker for --native-cbm")
     parser.add_argument("--verify-source", action="store_true", help="Check upstream seams without installing")
     parser.add_argument("--runtime", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
@@ -95,6 +95,28 @@ def main():
     ).strip().lower()
     if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
         raise RuntimeError("Unsupported Hermes workspace terminal backend")
+    model_settings = cfg.get("model")
+    if isinstance(model_settings, str):
+        model_settings = {"default": model_settings}
+    elif isinstance(model_settings, dict):
+        model_settings = dict(model_settings)
+    else:
+        model_settings = {}
+    configured_provider = model_settings.get("provider") or cfg.get("provider")
+    configured_provider = str(configured_provider).strip().lower() if configured_provider else ""
+    if configured_provider == "auto":
+        configured_provider = ""
+    default_model = model_settings.get("default")
+    model_provider = (
+        default_model.split("/", 1)[0].strip().lower()
+        if isinstance(default_model, str) and "/" in default_model else ""
+    )
+    if any(provider != "openai-codex" for provider in (configured_provider, model_provider) if provider):
+        raise RuntimeError("The Codex Responses Bifrost endpoint requires the openai-codex provider")
+    # Hermes' Codex OAuth pool otherwise retains its canonical ChatGPT endpoint:
+    # model.base_url is applied only when model.provider is explicitly openai-codex.
+    model_settings["provider"] = "openai-codex"
+    model_settings["base_url"] = endpoint
     workspace_root = Path(os.environ.get("ACE_LOCAL_WORKSPACE_ROOT") or ROOT)
     if not workspace_root.is_absolute() or workspace_root.is_symlink():
         raise RuntimeError("ACE_LOCAL_WORKSPACE_ROOT must be an absolute non-symlink checkout")
@@ -117,9 +139,13 @@ def main():
         task_binding = {"hostRoot": str(workspace_root), "remoteRoot": remote_root, "sourceCommit": commit}
     terminal_update = (plugin.docker_worktree_settings(workspace_root, terminal)
                        if terminal_backend == "docker" else
-                       {"backend": "local"} if args.terminal_backend == "local" else {})
+                       {"backend": terminal_backend})
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.workspace_routing_key(plugin.read_key(key_file), workspace_id, workspace_root)
+    # Reject an invalid native executable before changing profile files.
+    if args.native_cbm:
+        bootstrap = plugin.load_native_bootstrap()
+        binary = bootstrap.verify_binary(args.native_cbm)
     # Native plugin installation into the active profile; never rewrite Hermes.
     destination = home / "plugins" / "ace-workspace-routing"
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
@@ -135,8 +161,6 @@ def main():
     if args.native_cbm:
         if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
             raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
-        bootstrap = plugin.load_native_bootstrap()
-        binary = bootstrap.verify_binary(args.native_cbm)
         bootstrap.activate_shared_profile(binary, home, workspace_root)
         binding["nativeCbmBinary"] = str(binary)
     else:
@@ -189,28 +213,6 @@ def main():
             enabled.insert(0, "k3s-task-shell")
     if "ace-workspace-routing" not in enabled:
         enabled.append("ace-workspace-routing")
-    model_settings = cfg.get("model")
-    if isinstance(model_settings, str):
-        model_settings = {"default": model_settings}
-    elif isinstance(model_settings, dict):
-        model_settings = dict(model_settings)
-    else:
-        model_settings = {}
-    configured_provider = model_settings.get("provider") or cfg.get("provider")
-    configured_provider = str(configured_provider).strip().lower() if configured_provider else ""
-    if configured_provider == "auto":
-        configured_provider = ""
-    default_model = model_settings.get("default")
-    model_provider = (
-        default_model.split("/", 1)[0].strip().lower()
-        if isinstance(default_model, str) and "/" in default_model else ""
-    )
-    if any(provider != "openai-codex" for provider in (configured_provider, model_provider) if provider):
-        raise RuntimeError("The Codex Responses Bifrost endpoint requires the openai-codex provider")
-    # Hermes' Codex OAuth pool otherwise retains its canonical ChatGPT endpoint:
-    # model.base_url is applied only when model.provider is explicitly openai-codex.
-    model_settings["provider"] = "openai-codex"
-    model_settings["base_url"] = endpoint
     update = {"model": model_settings,
               "delegation": {"worktree_isolation": True},
               "plugins": {"enabled": enabled, "disabled": disabled}}
@@ -223,7 +225,9 @@ def main():
     current = load_config_readonly()
     if current.get("delegation", {}).get("worktree_isolation") is not True or \
             "ace-workspace-routing" not in current.get("plugins", {}).get("enabled", []) or \
-            (current.get("model") or {}).get("base_url") != endpoint:
+            (current.get("model") or {}).get("base_url") != endpoint or \
+            (current.get("model") or {}).get("provider") != "openai-codex" or \
+            (current.get("terminal") or {}).get("backend") != terminal_backend:
         raise RuntimeError("Hermes configuration did not retain the workspace activation")
     if terminal_backend == "docker":
         plugin.check_docker_worktrees(workspace_root, current.get("terminal") or {})

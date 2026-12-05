@@ -1,3 +1,5 @@
+> **Historical runbook (2026-11-21):** This document records the earlier ACE automatic-projection implementation and its tests. The native-CBM integration merged later; use `docs/operations/hermes-task-runtime-probe.md`, `docs/operations/current-architecture.md` and the 2026-12-04 integrated review for current behavior and readiness. Projection receipts and tests here do not certify native CBM acceptance.
+
 # Hermes / Bifröst / ACE local acceptance repair — 21 November 2026
 
 **Scope:** recovery from the November 21 source-bound verification failure, not a

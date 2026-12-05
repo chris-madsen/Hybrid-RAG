@@ -606,3 +606,24 @@ test('local Bifröst egress settings default closed and render only explicit all
   assert.doesNotMatch(values, /name: ACE_CONTEXT_EXTERNAL_LLM_OPT_IN\s+value: "true"/u,
     'repository defaults must not opt into provider egress');
 });
+
+
+test('local Helm policy rejects multiple JSON documents before reaching workspace or cluster mutation', () => {
+  const installer = join(repositoryRoot, 'scripts', 'local-helm-environment.sh');
+  const home = mkdtempSync(join(tmpdir(), 'ace-egress-input-'));
+  try {
+    for (const raw of ['[]\n["openai"]', 'null\n[]', '   ']) {
+      const result = spawnSync('bash', [installer, 'install'], {
+        cwd: repositoryRoot, encoding: 'utf8', env: {
+          PATH: process.env.PATH ?? '', HOME: home,
+          ACE_LOCAL_WORKSPACE_ROOT: join(home, 'must-not-exist'),
+          ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON: raw,
+        },
+      });
+      assert.equal(result.status, 2, result.stderr || result.stdout);
+      assert.match(result.stderr, /Invalid JSON policy input: ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON/u);
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

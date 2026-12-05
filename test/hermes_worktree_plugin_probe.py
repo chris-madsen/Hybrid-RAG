@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as temporary:
     stale_environment.write_text("HERMES_CODEX_BASE_URL=https://legacy.invalid/codex\n", encoding="utf-8")
     stale_environment.chmod(0o600)
     (hermes_home / "config.yaml").write_text(
-        "terminal:\n  backend: k3s-task-shell\n",
+        "terminal:\n  backend: local\n",
         encoding="utf-8",
     )
     endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
@@ -189,6 +189,8 @@ with tempfile.TemporaryDirectory() as temporary:
             "--source",
             str(UPSTREAM),
             "--runtime",
+            "--terminal-backend",
+            "k3s-task-shell",
             "--endpoint",
             endpoint,
         ],
@@ -247,6 +249,7 @@ with tempfile.TemporaryDirectory() as temporary:
     assert binding["workspaceId"] == "ace-probe-external-workspace"
     assert installed["terminal"]["backend"] == "k3s-task-shell"
     assert installed["model"]["base_url"] == endpoint
+    assert installed["model"]["provider"] == "openai-codex"
     assert "ace-workspace-routing" in installed["plugins"]["enabled"]
     environment = (hermes_home / ".env").read_text(encoding="utf-8")
     assert "ACE_AGENT_GATEWAY_BASE_URL" in environment

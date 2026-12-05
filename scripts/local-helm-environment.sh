@@ -19,7 +19,7 @@ if [[ "$action" == 'install' ]]; then
   context_allowed_llm_streaming_routes_json="${ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]}"
   validate_json_shape() {
     local name="$1" raw="$2" expression="$3"
-    if ! jq -e "$expression" >/dev/null <<<"$raw"; then
+    if ! jq -e -s "length == 1 and (.[0] | ($expression))" >/dev/null <<<"$raw"; then
       printf 'Invalid JSON policy input: %s\n' "$name" >&2
       exit 2
     fi
