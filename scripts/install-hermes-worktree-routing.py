@@ -169,6 +169,8 @@ def main():
     if args.native_cbm:
         bootstrap = plugin.load_native_bootstrap()
         binary = bootstrap.verify_binary(args.native_cbm)
+        if managed is not None:
+            bootstrap.managed_storage(home, Path(managed["workspace"]), create=True)
     # Native plugin installation into the active profile; never rewrite Hermes.
     destination = home / "plugins" / "ace-workspace-routing"
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
