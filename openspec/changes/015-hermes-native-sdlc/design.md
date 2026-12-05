@@ -1,0 +1,57 @@
+# Design — Hermes managed SDLC (provisional common contract)
+
+## Source and decision status
+
+Baseline ACE `95463b9e1a8bcc02158e4cb81ed2b1df4dec023a`, Hermes `5b147ab036d6d19131bff8d20701b5001eab844a`. Consolidated [research](../../../docs/research/sdlc/2026-12-05-hermes-sdlc-policy-research.md) and peer PRs #449/#451/#453; #452 reconciles active policy. PR #454 is a separate route-probe correction; no implementation is imported from it. Existing owner-approved route and no-second-executor constraints are retained. The owner requested continued implementation despite local tooling limitations. Local CLI setup was unavailable; the existing spec-driven layout is used and hosted strict validation is required. Independent A/B planning: INDEPENDENCE_NOT_ATTESTED. This provisional design does not select or approve a new privileged native execution boundary, deployment topology or provider permission. Review required before any dependent activation.
+
+## AS-IS / TO-BE and reuse
+
+AS-IS: ACE instructions and read-only checkers are not runtime authority. Native Hermes manages task graph, run identity, claims, retry and dispatch; archive/edge mutation and direct lifecycle writes can release dependencies without ACE evidence. Existing native transaction nesting, claim fencing, PR acceptance and profile owner admission are reuse seams. Native goal/Skill/plugin hooks are not hard transition gates. TO-BE: pure policy decisions and canonical OpenSpec projection feed the native dispatcher; protected completion outside worker authority precedes release; actual worker identity and provider route are independently qualified. ACE Core, Bifröst and original CBM ownership remain unchanged.
+
+## Common contract for independently scoped implementation
+
+- Logical names: change ID, phase ID, stable card ID and separate run/claim attempt. Use canonical OpenSpec plus exact Git source/design/spec/phase/policy digests. Native board owns runtime state; no extra task ledger. Stage codes R/S/A/P/X/I/V; T0 R=Inspect, I=Edit, V=Verify; T1 R/P/I/V with minimal S/A within P; T2 full; bounded T0/T1 hotfix P/I/V. Material hotfix escalates to T2 full in initial adapter. A proposed expedited T2 route requires separate review and cannot waive gates.
+- A owns a pure Python developer-side module `integrations/hermes/ace_sdlc_policy.py`: immutable route manifest and next-stage decisions. Its outputs are **advisory admission requirements**, not signed evidence, native state, or egress permission. Inputs are supplied by the protected caller, not worker-controlled JSON or model assertions. Stage-specific source/input/policy digests permit precise invalidation. Scope-only entry never executes missing predecessors automatically. Stage I requires owner-authorized offline code; new unresolved material G02 stops affected action only. Egress is always a separate existing control, not a policy adapter grant.
+- B owns `integrations/hermes/ace_sdlc_board.py` (proposed module name): accepts canonical identities, selected ordered route, phase AC mapping, writable scope and typed edges (code, integration/acceptance, conflict/resource). It may produce a projection/validation plan without privileged mutation; actual native publication uses supported transactions and must not expose partial DAGs. No accepted dependency on a fake scheduler or direct worker SQL.
+- C owns `integrations/hermes/ace_sdlc_guard.py` (proposed module name): trusted evidence/transition contract. An observation can be used by A only after trusted validation; a model cannot mint a trusted observation. Exact binding includes current card/run/claim, stage/phase, source, input, policy, trusted executor/command, result, artifact digest and environment. Actual guarded transaction/privilege implementation remains subject to enforceable native seam review and G02; pure validation may be developed independently. Reject missing/invalid evidence and prevent successor release at all alternate surfaces. No post-event-only protection.
+- D owns existing workspace-routing and profile/installer wiring: actual owner-side run identity, source/worktree/branch, per-role approved native Responses and CBM isolation. D is sole shared runtime wiring writer; C owns gate definitions; A owns policy and OpenSpec; B owns native projection. All proposed module paths are nonoverlapping; shared entrypoint changes require coordination. No runtime registration or managed profile activation in SD01–SD03 without SD03/SD04 protection and integration review.
+- H07/08 use actual pinned native dispatcher/owner APIs with controlled offline fixtures, not a second runner. H09 bounds aggregate budgets and learning/rework; H10 isolates independent plans; H11 requires combined-head and separate approved live acceptance. Jev remains optional out of scope.
+
+## Functional DDD, Event Storming and Meyer contracts
+
+The developer-side adapter is not a new ACE Core bounded context. Commands: SelectRoute, InspectInputs, Resume, ProjectGraph, RequestTransition, VerifyEvidence, Claim, Pause, Cancel. Events: RouteSelected, StageRequired, InputsStale, GraphProjected, ClaimBound, TransitionDenied, EvidenceAccepted, WorkerPaused. Immutable route/identity/observation ADTs and pure decisions do not own effects. Native Hermes owns operational effects; protected caller owns authority; existing Git and OpenSpec own acceptance. Require explicit known scope and exact identity; ensure no stage outside scope or unauthorized transition; invariant no acceptance from prose, archive or missing evidence; frame existing provider/body/retrieval, OpenSpec and ordinary native tasks unchanged; exceptional outcome is explicit refusal, no new successor readiness or external send. No new public ACE TypeSpec wire contract is selected. If a new cross-boundary wire protocol is needed, obtain G02 and apply existing TypeSpec policy before dependent implementation.
+
+## Alternatives and unresolved material choices
+
+Reuse native transactions/claim and PR acceptance before adding glue. A post-completion observer alone is rejected by source evidence. A native protected extension versus a privilege-separated native arrangement remains unresolved; neither is selected here. The board graph must not be writable by hostile workers and effective owner-execution/credential topology must be verified. No managed activation or certification until these choices and actual native negative tests pass. Independent candidates and synthesis are still required; no single-context output is labeled independent.
+
+## Architecture views and correspondences
+
+Current authority remains ADR-021, the existing architecture description and security gates. Target concern: mandatory stage acceptance and exact worker identity; operational viewpoint: native board/worker ownership; security viewpoint: protected pre-transition authority and existing per-send policy; evidence viewpoint: Git/OpenSpec and scoped CI. Correspondence: native card identity ↔ canonical phase ↔ verified source/policy ↔ actual owner-run/receipt; no source proof of current enforced correspondence. Current-versus-target views require update when runtime integration is implemented; no accepted ADR or current-state claim changed here.
+
+## G02 crosswalk
+
+The Decision column records existing owner-approved requirements, not an actual new G02 approval. New trust-boundary choices above remain review-required before dependent activation. All phase implementation and acceptance evidence is separate.
+
+| AC | Owner | Decision | Interface/state | Phase | Deterministic oracle | Provider/agent oracle |
+| --- | --- | --- | --- | --- | --- | --- |
+| HSD-001 | A | Existing roadmap constraint; protected activation separately gated | Mandatory risk routes | SD01 | table-driven route matrix | offline native selection observed separately |
+| HSD-002 | A | Existing roadmap constraint; protected activation separately gated | Bounded hotfix and risk escalation | SD01 | hotfix and escalation cases | native hotfix trial |
+| HSD-003 | A | Existing roadmap constraint; protected activation separately gated | Scoped intent and fresh resume | SD01 | scope/digest/reuse/invalid input cases | native resume and crash trial |
+| HSD-004 | A | Existing roadmap constraint; protected activation separately gated | Separate authority and immutable policy identity | SD01 | pure decision and negative authority fixtures | protected caller admission |
+| HSD-005 | B | Existing roadmap constraint; protected activation separately gated | Atomic native card projection | SD02 | native transaction/replay/failpoint | native board observation |
+| HSD-006 | B | Existing roadmap constraint; protected activation separately gated | Typed dependencies and write scope | SD02 | graph and conflict cases | native claim frontier |
+| HSD-007 | B | Existing roadmap constraint; protected activation separately gated | Native dispatch state remains operational | SD02 | native state and retry tests | native retry/reconcile |
+| HSD-008 | C | Existing roadmap constraint; protected activation separately gated | Protected successor release | SD03 | native transition negative matrix | actual native persisted state |
+| HSD-009 | C | Existing roadmap constraint; protected activation separately gated | Alternate mutation denial | SD03 | adversarial boundary fixtures | isolated native hostile worker |
+| HSD-010 | C | Existing roadmap constraint; protected activation separately gated | Trusted gate and review evidence | SD03 | receipt and exact-head test | independent native review |
+| HSD-011 | D | Existing roadmap constraint; protected activation separately gated | Exact owner-executed worker binding | SD04 | worktree and owner-run probe | actual native launch |
+| HSD-012 | D | Existing roadmap constraint; protected activation separately gated | Workspace and CBM isolation | SD04 | namespace and concurrent isolation negatives | native concurrent CBM |
+| HSD-013 | D | Existing roadmap constraint; protected activation separately gated | Authorized generation route parity | SD04 | controlled route/negative probes | existing 013 G11 real wire, separately authorized |
+| HSD-014 | D | Existing roadmap constraint; protected activation separately gated | Single-slot qualification | SD05 | native offline single-slot test | separate real Skill invocation |
+| HSD-015 | B/D | Existing roadmap constraint; protected activation separately gated | Native parallel refill | SD06 | barrier-controlled native trial | actual native process/owner trace |
+| HSD-016 | A/C | Existing roadmap constraint; protected activation separately gated | Bounded goal and rework | SD07 | budget/stop/rework policy tests | actual native goal/review trial |
+| HSD-017 | A/C | Existing roadmap constraint; protected activation separately gated | Protected learning and control | SD07 | scope and mutation tests | native control/approval trace |
+| HSD-018 | A/B | Existing roadmap constraint; protected activation separately gated | Independent planning and synthesis | SD08 | isolation and input digest tests | native A/B/C qualification |
+| HSD-019 | D/C | Existing roadmap constraint; protected activation separately gated | Integrated acceptance evidence | SD09 | exact-head acceptance matrix | real Hermes/CBM/Responses only with separate permission |
+| HSD-020 | D/C | Existing roadmap constraint; protected activation separately gated | Matched Harbor evaluation | SD09 | evaluation manifest and accounting tests | real Harbor/G11 separately authorized |
