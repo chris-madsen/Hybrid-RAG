@@ -9,14 +9,9 @@ import { ok, type Result } from '../src/domain/result.js';
 import { defaultLocalPolicy } from '../src/domain/policy.js';
 import { makeWorkspaceId, type ContentDigest, type RepoPath } from '../src/domain/workspace.js';
 import {
-  createCodeIndex,
-  evidenceFromCandidate,
-  indexCandidate,
-  makeCandidateId,
-  makeCodeCandidate,
   makeRequestId,
   mergeEvidence,
-  type CodeCandidate,
+  type RetrievalEvidence,
 } from '../src/domain/retrieval.js';
 import { makeAsyncFileMemoryArchive } from '../src/adapters/file-memory-archive.js';
 import { makeNodeWorkspacePort } from '../src/adapters/node-workspace-port.js';
@@ -56,38 +51,30 @@ const mustErr = <Value, ErrorValue>(result: Result<Value, ErrorValue>): ErrorVal
 
 const workspaceId = mustOk(makeWorkspaceId('retrieval-workspace'));
 const digest = (text: string): ContentDigest => createHash('sha256').update(text).digest('hex') as ContentDigest;
-const candidate = (text = 'export function save(value: string) { return value; }'): CodeCandidate => mustOk(makeCodeCandidate({
-  candidateId: mustOk(makeCandidateId('candidate-save')),
-  workspaceId,
-  repoPath: 'src/save.ts' as RepoPath,
-  range: { startLine: 1, endLine: 1 },
-  symbolName: 'save',
-  text,
-  sourceDigest: digest(text),
-  generation: 1 as CodeCandidate['generation'],
-  indexedAtMs: 1_700_000_000_000,
-}));
-
-test('RVC-01 structural candidate identities cannot be inserted twice', () => {
-  const index = mustOk(indexCandidate(mustOk(createCodeIndex(1)), candidate()));
-  assert.equal(index.candidates.length, 1);
-  assert.equal(mustErr(indexCandidate(index, candidate())).code, 'INVALID_RETRIEVAL');
-  assert.equal(mustErr(createCodeIndex(1, [candidate(), candidate()])).code, 'INVALID_RETRIEVAL');
+// Evidence is supplied directly: these tests exercise non-code evidence merging,
+// not a retired local index or candidate-ranking pipeline.
+const evidence = (freshness: RetrievalEvidence['freshness']): RetrievalEvidence => ({
+  evidenceId: 'evidence-1' as RetrievalEvidence['evidenceId'],
+  source: 'documentation',
+  citation: 'ADR:retry',
+  content: 'retry limit is 3',
+  proofClass: freshness === 'current' ? 'direct' : 'uncertain',
+  freshness,
 });
 
 test('RVC-02 context merge deduplicates but exposes non-current evidence', () => {
   const requestId = mustOk(makeRequestId('request-1'));
-  const item = evidenceFromCandidate({ candidate: candidate(), score: 100, freshness: 'changed_during_request' }, 'evidence-1' as never);
+  const item = evidence('changed_during_request');
   const bundle = mergeEvidence(requestId, 'save', [item, item], ['LSP unavailable']);
   assert.equal(bundle.evidence.length, 1);
   assert.equal(bundle.complete, false);
-  assert.deepEqual(bundle.partialSources, ['code']);
+  assert.deepEqual(bundle.partialSources, ['documentation']);
   assert.ok(bundle.warnings.some((warning) => warning.includes('LSP')));
 });
 
 test('CORE-01 warnings and verified cross-source conflicts do not masquerade as missing evidence', () => {
   const request = mustOk(makeRequestId('core-evidence'));
-  const code = { ...evidenceFromCandidate({ candidate: candidate(), score: 100, freshness: 'current' as const }, 'code-1' as never), conflictKey: 'retry-limit', conflictValue: '3' };
+  const code = { ...evidence('current'), source: 'memory' as const, citation: 'memory:retry', conflictKey: 'retry-limit', conflictValue: '3' };
   const document = { ...code, evidenceId: 'document-1' as never, source: 'documentation' as const, citation: 'ADR:retry', conflictValue: '5' };
   const merged = mergeEvidence(request, 'retry-limit', [code, document], ['informational']);
   assert.equal(merged.complete, true);

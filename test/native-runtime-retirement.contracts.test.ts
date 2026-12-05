@@ -12,7 +12,7 @@ test('native runtime rejects historical failpoints and has no vector composition
 
 test('retired local lexical ranker and degraded context provider cannot reappear in production source', async () => {
   const retrieval = await readFile('src/domain/retrieval.ts', 'utf8');
-  assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms)\b/u);
+  assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms|CodeIndex|createCodeIndex|indexCandidate|invalidatePath|CodeCandidate|RankedCandidate|makeCodeCandidate|makeCandidateId|evidenceFromCandidate|RetrievalProvider|unavailableProvider)\b/u);
   await assert.rejects(readFile('src/adapters/local-context-provider.ts', 'utf8'), { code: 'ENOENT' });
 });
 
