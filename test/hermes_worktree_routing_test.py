@@ -1,3 +1,4 @@
+from contextlib import closing
 import concurrent.futures
 import importlib.util
 import os
@@ -265,6 +266,61 @@ class WorktreeRouting(unittest.TestCase):
                 active[0] = default
                 with self.assertRaisesRegex(RuntimeError, "dedicated non-default"):
                     native.managed_storage(default, checkouts[0], create=True)
+
+
+    def test_managed_board_rejects_wrong_source_board_and_profile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            checkout = base / "checkout"
+            checkout.mkdir()
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(checkout), *args], text=True,
+                    stderr=subprocess.DEVNULL).strip()
+            git("init", "-q")
+            git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-qm", "source")
+            source = git("rev-parse", "HEAD")
+            git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-qm", "phase edit")
+            later = git("rev-parse", "HEAD")
+            db = base / "board.sqlite"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE fixture (id TEXT)")
+            manifest = {"board": "fixture",
+                        "cards": {"t_fixture": {"implementer": "impl", "reviewer": "review",
+                                                "source_sha": source}}}
+            guard = SimpleNamespace(attach=lambda conn, db: None,
+                is_sealed=lambda conn: True, manifest_path=lambda db: db,
+                protected_json=lambda path: manifest, validate_manifest=lambda value: value)
+            context = {"db": str(db), "board": "fixture", "task_id": "t_fixture",
+                       "profile": "impl", "workspace": str(checkout)}
+            with patch.dict(sys.modules, {"hermes_cli": SimpleNamespace(ace_sdlc_guard=guard)}):
+                routing.require_managed_board(context)
+                routing.require_managed_board({**context, "profile": "review"})
+                for updates in ({"board": "wrong"}, {"profile": "wrong"}, {"task_id": "missing"}):
+                    with self.subTest(updates=updates):
+                        with self.assertRaisesRegex(RuntimeError, "GUARD_SCOPE_MISMATCH"):
+                            routing.require_managed_board({**context, **updates})
+                with patch.object(guard, "is_sealed", return_value=False):
+                    with self.assertRaisesRegex(RuntimeError, "SEAL_REQUIRED"):
+                        routing.require_managed_board(context)
+                alias = base / "alias.sqlite"
+                alias.symlink_to(db)
+                with self.assertRaisesRegex(RuntimeError, "BOARD_ALIAS"):
+                    routing.require_managed_board({**context, "db": str(alias)})
+                git("reset", "--hard", source)
+                manifest["cards"]["t_fixture"]["source_sha"] = later
+                with self.assertRaisesRegex(RuntimeError, "SOURCE_MISMATCH"):
+                    routing.require_managed_board(context)
+                manifest["cards"]["t_fixture"]["source_sha"] = "not-a-git-object"
+                with self.assertRaisesRegex(RuntimeError, "SOURCE_INVALID"):
+                    routing.require_managed_board(context)
+
+    def test_managed_setup_requires_guard_before_source_checks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(RuntimeError, "GUARD_REQUIRED"):
+                routing.verify_source(Path(temporary), require_guard=True)
 
 
 if __name__ == "__main__":
