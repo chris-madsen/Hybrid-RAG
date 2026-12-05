@@ -24,13 +24,13 @@ At pinned `v1.3.2`, the broader evaluated inventory contains **64 upstream blobs
 - `grill-me` and its required `grilling` dependency;
 - `grill-with-docs`, `domain-modeling`, `to-spec`, `to-tickets`, `tdd`, and `code-review`.
 
-The exact path and content inventory is `.agents/matt-pocock-skills-v1.3.2-manifest.json`. ACE keeps upstream bytes unchanged and places repository-specific restrictions in `.agents/skills/ace-sdlc/references/matt-pocock-compatibility.md`. In particular, skill questioning is capped at two rounds of at most three independent questions each; OpenSpec remains the only spec/task authority; review remains one-agent and sequential. The dependency `grilling` is included because the pinned `grill-me` and `grill-with-docs` entrypoints call it.
+The exact path and content inventory is `.agents/matt-pocock-skills-v1.3.2-manifest.json`. ACE keeps upstream bytes unchanged and places repository-specific restrictions in `.agents/skills/ace-sdlc/references/matt-pocock-compatibility.md`. In particular, skill questioning is capped at two rounds of at most three independent questions each; OpenSpec remains the only spec/task authority; review may use qualified native Hermes parallel workers; self-review is not independent. The dependency `grilling` is included because the pinned `grill-me` and `grill-with-docs` entrypoints call it.
 
-Not selected from Sphericon: `triage`, `wayfinder`, `wizard`, `teach`, `claude-handoff`, `loop-me`. The last two are especially ill-suited to a client-independent, one-agent workflow; issue-triage and wizard automation require a separate decision.
+Not selected from Sphericon: `triage`, `wayfinder`, `wizard`, `teach`, `claude-handoff`, `loop-me`. The last two are especially ill-suited to a client-independent workflow; issue-triage and wizard automation require a separate decision.
 
 ## Separate pinned architecture add-on (not part of original 8-skill manifest)
 
-The owner-approved architecture pipeline adds only the `codebase-design` reference from the same upstream tagged source, maintained **separately** in `.agents/codebase-design-v1.3.2-manifest.json`. Exact original SKILL.md, DEEPENING.md, DESIGN-IT-TWICE.md and agents/openai.yaml bytes are pinned by their Git blob IDs; the existing Matt MIT license notice is reused. The original eight-skill `matt-pocock-skills-v1.3.2-manifest.json` and byte-for-byte vendored inventory remain unchanged. ACE reads the reference *within* `ace-architecture-design`, applying our one-agent, functional DDD, ADR and OpenSpec overlay. The parallel-subagent instructions in DESIGN-IT-TWICE.md are not activated.
+The owner-approved architecture pipeline adds only the `codebase-design` reference from the same upstream tagged source, maintained **separately** in `.agents/codebase-design-v1.3.2-manifest.json`. Exact original SKILL.md, DEEPENING.md, DESIGN-IT-TWICE.md and agents/openai.yaml bytes are pinned by their Git blob IDs; the existing Matt MIT license notice is reused. The original eight-skill `matt-pocock-skills-v1.3.2-manifest.json` and byte-for-byte vendored inventory remain unchanged. ACE reads the reference *within* `ace-architecture-design`, applying our parallel-first, functional DDD, ADR and OpenSpec overlay. The parallel-subagent design technique may inform qualified native Hermes A/B work; do not activate a second runner.
 
 For detailed plans, `ace-phase-plan` adapts the **ideas**, not the runtime or installation procedure, from MIT-licensed Superpowers `writing-plans` (source at `obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7`, source blob `4cf0275d88d67aa4ef09f4bbca9970ed6ff74a00`, copyright Jesse Vincent). It uses ACE's existing `phase-template.md` and OpenSpec tracker instead of Superpowers plan paths, subagents or implementation executor.
 
@@ -46,7 +46,7 @@ No automation should execute arbitrary scripts from a newly imported skill until
 - `domain-modeling`: retain Event Storming, bounded contexts and ubiquitous language; implement passive immutable ADTs + cohesive pure domain functions, not mandatory rich OO entities.
 - `to-spec`/`to-tickets`: map to existing OpenSpec behavioral specs and task graphs rather than a second issue/spec source. ACE's [`ace-to-tickets`](../../../.agents/skills/ace-to-tickets/SKILL.md) entrypoint keeps the upstream pin unchanged and automatically sizes end-to-end slices near 1,000 changed handwritten lines including tests; no routine granularity interview.
 - `tdd`/`diagnosing-bugs`/`code-review`: augment current ACE RED/GREEN and four quality checks; provider acceptance remains separate.
-- `implement-spec`: upstream multi-agent execution is incompatible with the **current one-agent** decision; treat as reading/reference only until explicitly changed.
+- `implement-spec`: upstream execution is reference only; reuse its techniques without introducing another orchestrator. Native Hermes dispatch is the selected target.
 - `setup-matt-pocock-skills`: may write repo config, glossary and tracker; do not auto-run without reviewing impact on existing ACE governance.
 - `ask-matt` may refer to intentionally unselected skills; use ACE `PROMPTS-ACE.md` as the default router.
 - `pr`/`handoff`: preserve focused commit, push, exact SHA/CI, human owner control and no direct-to-main behavior.
@@ -57,5 +57,5 @@ No automation should execute arbitrary scripts from a newly imported skill until
 2. Every vendored file matches both the source Git blob and SHA-256 in the manifest; no upstream instruction is silently edited.
 3. The MIT notice matches the upstream license; the change is reviewed as vendored software.
 4. Existing ACE and OpenSpec skills remain present and unmodified.
-5. Repository-level discovery and the single-agent/OpenSpec compatibility contract are tested; no second runner or issue tracker is activated.
+5. Repository-level discovery and the parallel-first/OpenSpec compatibility contract are tested; no second runner or issue tracker is activated.
 6. The PR contains the files and actual CI status; repository file presence alone is not a live agent invocation or provider acceptance claim.

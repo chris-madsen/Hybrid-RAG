@@ -37,7 +37,7 @@ For nontrivial questions, identify two to four coherent investigation tracks:
 - **Storage/providers:** adapters, indexes, schema, persistence, external calls and data flow.
 - **Tests/evidence:** what scenarios are exercised, mocked versus real runtime, accepted evidence at a specific SHA.
 
-With ONE agent, investigate tracks sequentially. Keep a small checklist and a separate evidence ledger for each track. Do not simulate spawning tasks or claiming parallel execution.
+Use qualified native Hermes workers for independent read-only tracks in isolated contexts when authorized; otherwise investigate sequentially in the current session. Keep a small checklist and a separate evidence ledger for each track. Do not simulate spawning tasks or claim unobserved parallel execution.
 
 Each investigation brief should state:
 - exact question and expected artifact;

@@ -1,6 +1,6 @@
 > **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
 
-# Implement Backend — single-agent phase executor with explicit quality gates
+# Implement Backend — one-phase worker executor with explicit quality gates
 
 ## Direct entry from a prepared plan / resumed Hermes session
 
@@ -9,7 +9,7 @@ This command is also the **first invoked stage** when the owner says "implement"
 
 Implement an already approved plan **one independently testable slice at a time**, preserving the author's four-category review protocol: build, architecture, security and plan completeness. The working implementation is for ACE's TypeScript + Effect core, not a Go service or a multi-agent framework.
 
-The same coding agent sequentially performs implementation and review passes. That does **not** constitute independent review. A separate human retains authority for architecture choices, production acceptance and merge.
+Each worker implements one authorized phase in an isolated worktree. Qualified independent reviewers may run review axes concurrently on a frozen diff; sequential self-review does **not** constitute independent review. A separate human retains authority for architecture choices, production acceptance and merge.
 
 **Core invariant:** no phase is complete until every applicable gate is supported by observed evidence. A checklist tick or plausible test output is not evidence.
 
@@ -38,7 +38,7 @@ Maintain a durable work ledger in the governing plan or a linked evidence artifa
 
 Valid states: READY, IN-PROGRESS, FAILED, BLOCKED, VERIFIED, DELIVERED. Never infer DELIVERED from local code without commit/push/open PR as ACE rules require.
 
-Pick the first unblocked phase. No speculative work on later phases, no hidden background agent activities and no implementation in a separate unrelated branch.
+Claim one authorized dependency-ready phase through native dispatch when qualified. Other workers may claim disjoint ready phases; freed eligible slots take the next ready chunk. Stable contracts may permit offline code before predecessor acceptance, but not dependent integration or final acceptance. No speculative out-of-scope work, hidden tasks or unrelated branches.
 
 ## Phase 2 — build an executable brief for this slice
 
@@ -84,7 +84,7 @@ Stop if a critical test is impossible to specify or the plan contradicts an acce
 ### Phase handoff
 Capture the diff summary, source version, new/modified/deleted paths, accepted deviations, unit/contract evidence, provider integration obligations and question for owner.
 
-## Phase 4 — four sequential reviewer passes
+## Phase 4 — four distinct reviewer passes
 
 Each pass starts from the current diff and reads the evidence from earlier passes. The agent must report a separate verdict **for this pass**, rather than outputting four cheerful PASS words at once.
 
@@ -263,7 +263,7 @@ If proposing a new rule, require a stable rule ID, positive and negative tests, 
 
 ## Functional DDD / TypeSpec-specific implementation contract
 
-The owner selected Event Storming + functional DDD for material domain work and TypeSpec for public machine contracts. Before code, read [functional policy](../../ARCHITECTURE-FUNCTIONAL-DDD-TYPESPEC.md), [codegen coverage](../../TYPESPEC-CODEGEN-COVERAGE.md), [Functional Domain Modeling](../standards/Functional%20Domain%20Modeling.md) and [TypeSpec Contract First](../standards/TypeSpec%20Contract%20First.md). For auxiliary techniques, Matt's original `tdd`, `code-review`, `diagnosing-bugs` and `domain-modeling` skills may be read **if installed and present**. Otherwise rely on the full ACE-owned commands. Do not run upstream `implement-spec` as a parallel subagent orchestrator.
+The owner selected Event Storming + functional DDD for material domain work and TypeSpec for public machine contracts. Before code, read [functional policy](../../ARCHITECTURE-FUNCTIONAL-DDD-TYPESPEC.md), [codegen coverage](../../TYPESPEC-CODEGEN-COVERAGE.md), [Functional Domain Modeling](../standards/Functional%20Domain%20Modeling.md) and [TypeSpec Contract First](../standards/TypeSpec%20Contract%20First.md). For auxiliary techniques, Matt's original `tdd`, `code-review`, `diagnosing-bugs` and `domain-modeling` skills may be read **if installed and present**. Otherwise rely on the full ACE-owned commands. Do not run upstream `implement-spec` as a second orchestrator; use qualified native Hermes dispatch.
 
 A phase changing a public interface must:
 - edit TypeSpec canonical source **after the toolchain is installed**; preserve current accepted protocol behavior during rollout;
