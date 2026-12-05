@@ -24,8 +24,10 @@ const nativeTable = (value: unknown, columnKey: 'cols' | 'columns', required: re
   assert.ok(Array.isArray(columns) && columns.every((column) => typeof column === 'string'));
   assert.ok(required.every((column) => columns.includes(column)), JSON.stringify(columns));
   assert.ok(Array.isArray(rows) && rows.every((row) => Array.isArray(row) && row.length === columns.length));
-  return rows.map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index]]))
-    as Record<string, unknown>);
+  const names: readonly string[] = columns;
+  const values: readonly unknown[][] = rows;
+  return values.map((row): Record<string, unknown> =>
+    Object.fromEntries(names.map((column, index) => [column, row[index]])));
 };
 
 test('conformance reads the native BM25 rank unchanged', () => {
