@@ -457,20 +457,11 @@ class HermesCodexOAuth(Hermes):
         # metadata and its own fallback/opt-in aliases). Both paired arms pass
         # through the same base model config, so parity does not require a local
         # context-window guess.
-        # Both arms use the same built-in Hermes compaction policy. ACE
-        # subclasses ContextCompressor, so selecting the plugin must never
-        # silently disable native summaries or tool-result pruning.
+        # Let the pinned native Hermes release own compaction thresholds,
+        # cache-aware pruning, and model-specific Codex OAuth adjustments.
+        # Only fence off alternate compaction routes not qualified through
+        # Bifröst; both arms use the same native local compressor defaults.
         config["compression"] = {
-            "enabled": True,
-            "threshold": 0.50,
-            "threshold_tokens": None,
-            "codex_gpt55_autoraise": False,
-            "protect_first_n": 3,
-            "protect_last_n": 20,
-            "target_ratio": 0.20,
-            "micro_compact": False,
-            "proactive_prune_tokens": 0,
-            "idle_compact_after_seconds": 0,
             "codex_responses_native": False,
             "codex_app_server_auto": "off",
         }

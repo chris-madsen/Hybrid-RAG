@@ -287,6 +287,11 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert result["model"]["provider"] == "openai-codex"
     assert result["model"]["base_url"] == endpoint
     assert result["model"]["context_length"] == 196000
+    # No historical ACE threshold or pruning overrides in either arm.
+    assert result["compression"] == {
+        "codex_responses_native": False,
+        "codex_app_server_auto": "off",
+    }
 assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
