@@ -33,6 +33,7 @@ PINNED_BLOBS = {
     "gateway/session_kanban.py": "6b89dfa3737d29f613b2fa5320bd5ca444e2b005",
     "agent/kanban_turn_recovery.py": "eecea3149168f6f7a1a56b580d5fd05633138a7b",
     "hermes_cli/kanban_db.py": "4279503ff55521f2d7b17579c982f6c5b6b12ab2",
+    "hermes_cli/kanban_db_dispatch.py": "e25346e58dd39fd567ad764534a64ad157e46786",
     "hermes_cli/profiles.py": "f81e091e64d11359caf850656e8b4611b21c820e",
     "tools/environments/local.py": "53c83db7009587e68c37f17557f386eea50aa5cd",
     "hermes_cli/auth_codex.py": "257b43145cafa599c853815c9e7c6cf5a737d4ef",
@@ -45,12 +46,14 @@ PINNED_BLOBS = {
     "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
     "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
 }
-# Exact peer guard integration, qualified separately from ordinary upstream.
-# Updating the native patch or guard requires refreshing these complete blob pins.
+# Exact peer guard integration (PR #451, fe97654fdf82c437b17e4220801f746ad010a448).
+# Each patched blob is derived from the verified upstream bytes and exact patch
+# hunks. Updating the guard or its native patch requires refreshing these pins.
 GUARDED_BLOBS = {
     "hermes_cli/kanban_db_connect.py": "3e47d3129d869f9df7202ddabeb0b492c094fa9f",
-    "hermes_cli/kanban_db.py": "b082f3c9cac22fbe8302e7fbc1cf42078246a7fb",
-    "hermes_cli/ace_sdlc_guard.py": "c73c11e89c583795a1abc123237a567de8085bc2",
+    "hermes_cli/kanban_db.py": "14d69369fdb160401ca13602e8eb96fc4df03cc2",
+    "hermes_cli/kanban_db_dispatch.py": "5543f14522f4eab72bcb99e5cbec32cdc676380c",
+    "hermes_cli/ace_sdlc_guard.py": "ecfb196f985d87c3e68f7343946dbedab969bb8f",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
