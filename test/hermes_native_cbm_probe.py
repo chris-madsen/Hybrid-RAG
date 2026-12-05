@@ -646,8 +646,12 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
     from tools.registry import registry
     from model_tools import get_tool_definitions
+    from tools.mcp_schema_cache import config_fingerprint, get_cached_entry
+    from tools.mcp_tool_config import _load_mcp_config
     prefix = "mcp__codebase_memory_mcp__"
     expected = {prefix + name for name in expected_tools}
+    initial = _load_mcp_config()[NATIVE_ID]
+    initial_fingerprint = config_fingerprint(initial)
 
     def snapshot():
         raw = get_tool_definitions([NATIVE_ID], quiet_mode=True, skip_tool_search_assembly=True)
@@ -674,6 +678,7 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
         assert set(names) == expected, names
         eager = snapshot()
         assert eager["live_connections"] == 1, eager
+        initial_cache_hit = get_cached_entry(NATIVE_ID, initial_fingerprint) is not None
 
         def call(tool, **args):
             result = json.loads(registry.dispatch(prefix + tool, {**args, "format": "json"}))
@@ -706,8 +711,6 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     finally:
         shutdown_mcp_servers(names={NATIVE_ID})
 
-    from tools.mcp_schema_cache import config_fingerprint, get_cached_entry
-    from tools.mcp_tool_config import _load_mcp_config
     effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
     entry = {**effective, "lazy": True}
     save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
@@ -715,6 +718,9 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     assert configured.get("lazy") is True, "native config did not retain lazy"
     fingerprint = config_fingerprint(configured)
     cache_hit = get_cached_entry(NATIVE_ID, fingerprint) is not None
+    before_restart = {"initial_cache_hit": initial_cache_hit,
+                      "same_fingerprint": initial_fingerprint == fingerprint,
+                      "cache_hit": cache_hit}
     matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
     live_before_discovery = sum(server.session is not None for server in matching)
     assert live_before_discovery == 0, "eager shutdown was incomplete"
@@ -727,7 +733,7 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
         # Distinguish an actual cache hit from native eager fallback. Do not
         # silently treat a connected server as successful deferred startup.
         print(json.dumps({"native_lazy_startup_observation": {
-            "cache_hit": cache_hit, "live_before_discovery": live_before_discovery,
+            **before_restart, "live_before_discovery": live_before_discovery,
             "live_after_discovery": lazy["live_connections"], "lazy_configured": True,
             "eager": eager, "lazy": lazy}}, sort_keys=True), flush=True)
         started = time.monotonic()
@@ -747,6 +753,29 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
                           "provider_tokens": "NOT_MEASURED"}, sort_keys=True), flush=True)
     finally:
         shutdown_mcp_servers(names={NATIVE_ID})
+
+    # First lazy discovery may legitimately fall back to eager; repeat without
+    # editing config to see whether upstream write-through made a warm hit.
+    if not deferred:
+        warm_cache_hit = get_cached_entry(NATIVE_ID, fingerprint) is not None
+        try:
+            started = time.monotonic()
+            names = discover_mcp_tools([NATIVE_ID])
+            warm_ms = round((time.monotonic() - started) * 1000)
+            assert set(names) == expected, names
+            warm = snapshot()
+            started = time.monotonic()
+            assert contains_symbol(call("search_graph", project=project,
+                                        name_pattern="^harbor_fixture_symbol$"), "harbor_fixture_symbol")
+            wake_ms = round((time.monotonic() - started) * 1000)
+            print(json.dumps({"native_second_lazy_discovery": {
+                "cache_hit": warm_cache_hit, "startup_ms": warm_ms,
+                "first_call_ms": wake_ms, "schemas": warm,
+                "deferred_start_observed": warm_cache_hit and warm["live_connections"] == 0,
+                "schema_equal_to_eager": warm["visible_schema_sha256"] == eager["visible_schema_sha256"]}},
+                sort_keys=True), flush=True)
+        finally:
+            shutdown_mcp_servers(names={NATIVE_ID})
 
 
 def verify_cbm_first_policy(checkout, project, marker, prefix):
