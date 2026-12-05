@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
-  "componentOrder": ["ace", "bifrost"],
+  "componentOrder": [
+    "ace",
+    "bifrost"
+  ],
   "nonImageInputs": [
     ".github/",
     "AGENTS.md",
@@ -27,7 +30,26 @@
     "infra/k8s/app-template.oci-ref",
     "nix/pnpm.nix",
     "nix/riftri.nix",
-    "nix/riftri-source.nix"
+    "nix/riftri-source.nix",
+    ".agents/",
+    ".codex/",
+    ".betterleaksignore",
+    ".gitattributes",
+    ".gitignore",
+    "eslint.config.mjs",
+    "knip.jsonc",
+    "infra/k8s/ace-local/HOST-WORKTREE-HELPER.md",
+    "infra/providers/",
+    "patches/hermes/",
+    "plan.md",
+    "pnpm-workspace.yaml",
+    "pyproject.toml",
+    "requirements-provider.txt",
+    "rust/",
+    "third_party/",
+    "tsconfig.eslint.json",
+    "tsconfig.public-contracts.json",
+    "uv.lock"
   ],
   "images": {
     "ace": [
@@ -40,7 +62,8 @@
       "Makefile",
       "src/",
       "scripts/",
-      "integrations/"
+      "integrations/",
+      ".gitattributes"
     ],
     "bifrost": [
       "infra/k8s/ace-local/Dockerfile.bifrost",
@@ -54,7 +77,9 @@
       "nix/local-environment.nix",
       "flake.nix",
       "flake.lock",
-      "src/"
+      "src/",
+      ".gitmodules",
+      "patches/riftri/"
     ]
   }
 }

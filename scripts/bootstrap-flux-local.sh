@@ -3,6 +3,10 @@ set -euo pipefail
 
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
+# Adoption must use the same protected Git state Flux will reconcile.
+git -C "$repository_root" fetch --no-tags origin main
+[[ "$(git -C "$repository_root" rev-parse HEAD)" == "$(git -C "$repository_root" rev-parse origin/main)" && -z "$(git -C "$repository_root" status --porcelain --untracked-files=all)" ]] \
+  || { printf '%s\\n' 'Flux adoption requires a clean checkout of current main.' >&2; exit 2; }
 target_key="${ACE_DEPLOYMENT_TARGET:-local-k3s}"
 readonly target_key
 target_json="$(node "$repository_root/scripts/deployment-plan.mjs" resolve-target "$target_key")"
@@ -43,8 +47,9 @@ jq -e '.initialized == true and .sealed == false' "$bao_status_file" >/dev/null 
 
 verify_safe_adoption() {
   local namespace_resource='' marker_strategy='' output owner release secret_owner
-  if namespace_resource="$(kubectl --kubeconfig "$kubeconfig" get namespace ace-local --ignore-not-found -o name)" \
-    && [[ -n "$namespace_resource" ]]; then
+  namespace_resource="$(kubectl --kubeconfig "$kubeconfig" get namespace ace-local --ignore-not-found -o name)" \
+    || { printf '%s\\n' 'Cannot inspect target namespace; refusing adoption.' >&2; exit 2; }
+  if [[ -n "$namespace_resource" ]]; then
     marker_strategy="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get configmap ace-deployment-owner \
       --ignore-not-found -o jsonpath='{.data.strategy}')"
   fi
@@ -65,8 +70,8 @@ verify_safe_adoption() {
     fi
   done
   if secret_owner="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get secret ace-bifrost-context \
-    --ignore-not-found -o jsonpath='{.metadata.labels.ace\.local/managed-by}')"; then
-    [[ -z "$secret_owner" || "$secret_owner" == ace-local-environment ]] \
+    --ignore-not-found -o jsonpath='{.metadata.name}{"/"}{.metadata.labels.ace\.local/managed-by}')"; then
+    [[ -z "$secret_owner" || "$secret_owner" == ace-bifrost-context/ace-local-environment ]] \
       || { printf '%s\n' 'Refusing to adopt an unowned ACE-to-Bifrost Secret.' >&2; exit 2; }
   else
     printf '%s\n' 'Unable to inspect the ACE-to-Bifrost Secret; preserving cluster resources.' >&2

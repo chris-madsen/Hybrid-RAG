@@ -30,7 +30,7 @@ readonly expected_command="$source_root/scripts/local-environment.sh"
 [[ -f "$staged_source/nix/pnpm.nix" && -f "$staged_source/patches/riftri/0001-agent-git-compat.patch" ]] || { printf '%s\n' 'The staged flake is missing a transitive Nix module input.' >&2; exit 1; }
 while IFS= read -r -d '' relative_path; do
   cmp -- "$source_root/$relative_path" "$staged_source/$relative_path" || { printf 'Staged flake input differs: %s\n' "$relative_path" >&2; exit 1; }
-done < <(git -C "$source_root" ls-files -z -- flake.nix flake.lock nix patches scripts/local-environment-root.sh)
+done < <(git -C "$source_root" ls-files -z -- flake.nix flake.lock nix patches scripts/local-environment-root.sh scripts/openbao-host-manager.sh)
 
 printf '%s\n' "$staged_source" >"${ACE_LOCAL_TEST_OUTPUT:?}"
 printf '%s\n' 'staged flake source verified'
@@ -53,7 +53,7 @@ fixture="$temporary_root/checkout"
 outside="$temporary_root/outside"
 mkdir -p "$fixture/scripts" "$fixture/nix" "$outside"
 cp -- "$repository_root/scripts/local-environment-entrypoint.sh" "$fixture/scripts/"
-touch "$fixture/flake.nix" "$fixture/flake.lock" "$fixture/scripts/local-environment-root.sh"
+touch "$fixture/flake.nix" "$fixture/flake.lock" "$fixture/scripts/local-environment-root.sh" "$fixture/scripts/openbao-host-manager.sh"
 printf 'tracked\n' >"$fixture/nix/module.nix"
 git -C "$fixture" init -q
 git -C "$fixture" add flake.nix flake.lock scripts nix

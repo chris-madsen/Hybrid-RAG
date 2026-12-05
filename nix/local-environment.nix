@@ -118,6 +118,7 @@ let
   openbaoConfig = pkgs.writeText "ace-openbao.hcl" ''
     ui = false
     api_addr = "http://127.0.0.1:8200"
+    cluster_addr = "https://127.0.0.1:8201"
 
     storage "raft" {
       path = "/var/lib/ace-openbao/data"
@@ -126,6 +127,7 @@ let
 
     listener "tcp" {
       address = "127.0.0.1:8200"
+      cluster_address = "127.0.0.1:8201"
       tls_disable = true
     }
 
@@ -145,7 +147,7 @@ let
     [Service]
     Type=notify
     DynamicUser=yes
-    StateDirectory=ace-openbao
+    StateDirectory=ace-openbao ace-openbao/data
     StateDirectoryMode=0700
     RuntimeDirectory=ace-openbao
     RuntimeDirectoryMode=0700
@@ -210,7 +212,7 @@ let
 
   openbaoWorkspaceTemplate = pkgs.writeText "ace-openbao-workspace-key.ctmpl" ''
     {{- with secret "kv/data/ace/local/hermes-routing" -}}
-    {{ .Data.data.workspace-routing-key }}
+    {{ index .Data.data "workspace-routing-key" }}
     {{- end -}}
   '';
 

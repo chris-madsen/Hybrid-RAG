@@ -13,6 +13,9 @@ operator_home="$(cut -d: -f6 <<<"$operator_record")"
   || { printf '%s\n' 'The local operator identity is incomplete.' >&2; exit 2; }
 
 readonly bao_addr='http://127.0.0.1:8200'
+# Never send a setup token to an ambient remote OpenBao endpoint.
+export BAO_ADDR="$bao_addr"
+unset VAULT_ADDR BAO_AGENT_ADDR VAULT_AGENT_ADDR
 readonly config_dir='/etc/ace/openbao'
 readonly completion_marker="$config_dir/local-bootstrap.complete"
 readonly operator_config="$operator_home/.config/ace"
@@ -85,8 +88,8 @@ mounts="$temp_root/mounts.json"
 bao secrets list -format=json >"$mounts"
 if ! jq -e 'has("kv/")' "$mounts" >/dev/null; then
   bao secrets enable -path=kv -version=2 kv
-elif [[ "$(jq -er '."kv/".type' "$mounts")" != kv ]]; then
-  printf '%s\n' 'The existing kv/ mount is not a KV secrets engine; preserving it.' >&2
+elif ! jq -e '."kv/".type == "kv" and ."kv/".options.version == "2"' "$mounts" >/dev/null; then
+  printf '%s\n' 'The existing kv/ mount is not a KV v2 secrets engine; preserving it.' >&2
   exit 2
 fi
 
@@ -112,9 +115,11 @@ POLICY
 bao policy write ace-local-context-read "$temp_root/eso-policy.hcl"
 bao policy write ace-hermes-routing-read "$temp_root/hermes-policy.hcl"
 
+sudo -n cat /var/lib/rancher/k3s/server/tls/server-ca.crt >"$temp_root/kubernetes-ca.crt"
 bao write auth/kubernetes/config \
   kubernetes_host=https://127.0.0.1:6443 \
-  kubernetes_ca_cert=@/var/lib/rancher/k3s/server/tls/server-ca.crt
+  kubernetes_ca_cert=@$temp_root/kubernetes-ca.crt \
+  disable_local_ca_jwt=true
 bao write auth/kubernetes/role/external-secrets \
   bound_service_account_names=external-secrets \
   bound_service_account_namespaces=external-secrets \

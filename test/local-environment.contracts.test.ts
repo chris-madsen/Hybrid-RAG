@@ -514,7 +514,9 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.doesNotMatch(localHelm, /delete pvc/u);
   assert.match(statePvc, /retain:\s*true/u);
   assert.match(imageBuilder, /ctr --namespace k8s\.io images import/u);
-  assert.match(imageBuilder, /node:22\.23\.5-bookworm-slim@sha256:/u);
+  const nodeImageRef = readFileSync(join(repositoryRoot, 'infra', 'release', 'ace-node-image.ref'), 'utf8').trim();
+  assert.match(nodeImageRef, /^node:22\.23\.5-bookworm-slim@sha256:[a-f0-9]{64}$/u);
+  assert.match(imageBuilder, /infra\/release\/ace-node-image\.ref/u);
   assert.match(bifrostPin.stdout, /039f8964b3b8312170fbeb01d6fcbf7a556cdccd/u);
 });
 
