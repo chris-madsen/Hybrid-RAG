@@ -72,12 +72,13 @@ let
   };
 
   pnpm = import ./pnpm.nix { inherit pkgs; };
+  bifrostBuild = import ./bifrost-build.nix { inherit pkgs goPkgs go123; };
 
   helm = pkgs.kubernetes-helm;
   flux = pkgs.fluxcd;
   openbao = pkgs.openbao;
-  bifrostNode = pkgs.nodejs_26;
-  bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
+  bifrostNode = bifrostBuild.node;
+  bifrostMuslCompiler = bifrostBuild.muslCompiler;
 
   k3sUnit = pkgs.writeText "ace-local-k3s.service" ''
     [Unit]
@@ -186,6 +187,8 @@ let
     Type=simple
     User=%i
     Environment=HOME=%h
+    RuntimeDirectory=ace-openbao-agent-%i
+    RuntimeDirectoryMode=0700
     LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred
     LoadCredentialEncrypted=secret-id:/etc/ace/openbao/agent-secret-id.cred
     ExecStart=${openbao}/bin/bao agent -config=/etc/ace/openbao/agent-%i.hcl
@@ -195,7 +198,7 @@ let
     NoNewPrivileges=true
     ProtectSystem=strict
     ProtectHome=read-only
-    ReadWritePaths=%h/.config/ace
+    ReadWritePaths=%h/.config/ace /run/ace-openbao-agent-%i
     PrivateTmp=true
     ProtectKernelTunables=true
     ProtectKernelModules=true
@@ -217,10 +220,17 @@ let
     {{- end -}}
   '';
 
+  openbaoReleaseAppTemplate = pkgs.writeText "ace-openbao-release-app-key.ctmpl" ''
+    {{- with secret "kv/data/ace/local/release-github-app" -}}
+    {{- index .Data.data "private-key" -}}
+    {{- end -}}
+  '';
+
   openbaoServiceBundle = pkgs.linkFarm "ace-openbao-service" [
     { name = "ace-openbao.service"; path = openbaoUnit; }
     { name = "ace-openbao-agent@.service"; path = openbaoAgentUnit; }
     { name = "ace-openbao-workspace-key.ctmpl"; path = openbaoWorkspaceTemplate; }
+    { name = "ace-openbao-release-app-key.ctmpl"; path = openbaoReleaseAppTemplate; }
   ];
 
   manager = pkgs.writeShellApplication {
@@ -252,6 +262,7 @@ let
       readonly ACE_OPENBAO_EXPECTED_UNIT="${openbaoUnit}"
       readonly ACE_OPENBAO_EXPECTED_AGENT_UNIT="${openbaoAgentUnit}"
       readonly ACE_OPENBAO_EXPECTED_WORKSPACE_TEMPLATE="${openbaoWorkspaceTemplate}"
+      readonly ACE_OPENBAO_EXPECTED_RELEASE_APP_TEMPLATE="${openbaoReleaseAppTemplate}"
       ${builtins.readFile ../scripts/openbao-host-manager.sh}
     '';
   };
@@ -308,5 +319,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell flux helm k3sUnit manager openbaoAgentUnit openbaoHostManager openbaoServiceBundle openbaoUnit openbaoWorkspaceTemplate serviceBundle pnpm;
+  inherit bifrostBuild bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell flux helm k3sUnit manager openbaoAgentUnit openbaoHostManager openbaoReleaseAppTemplate openbaoServiceBundle openbaoUnit openbaoWorkspaceTemplate serviceBundle pnpm;
 }

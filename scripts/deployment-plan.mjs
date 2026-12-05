@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -119,13 +119,24 @@ export const updateSourceVariable = (source, variableName, sourceSha) => {
   return source.replace(marker, (_, prefix, previous, suffix) => prefix + '"' + sourceSha + '"' + suffix);
 };
 
-export const selectPendingImages = (targetKey, source, pathsSince) => {
+export const selectPendingImages = (targetKey, source, pathsSince, rejectedSources = {}) => {
+  if (rejectedSources === null || typeof rejectedSources !== 'object' || Array.isArray(rejectedSources)) {
+    throw new TypeError('rejected deployment sources must be an object');
+  }
   const target = resolveDeploymentTarget(targetKey);
   return componentOrder.filter((component) => {
     const variable = target.imageDigestVariables[component].replace('_DIGEST', '_SOURCE_SHA');
     const matches = [...source.matchAll(sourceMarker(variable))];
     if (matches.length !== 1) throw new Error('missing or duplicate source marker: ' + variable);
     const base = matches[0][2];
+    const rejected = rejectedSources[component];
+    if (rejected !== undefined) {
+      if (!/^[a-f0-9]{40}$/u.test(rejected) || /^0{40}$/u.test(rejected)) throw new TypeError(`invalid rejected source SHA for ${component}`);
+      // Do not repeatedly republish a source that already failed live E2E.
+      // A newer change to this component (or an explicit manual publication)
+      // can supersede the rejection.
+      if (!selectImageTargets(pathsSince(rejected)).includes(component)) return false;
+    }
     return /^0{40}$/u.test(base) || selectImageTargets(pathsSince(base)).includes(component);
   });
 };
@@ -145,10 +156,13 @@ const parseArgs = (args) => {
     const head = rest[0];
     const target = resolveDeploymentTarget('local-k3s');
     const source = readFileSync(resolve(root, target.digestFile), 'utf8');
+    const releaseTarget = resolveDeploymentTarget('local-k3s');
+    const releaseStatePath = resolve(root, releaseTarget.releaseBundle.stateFile);
+    const releaseState = existsSync(releaseStatePath) ? readJson(releaseTarget.releaseBundle.stateFile) : { rejectedSources: {} };
     const images = selectPendingImages('local-k3s', source, (base) => {
       execFileSync('git', ['merge-base', '--is-ancestor', base, head], { cwd: root });
       return changedBetween(base, head);
-    });
+    }, releaseState.rejectedSources ?? {});
     return { command, images };
   }
   if (command === 'select-images') {

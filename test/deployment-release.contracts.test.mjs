@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import {
+  calculateNextDeploymentVersion,
+  createDeploymentBootstrapBaseline,
+  deploymentConfigDigestForFiles,
+  normalizeDeploymentConfigBytes,
+  classifyDeploymentImpact,
+  allocateDeploymentVersion,
+  createInitialReleaseState,
+  buildDeploymentBundleFromWorkspace,
+  parseDeploymentImpactDeclaration,
+  planDeploymentCandidate,
+  recordDeploymentE2eFailure,
+  recordDeploymentE2ePass,
+  rollbackStateToStable,
+  updateDeploymentVersionVariable,
+  validateDeploymentImpactDeclaration,
+  validateDeploymentPullRequest,
+  validateDeploymentBundle,
+  validateDeploymentBootstrapBaseline,
+  validateDeployedBundleSnapshot,
+  validateDeploymentReleaseState,
+} from '../infra/deployment/deployment-release.mjs';
+
+const sha = (character) => character.repeat(40);
+const digest = (character) => `sha256:${character.repeat(64)}`;
+
+test('deployment impact derives all changed categories and treats docs/tests as no deployment impact', () => {
+  assert.equal(classifyDeploymentImpact([]), 'none');
+  assert.equal(classifyDeploymentImpact(['docs/operations/gitops-deployment.md', 'test/example.test.ts']), 'none');
+  assert.equal(classifyDeploymentImpact(['src/application/ace-runtime.ts']), 'business-logic');
+  assert.equal(classifyDeploymentImpact(['infra/k8s/flux/clusters/local-k3s/sources.yaml']), 'infrastructure');
+  assert.equal(classifyDeploymentImpact(['src/application/ace-runtime.ts', 'infra/k8s/flux/clusters/local-k3s/sources.yaml']), 'both');
+  assert.equal(classifyDeploymentImpact(['package-lock.json']), 'infrastructure');
+});
+
+test('unclassified paths fail closed instead of silently assigning a deployment impact', () => {
+  assert.throws(() => classifyDeploymentImpact(['new-runtime-tree/entry.ts']), /unclassified deployment impact/u);
+});
+
+test('every tracked repository path has an explicit deployment impact category', () => {
+  const result = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  for (const path of result.stdout.split('\0').filter(Boolean)) assert.doesNotThrow(() => classifyDeploymentImpact([path]), path);
+});
+
+test('deployment version counters advance by impact, keep failed numbers consumed, and reset on major', () => {
+  assert.equal(calculateNextDeploymentVersion('0.23.44', 'none'), '0.23.44');
+  assert.equal(calculateNextDeploymentVersion('0.23.44', 'infrastructure'), '0.24.44');
+  assert.equal(calculateNextDeploymentVersion('0.23.44', 'business-logic'), '0.23.45');
+  assert.equal(calculateNextDeploymentVersion('0.23.44', 'both'), '0.24.45');
+  assert.equal(calculateNextDeploymentVersion('0.0.0', 'infrastructure'), '0.1.0');
+  assert.equal(calculateNextDeploymentVersion('0.23.44', 'business-logic', 1), '1.0.0');
+  assert.equal(calculateNextDeploymentVersion('1.0.0', 'infrastructure', 1), '1.1.0');
+  assert.throws(() => calculateNextDeploymentVersion('1.0.0', 'none', 0), /major version must not decrease/u);
+  assert.throws(() => calculateNextDeploymentVersion('0.023.44', 'business-logic'), /invalid deployment version/u);
+});
+
+test('deployment configuration fingerprints are stable across Windows CRLF and Git LF checkout bytes', () => {
+  assert.deepEqual(normalizeDeploymentConfigBytes(Buffer.from('apiVersion: v1\r\nkind: ConfigMap\r\n', 'utf8')), Buffer.from('apiVersion: v1\nkind: ConfigMap\n', 'utf8'));
+});
+
+test('release promotion updates exactly one active deployment version marker', () => {
+  const source = 'ACE_DEPLOYMENT_VERSION: "0.0.0"\nOTHER_VERSION: "1.2.3"\n';
+  assert.equal(updateDeploymentVersionVariable(source, '0.23.44'), 'ACE_DEPLOYMENT_VERSION: "0.23.44"\nOTHER_VERSION: "1.2.3"\n');
+  assert.equal(updateDeploymentVersionVariable('      ACE_LOCAL_IMAGE_TAG: flux-managed\n', '0.23.44'), '      ACE_LOCAL_IMAGE_TAG: flux-managed\n      ACE_DEPLOYMENT_VERSION: "0.23.44"\n');
+  assert.throws(() => updateDeploymentVersionVariable(source + source, '0.23.44'), /at most one/u);
+  assert.throws(() => updateDeploymentVersionVariable(source, '00.23.44'), /invalid deployment version/u);
+});
+
+test('release state advances stable only on E2E pass and never reuses a failed candidate', () => {
+  const baseline = {
+    schemaVersion: 1,
+    targetKey: 'local-k3s',
+    highestAssignedVersion: '0.23.43',
+    activeVersion: '0.23.43',
+    stableVersion: '0.23.43',
+    failedVersions: [],
+    rejectedSources: {},
+  };
+  const candidate = allocateDeploymentVersion(baseline, 'business-logic');
+  assert.equal(candidate.version, '0.23.44');
+  assert.equal(candidate.state.stableVersion, '0.23.43');
+
+  const failed = recordDeploymentE2eFailure(candidate.state, candidate.version, { ace: sha('c') });
+  assert.deepEqual(failed.failedVersions, ['0.23.44']);
+  assert.deepEqual(failed.rejectedSources, { ace: sha('c') });
+  const rolledBack = rollbackStateToStable(failed, '0.23.44');
+  assert.equal(rolledBack.activeVersion, '0.23.43');
+  assert.equal(rolledBack.highestAssignedVersion, '0.23.44');
+  const fixed = allocateDeploymentVersion(rolledBack, 'business-logic', undefined, { ace: sha('d') });
+  assert.equal(fixed.version, '0.23.45');
+  assert.deepEqual(fixed.state.rejectedSources, {});
+
+  const empty = { ...baseline, stableVersion: null, activeVersion: null };
+  const firstCandidate = allocateDeploymentVersion(empty, 'infrastructure');
+  const firstFailure = recordDeploymentE2eFailure(firstCandidate.state, firstCandidate.version, { bifrost: sha('e') });
+  assert.throws(() => rollbackStateToStable(firstFailure, firstCandidate.version), /no stable deployment version/u);
+  const passed = recordDeploymentE2ePass(candidate.state, candidate.version);
+  assert.equal(passed.stableVersion, '0.23.44');
+});
+
+test('initial local release state has no fabricated stable bundle and App auth stays least-privilege', () => {
+  const state = createInitialReleaseState('local-k3s');
+  const app = JSON.parse(readFileSync('infra/deployment/release-automation-app.json', 'utf8'));
+  assert.equal(validateDeploymentReleaseState(state), true);
+  assert.equal(state.highestAssignedVersion, '0.0.0');
+  assert.equal(state.lastSourceSha, 'd474ec70e33978276de32ada2523337b4300238c');
+  assert.equal(state.stableVersion, null);
+  assert.equal(state.activeVersion, null);
+  assert.deepEqual(app.permissions, { contents: 'write', pull_requests: 'write', checks: 'read' });
+  assert.equal(app.repository, 'Hybrid-RAG');
+});
+
+test('PR declaration is a single explicit impact plus an optional owner-set major', () => {
+  assert.deepEqual(parseDeploymentImpactDeclaration('Deployment impact: business-logic\nMajor version: unchanged'), {
+    impact: 'business-logic',
+    majorVersion: null,
+  });
+  assert.deepEqual(parseDeploymentImpactDeclaration('Deployment impact: both\nMajor version: 1'), {
+    impact: 'both',
+    majorVersion: 1,
+  });
+  assert.throws(() => parseDeploymentImpactDeclaration('Deployment impact: none\nDeployment impact: both'), /exactly one/u);
+  assert.throws(() => parseDeploymentImpactDeclaration('Deployment impact: vague\nMajor version: unchanged'), /invalid deployment impact/u);
+  assert.throws(() => parseDeploymentImpactDeclaration('Deployment impact: none'), /Major version/u);
+});
+
+test('PR declaration must match the source or generated release impact', () => {
+  const body = 'Deployment impact: infrastructure\nMajor version: unchanged';
+  assert.deepEqual(validateDeploymentImpactDeclaration(body, 'infrastructure'), { impact: 'infrastructure', majorVersion: null });
+  assert.throws(() => validateDeploymentImpactDeclaration(body, 'business-logic'), /does not match changed paths/u);
+  assert.equal(validateDeploymentImpactDeclaration('Deployment impact: release-promotion\nMajor version: unchanged', 'release-promotion').impact, 'release-promotion');
+});
+
+test('PR impact gate checks human source changes and permits only bounded bot promotion/rollback paths', () => {
+  const logicBody = 'Deployment impact: business-logic\nMajor version: unchanged';
+  assert.deepEqual(validateDeploymentPullRequest(logicBody, ['src/application/runtime.ts'], 'feature/runtime-change'), {
+    operation: 'source', impact: 'business-logic', majorVersion: null, expectedImpact: 'business-logic',
+  });
+  assert.equal(validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', ['infra/deployment/e2e-gitops-local.mjs'], 'feature/e2e-tooling').impact, 'none');
+  assert.throws(() => validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', ['src/application/runtime.ts'], 'feature/runtime-change'), /does not match changed paths/u);
+  assert.throws(() => validateDeploymentPullRequest('Deployment impact: infrastructure\nMajor version: unchanged', ['infra/k8s/flux/clusters/local-k3s/apps.yaml'], 'manual-digest-change'), /protected release automation/u);
+
+  const promotionBody = 'Deployment impact: release-promotion\nMajor version: unchanged';
+  assert.equal(validateDeploymentPullRequest(promotionBody, [
+    'infra/k8s/flux/clusters/local-k3s/apps.yaml',
+    'infra/deployment/releases/local-k3s/versions/0.23.44.json',
+  ], 'automation/image-digests-123-1').operation, 'release-promotion');
+  assert.throws(() => validateDeploymentPullRequest(promotionBody, [
+    'infra/k8s/flux/clusters/local-k3s/apps.yaml',
+    'src/application/runtime.ts',
+  ], 'automation/image-digests-123-1'), /generated deployment paths/u);
+
+  const majorBody = 'Deployment impact: both\nMajor version: 1';
+  assert.equal(validateDeploymentPullRequest(majorBody, [
+    'src/application/runtime.ts',
+    'infra/deployment/releases/local-k3s/version-policy.json',
+  ], 'feature/major-release', { baseMajor: 0, headMajor: 1 }).majorVersion, 1);
+  assert.throws(() => validateDeploymentPullRequest(majorBody, [
+    'src/application/runtime.ts',
+    'infra/deployment/releases/local-k3s/version-policy.json',
+  ], 'feature/major-release', { baseMajor: 0, headMajor: 2 }), /must match a version-policy.json increase/u);
+  assert.equal(validateDeploymentPullRequest('Deployment impact: infrastructure\nMajor version: unchanged', [
+    'infra/deployment/releases/local-k3s/version-policy.json',
+  ], 'feature/initialize-release-policy', { baseMajor: null, headMajor: 0 }).majorVersion, null);
+
+  const rollbackBody = 'Deployment impact: rollback\nMajor version: unchanged';
+  assert.equal(validateDeploymentPullRequest(rollbackBody, [
+    'infra/k8s/flux/clusters/local-k3s/apps.yaml',
+    'infra/deployment/releases/local-k3s/state.json',
+  ], 'automation/deployment-rollback-0.23.43').operation, 'rollback');
+
+  assert.equal(validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', [
+    'infra/deployment/releases/local-k3s/state.json',
+    'infra/deployment/releases/local-k3s/e2e-results/0.23.44-passed-1.json',
+  ], 'automation/deployment-e2e-passed-0-23-44').operation, 'deployment-e2e-result');
+  assert.throws(() => validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', [
+    'src/application/runtime.ts',
+    'infra/deployment/releases/local-k3s/e2e-results/0.23.44-passed-1.json',
+  ], 'automation/deployment-e2e-passed-0-23-44'), /only release state\/result evidence/u);
+});
+
+test('bundle validation binds exact source, image and chart artifacts to one target version', () => {
+  const configurationFiles = [{ path: 'infra/k8s/flux/clusters/local-k3s/sources.yaml', sha256: 'b'.repeat(64) }];
+  const bundle = {
+    schemaVersion: 1,
+    targetKey: 'local-k3s',
+    version: '0.23.44',
+    impact: 'business-logic',
+    sourceMainSha: sha('a'),
+    selectedImages: ['ace'],
+    gitopsConfigSha256: deploymentConfigDigestForFiles(configurationFiles),
+    configurationFiles,
+    images: [
+      { name: 'ace', reference: `ghcr.io/chris-madsen/hybrid-rag-ace@${digest('c')}`, sourceSha: sha('d') },
+      { name: 'bifrost', reference: `ghcr.io/chris-madsen/hybrid-rag-bifrost@${digest('e')}`, sourceSha: sha('f') },
+      { name: 'falkordb', reference: `ghcr.io/falkordb/falkordb@${digest('1')}` },
+      { name: 'external-secrets', reference: `ghcr.io/external-secrets/external-secrets@${digest('3')}` },
+    ],
+    charts: [
+      { name: 'bifrost', sourceCommit: sha('8') },
+      { name: 'app-template', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('9')}` },
+      { name: 'external-secrets', sourceCommit: sha('1') },
+    ],
+    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: ['a', 'b', 'c', 'd'].map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`) },
+  };
+  assert.equal(validateDeploymentBundle(bundle), true);
+  assert.throws(() => validateDeploymentBundle({ ...bundle, images: bundle.images.map((image) => image.name === 'ace' ? { ...image, reference: 'ghcr.io/chris-madsen/hybrid-rag-ace:latest' } : image) }), /immutable digest/u);
+  assert.throws(() => validateDeploymentBundle({ ...bundle, charts: bundle.charts.map((chart) => chart.name === 'bifrost' ? { ...chart, sourceCommit: 'main' } : chart) }), /exact commit/u);
+  assert.throws(() => validateDeploymentBundle({ ...bundle, images: bundle.images.filter((image) => image.name !== 'falkordb') }), /target image set is incomplete/u);
+});
+
+test('workspace bundle is built from digest-pinned images and exact chart revisions', () => {
+  const sourceMainSha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  const bundle = buildDeploymentBundleFromWorkspace({
+    targetKey: 'local-k3s',
+    version: '0.0.0',
+    impact: 'none',
+    sourceMainSha,
+  });
+  const appConfig = readFileSync('infra/k8s/flux/clusters/local-k3s/apps.yaml', 'utf8');
+  const sourceMarker = (name) => appConfig.match(new RegExp(`^\\s*${name}:\\s*[\"']?([a-f0-9]{40})`, 'mu'))?.[1];
+  assert.equal(validateDeploymentBundle(bundle), true);
+  assert.equal(bundle.images.find((image) => image.name === 'ace').sourceSha, sourceMarker('ACE_IMAGE_SOURCE_SHA'));
+  assert.equal(bundle.images.find((image) => image.name === 'bifrost').sourceSha, sourceMarker('BIFROST_IMAGE_SOURCE_SHA'));
+  assert.equal(bundle.charts.find((chart) => chart.name === 'bifrost').sourceCommit, '039f8964b3b8312170fbeb01d6fcbf7a556cdccd');
+  assert.equal(bundle.charts.find((chart) => chart.name === 'app-template').reference, 'oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822');
+});
+
+test('bootstrap baseline records immutable deployment configuration at its exact starting commit', () => {
+  const baseline = createDeploymentBootstrapBaseline('local-k3s', 'd474ec70e33978276de32ada2523337b4300238c');
+  assert.equal(validateDeploymentBootstrapBaseline(baseline), true);
+  assert.equal(baseline.sourceCommit, 'd474ec70e33978276de32ada2523337b4300238c');
+  assert.ok(baseline.configurationFiles.length > 10);
+});
+
+test('candidate planning reflects the exact active state without inventing a stable release', () => {
+  const sourceMainSha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  const statePath = 'infra/deployment/releases/local-k3s/state.json';
+  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : createInitialReleaseState('local-k3s');
+  const candidate = planDeploymentCandidate({ targetKey: 'local-k3s', sourceMainSha });
+  assert.equal(candidate.sourceMainSha, sourceMainSha);
+  assert.equal(candidate.currentVersion, state.activeVersion);
+  assert.equal(candidate.stableVersion, state.stableVersion);
+  if (state.stableVersion === null) assert.equal(candidate.stableVersion, null);
+  if (candidate.impact === 'none') assert.equal(candidate.version, null);
+  else assert.match(candidate.version, /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u);
+});
+
+test('live E2E snapshot must match release, Flux, Helm, charts and containerd image digests', () => {
+  const configurationFiles = [{ path: 'infra/k8s/flux/clusters/local-k3s/sources.yaml', sha256: 'b'.repeat(64) }];
+  const bundle = {
+    schemaVersion: 1,
+    targetKey: 'local-k3s',
+    version: '0.23.44',
+    impact: 'business-logic',
+    sourceMainSha: sha('a'),
+    selectedImages: ['ace'],
+    gitopsConfigSha256: deploymentConfigDigestForFiles(configurationFiles),
+    configurationFiles,
+    images: ['ace', 'bifrost', 'falkordb', 'external-secrets']
+      .map((name, index) => ({ name, reference: `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
+    charts: [
+      { name: 'bifrost', sourceCommit: sha('c') },
+      { name: 'app-template', reference: `oci://ghcr.io/charts/app-template@${digest('d')}` },
+      { name: 'external-secrets', sourceCommit: sha('e') },
+    ],
+    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: ['source-controller', 'kustomize-controller', 'helm-controller', 'notification-controller'].map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`) },
+  };
+  const snapshot = {
+    deploymentVersion: '0.23.44',
+    gitopsConfigSha256: bundle.gitopsConfigSha256,
+    fluxGitRepository: { ready: true, sourceSha: sha('a'), containsBundleCommit: true },
+    kustomizations: ['flux-system', 'ace-local-infrastructure', 'ace-local-secrets', 'ace-local-apps'].map((name) => ({ name, ready: true })),
+    helmReleases: ['ace-local-state', 'falkordb', 'bifrost', 'external-secrets'].map((name) => ({ name, ready: true })),
+    chartArtifacts: [
+      { name: 'bifrost', sourceCommit: sha('c') },
+      { name: 'app-template', reference: `oci://ghcr.io/charts/app-template@${digest('d')}` },
+      { name: 'external-secrets', sourceCommit: sha('e') },
+    ],
+    fluxControllers: bundle.platform.fluxControllerImages.map((imageRef, index) => ({ name: imageRef.split('/').pop().split(':')[0], ready: true, imageRef, imageID: `containerd://flux-${index}` })),
+    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' } },
+    containers: bundle.images.map((image, index) => ({
+      name: image.name,
+      ready: true,
+      imageRef: image.reference,
+      imageID: `containerd://config-${index}`,
+      repoDigests: [image.reference],
+    })),
+  };
+  assert.equal(validateDeploymentBundle(bundle), true);
+  assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, kustomizations: snapshot.kustomizations.map((item) => item.name === 'ace-local-apps' ? { ...item, ready: false } : item) }), /Flux Kustomization is not Ready/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, chartArtifacts: snapshot.chartArtifacts.map((item) => item.name === 'bifrost' ? { ...item, sourceCommit: sha('f') } : item) }), /chart artifact revision mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxControllers: snapshot.fluxControllers.map((item) => item.name === 'source-controller' ? { ...item, imageID: '' } : item) }), /Flux controller runtime identity mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'ace' ? { ...item, repoDigests: [] } : item) }), /containerd image digest mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, gitopsConfigSha256: '0'.repeat(64) }), /GitOps configuration digest mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, platform: { ...snapshot.platform, nixFlakeLockSha256: '0'.repeat(64) } }), /target platform version mismatch/u);
+});
