@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -346,8 +346,12 @@ test('C07 preflight rejects altered, stale, or provider-certified local chain ev
   }
 });
 
-test('standalone Hermes task probe blocks missing or direct provider endpoint before SDK routing', () => {
+test('standalone Hermes task probe uses the agent-neutral Gateway config and blocks legacy provider endpoint overrides', () => {
   const script = resolve(import.meta.dirname, '../scripts/hermes-task-runtime-probe.py');
+  const runtimeProbe = readFileSync(script, 'utf8');
+  assert.match(runtimeProbe, /model_settings = \{\s*"provider": "openai-codex",\s*"base_url": endpoint\s*\}/u);
+  assert.match(runtimeProbe, /_pool_entry_mode_and_url\(\s*"openai-codex", None, model_settings/u);
+  assert.doesNotMatch(runtimeProbe, /_codex_base_url/u);
   const python = [
     'import hashlib, importlib.util, sys',
     'spec = importlib.util.spec_from_file_location("hermes_probe", sys.argv[1])',
@@ -357,8 +361,7 @@ test('standalone Hermes task probe blocks missing or direct provider endpoint be
     'pin = hashlib.sha256(gateway.encode()).hexdigest()',
     'env = {"ACE_AGENT_GATEWAY_BASE_URL": gateway, "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1"}',
     'child = module.hermes_gateway_environment(env, pin)',
-    'assert child["ACE_AGENT_GATEWAY_BASE_URL"] == gateway',
-    'assert child["HERMES_CODEX_BASE_URL"] == gateway',
+    'assert child == {"ACE_AGENT_GATEWAY_BASE_URL": gateway, "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1"}',
     'def blocked(env, digest):',
     '    try:',
     '        module.hermes_gateway_environment(env, digest)',
@@ -368,6 +371,7 @@ test('standalone Hermes task probe blocks missing or direct provider endpoint be
     'blocked({}, pin)',
     'direct = "https://chatgpt.com/chatgpt_passthrough/backend-api/codex"',
     'blocked({"ACE_AGENT_GATEWAY_BASE_URL": direct}, hashlib.sha256(direct.encode()).hexdigest())',
+    'blocked({**env, "HERMES_CODEX_BASE_URL": gateway}, pin)',
     'blocked({**env, "HERMES_CODEX_BASE_URL": "https://chatgpt.com/backend-api/codex"}, pin)',
     'blocked(env, "f" * 64)',
     'print("PASS")',

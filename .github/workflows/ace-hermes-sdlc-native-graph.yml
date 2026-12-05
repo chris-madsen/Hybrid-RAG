@@ -1,0 +1,40 @@
+name: Hermes SDLC native graph conformance
+on:
+  pull_request:
+    paths:
+      - 'integrations/hermes/ace-sdlc-kanban/**'
+      - 'test/hermes_sdlc_kanban_test.py'
+      - '.github/workflows/ace-hermes-sdlc-native-graph.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 5b147ab036d6d19131bff8d20701b5001eab844a
+          path: .cache/hermes-sdlc-graph
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install pinned upstream dependency environment
+        working-directory: .cache/hermes-sdlc-graph
+        run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; upstream uv.lock owns dependencies
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv sync --locked --no-dev --python "$(command -v python)"
+      - name: Run native projection, replay, recovery and dispatcher refill fixtures
+        run: |
+          set -eu
+          test "$(git -C .cache/hermes-sdlc-graph rev-parse HEAD)" = 5b147ab036d6d19131bff8d20701b5001eab844a
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-sdlc-graph/.venv/bin:$PATH" \
+            PYTHONPATH="$PWD/.cache/hermes-sdlc-graph" ACE_HERMES_KANBAN_NATIVE_TEST=1 \
+            "$PWD/.cache/hermes-sdlc-graph/.venv/bin/python" -B "$PWD/test/hermes_sdlc_kanban_test.py"

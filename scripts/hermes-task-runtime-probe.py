@@ -148,9 +148,8 @@ def require_bifrost_endpoint(environment, expected_sha256):
         raise RuntimeError("HERMES_GATEWAY_HOST_NOT_ALLOWED")
     if sha(normalized.encode("utf-8")) != expected_sha256:
         raise RuntimeError("HERMES_ENDPOINT_DIGEST_MISMATCH")
-    provider_override = environment.get("HERMES_CODEX_BASE_URL")
-    if isinstance(provider_override, str) and provider_override.strip().rstrip("/") != normalized:
-        raise RuntimeError("HERMES_PROVIDER_ENDPOINT_MISMATCH")
+    if "HERMES_CODEX_BASE_URL" in environment:
+        raise RuntimeError("HERMES_PROVIDER_ENDPOINT_OVERRIDE_FORBIDDEN")
     return normalized
 
 
@@ -159,7 +158,6 @@ def hermes_gateway_environment(environment, expected_sha256):
     return {
         "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
         "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": environment.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
-        "HERMES_CODEX_BASE_URL": endpoint,
     }
 
 
@@ -167,7 +165,6 @@ def run_transport(root, endpoint_digest, model, effort):
     # Import the pinned Hermes implementation, not a substitute transport.
     sys.path.insert(0, str(root))
     from agent.transports.codex import ResponsesApiTransport
-    from hermes_cli.auth_codex import _codex_base_url
     from hermes_cli.runtime_provider import _pool_entry_mode_and_url
     import httpx
     import openai
@@ -176,17 +173,15 @@ def run_transport(root, endpoint_digest, model, effort):
           == root / "agent/transports/codex.py", "HERMES_TRANSPORT_ORIGIN_MISMATCH")
     check(Path(sys.modules[_pool_entry_mode_and_url.__module__].__file__).resolve()
           == root / "hermes_cli/runtime_provider.py", "HERMES_POOL_ROUTE_ORIGIN_MISMATCH")
-    check(Path(sys.modules[_codex_base_url.__module__].__file__).resolve()
-          == root / "hermes_cli/auth_codex.py", "HERMES_AUTH_ROUTE_ORIGIN_MISMATCH")
     check(openai.__version__ == SDK_VERSION, "HERMES_SDK_VERSION_MISMATCH")
     gateway_env = hermes_gateway_environment(os.environ, endpoint_digest)
     endpoint = gateway_env["ACE_AGENT_GATEWAY_BASE_URL"]
     os.environ.update(gateway_env)
-    check(_codex_base_url() == endpoint, "HERMES_PROVIDER_ENDPOINT_MISMATCH")
-    # Actual Hermes credential-pool routing must honor the same override.
+    # Resolve the same provider/model configuration written to Hermes' profile.
     # The canonical credential endpoint is a public constant, not a credential.
+    model_settings = {"provider": "openai-codex", "base_url": endpoint}
     api_mode, pooled_endpoint = _pool_entry_mode_and_url(
-        "openai-codex", None, {}, model, "https://chatgpt.com/backend-api/codex")
+        "openai-codex", None, model_settings, model, "https://chatgpt.com/backend-api/codex")
     check(api_mode == "codex_responses" and pooled_endpoint == endpoint,
           "HERMES_POOL_ROUTE_MISMATCH")
     check(sha(endpoint.encode()) == endpoint_digest, "HERMES_ENDPOINT_DIGEST_MISMATCH")

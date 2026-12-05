@@ -41,6 +41,10 @@ The protected-main policy and scoped checks are governed by the repository engin
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-01, CR-02, CR-07, CR-09.
 
+## Managed native SDLC target (review candidate, 2026-12-05)
+
+The owner-selected risk-aware route remains the existing governance authority. [OpenSpec 015](../../../openspec/changes/015-hermes-native-sdlc/tasks.md) specifies a developer-side managed Hermes candidate: canonical phase facts feed immutable route and parked native graph bindings, separate code and acceptance milestones, and protected claim/review/transition receipts. The native board owns operational lifecycle, not canonical acceptance; the existing owner/ADR and Bifröst boundaries are unchanged. See [integrated review](../../research/hermes-sdlc-integrated-review-2026-12-05.md). This target is not the merged production architecture; actual owner-run and independent plan/reviewer evidence, OS isolation and separate G02/egress remain unqualified. CR-02, CR-06 and CR-09 are not satisfied as full runtime evidence.
+
 ## Known issues
 
 Provider selection and superseded records require ongoing reconciliation. See the [correspondence results and inconsistency register](../correspondences.md). No additional deviation from the governing notation conventions is identified in this documentation review.
