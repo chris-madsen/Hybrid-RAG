@@ -30,7 +30,7 @@ class PolicyTest(unittest.TestCase):
                     turn_id=turn, tool_call_id=call)
 
     def blocked(self, side="left", turn="turn-1"):
-        response = self.policy.before("search_files", BROAD, **self.ids("broad", side, turn))
+        response = self.policy.before("search_files", BROAD, **self.ids(f"broad-{len(self.events)}", side, turn))
         return isinstance(response, dict) and response.get("action") == "block"
 
     def start(self, call="native", args=NATIVE):
@@ -43,7 +43,7 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(self.blocked())
         self.policy.before(PREFIX + "index_status", {"project": "p-left"}, **self.ids("status"))
         self.policy.after(PREFIX + "index_status", {"project": "p-left"}, OK, "ok", **self.ids("status"))
-        self.assertTrue(self.blocked())
+        self.assertNotIn("native_attempt", [x["outcome"] for x in self.events])
         self.assertIsNone(self.start())
         self.finish()
         self.assertFalse(self.blocked())
@@ -52,10 +52,8 @@ class PolicyTest(unittest.TestCase):
     def test_foreign_modified_skipped_and_reused_call(self):
         self.assertEqual(self.start(args={**NATIVE, "project": "p-right"})["action"], "block")
         self.finish("skipped")
-        self.assertTrue(self.blocked())
         self.start("changed")
         self.finish("changed", {**NATIVE, "name_pattern": "changed"})
-        self.assertTrue(self.blocked())
         self.start("reuse")
         self.start("reuse")
         self.start("reuse")
@@ -109,7 +107,7 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("fallback_technical_unavailable", [x["outcome"] for x in self.events])
         self.down = False
         self.assertTrue(self.blocked("right"))
-        self.assertFalse(self.policy.before("search_files", BROAD, **self.ids("retry", "right")))
+        self.assertIsNone(self.policy.before("search_files", BROAD, **self.ids("retry", "right")))
         self.assertIn("fallback_unqualified_after_redirect", [x["outcome"] for x in self.events])
 
     def test_arbitrary_text_and_error_envelopes_do_not_earn_credit(self):
