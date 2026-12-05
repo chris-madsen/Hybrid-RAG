@@ -353,7 +353,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             "sed -i " + shlex.quote("s/return 2/return 5/") + " " + shlex.quote(str(fixture)),
             task_id=task,
         ))
-        assert "error" not in terminal_result, terminal_result
+        assert terminal_result.get("error") is None, terminal_result
+        assert terminal_result.get("exit_code") == 0, terminal_result
         assert terminal_function in fixture.read_text(encoding="utf-8")
         refresh()
         exact_source(renamed, terminal_function)
