@@ -86,8 +86,8 @@ const validateNativeCbm = (
   if (typeof cbm.binary_sha256 !== 'string' || !sha256HexPattern.test(cbm.binary_sha256)) {
     return invalid(path + '.binary_sha256', 'native CBM binary must be bound to a SHA-256 digest');
   }
-  if (typeof cbm.project_name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u.test(cbm.project_name)) {
-    return invalid(path + '.project_name', 'native CBM project name must be a short stable identifier');
+  if (typeof cbm.project_name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u.test(cbm.project_name)) {
+    return invalid(path + '.project_name', 'native CBM expected session project must be a valid native identifier');
   }
   const workspaceRoot = cbm.workspace_root;
   if (typeof workspaceRoot !== 'string' || !workspaceRoot.startsWith('/')

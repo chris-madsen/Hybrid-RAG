@@ -96,7 +96,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("native CBM binary does not match the Harbor job pin")
     if args.expected_version != "0.12.1":
         raise RuntimeError("native CBM version does not match the supported Harbor pin")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", args.project_name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", args.project_name):
         raise RuntimeError("native CBM project name is invalid")
     if not re.fullmatch(r"[a-f0-9]{40,64}", args.source_commit):
         raise RuntimeError("native CBM source commit is invalid")
@@ -129,7 +129,8 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
 
     index_raw = _run_cli(binary, "index_repository", {
         "repo_path": str(root),
-        "name": args.project_name,
+        # Omit the optional custom name: the native session owns its project
+        # identity and watcher registration. The job name is an expected pin.
         "mode": "full",
     }, environment)
     try:
@@ -137,7 +138,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     except json.JSONDecodeError as error:
         raise RuntimeError("native CBM index response is malformed") from error
     if not isinstance(index, dict) or index.get("project") != args.project_name or index.get("status") != "indexed":
-        raise RuntimeError("native CBM did not publish the pinned project")
+        raise RuntimeError("native CBM did not publish the expected native session project")
 
     status_raw = _run_cli(binary, "index_status", {
         "project": args.project_name,
@@ -201,7 +202,7 @@ def main() -> None:
     parser.add_argument("--cache", required=True)
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--workspace-root", required=True)
-    parser.add_argument("--project-name", required=True)
+    parser.add_argument("--project-name", required=True, help="expected upstream-derived session project, never a custom index name")
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--representative-symbol", required=True)
     parser.add_argument("--expected-version", required=True)

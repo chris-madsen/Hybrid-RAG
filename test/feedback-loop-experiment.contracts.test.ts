@@ -593,7 +593,7 @@ const nativeCbmHarborJob = (
 ): Record<string, unknown> => {
   const agent = hermesAgent(false);
   const cbmNative = cbmNativeEnabled
-    ? { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: 'trpc-05ad118', workspace_root: '/workspace/trpc', source_commit: 'a'.repeat(40), representative_symbol: 'initTRPC' }
+    ? { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: 'workspace-trpc', workspace_root: '/workspace/trpc', source_commit: 'a'.repeat(40), representative_symbol: 'initTRPC' }
     : { enabled: false };
   return harborJob(false, {
     ...overrides,
@@ -612,7 +612,7 @@ test('feedback Harbor identity accepts matched baseline and native CBM treatment
     assert.equal(checked.value.hasAceContextEngine, false);
     assert.equal(checked.value.baselineNativeCbm.enabled, false);
     assert.equal(checked.value.nativeCbm.enabled, true);
-    assert.equal(checked.value.nativeCbm.projectName, 'trpc-05ad118');
+    assert.equal(checked.value.nativeCbm.projectName, 'workspace-trpc');
     assert.equal(checked.value.gatewayDelivery, 'bifrost-provider-endpoint');
   }
   assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), nativeCbmHarborJob(false))._tag, 'Err');
@@ -665,7 +665,7 @@ test('matched Harbor CBM pair preserves the treatment-arm identity', () => {
         enabled: true,
         version: '0.12.1',
         binary_sha256: digest('f'),
-        project_name: 'trpc-05ad118',
+        project_name: 'workspace-trpc',
         workspace_root: '/workspace/trpc',
         source_commit: 'a'.repeat(40),
         representative_symbol: 'initTRPC',
@@ -715,7 +715,7 @@ test('Harbor job retains the pinned native CBM treatment identity', () => {
           enabled: true,
           version: '0.12.1',
           binary_sha256: digest('f'),
-          project_name: 'trpc-05ad118',
+          project_name: 'workspace-trpc',
           workspace_root: '/workspace/trpc',
           source_commit: 'a'.repeat(40),
           representative_symbol: 'initTRPC',
@@ -730,7 +730,7 @@ test('Harbor job retains the pinned native CBM treatment identity', () => {
       enabled: true,
       version: '0.12.1',
       binarySha256: digest('f'),
-      projectName: 'trpc-05ad118',
+      projectName: 'workspace-trpc',
       workspaceRoot: '/workspace/trpc',
       sourceCommit: 'a'.repeat(40),
       representativeSymbol: 'initTRPC',

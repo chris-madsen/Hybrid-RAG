@@ -50,3 +50,7 @@ Run it from the pinned Harbor adapter environment in the Nix harbor-kubernetes s
       --output <external-evidence-directory>
 
 The output path must be new and outside the ACE repository. selection.json, task-identities.jsonl, task-images.json, and frozen/task-manifest.json retain the dataset, selected task, repetition, task, and base-image identities. sourceDigest hashes the exact upstream dataset row; sourceRevision is the row's repository base commit; taskDigest hashes the official Harbor adapter output. The current freeze records the base image digests; the derived runnable task-image digests remain pending until the task image build is frozen. The generator makes no model or provider calls.
+
+### Native project identity
+
+The enabled treatment's `project_name` pins the name returned by the original CBM index operation for the canonical task checkout; it is not an alias or a name override. The activation helper omits the native `name` argument and rejects a different returned project. This preserves the upstream session-project watcher relationship. Do not reproduce the upstream naming/sanitization algorithm in the runner, or create a second index just to obtain a friendly name. A watched index still has a post-edit convergence window; watcher presence is not immediate freshness proof.

@@ -205,8 +205,8 @@ class HermesCodexOAuth(Hermes):
             raise ValueError("Native CBM version must be pinned to 0.12.1")
         if not isinstance(config["binary_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", config["binary_sha256"]):
             raise ValueError("Native CBM binary requires a SHA-256 pin")
-        if not isinstance(config["project_name"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", config["project_name"]):
-            raise ValueError("Native CBM project name must be a short stable identifier")
+        if not isinstance(config["project_name"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", config["project_name"]):
+            raise ValueError("Native CBM expected session project must be a valid native identifier")
         workspace_root = config["workspace_root"]
         if (not isinstance(workspace_root, str) or not workspace_root.startswith("/")
                 or workspace_root.endswith("/") or "//" in workspace_root or ".." in Path(workspace_root).parts):
