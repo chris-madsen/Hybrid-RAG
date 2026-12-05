@@ -187,6 +187,32 @@ def verify_refresh_status_contract():
             ok, _ = invoke(payload)
             assert not ok, payload
 
+        completed.stdout = "{malformed native response"
+        with patch.object(bootstrap.subprocess, "run", return_value=completed):
+            try:
+                bootstrap.refresh_workspace("cbm-fixture", root, checkout, environment={})
+            except RuntimeError as error:
+                assert str(error) == "ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE", error
+            else:
+                raise AssertionError("malformed native response was treated as a fresh index")
+
+        with patch.object(bootstrap.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired("cbm index", 300)):
+            try:
+                bootstrap.refresh_workspace("cbm-fixture", root, checkout, environment={})
+            except RuntimeError as error:
+                assert str(error) == "ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE", error
+            else:
+                raise AssertionError("timed-out native index was treated as a fresh index")
+
+        with patch.object(bootstrap.subprocess, "run", side_effect=KeyboardInterrupt):
+            try:
+                bootstrap.refresh_workspace("cbm-fixture", root, checkout, environment={})
+            except KeyboardInterrupt:
+                pass
+            else:
+                raise AssertionError("cancellation was swallowed as a successful refresh")
+
 
 def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch):
     """Refresh and query one native project across uncommitted source changes."""
