@@ -8,9 +8,9 @@ readonly repository_root
 readonly action="${1:-}"
 
 case "$action" in
-  install|uninstall) ;;
+  install|uninstall|install-openbao-host|uninstall-openbao-host|bootstrap-openbao-local|install-gitops-local) ;;
   *)
-    printf '%s\n' 'Usage: bash scripts/local-environment-entrypoint.sh install|uninstall' >&2
+    printf '%s\n' 'Usage: bash scripts/local-environment-entrypoint.sh install|uninstall|install-openbao-host|uninstall-openbao-host|bootstrap-openbao-local|install-gitops-local' >&2
     exit 2
     ;;
 esac
@@ -35,7 +35,7 @@ stage_flake_input() {
   install -m 644 -- "$source_path" "$target_path"
 }
 
-for relative_path in flake.nix flake.lock scripts/local-environment-root.sh; do
+for relative_path in flake.nix flake.lock scripts/local-environment-root.sh scripts/openbao-host-manager.sh; do
   stage_flake_input "$relative_path"
 done
 

@@ -180,3 +180,11 @@ export ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON='[{"provider":"openai","mod
 The subscription bearer stays in the host Hermes profile. The chart does not
 copy OAuth credentials into Kubernetes; Bifröst forwards the configured
 subscription request and ACE applies the allowlist on each physical send.
+# Deployment ownership
+
+This directory is the shared ACE workload definition. The existing direct
+local Helm lifecycle and the `flux-kustomize` strategy both consume these
+values and HelmRelease definitions. Select the owner through the registered
+deployment target; do not run the direct Helm installer after the Flux
+ownership marker is installed. See [the target registry](../../deployment/deployment-targets.json)
+and [GitOps runbook](../../../docs/operations/gitops-deployment.md).

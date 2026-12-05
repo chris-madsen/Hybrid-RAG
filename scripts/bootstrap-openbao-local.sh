@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+operator="${SUDO_USER:-${USER:-}}"
+[[ "$operator" =~ ^[a-z_][a-z0-9_-]*$ ]] || { printf '%s\n' 'A valid local operator account is required.' >&2; exit 2; }
+operator_record="$(getent passwd "$operator")"
+operator_uid="$(cut -d: -f3 <<<"$operator_record")"
+operator_gid="$(cut -d: -f4 <<<"$operator_record")"
+operator_home="$(cut -d: -f6 <<<"$operator_record")"
+[[ "$operator_uid" =~ ^[0-9]+$ && "$operator_gid" =~ ^[0-9]+$ && -d "$operator_home" ]] \
+  || { printf '%s\n' 'The local operator identity is incomplete.' >&2; exit 2; }
+
+readonly bao_addr='http://127.0.0.1:8200'
+# Never send a setup token to an ambient remote OpenBao endpoint.
+export BAO_ADDR="$bao_addr"
+unset VAULT_ADDR BAO_AGENT_ADDR VAULT_AGENT_ADDR
+readonly config_dir='/etc/ace/openbao'
+readonly completion_marker="$config_dir/local-bootstrap.complete"
+readonly operator_config="$operator_home/.config/ace"
+readonly context_token="$operator_config/local-bifrost-context-token"
+readonly workspace_key="$operator_config/local-bifrost-workspace-key"
+readonly agent_ready="$operator_config/.openbao-agent-render-ready"
+readonly temp_root="$(mktemp -d "${TMPDIR:-/tmp}/ace-openbao-bootstrap.XXXXXX")"
+trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN' EXIT
+chmod 700 "$temp_root"
+
+if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
+  sudo -n grep -Fxq "operator=$operator" "$completion_marker" && systemctl --system is-active --quiet "ace-openbao-agent@$operator.service" \
+    || { printf '%s\n' 'OpenBao bootstrap marker does not establish a healthy agent for this operator.' >&2; exit 2; }
+  printf '%s\n' 'OpenBao local auth and host agent are already configured; no token prompt is needed.'
+  exit 0
+fi
+
+command -v bao >/dev/null
+command -v jq >/dev/null
+[[ -x /usr/bin/systemd-creds ]] || { printf '%s\n' 'systemd-creds is required on the WSL host.' >&2; exit 2; }
+sudo -n true >/dev/null 2>&1 || { printf '%s\n' 'Run sudo -v once before the OpenBao bootstrap.' >&2; exit 2; }
+systemctl --system is-active --quiet ace-openbao.service \
+  || { printf '%s\n' 'The Nix-managed ace-openbao.service must be active first.' >&2; exit 2; }
+
+status_file="$temp_root/status.json"
+if ! bao status -format=json >"$status_file"; then
+  printf '%s\n' 'OpenBao is sealed or unavailable; static auto-unseal must be healthy before bootstrap.' >&2
+  exit 2
+fi
+jq -e '.initialized == true and .sealed == false' "$status_file" >/dev/null \
+  || { printf '%s\n' 'Initialize OpenBao once and securely retain the returned recovery keys before bootstrap.' >&2; exit 2; }
+
+if [[ -z "${BAO_TOKEN:-}" ]]; then
+  if [[ ! -t 0 ]]; then
+    printf '%s\n' 'Provide BAO_TOKEN for the one-time OpenBao setup; the value is not logged or persisted.' >&2
+    exit 2
+  fi
+  read -r -s -p 'OpenBao setup token (one-time; hidden input): ' BAO_TOKEN
+  printf '\n'
+fi
+[[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
+export BAO_ADDR="$bao_addr" BAO_TOKEN
+
+if [[ -e "$operator_config" || -L "$operator_config" ]]; then
+  [[ -d "$operator_config" && ! -L "$operator_config" && -O "$operator_config" ]] \
+    || { printf '%s\n' 'The operator ACE configuration directory is not safely owned.' >&2; exit 2; }
+else
+  install -d -m 700 -- "$operator_config"
+  chown "$operator_uid:$operator_gid" "$operator_config"
+fi
+
+ensure_secret_file() {
+  local path="$1" temporary
+  if [[ -e "$path" || -L "$path" ]]; then
+    [[ -f "$path" && ! -L "$path" && -O "$path" && "$(stat -c '%a' "$path")" == 600 ]] \
+      || { printf 'Refusing to use an unsafe local credential file: %s\n' "$path" >&2; exit 2; }
+    [[ "$(wc -c <"$path")" -eq 64 ]] && grep -Eq '^[0-9a-f]{64}$' "$path" \
+      || { printf 'Invalid local credential encoding: %s\n' "$path" >&2; exit 2; }
+    return
+  fi
+  temporary="$(mktemp "$operator_config/.openbao-secret.XXXXXX")"
+  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$temporary"
+  chmod 600 "$temporary"
+  chown "$operator_uid:$operator_gid" "$temporary"
+  [[ "$(wc -c <"$temporary")" -eq 64 ]] || { rm -f -- "$temporary"; exit 2; }
+  mv -T -- "$temporary" "$path"
+}
+
+ensure_secret_file "$context_token"
+ensure_secret_file "$workspace_key"
+
+mounts="$temp_root/mounts.json"
+bao secrets list -format=json >"$mounts"
+if ! jq -e 'has("kv/")' "$mounts" >/dev/null; then
+  bao secrets enable -path=kv -version=2 kv
+elif ! jq -e '."kv/".type == "kv" and ."kv/".options.version == "2"' "$mounts" >/dev/null; then
+  printf '%s\n' 'The existing kv/ mount is not a KV v2 secrets engine; preserving it.' >&2
+  exit 2
+fi
+
+auth_methods="$temp_root/auth.json"
+bao auth list -format=json >"$auth_methods"
+if ! jq -e 'has("kubernetes/")' "$auth_methods" >/dev/null; then bao auth enable -path=kubernetes kubernetes; fi
+if ! jq -e 'has("approle/")' "$auth_methods" >/dev/null; then bao auth enable approle; fi
+
+cat >"$temp_root/eso-policy.hcl" <<'POLICY'
+path "kv/data/ace/local/context-rpc" {
+  capabilities = ["read"]
+}
+
+path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
+}
+POLICY
+cat >"$temp_root/hermes-policy.hcl" <<'POLICY'
+path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
+}
+POLICY
+bao policy write ace-local-context-read "$temp_root/eso-policy.hcl"
+bao policy write ace-hermes-routing-read "$temp_root/hermes-policy.hcl"
+
+sudo -n cat /var/lib/rancher/k3s/server/tls/server-ca.crt >"$temp_root/kubernetes-ca.crt"
+bao write auth/kubernetes/config \
+  kubernetes_host=https://127.0.0.1:6443 \
+  kubernetes_ca_cert=@$temp_root/kubernetes-ca.crt \
+  disable_local_ca_jwt=true
+bao write auth/kubernetes/role/external-secrets \
+  bound_service_account_names=external-secrets \
+  bound_service_account_namespaces=external-secrets \
+  token_policies=ace-local-context-read \
+  token_ttl=15m token_max_ttl=1h
+bao write auth/approle/role/ace-hermes-routing \
+  token_policies=ace-hermes-routing-read \
+  token_period=24h token_num_uses=0 secret_id_ttl=0 secret_id_num_uses=0
+
+# Compare-and-set prevents a retry or a second bootstrap from silently
+# replacing the secret that is already consumed by a running deployment.
+ensure_kv_value() {
+  local path="$1" field="$2" file="$3" existing
+  existing="$(mktemp "$temp_root/kv-value.XXXXXX")"
+  if bao kv get -mount=kv -format=json "$path" >"$existing" 2>/dev/null; then
+    if ! jq -e --arg field "$field" --rawfile expected "$file" \
+      '.data.data[$field] == $expected' "$existing" >/dev/null; then
+      printf 'Existing OpenBao KV value differs from the local credential at %s; stop for recovery.\n' "$path" >&2
+      exit 2
+    fi
+  else
+    # CAS zero only succeeds for a never-created key; deleted or inaccessible
+    # existing keys cannot be overwritten by this fallback.
+    bao kv put -cas=0 -mount=kv "$path" "$field=@$file" >/dev/null
+  fi
+  rm -f -- "$existing"
+}
+
+ensure_kv_value ace/local/context-rpc token "$context_token"
+ensure_kv_value ace/local/hermes-routing workspace-routing-key "$workspace_key"
+
+agent_role_id_credential="$config_dir/agent-role-id.cred"
+agent_secret_id_credential="$config_dir/agent-secret-id.cred"
+if [[ -e "$agent_role_id_credential" || -e "$agent_secret_id_credential" ]]; then
+  [[ -f "$agent_role_id_credential" && ! -L "$agent_role_id_credential" \
+    && -f "$agent_secret_id_credential" && ! -L "$agent_secret_id_credential" ]] \
+    || { printf '%s\n' 'OpenBao agent credentials are incomplete; preserving them for recovery.' >&2; exit 2; }
+  sudo -n /usr/bin/systemd-creds decrypt --name=role-id "$agent_role_id_credential" /dev/null >/dev/null
+  sudo -n /usr/bin/systemd-creds decrypt --name=secret-id "$agent_secret_id_credential" /dev/null >/dev/null
+else
+  role_id="$(bao read -field=role_id auth/approle/role/ace-hermes-routing/role-id)"
+  secret_id="$(bao write -f -field=secret_id auth/approle/role/ace-hermes-routing/secret-id)"
+  printf '%s' "$role_id" >"$temp_root/role-id"
+  printf '%s' "$secret_id" >"$temp_root/secret-id"
+  unset role_id secret_id
+  sudo -n /usr/bin/systemd-creds encrypt --with-key=host --name=role-id \
+    "$temp_root/role-id" "$temp_root/role-id.cred"
+  sudo -n /usr/bin/systemd-creds encrypt --with-key=host --name=secret-id \
+    "$temp_root/secret-id" "$temp_root/secret-id.cred"
+  sudo -n install -o root -g root -m 600 "$temp_root/role-id.cred" "$agent_role_id_credential"
+  sudo -n install -o root -g root -m 600 "$temp_root/secret-id.cred" "$agent_secret_id_credential"
+fi
+
+agent_unit="$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)"
+workspace_template="$(dirname -- "$agent_unit")/ace-openbao-workspace-key.ctmpl"
+[[ -f "$workspace_template" && ! -L "$workspace_template" ]] || { printf '%s\n' 'Pinned OpenBao workspace template is missing.' >&2; exit 2; }
+agent_config="$temp_root/agent-$operator.hcl"
+role_id_path="/run/credentials/ace-openbao-agent@${operator}.service/role-id"
+secret_id_path="/run/credentials/ace-openbao-agent@${operator}.service/secret-id"
+role_id_json="$(jq -rn --arg path "$role_id_path" '$path | @json')"
+secret_id_json="$(jq -rn --arg path "$secret_id_path" '$path | @json')"
+template_json="$(jq -rn --arg path "$workspace_template" '$path | @json')"
+destination_json="$(jq -rn --arg path "$workspace_key" '$path | @json')"
+ready_json="$(jq -rn --arg path "$agent_ready" '$path | @json')"
+cat >"$agent_config" <<HCL
+vault {
+  address = "$bao_addr"
+}
+
+auto_auth {
+  method "approle" {
+    mount_path = "auth/approle"
+    config = {
+      role_id_file_path = $role_id_json
+      secret_id_file_path = $secret_id_json
+      remove_secret_id_file_after_reading = false
+    }
+  }
+}
+
+template_config {
+  static_secret_render_interval = "24h"
+}
+
+template {
+  source = $template_json
+  destination = $destination_json
+  perms = "0600"
+  error_on_missing_key = true
+}
+
+# A new non-secret render proves the agent actually authenticated and read KV,
+# rather than merely observing the local key that existed before startup.
+template {
+  contents = "{{ with secret \"kv/data/ace/local/hermes-routing\" }}{{ if index .Data.data \"workspace-routing-key\" }}ready{{ end }}{{ end }}"
+  destination = $ready_json
+  perms = "0600"
+  error_on_missing_key = true
+}
+HCL
+sudo -n install -o root -g "$operator_gid" -m 640 "$agent_config" "$config_dir/agent-$operator.hcl"
+sudo -n systemctl daemon-reload
+rm -f -- "$agent_ready"
+sudo -n systemctl enable "ace-openbao-agent@$operator.service"
+sudo -n systemctl restart "ace-openbao-agent@$operator.service"
+
+for attempt in {1..30}; do
+  if [[ -f "$agent_ready" && ! -L "$agent_ready" && -O "$agent_ready" && "$(cat -- "$agent_ready")" == ready \
+    && -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" \
+    && "$(stat -c '%a' "$workspace_key")" == 600 \
+    && "$(wc -c <"$workspace_key")" -eq 64 ]] \
+    && grep -Eq '^[0-9a-f]{64}$' "$workspace_key"; then
+    break
+  fi
+  sleep 1
+done
+[[ -f "$agent_ready" && ! -L "$agent_ready" && -O "$agent_ready" && "$(cat -- "$agent_ready")" == ready \
+  && -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" \
+  && "$(stat -c '%a' "$workspace_key")" == 600 && "$(wc -c <"$workspace_key")" -eq 64 ]] \
+  && grep -Eq '^[0-9a-f]{64}$' "$workspace_key" \
+  || { printf '%s\n' 'OpenBao Agent did not render the Hermes workspace key within 30 seconds.' >&2; exit 1; }
+
+sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
+printf 'schemaVersion=1\ntargetKey=local-k3s\noperator=%s\n' "$operator" \
+  | sudo -n tee "$completion_marker.tmp" >/dev/null
+sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
+
+token_info="$temp_root/token-lookup.json"
+if ! BAO_ADDR="$bao_addr" bao token lookup -format=json >"$token_info" 2>/dev/null; then
+  printf '%s\n' 'OpenBao was configured, but setup token verification failed; verify and revoke the setup token through the reviewed recovery procedure.' >&2
+elif jq -e '.data.policies | index("root") != null' "$token_info" >/dev/null; then
+  if ! bao token revoke -self >/dev/null; then
+    printf '%s\n' 'OpenBao was configured, but the one-time root token could not be revoked; revoke it through the reviewed recovery procedure.' >&2
+  fi
+fi
+unset BAO_TOKEN
+printf 'OpenBao local auth and host agent are ready for target local-k3s. No password is required at service startup.\n'

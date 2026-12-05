@@ -1,0 +1,51 @@
+name: ACE GHCR retention
+
+on:
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the retention policy (false inventories only)
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ace-ghcr-retention
+  cancel-in-progress: false
+
+jobs:
+  retention:
+    name: Apply or preview GHCR retention
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate for package manifest inspection
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Enforce retention with OCI reference protection
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLY_RETENTION: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          set -euo pipefail
+          if [[ "$APPLY_RETENTION" == true ]]; then
+            node scripts/ghcr-retention.mjs --apply
+          else
+            node scripts/ghcr-retention.mjs
+          fi
