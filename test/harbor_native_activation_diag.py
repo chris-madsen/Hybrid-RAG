@@ -18,7 +18,7 @@ def main():
     assert {line.split(":", 1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line} == {"lo"}
     assert Path("/proc/1/comm").read_text().strip() == "runuser"
     upstream, binary, candidate = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    assert git(candidate, "rev-parse", "HEAD") == "36bcc1c2444de70e9b6f15562132cc405bca44ee"
+    assert git(candidate, "rev-parse", "HEAD") == "3b4689e3a7f4af61cf267eb81f7b8c63711fe1c8"
     assert git(upstream, "rev-parse", "HEAD") == "5b147ab036d6d19131bff8d20701b5001eab844a"
     python_dir = Path(sys.executable).parent
     with tempfile.TemporaryDirectory(prefix="ace-harbor-activation-diag-") as directory:
@@ -64,9 +64,11 @@ def main():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         receipt_path = root / "receipt.json"
+        # Oracle for this controlled ASCII fixture only (no runtime name mapper).
+        expected_project = str(workspace).lstrip("/").replace("/", "-")
         sys.argv = [str(activation), "--binary", str(native), "--profile", str(profile),
                     "--cache", str(cache), "--runtime", str(runtime),
-                    "--workspace-root", str(workspace), "--project-name", "fixture-harbor",
+                    "--workspace-root", str(workspace), "--project-name", expected_project,
                     "--source-commit", head, "--representative-symbol", "harbor_fixture_symbol",
                     "--expected-version", "0.12.1", "--expected-binary-sha256", digest,
                     "--receipt", str(receipt_path)]
@@ -94,7 +96,7 @@ def main():
         assert not git(workspace, "status", "--porcelain", "--untracked-files=all")
         print(json.dumps({"actual_staged_harbor_activation": "PASS",
                           "native_profile_skill": "PASS", "provider_egress": "NOT_RUN",
-                          "harbor_task_execution": "NOT_RUN", "candidate": "36bcc1c2444de70e9b6f15562132cc405bca44ee"}), flush=True)
+                          "harbor_task_execution": "NOT_RUN", "candidate": "3b4689e3a7f4af61cf267eb81f7b8c63711fe1c8"}), flush=True)
         os.chdir(root.parent)
 
 if __name__ == "__main__":

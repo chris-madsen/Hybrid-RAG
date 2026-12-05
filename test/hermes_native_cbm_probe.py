@@ -668,7 +668,10 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
             "task_id": "harbor-fixture", "user_message": "Find the fixture symbol.",
             "conversation_history": [], "is_first_turn": True, "platform": "cli"})
         context = (hook.get("parsed") or {}).get("context", "")
-        print(json.dumps({"harbor_native_session": "OBSERVATION_ONLY",
+        assert projects["total"] == 1 and projects["projects"][0]["name"] == project, projects
+        assert status["watch"]["watched"] is True, status
+        assert 'graph project="' + project + '"' in context, hook
+        print(json.dumps({"harbor_native_session": "PASS",
                           "declared_project": project, "projects": projects,
                           "watch": status.get("watch"),
                           "hook_project_matches": 'graph project="' + project + '"' in context,
