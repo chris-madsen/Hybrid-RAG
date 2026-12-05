@@ -52,7 +52,7 @@ const run = (mode) => {
 test('registry credential is written with create-only CAS via stdin, without secret argv or environment', () => {
   const result = run('missing');
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.put, true);
+  assert.equal(result.put, true, `expected credential write; status=${result.status}; stdout=${result.stdout}; stderr=${result.stderr}`);
   assert.match(result.stdout, /SUCCESS/u);
 });
 
@@ -81,6 +81,19 @@ test('credential-only migration does not regenerate host agent credentials', () 
   assert.doesNotMatch(script, /ghcr-read-packages-token/u);
 });
 
+test('release App-key migration is explicit, host-only, mode-0600 and separate from ESO access', () => {
+  assert.match(script, /--add-e2e-app-credential/u);
+  assert.match(script, /--rotate-e2e-app-credential/u);
+  assert.match(script, /openssl rsa -in .* -check -noout/u);
+  assert.match(script, /bao kv put -cas=0 -mount=kv ace\/local\/release-github-app/u);
+  assert.match(script, /destination = .*release_app_key/u);
+  assert.match(script, /stat -c '%a' "\$release_app_key"\)" == 600/u);
+  const eso = script.slice(script.indexOf('write_eso_policy() {'), script.indexOf('\nwrite_agent_policy() {'));
+  assert.doesNotMatch(eso, /release-github-app/u);
+  const agentPolicy = script.slice(script.indexOf('write_agent_policy() {'), script.indexOf('\nwrite_completion_marker() {'));
+  assert.match(agentPolicy, /kv\/data\/ace\/local\/release-github-app/u);
+});
+
 test('registry secret is scoped to the Flux pod and namespace, not shared imperative Helm values', () => {
   const store = readFileSync('infra/k8s/flux/secrets/local-k3s/secret-store.yaml', 'utf8');
   const externalSecret = readFileSync('infra/k8s/flux/secrets/local-k3s/ghcr-pull-secret.yaml', 'utf8');
@@ -91,6 +104,6 @@ test('registry secret is scoped to the Flux pod and namespace, not shared impera
   assert.match(externalSecret, /type: kubernetes.io\/dockerconfigjson/u);
   assert.match(externalSecret, /engineVersion: v2/u);
   assert.match(externalSecret, /\.token \| toJson/u);
-  assert.match(helm.split('name: bifrost\n')[1], /imagePullSecrets:\s*\n\s*- name: ace-ghcr-pull/u);
+  assert.match(helm.split(/name: bifrost\r?\n/u)[1], /imagePullSecrets:\s*\n\s*- name: ace-ghcr-pull/u);
   assert.doesNotMatch(shared, /imagePullSecrets:/u);
 });

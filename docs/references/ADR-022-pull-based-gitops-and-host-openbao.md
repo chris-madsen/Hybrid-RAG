@@ -22,6 +22,10 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 7. Local host bootstrap and cluster adoption remain explicit operator steps. Application CD after adoption is pull-based; host Nix updates are outside application CD.
 8. The local target keeps both GHCR packages private. The operator supplies a classic GitHub PAT with `read:packages` for the `chris-madsen` account through hidden local bootstrap input. OpenBao stores it at `ace/local/ghcr-pull`; External Secrets Operator renders a `kubernetes.io/dockerconfigjson` Secret in `ace-local`, and the Bifröst Helm release references it for pod image pulls. CI and Flux configuration contain no PAT. This account token scope can read any package the account is authorized to access; it is not repository-scoped.
 
+9. Each promoted local deployment is an immutable `major.infra.logic` bundle. Path classification and the PR description declare whether a change affects infrastructure, business logic, both, or neither. Infrastructure increments the middle counter, business logic increments the final counter, both increment each once, and an owner-directed major increment resets both. The GitHub Actions promotion creates the immutable bundle manifest and active version pointer in the same ordinary protected PR as digest changes. Image digests remain the executable artifact identity; the bundle version is not an image tag.
+10. A local GitOps E2E run must name the exact active version. It checks the Flux source revision, target Kustomizations and HelmReleases, chart source/OCI revisions, pod image references, and containerd repo digests before and after the provider-free deployment smoke suite. It records exact runtime evidence and advances `stableVersion` only through a normal protected PR after PASS. Failure records rejected image source SHAs and creates a protected rollback PR to the last stable configuration. If no stable bundle exists, the failed candidate is recorded and workloads are left untouched for operator recovery.
+11. The local OpenBao host AppRole may read the release automation App private key only for the local protected E2E PR flow. OpenBao Agent renders it into the operator-owned mode-0600 systemd runtime directory. The key is also configured as a GitHub Actions secret for hosted promotion; it is never committed, rendered into Kubernetes, or made available to External Secrets Operator. Key replacement is an explicit local rotation operation after updating the GitHub Actions secret.
+
 ## Consequences
 
 - Code changes to one image input set do not rebuild or publish the other image. Unknown changed paths fail closed until classified.
@@ -30,6 +34,7 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 - Static seal material is protected at rest by the host systemd credential mechanism; root or equivalent host compromise remains inside the accepted trust boundary.
 - Flux and the k3s Helm controller may coexist because they use different API groups. Operations must qualify resources where short names are ambiguous.
 - Declarative manifests and local contract tests do not establish that OpenBao was initialized, Flux adopted the live cluster, data was recovered, or the ACE retrieval/provider path is production-ready.
+- A versioned manifest, passing CI, or a successful PR merge does not establish a live deployment E2E result. That result is tied to the exact bundle, Flux revision, chart artifacts, containerd identities, and retained local test record.
 
 ## Alternatives considered
 

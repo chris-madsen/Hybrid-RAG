@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: '53 2 * * *'
   workflow_dispatch:
+    inputs:
+      deployment_impact:
+        description: Deployment impact for a deliberate main publication
+        required: true
+        type: choice
+        options: [infrastructure, business-logic, both]
 
 permissions:
   contents: read
@@ -25,6 +31,7 @@ jobs:
       bifrost: ${{ steps.selection.outputs.bifrost }}
       base: ${{ steps.selection.outputs.base }}
       head: ${{ steps.selection.outputs.head }}
+      manual-impact: ${{ steps.selection.outputs.manual-impact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +48,7 @@ jobs:
           PUSH_HEAD: ${{ github.sha }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_REF: ${{ github.ref }}
+          MANUAL_IMPACT: ${{ inputs.deployment_impact }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch || "$EVENT_NAME" == schedule ]]; then
@@ -77,6 +85,7 @@ jobs:
             "$(jq -r 'index("ace") != null' <<<"$images")" \
             "$(jq -r 'index("bifrost") != null' <<<"$images")" \
             "$selected_base" "$head" >> "$GITHUB_OUTPUT"
+          printf 'manual-impact=%s\n' "${MANUAL_IMPACT:-}" >> "$GITHUB_OUTPUT"
           echo "Selected images: $images"
 
   ace-image:
@@ -192,7 +201,7 @@ jobs:
           export BIFROST_SOURCE_ROOT="$GITHUB_WORKSPACE/infra/upstream/bifrost"
           export OUTPUT="$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
           export ACE_PLUGIN_OUTPUT="$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
-          nix develop .#default --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
+          nix develop .#bifrost-build --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
           install -m 755 infra/upstream/bifrost/transports/docker-entrypoint.sh "$RUNNER_TEMP/bifrost-context/docker-entrypoint.sh"
           install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
           test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
@@ -242,7 +251,7 @@ jobs:
           export BIFROST_SOURCE_ROOT="$GITHUB_WORKSPACE/infra/upstream/bifrost"
           export OUTPUT="$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
           export ACE_PLUGIN_OUTPUT="$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
-          nix develop .#default --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
+          nix develop .#bifrost-build --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
           install -m 755 infra/upstream/bifrost/transports/docker-entrypoint.sh "$RUNNER_TEMP/bifrost-context/docker-entrypoint.sh"
           install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
           test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
@@ -258,12 +267,12 @@ jobs:
           push: false
 
   promote-digests:
-    name: Promote published image digests through a checked PR
+    name: Promote a versioned deployment bundle through a checked PR
     needs: [select, ace-image, bifrost-image]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && needs.select.result == 'success'
-      && (needs.select.outputs.ace == 'true' || needs.select.outputs.bifrost == 'true')
+      && (needs.select.outputs.ace == 'true' || needs.select.outputs.bifrost == 'true' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && (needs.select.outputs.ace != 'true' || needs.ace-image.result == 'success')
       && (needs.select.outputs.bifrost != 'true' || needs.bifrost-image.result == 'success') }}
     runs-on: ubuntu-latest
@@ -276,6 +285,11 @@ jobs:
           ref: ${{ needs.select.outputs.head }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Refresh host runtime versions from the pinned Nix environment
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap-local-nix.sh
+          nix develop .#default --no-write-lock-file --command node infra/deployment/write-platform-runtime.mjs
       - name: Validate GitHub App configuration
         env:
           ACE_CICD_APP_ID: ${{ vars.ACE_CICD_APP_ID }}
@@ -303,6 +317,7 @@ jobs:
           ACE_SELECTED: ${{ needs.select.outputs.ace }}
           BIFROST_SELECTED: ${{ needs.select.outputs.bifrost }}
           SOURCE_HEAD: ${{ needs.select.outputs.head }}
+          MANUAL_IMPACT: ${{ needs.select.outputs.manual-impact }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin main
@@ -315,6 +330,20 @@ jobs:
             exit 1
           fi
           git checkout --detach "$current_main"
+          if [[ -n "$MANUAL_IMPACT" ]]; then
+            plan=$(node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main" --manual-impact "$MANUAL_IMPACT")
+          else
+            plan=$(node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main")
+          fi
+          impact=$(jq -er '.impact' <<<"$plan")
+          selected=$(jq -cer '.images' <<<"$plan")
+          [[ "$impact" != none ]] || { echo 'No deployment-impacting change or artifact is pending.'; exit 0; }
+          if [[ "$(jq -r 'index("ace") != null' <<<"$selected")" == true && "$ACE_SELECTED" != true ]]; then
+            echo 'ACE digest is pending, but this run did not build ACE; refusing a partial release.' >&2; exit 1
+          fi
+          if [[ "$(jq -r 'index("bifrost") != null' <<<"$selected")" == true && "$BIFROST_SELECTED" != true ]]; then
+            echo 'Bifröst digest is pending, but this run did not build Bifröst; refusing a partial release.' >&2; exit 1
+          fi
           if [[ "$ACE_SELECTED" == true ]]; then
             [[ "$ACE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
             node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image ace --digest "$ACE_DIGEST" --source "$SOURCE_HEAD"
@@ -323,8 +352,9 @@ jobs:
             [[ "$BIFROST_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
             node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image bifrost --digest "$BIFROST_DIGEST" --source "$SOURCE_HEAD"
           fi
+          node infra/deployment/deployment-release.mjs prepare-bundle local-k3s "$current_main" "$impact" --images "$selected" >"$RUNNER_TEMP/deployment-bundle.json"
           git diff --check
-          printf 'base=%s\n' "$current_main" >> "$GITHUB_OUTPUT"
+          printf 'base=%s\nimpact=%s\nversion=%s\n' "$current_main" "$impact" "$(jq -er '.version' "$RUNNER_TEMP/deployment-bundle.json")" >> "$GITHUB_OUTPUT"
           if git diff --quiet; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
           else
@@ -335,20 +365,23 @@ jobs:
         if: steps.digests.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PROMOTION_VERSION: ${{ steps.digests.outputs.version }}
         run: |
           set -euo pipefail
-          branch="automation/image-digests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          branch="automation/deployment-promotion-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name 'ace-cicd[bot]'
           git config user.email 'ace-cicd[bot]@users.noreply.github.com'
           git switch -c "$branch"
           git add infra/k8s/flux/clusters/local-k3s/apps.yaml
-          git commit -m 'chore(deploy): promote published image digests'
+          git add infra/deployment/platform-runtime.json
+          git add infra/deployment/releases/local-k3s
+          git commit -m "chore(deploy): promote bundle ${PROMOTION_VERSION}"
           head=$(git rev-parse HEAD)
           gh auth setup-git
           git push origin "HEAD:refs/heads/${branch}"
           pr_url=$(gh pr create --base main --head "$branch" \
-            --title 'chore(deploy): promote published image digests' \
-            --body 'Promotes immutable GHCR image digests and their exact source commits. Requires ordinary protected-branch checks on this exact head.')
+            --title "chore(deploy): promote deployment bundle ${PROMOTION_VERSION}" \
+            --body $'Promotes an immutable deployment bundle with exact image, chart, configuration, source and platform identities.\n\nDeployment impact: release-promotion\nMajor version: unchanged\n\nRequires ordinary protected-branch checks on this exact head.')
           printf 'url=%s\nhead=%s\n' "$pr_url" "$head" >> "$GITHUB_OUTPUT"
       - name: Verify the exact promotion and merge through branch protection
         if: steps.digests.outputs.changed == 'true'

@@ -20,7 +20,64 @@
       "platform": "linux/amd64",
       "workspaceAccess": "read-only-host-path",
       "openbaoApiAddress": "http://127.0.0.1:8200",
-      "kubernetesApiAddress": "https://127.0.0.1:6443"
+      "kubernetesApiAddress": "https://127.0.0.1:6443",
+      "releaseBundle": {
+        "manifestDirectory": "infra/deployment/releases/local-k3s/versions",
+        "resultDirectory": "infra/deployment/releases/local-k3s/e2e-results",
+        "stateFile": "infra/deployment/releases/local-k3s/state.json",
+        "bootstrapBaselineFile": "infra/deployment/releases/local-k3s/bootstrap-baseline.json",
+        "versionPolicyFile": "infra/deployment/releases/local-k3s/version-policy.json",
+        "initialVersion": "0.0.0",
+        "versionVariable": "ACE_DEPLOYMENT_VERSION",
+        "configurationPaths": [
+          "infra/k8s/flux/clusters/local-k3s/namespace.yaml",
+          "infra/k8s/flux/clusters/local-k3s/deployment-owner.yaml",
+          "infra/k8s/flux/clusters/local-k3s/sources.yaml",
+          "infra/k8s/flux/clusters/local-k3s/kustomizations.yaml",
+          "infra/k8s/flux/clusters/local-k3s/flux-system/",
+          "infra/k8s/flux/infrastructure/local-k3s/",
+          "infra/k8s/flux/secrets/local-k3s/",
+          "infra/k8s/ace-local/",
+          "infra/k8s/app-template.oci-ref",
+          "infra/deployment/deployment-targets.json",
+          "infra/deployment/release-automation-app.json",
+          "infra/deployment/platform-runtime.json",
+          "nix/local-environment.nix",
+          "scripts/openbao-host-manager.sh",
+          "scripts/bootstrap-openbao-local.sh",
+          "scripts/bootstrap-flux-local.sh",
+          "flake.nix",
+          "flake.lock"
+        ],
+        "requiredImages": [
+          "ace",
+          "bifrost",
+          "falkordb",
+          "external-secrets"
+        ],
+        "requiredCharts": [
+          "bifrost",
+          "app-template",
+          "external-secrets"
+        ],
+        "requiredWorkloads": [
+          "ace-local-state",
+          "falkordb",
+          "bifrost"
+        ],
+        "requiredKustomizations": [
+          "flux-system",
+          "ace-local-infrastructure",
+          "ace-local-secrets",
+          "ace-local-apps"
+        ],
+        "requiredHelmReleases": [
+          "ace-local-state",
+          "falkordb",
+          "bifrost",
+          "external-secrets"
+        ]
+      }
     }
   }
 }

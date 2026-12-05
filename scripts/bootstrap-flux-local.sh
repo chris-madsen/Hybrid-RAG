@@ -41,6 +41,10 @@ api_server="$(kubectl --kubeconfig "$kubeconfig" config view --minify -o json | 
   || { printf '%s\n' 'Run make bootstrap-openbao-local and complete its one-time auth setup first.' >&2; exit 2; }
 sudo -n grep -Fxq 'ghcrPullCredential=kv/ace/local/ghcr-pull' /etc/ace/openbao/local-bootstrap.complete \
   || { printf '%s\n' 'Provision the private GHCR pull credential before Flux adoption.' >&2; exit 2; }
+sudo -n grep -Fxq 'githubAppCredential=kv/ace/local/release-github-app' /etc/ace/openbao/local-bootstrap.complete \
+  || { printf '%s\n' 'Provision the release automation GitHub App key in OpenBao before Flux adoption.' >&2; exit 2; }
+node "$repository_root/infra/deployment/deployment-release.mjs" validate-active "$target_key" >/dev/null \
+  || { printf '%s\n' 'A validated immutable deployment bundle must be promoted before Flux adoption.' >&2; exit 2; }
 bao_status_file="$(mktemp "${TMPDIR:-/tmp}/ace-openbao-status.XXXXXX")"
 trap 'rm -f -- "$bao_status_file"' EXIT
 BAO_ADDR=http://127.0.0.1:8200 bao status -format=json >"$bao_status_file"
