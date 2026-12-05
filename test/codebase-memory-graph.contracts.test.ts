@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { Effect } from 'effect';
 import type { RepoPath } from '../src/domain/workspace.js';
@@ -12,32 +12,31 @@ import { cbmOutlineToAnalysis } from '../src/adapters/codebase-memory-structural
 import { makeLspSemanticAnalysisPort } from '../src/adapters/lsp-semantic.js';
 import { exactUtf8ByteRange, utf16ColumnAtUtf8Byte } from '../src/domain/utf8-range.js';
 import { makeCodebaseMemoryCli } from '../src/adapters/codebase-memory-cli.js';
-import { makeCodebaseMemoryGraph, nativeQueryGraphFiles, nativeQueryGraphTargets, nativeQualifiedSymbolCandidate, parseCodebaseMemoryLexicalRows, parseCodebaseMemorySemanticRows } from '../src/adapters/codebase-memory-graph.js';
+import { makeCodebaseMemoryGraph } from '../src/adapters/codebase-memory-graph.js';
 
-test('native semantic result table retains source path and rejects escapes', () => {
-  const root = resolve(process.cwd());
-  const doc = {
-    semantic: {
-      cols: ['qn', 'label', 'file', 'score'],
-      rows: [
-        ['app.src.function', 'Function', 'src/app.ts', 0.9],
-        ['bad', 'Function', '../outside.ts', 0.8],
-        ['bad', 'Function', '/etc/passwd', 0.7],
-      ],
-    },
-  };
-  assert.deepEqual(parseCodebaseMemorySemanticRows(root, doc), [
-    { qn: 'app.src.function', file: 'src/app.ts', score: 0.9 },
-  ]);
-  assert.equal(parseCodebaseMemorySemanticRows(root, { semantic: { cols: [], rows: [] } }), undefined);
-  assert.equal(parseCodebaseMemorySemanticRows(root, { error: 'not ready' }), undefined);
-});
+// Read the provider's table only in conformance assertions. No candidate
+// conversion, score normalization, filtering or ranking in the product API.
+const nativeTable = (value: unknown, columnKey: 'cols' | 'columns', required: readonly string[]) => {
+  assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value));
+  const table = value as Record<string, unknown>;
+  const columns = table[columnKey];
+  const rows = table.rows;
+  assert.ok(Array.isArray(columns) && columns.every((column) => typeof column === 'string'));
+  assert.ok(required.every((column) => columns.includes(column)), JSON.stringify(columns));
+  assert.ok(Array.isArray(rows) && rows.every((row) => Array.isArray(row) && row.length === columns.length));
+  const names: readonly string[] = columns;
+  const values: readonly unknown[][] = rows;
+  return values.map((row): Record<string, unknown> =>
+    Object.fromEntries(names.map((column, index) => [column, row[index]])));
+};
 
-test('native CBM BM25 rows use documented columns without inventing a search rank', () => {
-  assert.deepEqual(parseCodebaseMemoryLexicalRows(resolve(process.cwd()), {
-    cols: ['qn', 'label', 'file', 'lines', 'rank'],
-    rows: [['ace.registerWorkspace', 'Function', 'application/workspace-service.ts', '800-870', -7.5]],
-  }), [{ qn: 'ace.registerWorkspace', file: 'application/workspace-service.ts', score: 7.5 }]);
+test('conformance reads the native BM25 rank unchanged', () => {
+  const rows = nativeTable({
+    cols: ['qn', 'file', 'rank'],
+    rows: [['ace.registerWorkspace', 'application/workspace-service.ts', -7.5]],
+  }, 'cols', ['qn', 'file', 'rank']);
+  assert.equal(rows[0]?.rank, -7.5);
+  assert.throws(() => nativeTable({ cols: ['qn'], rows: [['x']] }, 'cols', ['rank']));
 });
 
 test('native outline and graph operations reject results invalidated by a concurrent reindex', async () => {
@@ -78,40 +77,6 @@ test('native outline and graph operations reject results invalidated by a concur
   }
 });
 
-test('native Cypher diagnostics decode source paths from upstream wire shape', () => {
-  assert.deepEqual(nativeQueryGraphFiles(resolve(process.cwd()), {
-    columns: ['file', 'qn'], rows: [
-      ['src/application/ports.ts', 'ace.ports'],
-      ['../../unsafe.ts', 'bad'],
-    ],
-  }), ['src/application/ports.ts']);
-});
-
-test('CBM qualified names resolve distinct same-named source declarations and reject ambiguity', () => {
-  const candidates = [
-    { symbolName: 'save', range: { startLine: 2, endLine: 2 }, candidateId: 'user' },
-    { symbolName: 'save', range: { startLine: 5, endLine: 5 }, candidateId: 'audit' },
-  ];
-  const outline = [
-    { name: 'save', label: 'Method', startLine: 2, endLine: 2,
-      qualifiedName: 'project.UserRepository.save' },
-    { name: 'save', label: 'Method', startLine: 5, endLine: 5,
-      qualifiedName: 'project.AuditRepository.save' },
-  ];
-  assert.equal(nativeQualifiedSymbolCandidate(candidates,
-    'project.UserRepository.save', outline)?.candidateId, 'user');
-  assert.equal(nativeQualifiedSymbolCandidate(candidates,
-    'project.AuditRepository.save', outline)?.candidateId, 'audit');
-  assert.equal(nativeQualifiedSymbolCandidate(candidates,
-    'project.Unknown.save', outline), undefined);
-  assert.deepEqual(nativeQueryGraphTargets(resolve(process.cwd()), {
-    columns: ['file', 'qn'], rows: [
-      ['src/handlers.ts', 'project.UserRepository.save'],
-      ['../outside.ts', 'escaped'],
-    ],
-  }), [{ file: 'src/handlers.ts', qn: 'project.UserRepository.save' }]);
-});
-
 test('installed Codebase Memory indexes ACE and returns native search and graph results', {
   skip: process.env.ACE_TEST_REAL_CBM !== 'true',
   timeout: 600_000,
@@ -136,14 +101,17 @@ test('installed Codebase Memory indexes ACE and returns native search and graph 
     // Explicit native commands, without an ACE query planner or candidate inventory.
     const found = await cli.invoke('search_graph', { project, query: 'registerWorkspace', format: 'json' });
     assert.equal(found._tag, 'Ok', JSON.stringify(found));
-    const rows = parseCodebaseMemoryLexicalRows(root, found.value);
-    assert.ok(rows?.some((row) => row.file === path && row.qn.includes('registerWorkspace')));
+    const rows = nativeTable(found.value, 'cols', ['file', 'qn', 'rank']);
+    assert.ok(rows.some((row) => row.file === path && typeof row.qn === 'string'
+      && row.qn.includes('registerWorkspace') && typeof row.rank === 'number' && Number.isFinite(row.rank)));
     const semantic = await cli.invoke('search_graph', {
       project, semantic_query: ['workspace', 'observation'], format: 'json',
     });
     assert.equal(semantic._tag, 'Ok', JSON.stringify(semantic));
-    const semanticRows = parseCodebaseMemorySemanticRows(root, semantic.value);
-    assert.ok(semanticRows && semanticRows.length > 0);
+    const semanticPayload = semantic.value as { semantic?: unknown };
+    const semanticRows = nativeTable(semanticPayload.semantic, 'cols', ['file', 'qn', 'score']);
+    assert.ok(semanticRows.some((row) => typeof row.file === 'string' && typeof row.qn === 'string'
+      && typeof row.score === 'number' && Number.isFinite(row.score)));
     const outline = await Effect.runPromise(provider.outline(path as never));
     assert.equal(outline._tag, 'Ok', JSON.stringify(outline));
     if (outline._tag === 'Ok') {
@@ -161,10 +129,14 @@ test('installed Codebase Memory indexes ACE and returns native search and graph 
       + 'RETURN DISTINCT other.file_path AS file, other.qualified_name AS qn LIMIT 50'));
     assert.equal(realEdges._tag, 'Ok', JSON.stringify(realEdges));
     if (realEdges._tag === 'Ok') {
-      const files = nativeQueryGraphFiles(root, realEdges.value);
-      assert.ok(files, 'native edge result must expose source-qualified file columns');
-      assert.ok(files?.some((file) => file !== 'bin/ace-runtime.ts'),
-        'real ACE runtime must have a CBM-discovered cross-file dependency; '
+      const edges = nativeTable(realEdges.value, 'columns', ['file', 'qn']);
+      assert.ok(edges.some((row) => {
+        if (typeof row.file !== 'string' || row.file.includes('\0')) return false;
+        const file = isAbsolute(row.file) ? relative(root, row.file) : row.file;
+        return file !== 'bin/ace-runtime.ts' && file !== '' && file !== '.'
+          && !file.startsWith(sep) && !file.split(/[\\/]/u).includes('..');
+      }),
+      'real ACE runtime must have a CBM-discovered cross-file dependency; '
         + 'a seed-only node lookup is not dependency discovery');
     }
     const exactGraphSymbol = outline._tag === 'Ok'

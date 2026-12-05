@@ -630,9 +630,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
       }],
       holdout: [],
     }));
-    await writeFile(join(temporary, 'auth.json'), JSON.stringify({ credential_pool: { 'openai-codex': [{
-      auth_type: 'oauth', access_token: 'fixture-access', refresh_token: 'fixture-refresh',
-    }] } }));
+    await writeFile(join(temporary, 'auth.json'), validAuth);
     const treatmentManifest = join(temporary, 'cbm-treatments.json');
     await writeFile(treatmentManifest, JSON.stringify({
       schemaVersion: 1,

@@ -12,7 +12,7 @@ test('native runtime rejects historical failpoints and has no vector composition
 
 test('retired local lexical ranker and degraded context provider cannot reappear in production source', async () => {
   const retrieval = await readFile('src/domain/retrieval.ts', 'utf8');
-  assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms)\b/u);
+  assert.doesNotMatch(retrieval, /\b(?:searchCode|CurrentDigestLookup|queryTerms|CodeIndex|createCodeIndex|indexCandidate|invalidatePath|CodeCandidate|RankedCandidate|makeCodeCandidate|makeCandidateId|evidenceFromCandidate|RetrievalProvider|unavailableProvider)\b/u);
   await assert.rejects(readFile('src/adapters/local-context-provider.ts', 'utf8'), { code: 'ENOENT' });
 });
 
@@ -39,11 +39,14 @@ test('no secondary code index or executable context packer survives', async () =
   const transform = await readFile('src/application/context-transform-service.ts', 'utf8');
   assert.doesNotMatch(transform, /export const makeContextTransformService/u);
   const graph = await readFile('src/adapters/codebase-memory-graph.ts', 'utf8');
-  assert.doesNotMatch(graph, /\b(?:searchRows|candidatesByFile|maxNativeRows)\b/u);
+  assert.doesNotMatch(graph, /\b(?:searchRows|candidatesByFile|maxNativeRows|nativeQualifiedSymbolCandidate|parseCodebaseMemorySemanticRows|parseCodebaseMemoryLexicalRows|nativeQueryGraphTargets|nativeQueryGraphFiles|CodeCandidate)\b/u);
 });
 
 test('workspace observation retains no secondary index publication state', async () => {
   const sync = await readFile('src/application/workspace-sync.ts', 'utf8');
   assert.doesNotMatch(sync, /\b(?:makeWorkspaceSync|candidateIdsByPath|indexKey)\b/u);
   assert.match(sync, /export const observeWorkspaceManifest/u);
+  const semantic = await readFile('src/application/semantic-snapshot.ts', 'utf8');
+  assert.doesNotMatch(semantic, /\b(?:readVerifiedSemanticSnapshot|IndexFileIdentity|previousByPath)\b/u);
+  assert.match(semantic, /export const semanticSnapshotIdentity/u);
 });

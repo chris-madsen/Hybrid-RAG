@@ -1,8 +1,7 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { Effect } from 'effect';
 import { domainError, type DomainError } from '../domain/errors.js';
 import { err, ok, type Result } from '../domain/result.js';
-import type { CodeCandidate } from '../domain/retrieval.js';
 import type { ProviderTraceSink } from '../application/ports.js';
 import type { RepoPath } from '../domain/workspace.js';
 import { makeCodebaseMemoryCli } from './codebase-memory-cli.js';
@@ -79,122 +78,9 @@ export const parseCodebaseMemoryFileOutline = (
   return rows;
 };
 
-interface NativeGraphRow {
-  readonly qn: string;
-  readonly file: RepoPath;
-  readonly score: number;
-}
-
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined;
-
-const ownedPath = (root: string, value: string): RepoPath | undefined => {
-  const path = isAbsolute(value) ? relative(root, resolve(value)) : value;
-  // External provider paths are not an authorization boundary. Reject any
-  // absolute escape, traversal, empty path, or platform-specific separator.
-  const segments = path.split(/[\\/]/u);
-  if (!path || path === '.' || segments.some((part) => part === '..' || part === '')
-    || path.startsWith(sep) || /^[A-Za-z]:/u.test(path) || path.includes('\0')) return undefined;
-  return path.replace(/\\/gu, '/') as RepoPath;
-};
-
-const semanticRows = (root: string, response: unknown): readonly NativeGraphRow[] | undefined => {
-  const semantic = object(object(response)?.semantic);
-  if (semantic === undefined || !Array.isArray(semantic.cols) || !Array.isArray(semantic.rows)) return undefined;
-  const columns = semantic.cols;
-  if (!columns.every((col) => typeof col === 'string')) return undefined;
-  const qi = columns.indexOf('qn');
-  const fi = columns.indexOf('file');
-  const si = columns.indexOf('score');
-  if (qi < 0 || fi < 0 || si < 0) return undefined;
-  const rows: NativeGraphRow[] = [];
-  for (const row of semantic.rows) {
-    if (!Array.isArray(row) || typeof row[qi] !== 'string' || typeof row[fi] !== 'string'
-      || typeof row[si] !== 'number' || !Number.isFinite(row[si])) return undefined;
-    const file = ownedPath(root, row[fi]);
-    if (file === undefined) continue;
-    rows.push({ qn: row[qi], file, score: row[si] });
-  }
-  return rows;
-};
-
-/** Native CBM BM25 returns {cols:[qn,label,file,lines,rank],rows:[...]}.
- * Preserve its native ordering; negate SQLite's lower-is-better rank only for
- * the candidate score interface (the caller reassigns shortlist ranks).
- */
-const lexicalRows = (root: string, response: unknown): readonly NativeGraphRow[] | undefined => {
-  const obj = object(response);
-  if (obj === undefined || !Array.isArray(obj.cols) || !Array.isArray(obj.rows)) return undefined;
-  const qi = obj.cols.indexOf('qn');
-  const fi = obj.cols.indexOf('file');
-  const ri = obj.cols.indexOf('rank');
-  if (qi < 0 || fi < 0 || ri < 0) return undefined;
-  const rows: NativeGraphRow[] = [];
-  for (const row of obj.rows) {
-    if (!Array.isArray(row) || typeof row[qi] !== 'string' || typeof row[fi] !== 'string'
-      || typeof row[ri] !== 'number' || !Number.isFinite(row[ri])) return undefined;
-    const file = ownedPath(root, row[fi]);
-    if (file !== undefined) rows.push({ qn: row[qi], file, score: -row[ri] });
-  }
-  return rows;
-};
-
-/** Public for provider-contract tests; this does not implement a graph/query algorithm. */
-export const parseCodebaseMemorySemanticRows = semanticRows;
-export const parseCodebaseMemoryLexicalRows = lexicalRows;
-
-/** Native query_graph always reports columns/rows; file values need validation. */
-interface NativeGraphTarget {
-  readonly file: RepoPath;
-  readonly qn?: string;
-}
-
-/** Decode only explicit graph-returned file and qualified-symbol identity. */
-export const nativeQueryGraphTargets = (
-  root: string,
-  value: unknown,
-): readonly NativeGraphTarget[] | undefined => {
-  const o = object(value);
-  if (o === undefined || !Array.isArray(o.columns) || !Array.isArray(o.rows)) return undefined;
-  const index = o.columns.indexOf('file');
-  const qnIndex = o.columns.indexOf('qn');
-  if (index < 0) return undefined;
-  const targets: NativeGraphTarget[] = [];
-  for (const row of o.rows) {
-    if (!Array.isArray(row) || typeof row[index] !== 'string') return undefined;
-    const file = ownedPath(root, row[index]);
-    if (file === undefined) continue;
-    const qn = qnIndex < 0 ? undefined : row[qnIndex];
-    targets.push({
-      file, ...(typeof qn === 'string' && qn.length > 0 ? { qn } : {}),
-    });
-  }
-  return targets;
-};
-
-/** File-only decoder retained for source-ownership and native contract tests. */
-export const nativeQueryGraphFiles = (root: string, value: unknown): readonly RepoPath[] | undefined =>
-  nativeQueryGraphTargets(root, value)?.map((node) => node.file);
-
-/**
- * CBM graph nodes are identified by qualified name, not a short symbol name.
- * Match the upstream outline's exact line identity to a verified ACE chunk.
- * Unresolved/ambiguous symbols are deliberately not assigned to the first
- * same-named declaration in the file.
- */
-export const nativeQualifiedSymbolCandidate = <T extends Pick<CodeCandidate, 'symbolName' | 'range'>>(
-  candidates: readonly T[],
-  qualifiedName: string,
-  outline: readonly NativeOutlineRow[],
-): T | undefined => {
-  const definitions = outline.filter((entry) => entry.qualifiedName === qualifiedName);
-  if (definitions.length !== 1) return undefined;
-  const native = definitions[0]!;
-  const matches = candidates.filter((candidate) => candidate.symbolName === native.name
-    && candidate.range.startLine === native.startLine);
-  return matches.length === 1 ? matches[0] : undefined;
-};
 
 export const makeCodebaseMemoryGraph = (options: CodebaseMemoryOptions): CodebaseMemoryGraph => {
   const root = resolve(options.rootPath);
