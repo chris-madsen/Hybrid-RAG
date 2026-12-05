@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { domainError, type DomainError } from './errors.js';
 import { err, ok, type Result } from './result.js';
 
@@ -231,6 +232,23 @@ const declaredExtraInstructions = (job: unknown): readonly string[] | undefined 
     : undefined;
 };
 
+// Compare the entire JSON execution declaration, not just selected fields.
+// The validated CBM option is the treatment; job name and output directory
+// are labels. Normalize only the explicitly equivalent absent/default forms.
+const commonExecutionDeclaration = (job: unknown): JsonObject | undefined => {
+  const root = object(job);
+  const agent = Array.isArray(root?.agents) ? object(root.agents[0]) : undefined;
+  const kwargs = object(agent?.kwargs);
+  if (root === undefined || agent === undefined || kwargs === undefined) return undefined;
+  return {
+    ...root, job_name: undefined, jobs_dir: undefined,
+    extra_instructions: declaredExtraInstructions(job),
+    agents: [{ ...agent, name: null, kwargs: {
+      ...kwargs, ace_context_enabled: false, cbm_native: undefined,
+    } }],
+  };
+};
+
 export const validateMatchingFeedbackHarborJobs = (
   baselineJob: unknown,
   cbmTreatmentJob: unknown,
@@ -279,6 +297,9 @@ export const validateMatchingFeedbackHarborJobs = (
   }
   if (baseline.value.hasAceContextEngine || cbm.value.hasAceContextEngine) {
     return invalid('harbor_jobs', 'Gateway-only feedback jobs must not enable a direct ACE ContextEngine');
+  }
+  if (!isDeepStrictEqual(commonExecutionDeclaration(baselineJob), commonExecutionDeclaration(cbmTreatmentJob))) {
+    return invalid('harbor_jobs', 'matched jobs must have identical non-CBM execution declarations');
   }
   return ok({
     ...baseline.value,
