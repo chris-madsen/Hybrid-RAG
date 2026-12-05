@@ -188,6 +188,20 @@ test('ACE Bifrost sidecar mounts linked-worktree Git metadata read-only', () => 
   assert.match(values, /- name: ACE_ALLOWED_ROOTS\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_CONTAINER_ROOT\}"/u);
 });
 
+test('local and Flux strategies share explicit Bifrost and ACE image repository inputs', () => {
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+
+  assert.match(values, /repository: "\$\{ACE_BIFROST_IMAGE_REPOSITORY\}"/u);
+  assert.match(values, /pullPolicy: "\$\{ACE_IMAGE_PULL_POLICY\}"/u);
+  assert.match(values, /image: "\$\{ACE_ACE_IMAGE_REPOSITORY\}:\$\{ACE_LOCAL_IMAGE_TAG\}"/u);
+  assert.equal((values.match(/imagePullPolicy: "\$\{ACE_IMAGE_PULL_POLICY\}"/gu) ?? []).length, 2);
+  assert.match(installer, /ACE_BIFROST_IMAGE_REPOSITORY=['"]ace-local\/bifrost-subscriber['"]/u);
+  assert.match(installer, /ACE_ACE_IMAGE_REPOSITORY=['"]ace-local\/ace['"]/u);
+  assert.match(installer, /ACE_IMAGE_PULL_POLICY=Never/u);
+  assert.match(installer, /envsubst "[^"\n]*ACE_BIFROST_IMAGE_REPOSITORY[^"\n]*ACE_ACE_IMAGE_REPOSITORY[^"\n]*ACE_IMAGE_PULL_POLICY/u);
+});
+
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
   const valuesRoot = join(repositoryRoot, 'infra', 'k8s', 'ace-local');
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');

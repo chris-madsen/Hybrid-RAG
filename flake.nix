@@ -46,10 +46,16 @@
         ace-bifrost-musl-cc = localEnvironment.bifrostMuslCompiler;
         ace-codebase-memory-cli = localEnvironment.codebaseMemoryCli;
         ace-pnpm = localEnvironment.pnpm;
+        ace-flux-cli = localEnvironment.flux;
         ace-local-environment-manager = localEnvironment.manager;
         ace-local-k3s-unit = localEnvironment.k3sUnit;
         ace-local-service-bundle = localEnvironment.serviceBundle;
         ace-local-helm-cli = localEnvironment.helm;
+        ace-openbao-unit = localEnvironment.openbaoUnit;
+        ace-openbao-agent-unit = localEnvironment.openbaoAgentUnit;
+        ace-openbao-workspace-template = localEnvironment.openbaoWorkspaceTemplate;
+        ace-openbao-service-bundle = localEnvironment.openbaoServiceBundle;
+        ace-openbao-host-manager = localEnvironment.openbaoHostManager;
       });
     };
 }

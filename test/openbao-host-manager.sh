@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+manager="$repository_root/scripts/openbao-host-manager.sh"
+[[ -f "$manager" ]] || { printf '%s\n' 'OpenBao host manager is missing.' >&2; exit 1; }
+[[ "$(id -u)" -ne 0 ]] || { printf '%s\n' 'This harness must run as an unprivileged user.' >&2; exit 1; }
+
+test_root="$(mktemp -d /tmp/ace-openbao-host-test.XXXXXX)"
+chmod 700 "$test_root"
+trap 'rm -rf -- "$test_root"' EXIT
+mkdir -p "$test_root/bin" "$test_root/nix/store/openbao-test"
+printf '%s\n' 'test unit' >"$test_root/nix/store/openbao-test-unit"
+printf '%s\n' 'test agent unit' >"$test_root/nix/store/openbao-agent-test-unit"
+printf '%s\n' '{{ template }}' >"$test_root/nix/store/openbao-workspace-template"
+ln -s -- "$test_root/nix/store/openbao-test-unit" "$test_root/nix/store/openbao-test/ace-openbao.service"
+ln -s -- "$test_root/nix/store/openbao-agent-test-unit" "$test_root/nix/store/openbao-test/ace-openbao-agent@.service"
+ln -s -- "$test_root/nix/store/openbao-workspace-template" "$test_root/nix/store/openbao-test/ace-openbao-workspace-key.ctmpl"
+
+cat >"$test_root/bin/systemctl" <<'SYSTEMCTL'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$ACE_OPENBAO_TEST_ROOT"
+printf '%s\n' "$*" >>"$root/systemctl.log"
+case "$*" in
+  *'show --property=Version --value'*) printf '%s\n' 259 ;;
+  *'is-enabled --quiet ace-openbao.service'*) [[ -f "$root/enabled" ]] ;;
+  *'is-active --quiet ace-openbao.service'*) [[ -f "$root/active" ]] ;;
+  *'is-enabled --quiet ace-openbao-agent@'* ) [[ -f "$root/agent-enabled" ]] ;;
+  *'is-active --quiet ace-openbao-agent@'* ) [[ -f "$root/agent-active" ]] ;;
+  *'enable --now ace-openbao.service'*) : >"$root/enabled"; : >"$root/active" ;;
+  *'disable --now ace-openbao.service'*) rm -f -- "$root/enabled" "$root/active" ;;
+  *'disable --now ace-openbao-agent@'* ) rm -f -- "$root/agent-enabled" "$root/agent-active" ;;
+  *'stop ace-openbao-agent@'* ) rm -f -- "$root/agent-active" ;;
+  *'start ace-openbao.service'*) : >"$root/active" ;;
+  *'restart ace-openbao.service'*) : >"$root/active" ;;
+  *'stop ace-openbao.service'*) rm -f -- "$root/active" ;;
+  *'daemon-reload'*) ;;
+  *) printf 'unexpected systemctl call: %s\n' "$*" >&2; exit 2 ;;
+esac
+SYSTEMCTL
+
+cat >"$test_root/bin/systemd-creds" <<'CREDS'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$ACE_OPENBAO_TEST_ROOT"
+printf '%s\n' "$*" >>"$root/systemd-creds.log"
+case "$1" in
+  --version) printf '%s\n' 'systemd 259' ;;
+  encrypt)
+    output="${@: -1}"
+    [[ "$*" == *'--with-key=host'* && "$*" == *'--name=seal-key'* ]]
+    printf 'encrypted:' >"$output"
+    sha256sum | cut -d ' ' -f1 >>"$output"
+    ;;
+  decrypt)
+    input="${@: -2:1}"
+    output="${@: -1}"
+    grep -q '^encrypted:' "$input"
+    printf 'credential' >"$output"
+    ;;
+  *) printf 'unexpected systemd-creds call: %s\n' "$*" >&2; exit 2 ;;
+esac
+CREDS
+
+cat >"$test_root/bin/nix-env" <<'NIXENV'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == '--profile' ]]
+if [[ "$3" == '--set' ]]; then
+  profile="$2"
+  bundle="$4"
+  mkdir -p "$(dirname -- "$profile")"
+  ln -sfn -- "$bundle" "$profile"
+elif [[ "$3" == '--delete-generations' && "$4" == old ]]; then
+  exit 0
+else
+  exit 2
+fi
+NIXENV
+
+chmod 700 "$test_root/bin/systemctl" "$test_root/bin/systemd-creds" "$test_root/bin/nix-env"
+export ACE_OPENBAO_TEST_MODE=1 ACE_OPENBAO_TEST_ROOT="$test_root"
+export ACE_OPENBAO_TEST_BUNDLE="$test_root/nix/store/openbao-test"
+export ACE_OPENBAO_TEST_UNIT="$test_root/nix/store/openbao-test-unit"
+export ACE_OPENBAO_TEST_AGENT_UNIT="$test_root/nix/store/openbao-agent-test-unit"
+export ACE_OPENBAO_TEST_WORKSPACE_TEMPLATE="$test_root/nix/store/openbao-workspace-template"
+export ACE_OPENBAO_TEST_SYSTEMCTL="$test_root/bin/systemctl"
+export ACE_OPENBAO_TEST_CREDS="$test_root/bin/systemd-creds"
+export ACE_OPENBAO_TEST_NIX_ENV="$test_root/bin/nix-env"
+export ACE_OPENBAO_TEST_OPERATOR=rdpadminuser
+
+bash "$manager" install
+unit_link="$test_root/etc/systemd/system/ace-openbao.service"
+agent_unit_link="$test_root/etc/systemd/system/ace-openbao-agent@.service"
+profile="$test_root/nix/var/nix/profiles/ace-openbao"
+service_profile="$profile/services"
+credential="$test_root/etc/ace/openbao/seal-key.cred"
+[[ -L "$unit_link" && "$(realpath -e -- "$unit_link")" == "$ACE_OPENBAO_TEST_UNIT" ]]
+[[ -L "$agent_unit_link" && "$(realpath -e -- "$agent_unit_link")" == "$ACE_OPENBAO_TEST_AGENT_UNIT" ]]
+[[ -L "$service_profile" && "$(realpath -e -- "$service_profile")" == "$ACE_OPENBAO_TEST_BUNDLE" ]]
+[[ -f "$credential" && "$(stat -c '%a' "$credential")" == '600' ]]
+! grep -q 'credential' "$credential"
+grep -q -- '--with-key=host --name=seal-key' "$test_root/systemd-creds.log"
+
+bash "$manager" install
+[[ "$(grep -c '^encrypt ' "$test_root/systemd-creds.log")" == '1' ]]
+
+mkdir -p "$test_root/var/lib/ace-openbao"
+printf '%s\n' 'persistent data' >"$test_root/var/lib/ace-openbao/data.marker"
+bash "$manager" uninstall
+[[ ! -e "$unit_link" && ! -L "$unit_link" && ! -e "$agent_unit_link" && ! -L "$agent_unit_link" ]]
+[[ -f "$credential" && -f "$test_root/var/lib/ace-openbao/data.marker" ]]
+[[ ! -e "$service_profile" && ! -L "$service_profile" && ! -e "$profile" ]]
+printf '%s\n' 'OpenBao host install is idempotent, non-interactive, and preserves seal/data on uninstall.'

@@ -1,0 +1,97 @@
+# Local GitOps deployment and OpenBao operations
+
+This runbook describes the first deployment target, `local-k3s`. The deployment target registry dispatches by key, but no other strategy is configured or certified. See [ADR-022](../references/ADR-022-pull-based-gitops-and-host-openbao.md) and the [deployment view](../architecture/views/deployment.md).
+
+## Responsibilities
+
+- Nix and systemd manage the host OpenBao service and the local host agent.
+- The operator performs one-time OpenBao initialization and explicit Flux adoption.
+- Flux pulls `main` and reconciles infrastructure, External Secrets, then ACE workloads.
+- GitHub Actions builds changed OCI images and publishes only from `main` or a manual dispatch. The digest publisher creates a normal pull request; after required checks pass, it merges through branch protection.
+- CI has no Kubernetes or OpenBao credentials. It does not apply manifests to the cluster.
+
+## GitHub setup
+
+Create an installation of a dedicated GitHub App restricted to this repository. Grant only:
+
+| Permission | Access |
+| --- | --- |
+| Contents | Read and write |
+| Pull requests | Read and write |
+| Checks | Read |
+
+Create repository Actions secrets named `ACE_CICD_APP_ID` and `ACE_CICD_APP_PRIVATE_KEY`. Do not put the private key in a repository variable, workflow file, Nix store, or committed secret file. The App must not bypass branch protection. The workflow token is short-lived and scoped to this repository.
+
+After the first successful publication, make `hybrid-rag-ace` and `hybrid-rag-bifrost` GHCR packages publicly pullable for the unauthenticated local target, or design a separately reviewed target-specific registry credential in OpenBao before using private packages. The current Flux target has no registry pull secret. Do not copy a GitHub App token into the cluster.
+
+Configure the required `main` PR checks using [the repository branch-protection policy](testing-strategy.md#main-branch-protection). Confirm the actual hosted rules after saving them. The digest workflow intentionally waits for required checks and fails without merging when they fail or remain pending.
+
+## Host OpenBao installation and initial initialization
+
+Run from a clean Linux checkout with the locked Nix flake available:
+
+```bash
+sudo -v
+nix develop .#default --command make install-openbao-host
+systemctl status ace-openbao.service
+```
+
+The host manager creates a random static seal credential encrypted with the systemd host key. It is not stored in Git, the Nix store, process arguments, or logs. Routine service restarts decrypt it without asking for an operator password. The trust boundary is the local host OS; a privileged host attacker can access the running service and its credentials.
+
+Initialize OpenBao once and retain the recovery key shares and initial root token in the operator's approved offline secret store. The bootstrap process never writes recovery shares into this repository or a Kubernetes Secret. On a private local console:
+
+```bash
+export BAO_ADDR=http://127.0.0.1:8200
+bao operator init -key-shares=5 -key-threshold=3
+```
+
+Keep the output private. Do not paste it into chat, shell history, CI, or a ticket. Static seal configuration removes routine unseal prompts; it does not replace recovery shares for data recovery or a lost host credential.
+
+Provide the one-time root token through a hidden prompt to the bootstrap script, not as a command-line argument:
+
+```bash
+nix develop .#default --command make bootstrap-openbao-local
+```
+
+The bootstrap provisions KV v2 entries for the existing ACE/Bifröst local credential, Kubernetes auth for External Secrets Operator, and a read-only AppRole for the host agent. It revokes the supplied root token on a best-effort basis after setup. Rotate/revoke the initial root token immediately if the bootstrap reports that revocation failed. The operator should retain a separately controlled recovery procedure.
+
+## Publish and promote application images
+
+The `ACE GitOps images and digest promotion` workflow uses `infra/release/image-build-inputs.json` to select the affected component. PR runs compile/build but do not log in or push. A push to `main` publishes only selected images, each tagged with the exact source commit and recorded by its GHCR digest. Documentation-only changes publish neither image. Unclassified files stop selection for review.
+
+The workflow updates only the selected digest markers in `infra/k8s/flux/clusters/local-k3s/apps.yaml`, pushes a stable automation branch using the GitHub App token, opens an ordinary PR and waits for required checks. It merges with squash through the normal protected-branch API; it has no bypass or direct push to `main`. Inspect failed or stuck promotion PRs instead of manually editing live workloads.
+
+To bootstrap the first GitOps release, dispatch the image workflow from `main` after configuring the App. It publishes both images and promotes both digests. The checked PR must merge before Flux bootstrap can proceed; the bootstrap script refuses zero digests.
+
+## Adopt the existing local k3s workloads
+
+Before adoption, ensure OpenBao is initialized and bootstrapped, the Flux digest PR has merged, and the ACE-owned local k3s service is running. Then run:
+
+```bash
+nix develop .#default --command make install-gitops-local
+```
+
+The bootstrap checks target `local-k3s`, a loopback-only ACE kubeconfig, existing release ownership, OpenBao readiness and non-placeholder image digests. It installs pinned Flux controllers and creates the owner marker, then applies the root Flux sync. Review `GitRepository` and the `flux-system`, infrastructure, secrets and apps Kustomizations. Once adopted, do not run the imperative Helm install/uninstall path for those releases; the local lifecycle guard rejects it.
+
+Flux and the k3s Helm controller use separate API groups and can coexist. Use fully qualified resource types when inspecting similarly named Helm releases/charts:
+
+```bash
+kubectl get helmreleases.helm.toolkit.fluxcd.io -A
+kubectl get helmcharts.helm.cattle.io -A
+```
+
+## Recovery and rollback
+
+- Revert the digest promotion through a normal PR. Flux pulls the prior digest and reconciles it.
+- For an unavailable registry, restore the package or credential access and let Flux retry; do not edit the live release as an undocumented substitute.
+- Back up OpenBao's host-managed Raft data directory and encrypted systemd credential together using an approved protected backup mechanism. The repository does not yet automate or validate that backup. Recovery key shares are required if the seal credential is lost.
+- Do not remove OpenBao data, seal credential or ACE PVCs as part of ordinary uninstall. Use the host manager's documented uninstall and confirm preservation before changing storage.
+- If Flux ownership or release identity is ambiguous, stop before adoption and compare the Helm release metadata with the bootstrap checks. Do not force takeover of a foreign release.
+
+## Image retention
+
+The retention workflow reports candidate old versions and protects digests referenced by configured deployment targets. Scheduled runs are dry-run. Deletion is a separate manual dispatch with `apply=true`, after reviewing the printed package/version inventory. Retain the newest three versions per image package and every active target digest. Package deletion uses Actions `packages: write`; it does not use or request cluster access.
+
+## Acceptance boundary
+
+`bash test/flux-manifests.sh`, selector tests, shell syntax checks and the bounded PR verification establish repository-level contracts only. They do not prove the host service is installed, OpenBao is initialized, recovery works, Flux has adopted the real k3s cluster, persistent data survives restart, or ACE retrieval/provider behavior is ready. Record those operational results against the exact commit when the operator performs them.

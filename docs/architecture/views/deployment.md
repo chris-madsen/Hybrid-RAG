@@ -1,30 +1,41 @@
 # V-06 — Deployment and operations
 
-**Governing viewpoint:** VP-06 · **Model kinds:** MK-07, MK-08 · **Concerns:** C-06, C-10.
+**Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.4; ACE-AD-001 v1.3; 2026-11-30. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.5; ACE-AD-001 v1.6; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
 ~~~mermaid
 flowchart TD
-    subgraph Host["Ubuntu Linux host: pinned Nix toolchain and systemd"]
+    subgraph Host["Ubuntu Linux host: Nix and systemd"]
+        Bao["OpenBao: host service with static seal credential"]
+        BaoAgent["OpenBao Agent: AppRole and workspace key refresh"]
         Graphiti["Graphiti Core 0.31.2 host Python environment"]
         subgraph Cluster["ACE-managed local k3s; bundled containerd"]
+            Flux["Flux pull reconciler"]
+            Git["Protected main branch"]
             Service["Bifrost ClusterIP service"]
             B["Pinned Bifrost pod"]
             A["ACE context RPC sidecar"]
             State["ACE state PVC"]
             SQLite["Bifrost SQLite PVC"]
             F["FalkorDB StatefulSet and retained PVC"]
-            Images["containerd OCI images"]
-            Builder["Disposable trusted rootless BuildKit"]
+            ESO["External Secrets Operator"]
+            GHCR["GHCR immutable image digests"]
             Harbor["Harbor Runner Job candidate"]
         end
-        Builder -->|"exact OCI imports"| Images
-        Images --> A
-        Images --> B
-        Images -. "preloaded experimental runner" .-> Harbor
+        Git --> Flux
+        Flux -->|"HelmRelease"| A
+        Flux -->|"HelmRelease"| B
+        Flux -->|"HelmRelease"| F
+        GHCR -->|"immutable digests pulled by kubelet"| A
+        GHCR -->|"immutable digests pulled by kubelet"| B
+        Flux -->|"infrastructure"| ESO
+        Bao -->|"KV v2 over loopback"| ESO
+        ESO -->|"Kubernetes Secret"| B
+        BaoAgent -->|"KV v2 over loopback"| Bao
+        B -. "preloaded experimental runner" .-> Harbor
         Service --> B
         B <-->|"authenticated loopback RPC"| A
         A --> State
@@ -42,11 +53,34 @@ and is not exposed through a Kubernetes Service. The workspace mount is
 read-only. Kubernetes services are ClusterIP only; local clients use
 kubectl port-forward.
 
-The implemented local lifecycle uses k3s and containerd, with a temporary trusted
-BuildKit namespace for native OCI packaging/import. It does not install or
-require Docker/Podman. The trusted builder is not the task sandbox. The existing
+The direct local lifecycle uses k3s and containerd, with a temporary trusted
+BuildKit namespace for native OCI packaging/import. The GitOps lifecycle uses
+GHCR and Flux pull reconciliation instead. Neither installs or requires
+Docker/Podman on the host. The existing
 Docker-based Harbor reference path remains separate, pending supported-runtime
 cutover under #408.
+
+## GitOps target and ownership
+
+The [target registry](../../../infra/deployment/deployment-targets.json) selects
+`flux-kustomize` by target key; unknown keys fail closed. Only `local-k3s` is
+configured. Flux orders infrastructure, OpenBao-backed External Secrets and
+ACE workloads. A one-time operator bootstrap installs Flux and adopts the
+existing ACE-owned Helm releases after verifying release identities. The
+imperative local Helm manager refuses those releases after the Flux ownership
+marker is present. Existing PVC retention remains required.
+
+Nix installs OpenBao outside k3s so the secret authority is available before
+the workloads it configures. A random static seal key is held as a systemd
+host-encrypted credential; ordinary start requires no password. OpenBao data
+and credential backups/recovery remain host operations. This is a local host
+trust decision, not a claim against privileged host compromise.
+
+Changed image inputs select only ACE or Bifröst. PR builds do not publish;
+main publishes the selected image and opens a digest-update PR using the
+repository-scoped GitHub App. Required checks run on the ordinary PR and the
+publisher merges through normal branch protection. GHCR visibility and App
+secrets require repository configuration. Retention runs dry-run by default.
 
 ## Owner-directed migration candidate (#408)
 
@@ -60,6 +94,8 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
+| Flux GitOps target | Target-key strategy registry, pinned Flux resources, image input selector and digest promotion workflow | GitHub App configuration, GHCR anonymous pull, safe live adoption, first reconcile and PVC preservation |
+| Nix and host OpenBao | Locked flake, OpenBao systemd unit, host-encrypted static credential and AppRole agent unit | Clean-host installation, one-time init, recovery-key custody, backup/restore and interrupted recovery |
 | Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s unit and native profile, Helm, BuildKit and the Python extension C++ runtime | Exact combined-head clean-host lifecycle and interrupted recovery |
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |
 | ACE/Bifröst k3s release | Pinned Bifröst, dynamically linked musl host/plugin, authenticated loopback ACE sidecar, retained state and SQLite PVCs | Native CBM retrieval readiness and live provider-wire/agent E2E |
@@ -87,8 +123,8 @@ manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-06A v1.4 | Deployment topology | MK-07 |
-| VC-06B v1.4 | Operational verification matrix | MK-08 |
+| VC-06A v1.5 | Deployment topology and ownership | MK-07 |
+| VC-06B v1.5 | Operational verification matrix | MK-08 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction
 and analysis methods, and interpretation legends. Linked historical source

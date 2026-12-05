@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "componentOrder": ["ace", "bifrost"],
+  "nonImageInputs": [
+    ".github/",
+    "AGENTS.md",
+    "README.md",
+    "LICENSE",
+    "docs/",
+    "test/",
+    "benchmarks/",
+    "openspec/",
+    "architecture/",
+    "contracts/",
+    "typespec/",
+    "pnpm-lock.yaml",
+    "infra/deployment/",
+    "infra/release/image-build-inputs.json",
+    "infra/k8s/ace-local/README.md",
+    "infra/k8s/ace-local/kustomization.yaml",
+    "infra/k8s/ace-local/flux/",
+    "infra/k8s/ace-local/ace-state-values.yaml",
+    "infra/k8s/ace-local/bifrost-values.yaml.in",
+    "infra/k8s/ace-local/falkordb-values.yaml",
+    "infra/k8s/flux/",
+    "infra/k8s/harbor-sandbox/",
+    "infra/k8s/app-template.oci-ref",
+    "nix/pnpm.nix",
+    "nix/riftri.nix",
+    "nix/riftri-source.nix"
+  ],
+  "images": {
+    "ace": [
+      "Dockerfile.ace",
+      "infra/release/ace-node-image.ref",
+      ".dockerignore",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.json",
+      "Makefile",
+      "src/",
+      "scripts/",
+      "integrations/"
+    ],
+    "bifrost": [
+      "infra/k8s/ace-local/Dockerfile.bifrost",
+      "infra/upstream/bifrost",
+      "integrations/bifrost/ace-connector/",
+      "scripts/build-bifrost-subscriber-server.sh",
+      "scripts/build-bifrost-ace-plugin.sh",
+      "scripts/build-local-images.sh",
+      "scripts/ensure-local-bifrost-source.sh",
+      "scripts/bootstrap-local-nix.sh",
+      "nix/local-environment.nix",
+      "flake.nix",
+      "flake.lock",
+      "src/"
+    ]
+  }
+}

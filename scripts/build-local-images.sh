@@ -5,7 +5,7 @@ repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly repository_root
 readonly bifrost_root="$repository_root/infra/upstream/bifrost"
 readonly bifrost_commit='039f8964b3b8312170fbeb01d6fcbf7a556cdccd'
-readonly node_image='node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb'
+readonly node_image="$(cat -- "$repository_root/infra/release/ace-node-image.ref")"
 source_commit="$(git -C "$repository_root" rev-parse --verify HEAD)"
 readonly source_commit
 readonly image_tag="${source_commit:0:12}"

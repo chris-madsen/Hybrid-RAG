@@ -1,0 +1,71 @@
+# Pull-based GitOps CI/CD implementation plan
+
+## Goal and accepted decisions
+
+Add selective ACE and Bifröst image publication and pull-based workload reconciliation for the existing local k3s target. Keep a shared target contract and resolve a registered deployment strategy by target key. CI must not access the cluster. Nix manages host bootstrap and OpenBao; Flux manages Kubernetes workloads. Main remains protected and all source changes enter through PRs.
+
+The owner approved host-level OpenBao with static auto-unseal using a systemd encrypted credential. The host OS is an accepted local trust boundary; no external KMS or TPM is assumed. Normal service start and reconciliation must not prompt for a password. Nix host installation remains a separate bootstrap operation.
+
+## Phases
+
+| ID | Deliverable | Acceptance |
+| --- | --- | --- |
+| CD-01 | A shared deployment target contract and strategy dispatch keyed by `targetKey`; first strategy is `local-k3s` | The current local topology is represented without duplicated workload definitions; unknown keys fail closed; an unsupported remote target cannot silently use local paths. |
+| CD-02 | Nix-managed host OpenBao service with persistent data outside the Nix store and static seal key supplied by systemd credentials | Nix evaluation and service-contract tests pass; the seal credential is not in Git, the Nix store, command arguments, or logs; service start needs no interactive password. |
+| CD-03 | Flux bootstrap and GitOps resources for ACE state, FalkorDB, and Bifröst | Existing release identities and retained PVCs are preserved; images are digest-pinned; Flux reconciles from Git and CI has no kubeconfig or cluster credential. |
+| CD-04 | Change-aware OCI build and GHCR publication for ACE and Bifröst | A tested input map selects only dependent images; PR builds do not publish; a merge to `main` publishes only selected images with immutable digest evidence. |
+| CD-05 | Automatic digest promotion and guarded image retention | A repository-scoped GitHub App token creates a digest-update PR; the trusted publisher waits for the required PR checks and merges through the normal protected-branch API. The App is limited to this repository and `contents`/`pull_requests` write access. Retention protects every active target digest and is verified in dry-run before deletion is enabled. |
+| CD-06 | Architecture and operations documentation | Current/target deployment and trust boundaries, bootstrap, recovery, update and retention procedures match the implemented state and distinguish code checks from live cluster acceptance. |
+
+## Constraints and verification
+
+- Keep the local ephemeral BuildKit installation path for development and preserve its source-clean and digest checks.
+- Build input selection must include actual image inputs, including ACE runtime provenance and the Bifröst plugin/compiler identity. Documentation-only changes publish neither image.
+- Keep the k3s Helm controller. Its API group is distinct from Flux; qualify resource names when using `kubectl` because short names may be ambiguous.
+- Keep OpenBao unseal key material outside Git and `/nix/store`; persist OpenBao data in the host-managed data directory and retain a tested recovery/backup procedure.
+- Use a GitHub App installation token rather than `GITHUB_TOKEN` or a PAT for automated digest PRs: GitHub requires approval for workflows on PRs created with `GITHUB_TOKEN`. The App private key is stored as a GitHub Actions secret; no KMS or cluster credential is added to CI.
+- The repository currently has GitHub auto-merge disabled. The publisher therefore merges only after `gh pr checks --required --watch` succeeds; required branch protection remains authoritative and the App has no bypass.
+- Use focused selector, Nix, manifest-render, workflow-security, and lifecycle tests, then the bounded PR gate. Live OpenBao initialization and Flux deployment are separate acceptance steps and are not inferred from mocks or static checks.
+
+## Current execution ledger
+
+Implementation started from `8ce244391b7dd3a0b12bf0411022080adfe0f3e6` (`origin/main`, fetched 2026-12-05) and was rebased onto `95463b9e1a8bcc02158e4cb81ed2b1df4dec023a` after PR #443 advanced main. The rebase preserved the newly merged local Responses egress policy alongside the Flux image inputs and ownership guards; PR #458 is mergeable at the rebased head.
+
+| Phase | Status | Evidence |
+| --- | --- | --- |
+| CD-01 | IMPLEMENTED | `infra/deployment/deployment-targets.json` dispatches `local-k3s` by key to `flux-kustomize`; unknown target/strategy and unclassified paths fail closed. Selector contract tests are in `test/deployment-plan.contracts.test.mjs`. |
+| CD-02 | IMPLEMENTED; HOST ACCEPTANCE OPEN | Nix/systemd OpenBao service, encrypted static seal credential and host AppRole agent are defined; idempotent host manager and one-time auth bootstrap are implemented. Unit and fake-manager tests exist. Host init, credential custody, backups and recovery are not run/verified. |
+| CD-03 | IMPLEMENTED; CLUSTER ACCEPTANCE OPEN | Flux resources sequence infrastructure, External Secrets and shared ACE Helm releases; `scripts/bootstrap-flux-local.sh` checks ownership and adopts the ACE local target. Render test passes; real adoption/reconcile is not run. |
+| CD-04 | IMPLEMENTED; HOSTED CI OPEN | `infra/release/image-build-inputs.json` selects images and `ace-gitops-images.yml` builds PRs without registry write permission, publishes selected main images with GHCR digests, and requests SBOM/provenance attestations. Stale build outputs are rejected; promotion rebases onto the latest main without reverting earlier digests. Exact-head hosted workflow has not run. |
+| CD-05 | IMPLEMENTED; REPOSITORY SETUP OPEN | Digest changes use the repository-scoped GitHub App token and an ordinary PR; workflow waits for required checks and merges using the standard protected-branch API. Retention protects active target digests and newest three versions, scheduled dry-run only; package inventory and deletion remain unverified. Required Actions secrets and App installation must be configured by the repository owner. |
+| CD-06 | IMPLEMENTED | ADR-022, deployment/security architecture views, runbook, testing strategy and local Nix runbook describe ownership, setup, recovery and acceptance boundaries. |
+
+## Verification ledger
+
+| Evidence | Result | Limitation |
+| --- | --- | --- |
+| `node --test test/deployment-plan.contracts.test.mjs` | PASS (10 cases) | Local deterministic selector/target/digest contract only |
+| `node --import tsx --test --test-name-pattern "local and Flux strategies share explicit" test/local-environment.contracts.test.ts` | PASS (1 case) | Does not run local installer or cluster |
+| Same targeted local/Flux contract test after rebase onto `95463b9` | PASS (1 case) | Confirms the resolved installer retains both local egress configuration and shared Flux/local image settings |
+| `bash test/flux-manifests.sh` | PASS | Kustomize render only; no cluster API mutation |
+| `bash test/openbao-host-manager.sh` | PASS | Fake systemd/Nix adapter; host service not activated |
+| `corepack pnpm run test:affected` | FAIL in Windows linked worktree | Existing Bifröst/local-environment tests failed because of Bash/CRLF and Windows-to-WSL Git metadata; rerun Linux CI is required |
+| `corepack pnpm run verify:pr` | FAIL at `test:affected` in Windows | Strict typecheck and impact-selector self-test passed; affected tests encountered the same Windows Bash/CRLF/Git metadata limitations, so subsequent bounded gates did not run in this command |
+| `pnpm run check:arch`, `pnpm run test:arch-rules`, `pnpm run check:reviewable-pr-docs` | PASS | Architecture lint and reviewable Markdown policy; not live architecture acceptance |
+| `actionlint` and `zizmor --offline` on both new workflows | PASS; no findings | Pinned local tools; exact-head hosted Actions remain pending |
+| Hosted `workflow-security` on first exact PR head | FAIL on ShellCheck SC2129/SC2016 in the image workflow; fixed and rerun locally | The affected workflow/security jobs will rerun on the next pushed head |
+| Hosted image selector on the same initial PR head | FAIL closed on two new Flux-only manifest paths; both are now classified as non-image inputs and covered by the docs/deployment-only selector case | The selector and downstream jobs will rerun on the next pushed head |
+| Hosted Nix devShell on first workflow execution | The standalone Nix profile-generation test passed, but devShell evaluation stopped because Nix ShellCheck rejected command-substitution assignments combined with `readonly` in the OpenBao host manager (SC2155) | The manager now declares and assigns these paths separately; the Nix unit and shell jobs will rerun on the next pushed head |
+| Hosted ACE PR image build on the same initial PR head | FAIL: Dockerfile requires the compiled `dist/` tree, but the workflow had only installed locked dependencies | Both ACE PR/main image jobs now run `npm run build` before BuildKit; CI will rerun on the next pushed head |
+| `test/local-environment.lifecycle.sh`, `test/openbao-host-unit.sh` | NOT RUN successfully | WSL cannot resolve this Windows linked worktree Git metadata; Linux CI jobs are configured |
+| `scripts/bootstrap-openbao-local.sh`, `scripts/bootstrap-flux-local.sh` | NOT RUN (live) | These initialize host secrets or mutate the actual local cluster; only syntax/static review is appropriate in this implementation turn |
+| Hosted image build, GitHub App digest PR, GHCR pull, live OpenBao/Flux acceptance | NOT RUN | Requires owner-configured App secrets/packages and the operator's host/cluster action |
+
+## Independent implementation reviews
+
+| Review | Result | Evidence / limit |
+| --- | --- | --- |
+| BUILD | PASS for static implementation | Input paths match actual ACE/Bifröst build contexts; target and digest selectors are tested; rendered Flux resources pin immutable digests; OpenBao host manager and changed workflows have focused checks. Actual OCI publication and Nix unit evaluation are pending Linux CI. |
+| ARCH | PASS for the accepted target | Strategy dispatch is by registered target key; only `local-k3s` is claimed; Flux owns workloads after explicit adoption; Nix owns host OpenBao; no CI cluster credential or local/remote branch behavior was added to the shared contract. |
+| SEC | PASS for static controls | Workflows have least permissions split between PR builds and trusted publication; App token scope, protected merge, secret handling, host trust boundary and active-digest retention are documented; actionlint/zizmor report no findings. Live credential and recovery controls remain unverified. |
+| PLAN | PASS with external setup gates | All six accepted phases have implementation or evidence entries; no KMS or live activation was introduced. App installation/secrets, GHCR visibility, exact-head hosted checks and local host/cluster acceptance remain open. |

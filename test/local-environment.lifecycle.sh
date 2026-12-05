@@ -767,6 +767,11 @@ HELM
 set -euo pipefail
 printf 'kubectl %s\n' "$*" >>"$ACE_LOCAL_HELM_TEST_LOG"
 case "$*" in
+  *'get configmap ace-deployment-owner'*)
+    if [[ -f "$ACE_LOCAL_TEST_ROOT/deployment-owner-strategy" ]]; then
+      cat -- "$ACE_LOCAL_TEST_ROOT/deployment-owner-strategy"
+    fi
+    ;;
   *'get namespace ace-local --ignore-not-found -o name'*)
     if [[ -f "$ACE_LOCAL_TEST_ROOT/kubernetes-namespaces/ace-local" ]]; then
       printf '%s\\n' 'namespace/ace-local'
@@ -845,6 +850,26 @@ KUBECTL
       ACE_LOCAL_HELM_TEST_LOG="$helm_log" ACE_LOCAL_HELM_TEST_RELEASE_DIR="$release_state_dir" \
       bash "$repository_root/scripts/local-helm-environment.sh" "$@"
   }
+
+  mkdir -p "$test_root/kubernetes-namespaces"
+  touch "$test_root/kubernetes-namespaces/ace-local"
+  printf '%s\n' flux-kustomize >"$test_root/deployment-owner-strategy"
+  local strategy_output
+  if strategy_output="$(run_local_helm install 2>&1)"; then
+    fail 'manual Helm install unexpectedly ran against a Flux-managed target'
+  fi
+  [[ "$strategy_output" == *'Flux GitOps strategy owns this target'* ]] \
+    || fail "install did not report the active Flux strategy: $strategy_output"
+  ! grep -q '^helm .*upgrade --install ' "$helm_log" \
+    || fail 'manual installer changed Helm releases before detecting Flux ownership'
+  if strategy_output="$(run_local_helm uninstall 2>&1)"; then
+    fail 'manual Helm uninstall unexpectedly ran against a Flux-managed target'
+  fi
+  [[ "$strategy_output" == *'Flux GitOps strategy owns this target'* ]] \
+    || fail "uninstall did not report the active Flux strategy: $strategy_output"
+  ! grep -q '^helm .*uninstall ' "$helm_log" \
+    || fail 'manual uninstaller removed Helm releases before detecting Flux ownership'
+  rm -- "$test_root/deployment-owner-strategy"
 
   mkdir -p "$test_root/kubernetes-secrets"
   printf '%s\n' foreign-owner >"$test_root/kubernetes-secrets/ace-bifrost-context"

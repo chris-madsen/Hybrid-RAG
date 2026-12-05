@@ -204,6 +204,30 @@ assert_secret_owner() {
   fi
 }
 
+assert_deployment_target() {
+  local operation="$1" namespace_resource strategy_output
+  if ! namespace_resource="$(kubectl --kubeconfig "$kubeconfig" get namespace "$namespace" --ignore-not-found -o name 2>&1)"; then
+    printf 'Unable to inspect deployment target ownership; preserving cluster resources: %s\n' "$namespace_resource" >&2
+    return 1
+  fi
+  [[ -n "$namespace_resource" ]] || return 0
+  if ! strategy_output="$(kubectl --kubeconfig "$kubeconfig" --namespace "$namespace" get configmap ace-deployment-owner --ignore-not-found -o jsonpath='{.data.strategy}' 2>&1)"; then
+    printf 'Unable to inspect deployment strategy; preserving cluster resources: %s\n' "$strategy_output" >&2
+    return 1
+  fi
+  case "$strategy_output" in
+    ''|local-helm) ;;
+    flux-kustomize)
+      printf 'Refusing to %s local Helm resources: Flux GitOps strategy owns this target.\n' "$operation" >&2
+      return 1
+      ;;
+    *)
+      printf 'Refusing to %s local Helm resources: unknown deployment strategy %s.\n' "$operation" "$strategy_output" >&2
+      return 1
+      ;;
+  esac
+}
+
 remove_release() {
   local release="$1" status_output
   if status_output="$(helm "${helm_args[@]}" status "$release" 2>&1)"; then
@@ -326,6 +350,9 @@ install_local_helm_environment() {
   yaml_allowed_llm_streaming_routes="$(jq -rn --arg value "$context_allowed_llm_streaming_routes_json" '$value | @json | .[1:-1]')"
   env \
     ACE_LOCAL_IMAGE_TAG="$image_tag" \
+    ACE_BIFROST_IMAGE_REPOSITORY='ace-local/bifrost-subscriber' \
+    ACE_ACE_IMAGE_REPOSITORY='ace-local/ace' \
+    ACE_IMAGE_PULL_POLICY=Never \
     ACE_LOCAL_WORKSPACE_ROOT="$yaml_workspace_root" \
     ACE_LOCAL_WORKSPACE_ID="$ACE_LOCAL_WORKSPACE_ID" \
     ACE_LOCAL_WORKSPACE_CONTAINER_ROOT="$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT" \
@@ -337,7 +364,7 @@ install_local_helm_environment() {
     ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON="$yaml_allowed_llm_destinations" \
     ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON="$yaml_allowed_llm_data_classes" \
     ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON="$yaml_allowed_llm_streaming_routes" \
-    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE \$ACE_CONTEXT_EXTERNAL_LLM_OPT_IN \$ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON \$ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON \$ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON \$ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON \$ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON" \
+    envsubst "\$ACE_LOCAL_IMAGE_TAG \$ACE_BIFROST_IMAGE_REPOSITORY \$ACE_ACE_IMAGE_REPOSITORY \$ACE_IMAGE_PULL_POLICY \$ACE_LOCAL_WORKSPACE_ROOT \$ACE_LOCAL_WORKSPACE_ID \$ACE_LOCAL_WORKSPACE_CONTAINER_ROOT \$ACE_LOCAL_GIT_COMMON_DIR \$ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE \$ACE_CONTEXT_EXTERNAL_LLM_OPT_IN \$ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON \$ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON \$ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON \$ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON \$ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON" \
       <"$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in" >"$values_temporary"
   helm "${helm_args[@]}" upgrade --install bifrost "$bifrost_chart" \
     --values "$values_temporary" --labels "$ownership_label" --wait --timeout 10m --force-conflicts
@@ -367,4 +394,5 @@ declare -Ar LOCAL_HELM_ACTIONS=(
   [install]=install_local_helm_environment
   [uninstall]=uninstall_local_helm_environment
 )
+assert_deployment_target "$action"
 "${LOCAL_HELM_ACTIONS[$action]}"

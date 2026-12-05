@@ -121,6 +121,11 @@ jobs:
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           bash test/local-environment.native-profile.sh
+      - name: Verify OpenBao host unit and idempotent credential lifecycle
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          bash test/openbao-host-unit.sh
+          bash test/openbao-host-manager.sh
 
   contracts:
     name: Focused TypeScript and contracts
@@ -170,6 +175,10 @@ jobs:
           git diff --exit-code -- package.json package-lock.json
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh
+      - name: Render Flux target manifests without applying them to a cluster
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh
       - name: Install pinned native Codebase Memory code-intelligence provider
         run: |
           set -euo pipefail

@@ -144,6 +144,8 @@ Full deterministic verification includes runtime provenance generation, which is
 
 Use the [configuration matrix](docs/operations/ace-configuration-and-readiness-matrix.md) for the supported local setup. Native code discovery uses the original CBM tools, skill and hooks in Hermes; ACE does not run an automatic code retrieval or projection path.
 
+For pull-based deployment to the local k3s target, see the [GitOps/OpenBao runbook](docs/operations/gitops-deployment.md). Nix/systemd manages host OpenBao; Flux reconciles Kubernetes workloads after explicit cluster adoption. Image publication and digest promotion require the repository-scoped GitHub App secrets described in that runbook.
+
 ### Local policy RPC and Bifröst
 
 The authenticated loopback context v3 service is an internal policy boundary used by the colocated Bifröst plugin. It admits the original Responses request without changing its body and authorizes physical provider attempts; it is not a Hermes endpoint or a CBM retrieval provider. Supply the process-to-process secret securely and bind the RPC to loopback. Configure Hermes with the Bifröst `/chatgpt_passthrough/backend-api/codex` SDK base prefix, never the ACE RPC or a direct provider endpoint.

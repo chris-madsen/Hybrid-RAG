@@ -74,6 +74,8 @@ let
   pnpm = import ./pnpm.nix { inherit pkgs; };
 
   helm = pkgs.kubernetes-helm;
+  flux = pkgs.fluxcd;
+  openbao = pkgs.openbao;
   bifrostNode = pkgs.nodejs_26;
   bifrostMuslCompiler = pkgs.pkgsMusl.stdenv.cc;
 
@@ -113,6 +115,111 @@ let
     { name = "ace-local-k3s.service"; path = k3sUnit; }
   ];
 
+  openbaoConfig = pkgs.writeText "ace-openbao.hcl" ''
+    ui = false
+    api_addr = "http://127.0.0.1:8200"
+
+    storage "raft" {
+      path = "/var/lib/ace-openbao/data"
+      node_id = "ace-openbao-local"
+    }
+
+    listener "tcp" {
+      address = "127.0.0.1:8200"
+      tls_disable = true
+    }
+
+    seal "static" {
+      current_key_id = "ace-host-static-v1"
+      current_key = "file:///run/credentials/ace-openbao.service/seal-key"
+    }
+  '';
+
+  openbaoUnit = pkgs.writeText "ace-openbao.service" ''
+    [Unit]
+    Description=ACE host OpenBao service
+    Wants=network-online.target
+    After=network-online.target
+    Before=ace-local-k3s.service
+
+    [Service]
+    Type=notify
+    DynamicUser=yes
+    StateDirectory=ace-openbao
+    StateDirectoryMode=0700
+    RuntimeDirectory=ace-openbao
+    RuntimeDirectoryMode=0700
+    LoadCredentialEncrypted=seal-key:/etc/ace/openbao/seal-key.cred
+    ExecStart=${openbao}/bin/bao server -config=${openbaoConfig}
+    Restart=on-failure
+    RestartSec=5s
+    UMask=0077
+    AmbientCapabilities=CAP_IPC_LOCK
+    CapabilityBoundingSet=CAP_IPC_LOCK
+    LimitMEMLOCK=infinity
+    NoNewPrivileges=true
+    ProtectSystem=strict
+    ProtectHome=true
+    PrivateTmp=true
+    ProtectKernelTunables=true
+    ProtectKernelModules=true
+    ProtectControlGroups=true
+    RestrictSUIDSGID=true
+    LockPersonality=true
+    MemoryDenyWriteExecute=true
+    RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+    [Install]
+    WantedBy=multi-user.target
+  '';
+
+  openbaoAgentUnit = pkgs.writeText "ace-openbao-agent@.service" ''
+    [Unit]
+    Description=ACE OpenBao host credential agent for %i
+    Requires=ace-openbao.service
+    After=ace-openbao.service
+
+    [Service]
+    Type=simple
+    User=%i
+    Environment=HOME=%h
+    LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred
+    LoadCredentialEncrypted=secret-id:/etc/ace/openbao/agent-secret-id.cred
+    ExecStart=${openbao}/bin/bao agent -config=/etc/ace/openbao/agent-%i.hcl
+    Restart=always
+    RestartSec=5s
+    UMask=0077
+    NoNewPrivileges=true
+    ProtectSystem=strict
+    ProtectHome=read-only
+    ReadWritePaths=%h/.config/ace
+    PrivateTmp=true
+    ProtectKernelTunables=true
+    ProtectKernelModules=true
+    ProtectControlGroups=true
+    RestrictSUIDSGID=true
+    LockPersonality=true
+    MemoryDenyWriteExecute=true
+    RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+    IPAddressDeny=any
+    IPAddressAllow=localhost
+
+    [Install]
+    WantedBy=multi-user.target
+  '';
+
+  openbaoWorkspaceTemplate = pkgs.writeText "ace-openbao-workspace-key.ctmpl" ''
+    {{- with secret "kv/data/ace/local/hermes-routing" -}}
+    {{ .Data.data.workspace-routing-key }}
+    {{- end -}}
+  '';
+
+  openbaoServiceBundle = pkgs.linkFarm "ace-openbao-service" [
+    { name = "ace-openbao.service"; path = openbaoUnit; }
+    { name = "ace-openbao-agent@.service"; path = openbaoAgentUnit; }
+    { name = "ace-openbao-workspace-key.ctmpl"; path = openbaoWorkspaceTemplate; }
+  ];
+
   manager = pkgs.writeShellApplication {
     name = "ace-local-environment-manager";
     runtimeInputs = [
@@ -131,6 +238,18 @@ let
       readonly ACE_LOCAL_EXPECTED_K3S_UNIT_SHA256="${builtins.hashString "sha256" (builtins.readFile k3sUnit)}"
       readonly ACE_LOCAL_EXPECTED_K3S_VERSION="v${pkgs.k3s_1_37.version}"
       ${builtins.readFile ../scripts/local-environment-root.sh}
+    '';
+  };
+
+  openbaoHostManager = pkgs.writeShellApplication {
+    name = "ace-openbao-host-manager";
+    runtimeInputs = [ pkgs.coreutils pkgs.findutils pkgs.gnugrep pkgs.util-linux pkgs.nix ];
+    text = ''
+      readonly ACE_OPENBAO_EXPECTED_BUNDLE="${openbaoServiceBundle}"
+      readonly ACE_OPENBAO_EXPECTED_UNIT="${openbaoUnit}"
+      readonly ACE_OPENBAO_EXPECTED_AGENT_UNIT="${openbaoAgentUnit}"
+      readonly ACE_OPENBAO_EXPECTED_WORKSPACE_TEMPLATE="${openbaoWorkspaceTemplate}"
+      ${builtins.readFile ../scripts/openbao-host-manager.sh}
     '';
   };
 
@@ -154,6 +273,9 @@ let
       pkgs.k3s_1_37
       pkgs.kubectl
       helm
+      flux
+      openbao
+      openbaoHostManager
       pkgs.shellcheck
       pkgs.buildkit
       manager
@@ -183,5 +305,5 @@ let
   };
 in
 {
-  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell helm k3sUnit manager serviceBundle pnpm;
+  inherit bifrostMuslCompiler bifrostNode codebaseMemoryCli devShell flux helm k3sUnit manager openbaoAgentUnit openbaoHostManager openbaoServiceBundle openbaoUnit openbaoWorkspaceTemplate serviceBundle pnpm;
 }

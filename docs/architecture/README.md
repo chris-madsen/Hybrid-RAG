@@ -1,6 +1,6 @@
 # ACE Architecture Description
 
-**AD identifier:** ACE-AD-001 · **Edition:** 1.4 · **Baseline:** main@b279090 after PR #424, with the native-only cutover and local Linux deployment target; provider, agent and benchmark acceptance remain separate.
+**AD identifier:** ACE-AD-001 · **Edition:** 1.6 · **Baseline:** native Hermes/CBM integration plus target-keyed local-k3s Flux and host OpenBao implementation; live host and cluster acceptance remain separate.
 
 This architecture description is organized using the concepts of [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html), Software, systems and enterprise — Architecture description. It describes the software system and its environment, rather than prescribing a different development methodology. The [clause-by-clause assessment](conformance.md) records the internal evaluation, including unresolved architecture evidence. It is not third-party certification.
 
@@ -17,6 +17,7 @@ This architecture description is organized using the concepts of [ISO/IEC/IEEE 4
 | [Runtime and integration](views/runtime.md) | Native CBM discovery, unchanged-body policy admission and per-attempt authorization |
 | [Security and privacy](views/security.md) | Trust boundaries, controls and denied behavior |
 | [Deployment and operations](views/deployment.md) | Processes, infrastructure, recovery and operational readiness |
+| [GitOps deployment runbook](../operations/gitops-deployment.md) | GitHub App setup, host OpenBao bootstrap and local Flux adoption |
 | [Quality and assurance](views/quality.md) | Fitness functions, verification scopes and benchmark acceptance |
 | [Evolution and governance](views/governance.md) | Decisions, change control and architecture maintenance |
 | [Correspondences](correspondences.md) | Cross-view relationships, invariants, source/contract and evidence references |
@@ -29,7 +30,7 @@ The detailed design records are maintained as English-language supporting logica
 
 - [Strategic DDD](01-strategic-ddd.md), [Event Storming](02-event-storming.md), [Tactical DDD](03-tactical-ddd.md), [FSM workflows](04-fsm-workflows.md).
 - [Contracts and deployment](05-contracts-and-deployment.md), [traceability and review](06-traceability-and-review.md), [architecture fitness contracts](07-architecture-fitness-contracts.md).
-- [Original product requirements](../references/PRD-v1.0.md) and [ADR register](../references/ADR-000-decision-register.md).
+- [Original product requirements](../references/PRD-v1.0.md), [ADR register](../references/ADR-000-decision-register.md) and [ADR-022 deployment decision](../references/ADR-022-pull-based-gitops-and-host-openbao.md).
 - [Runtime composition and verification boundary](../operations/current-architecture.md), [testing strategy](../operations/testing-strategy.md), [operational SDLC](../operations/ai-assisted-sdlc.md).
 - [OpenSpec 013](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md) and [OpenSpec 014](../../openspec/changes/014-ace-audit-reliability-remediation/tasks.md).
 

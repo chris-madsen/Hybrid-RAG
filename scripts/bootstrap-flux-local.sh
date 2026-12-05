@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly repository_root
+target_key="${ACE_DEPLOYMENT_TARGET:-local-k3s}"
+readonly target_key
+target_json="$(node "$repository_root/scripts/deployment-plan.mjs" resolve-target "$target_key")"
+strategy="$(jq -er '.strategyKind' <<<"$target_json")"
+[[ "$strategy" == 'flux-kustomize' ]] \
+  || { printf 'Target %s uses unsupported Flux bootstrap strategy: %s\n' "$target_key" "$strategy" >&2; exit 2; }
+node "$repository_root/scripts/deployment-plan.mjs" validate-images "$target_key" >/dev/null
+cluster_path="$(jq -er '.clusterPath' <<<"$target_json")"
+[[ "$cluster_path" =~ ^infra/k8s/flux/clusters/[A-Za-z0-9._/-]+$ ]] \
+  || { printf '%s\n' 'Deployment target cluster path is invalid.' >&2; exit 2; }
+cluster_dir="$repository_root/$cluster_path"
+[[ -d "$cluster_dir" && ! -L "$cluster_dir" ]] \
+  || { printf 'Deployment target cluster directory is unavailable: %s\n' "$cluster_path" >&2; exit 2; }
+
+kubeconfig="${KUBECONFIG:-$HOME/.config/ace/local-kubeconfig}"
+[[ "$kubeconfig" == "$HOME/.config/ace/local-kubeconfig" \
+  && -f "$kubeconfig" && ! -L "$kubeconfig" && -O "$kubeconfig" \
+  && "$(stat -c '%a' "$kubeconfig")" == 600 ]] \
+  || { printf '%s\n' 'GitOps bootstrap requires the ACE-owned mode-0600 local kubeconfig.' >&2; exit 2; }
+manager="$(command -v ace-local-environment-manager 2>/dev/null || true)"
+[[ -n "$manager" && "$manager" == /nix/store/* && -x "$manager" ]] \
+  || { printf '%s\n' 'Enter the pinned Nix devShell before bootstrapping Flux.' >&2; exit 2; }
+expected_kubeconfig_sha="$(sudo -n -- "$manager" verify-helm-target "$(id -u)" "$(id -g)" "$HOME")"
+actual_kubeconfig_sha="$(sha256sum -- "$kubeconfig" | awk '{print $1}')"
+[[ "$expected_kubeconfig_sha" == "$actual_kubeconfig_sha" ]] \
+  || { printf '%s\n' 'Kubeconfig does not match the ACE-owned local target.' >&2; exit 2; }
+api_server="$(kubectl --kubeconfig "$kubeconfig" config view --minify -o json | jq -er '.clusters[0].cluster.server')"
+[[ "$api_server" =~ ^https://(127\.0\.0\.1|localhost):[0-9]+$ ]] \
+  || { printf '%s\n' 'Flux bootstrap is restricted to the ACE-owned loopback k3s API.' >&2; exit 2; }
+
+[[ -f /etc/ace/openbao/local-bootstrap.complete && ! -L /etc/ace/openbao/local-bootstrap.complete ]] \
+  || { printf '%s\n' 'Run make bootstrap-openbao-local and complete its one-time auth setup first.' >&2; exit 2; }
+bao_status_file="$(mktemp "${TMPDIR:-/tmp}/ace-openbao-status.XXXXXX")"
+trap 'rm -f -- "$bao_status_file"' EXIT
+BAO_ADDR=http://127.0.0.1:8200 bao status -format=json >"$bao_status_file"
+jq -e '.initialized == true and .sealed == false' "$bao_status_file" >/dev/null \
+  || { printf '%s\n' 'OpenBao must be initialized and unsealed before Flux bootstrap.' >&2; exit 2; }
+
+verify_safe_adoption() {
+  local namespace_resource='' marker_strategy='' output owner release secret_owner
+  if namespace_resource="$(kubectl --kubeconfig "$kubeconfig" get namespace ace-local --ignore-not-found -o name)" \
+    && [[ -n "$namespace_resource" ]]; then
+    marker_strategy="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get configmap ace-deployment-owner \
+      --ignore-not-found -o jsonpath='{.data.strategy}')"
+  fi
+  if [[ -n "$marker_strategy" ]]; then
+    [[ "$marker_strategy" == flux-kustomize ]] \
+      || { printf 'Target is already owned by an unknown deployment strategy: %s\n' "$marker_strategy" >&2; exit 2; }
+    return 0
+  fi
+  [[ -n "$namespace_resource" ]] || return 0
+  for release in ace-local-state falkordb bifrost; do
+    if output="$(helm --kubeconfig "$kubeconfig" --namespace ace-local get metadata "$release" --output json 2>&1)"; then
+      owner="$(jq -er '.labels["ace.local/managed-by"] // ""' <<<"$output")"
+      [[ "$owner" == ace-local-environment ]] \
+        || { printf 'Refusing to adopt unowned Helm release %s.\n' "$release" >&2; exit 2; }
+    elif [[ "$output" != *'release: not found'* ]]; then
+      printf 'Unable to inspect Helm release %s; preserving cluster resources.\n' "$release" >&2
+      exit 2
+    fi
+  done
+  if secret_owner="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get secret ace-bifrost-context \
+    --ignore-not-found -o jsonpath='{.metadata.labels.ace\.local/managed-by}')"; then
+    [[ -z "$secret_owner" || "$secret_owner" == ace-local-environment ]] \
+      || { printf '%s\n' 'Refusing to adopt an unowned ACE-to-Bifrost Secret.' >&2; exit 2; }
+  else
+    printf '%s\n' 'Unable to inspect the ACE-to-Bifrost Secret; preserving cluster resources.' >&2
+    exit 2
+  fi
+}
+verify_safe_adoption
+
+workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
+[[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
+  || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ROOT must be an absolute, existing non-symlink directory.' >&2; exit 2; }
+workspace_root="$(realpath -e -- "$workspace_root_input")"
+[[ -O "$workspace_root" && "$(git -C "$workspace_root" rev-parse --show-toplevel 2>/dev/null)" == "$workspace_root" ]] \
+  || { printf '%s\n' 'The selected workspace must be an operator-owned Git checkout root.' >&2; exit 2; }
+workspace_id="${ACE_LOCAL_WORKSPACE_ID:-ace-local-workspace-v2}"
+[[ "$workspace_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]] \
+  || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ID is invalid.' >&2; exit 2; }
+if [[ "$workspace_id" == ace-local-workspace-v2 ]]; then
+  workspace_container_root='/workspace/Hybrid-RAG'
+else
+  workspace_root_digest="$(printf '%s' "$workspace_root" | sha256sum | cut -d ' ' -f1)"
+  workspace_container_root="/workspace/ace-$workspace_id-$workspace_root_digest"
+fi
+git_common_dir="$(git -C "$workspace_root" rev-parse --path-format=absolute --git-common-dir)"
+git_common_dir="$(realpath -e -- "$git_common_dir")"
+[[ -d "$git_common_dir" && ! -L "$git_common_dir" && -O "$git_common_dir" ]] \
+  || { printf '%s\n' 'The selected Git common directory is not safely owned.' >&2; exit 2; }
+native_trusted="${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false}"
+[[ "$native_trusted" == true || "$native_trusted" == false ]] \
+  || { printf '%s\n' 'ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false.' >&2; exit 2; }
+
+temporary="$(mktemp -d "${TMPDIR:-/tmp}/ace-flux-bootstrap.XXXXXX")"
+trap 'rm -rf -- "$temporary"; rm -f -- "$bao_status_file"' EXIT
+chmod 700 "$temporary"
+flux install --export --namespace=flux-system >"$temporary/flux-components.yaml"
+kubectl --kubeconfig "$kubeconfig" apply -f "$temporary/flux-components.yaml"
+kubectl --kubeconfig "$kubeconfig" wait --namespace flux-system --for=condition=Available \
+  deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller \
+  --timeout=5m
+
+kubectl --kubeconfig "$kubeconfig" apply -f "$cluster_dir/namespace.yaml"
+kubectl --kubeconfig "$kubeconfig" apply -f "$cluster_dir/deployment-owner.yaml"
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system create configmap ace-local-target \
+  --from-literal="ACE_LOCAL_WORKSPACE_ROOT=$workspace_root" \
+  --from-literal="ACE_LOCAL_WORKSPACE_ID=$workspace_id" \
+  --from-literal="ACE_LOCAL_WORKSPACE_CONTAINER_ROOT=$workspace_container_root" \
+  --from-literal="ACE_LOCAL_GIT_COMMON_DIR=$git_common_dir" \
+  --from-literal="ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE=$native_trusted" \
+  --dry-run=client -o yaml \
+  | kubectl --kubeconfig "$kubeconfig" apply -f -
+kubectl --kubeconfig "$kubeconfig" apply -k "$cluster_dir/flux-system"
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
+  --for=condition=Ready gitrepositories.source.toolkit.fluxcd.io/hybrid-rag --timeout=5m
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
+  --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/flux-system --timeout=5m
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
+  --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/ace-local-infrastructure --timeout=10m
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
+  --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/ace-local-secrets --timeout=10m
+kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
+  --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/ace-local-apps --timeout=15m
+
+flux --version
+flux get kustomizations --namespace flux-system
+printf 'Flux is installed for target %s; workload reconciliation follows the pinned Git digests.\n' "$target_key"
