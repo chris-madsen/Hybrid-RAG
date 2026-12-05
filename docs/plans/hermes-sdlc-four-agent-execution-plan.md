@@ -21,7 +21,7 @@ Non-negotiable rules:
 
 The checked repository documents identify Hermes v0.22.3, upstream SHA `5b147ab036d6d19131bff8d20701b5001eab844a` (see [exact child workspace](../operations/hermes-exact-child-workspace.md)). Verify the effective installed revision, existing patches and installer before making any compatibility claim. Existing seams: `integrations/hermes/ace-workspace-routing/`, `integrations/hermes/k3s-task-shell/`, `patches/hermes/`, `scripts/install-hermes-worktree-routing.py`, `scripts/hermes-task-runtime-probe.py`, `scripts/hermes-sdk-route-smoke.py`, `scripts/git-worktree-lifecycle.mjs`, `scripts/qualify-pnpm-worktrees.sh`, `scripts/sdlc-preflight.mjs`, `scripts/ace-phase-plan-check.mjs`, existing tests and CI. Discover exact test owners and code symbols at R; these paths are research entry points, not orders to rewrite them.
 
-At planning time [PR #443](https://github.com/chris-madsen/Hybrid-RAG/pull/443) is open and overlaps local opt-in egress, Hermes Codex route, native CBM source isolation and K3s. Its body reports separate source-view evidence but shared mutable-worktree isolation NOT_CERTIFIED; K3S-10 FAIL at the cited tested SHA; provider/Harbor acceptance is not established. Treat that as a reported result, not newly reproduced evidence. Agent D owns overlap assessment, reads current PR diff/checks/head and coordinates reuse or dependency; no duplicate implementation, no unilateral merge or adoption of unapproved PR code as the implementation baseline. Read-only inspection of its exact head or separately authorized disposable qualification is permitted; keep the evidence and source identity distinct. Also recheck [G11 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md), #408 and [readiness matrix](../operations/ace-configuration-and-readiness-matrix.md). Refresh main and open PRs at every handoff.
+When the plan was first written [PR #443](https://github.com/chris-madsen/Hybrid-RAG/pull/443) was open and overlapped local opt-in egress, Hermes Codex route, native CBM source isolation and K3s. Its body reports separate source-view evidence but shared mutable-worktree isolation NOT_CERTIFIED; K3S-10 FAIL at the cited tested SHA; provider/Harbor acceptance is not established. The PR subsequently merged at 95463b9e1a8bcc02158e4cb81ed2b1df4dec023a; treat its findings as reported evidence scoped to the tested revision, not newly reproduced or production-certified evidence. Agent D owns overlap assessment, reads current PR diff/checks/head and coordinates reuse or dependency; no duplicate implementation, no unilateral merge or adoption of unapproved PR code as the implementation baseline. Read-only inspection of its exact head or separately authorized disposable qualification is permitted; keep the evidence and source identity distinct. Also recheck [G11 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md), #408 and [readiness matrix](../operations/ace-configuration-and-readiness-matrix.md). Refresh main and open PRs at every handoff.
 
 ## 2. Four workstreams
 
@@ -110,12 +110,12 @@ Define bounded goal/verification/retry/learning policy using existing native con
 4. Hand C all transition entry points, D workspace/worker launch details and A supported API surface.
 
 ### B-I (H04, once authorized)
-Own canonical-plan → native-board projection and reconciliation only. Map stable change/phase identity to a native card and distinguish its individual attempt/claim epochs; do not create another card per retry. Type code prerequisite, integration/acceptance and conflicting-write/resource relationships; only release code on genuine source prerequisites, and hold dependent integration/acceptance separately. Reconcile native card creation and edge publication so partially projected work cannot be dispatched before its protected plan/scope/dependency checks hold. Validate missing IDs, cycles, duplicate AC ownership, stale inputs, invalid refs and conflicting parallel writes. Use only native supported ready/claim/link/lane/dispatch primitives. No extra task ledger or generic auto-decomposition for governed tasks. Reject unauthorized card or edge changes; plan correction goes to A with affected hashes. Ensure idempotent partial projection/restart without duplicate cards/edges or external side effects. Keep task completion under C's protected admission.
+Own canonical-plan → native-board projection and reconciliation only. Map stable change/phase/milestone identity to one native card within an immutable protected board epoch; split code from acceptance when their dependencies differ, retaining one canonical phase brief and AC owner and distinguish its individual attempt/claim epochs; do not create another card per retry. Retain the native ID mapping across resume; reject lost/replaced graphs instead of silently recreating them. A deliberate material replan requires a newly authorized board epoch, not automatic repair. Type code prerequisite, integration/acceptance and conflicting-write/resource relationships; only release code on genuine source prerequisites, and hold dependent integration/acceptance separately. Reconcile native card creation and edge publication so partially projected work cannot be dispatched before its protected plan/scope/dependency checks hold. Validate missing IDs, cycles, duplicate AC ownership, stale inputs, invalid refs and conflicting parallel writes. Use only native supported ready/claim/link/lane/dispatch primitives. No extra task ledger or generic auto-decomposition for governed tasks. Reject unauthorized card or edge changes; plan correction goes to A with affected hashes. Ensure idempotent partial projection/restart without duplicate cards/edges or external side effects. Keep task completion under C's protected admission.
 
 RED/GREEN: cycle/missing edge/missing AC, duplicate keys, overlap, stale contract, partial creation interrupted at each native mutation, replay, unknown card, stale attempt, blocked predecessor, independent offline child ready on stable contract while integration remains blocked. Show exact native operational state, not just adapter doubles.
 
 ### B follow-on (H08 / H10)
-After H07, qualify three interchangeable eligible slots: start independent cards simultaneously, complete one via deterministic barrier while another is still running, observe next ready card claimed before unrelated completion. Test role/resource restrictions, cancel, crash, lost claim, recovery, duplicate dispatch, no eligible work, critical-path priority where supported. No sleeps as proof of concurrency. Provide native trace and timestamps/events. Pair with D on integration and C on gates. H10 qualify independent A/B card graph, same frozen inputs, no shared candidate visibility, the synthesis role (Agent A in this allocation) alone writes canonical artifacts; fallback to sequential isolation if native parallel isolation cannot be guaranteed.
+After H07, qualify three eligible slots: start independent cards simultaneously, complete one via deterministic barrier while another is still running, observe next ready card claimed before unrelated completion. The pinned dispatcher spawns receipt clients; actual execution is inside the assigned local profile owner. Controlled subprocess fixtures establish native dispatcher behavior only; runtime acceptance requires overlap of actual owner-side sessions, exact profile/worktree compatibility, and release of physical execution capacity, not merely receipt-client PIDs. Test role/resource restrictions, cancel, crash, lost claim, recovery, duplicate dispatch, no eligible work, critical-path priority where supported. No sleeps as proof of concurrency. Provide native trace and timestamps/events. Pair with D on integration and C on gates. H10 qualify independent A/B card graph, same frozen inputs, no shared candidate visibility, the synthesis role (Agent A in this allocation) alone writes canonical artifacts; fallback to sequential isolation if native parallel isolation cannot be guaranteed.
 
 ## 6. Agent C — Protected transitions, evidence and independent review
 
@@ -176,17 +176,17 @@ Start each branch by reading current main and overlap, use existing worktree pre
 The commands below are present in package.json at the planning baseline; verify the current runner, dependency install and arguments at each phase. Invoke the bounded PR gate with pnpm as required by AGENTS.md, and preserve documented npm-only boundaries. Existing scripts internally invoke npm; follow the repository's pinned pnpm and documented npm-only boundaries; do not rewrite scripts simply to standardize command spelling. Commands are examples of invocations to record, not results from this plan.
 
 ```bash
-npm run sdlc:preflight -- --tier T2 --stage research --json
-npm run worktree:preflight -- --task-id <stage-or-phase-id> --json
-npm run check:sdd-prepare -- --change <canonical-change> --tier T2 --json
-npm run check:ace-phase-plan -- --change <canonical-change> --phase <phase-id> --json
-npm run test:sdlc-preflight
-npm run test:ace-sdlc-pipeline
-npm run test:ace-plan-refinement
-npm run test:sdlc-stage-trial
-npm run test:sdd-prepare
-npm run test:cbm-native-contracts
-npm run test:affected
+pnpm run sdlc:preflight -- --tier T2 --stage research --json
+pnpm run worktree:preflight -- --task-id <stage-or-phase-id> --json
+pnpm run check:sdd-prepare -- --change <canonical-change> --tier T2 --json
+pnpm run check:ace-phase-plan -- --change <canonical-change> --phase <phase-id> --json
+pnpm run test:sdlc-preflight
+pnpm run test:ace-sdlc-pipeline
+pnpm run test:ace-plan-refinement
+pnpm run test:sdlc-stage-trial
+pnpm run test:sdd-prepare
+pnpm run test:cbm-native-contracts
+pnpm run test:affected
 pnpm run verify:pr
 ```
 
