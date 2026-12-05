@@ -252,7 +252,32 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert not contains_symbol(graph(renamed), renamed)
         exact_source(marker, old_function)
         observations.append(observe("edit_then_revert"))
+
+        branched = marker + "_alternate_branch"
+        branch_function = f"def {branched}():\n    return 4\n"
+        branch_call = f"def ace_fixture_caller():\n    return {branched}()\n"
+        alternate = source.replace(old_function, branch_function, 1).replace(old_call, branch_call, 1)
+        run(["git", "switch", "-c", "ace-native-freshness-alternate"], cwd=checkout)
+        fixture.write_text(alternate, encoding="utf-8")
+        run(["git", "add", "fixture.py"], cwd=checkout)
+        run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+             "commit", "-qm", "alternate fixture branch"], cwd=checkout)
+        refresh()
+        assert not contains_symbol(graph(marker), marker)
+        assert contains_symbol(graph(branched), branched)
+        exact_source(branched, branch_function)
+        observations.append(observe("branch_switch_to_alternate"))
+
+        run(["git", "switch", "--detach", original_head], cwd=checkout)
+        refresh()
+        assert contains_symbol(graph(marker), marker)
+        assert not contains_symbol(graph(branched), branched)
+        exact_source(marker, old_function)
+        observations.append(observe("branch_switch_back"))
     finally:
+        current_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
+        if current_head != original_head:
+            run(["git", "switch", "--force", "--detach", original_head], cwd=checkout)
         fixture.write_bytes(original)
     final_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
     assert final_head == original_head, (original_head, final_head)
