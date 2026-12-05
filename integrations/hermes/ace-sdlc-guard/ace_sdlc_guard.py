@@ -23,7 +23,7 @@ class Denied(ValueError):
 SCHEMA = "ace.hermes.sdlc.v1"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
-# Native dispatch may change workspace, run, timing and failure fields only.
+# Native dispatch may change run, timing and failure fields, not the prebound workspace.
 FROZEN = ("id", "title", "body", "priority", "created_by", "created_at",
           "workspace_kind", "workspace_path", "branch_name", "project_id", "tenant", "idempotency_key",
           "workflow_template_id", "current_step_key", "skills", "model_override",
@@ -128,8 +128,8 @@ def verify_receipt(m, card, task, action, run, claim, event, snapshot, receipt):
     require(type(receipt.get("timestamp")) is int and receipt["timestamp"] > 0, "missing timestamp")
     require(type(receipt.get("artifact")) is str and HEX.fullmatch(receipt["artifact"]), "missing artifact digest")
     require(receipt.get("verdict") == "PASS", "no successful evidence")
-    if action == "resume":
-        require(receipt.get("owner_authorized") is True, "missing owner approval")
+    if action in ("resume", "claim"):
+        require(receipt.get("owner_authorized") is True, "missing protected authority")
         return
     checks = receipt.get("checks")
     require(type(checks) is dict and set(checks) == set(card["gates"]), "missing or extra checks")
@@ -174,6 +174,57 @@ def require_review_head(conn, task, card, action, snapshot):
             and prior.get("tree_sha") == snapshot["tree_sha"], "review head/tree differs from implementation handoff")
 
 
+def latest_event(conn, task):
+    return conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? "
+                        "AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
+
+
+def governed(conn):
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    return "tenant" in columns and conn.execute(
+        "SELECT 1 FROM tasks WHERE tenant LIKE 'ace-sdlc:%' LIMIT 1").fetchone() is not None
+
+
+def claim_evidence(conn, db, m, card, task, status, run, claim, assignee):
+    require(status in ("ready", "review") and run is None and claim is None
+            and assignee == (card["reviewer"] if status == "review" else card["implementer"]),
+            "not claimable")
+    require(conn.execute("SELECT 1 FROM task_links l LEFT JOIN tasks p ON p.id=l.parent_id "
+                         "WHERE l.child_id=? AND (p.id IS NULL OR p.status!='done') LIMIT 1",
+                         (task,)).fetchone() is None, "unfinished mandatory predecessor")
+    event = latest_event(conn, task)
+    require(type(event) is int, "missing activation event")
+    snapshot, receipt_digest = verify_files(conn, db, m, card, task, "claim", run, claim, event)
+    require(snapshot.get("lane") == status and snapshot.get("assignee") == assignee,
+            "stale activation lane")
+    if status == "review":
+        require_review_head(conn, task, card, "done", snapshot)
+    return snapshot, receipt_digest
+
+
+def parked_review_lane(conn, task):
+    db = Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve()
+    card = validate_manifest(protected_json(manifest_path(db)))["cards"][task]
+    row = conn.execute("SELECT assignee FROM tasks WHERE id=?", (task,)).fetchone()
+    return row is not None and card.get("reviewer") is not None and row[0] == card["reviewer"]
+
+
+def claim_allowed(conn, task):
+    """Native eligibility filter; the transaction trigger rechecks and consumes the receipt."""
+    try:
+        if not is_sealed(conn):
+            return not governed(conn)
+        db = Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve()
+        m = validate_manifest(protected_json(manifest_path(db)))
+        row = conn.execute("SELECT status,current_run_id,claim_lock,assignee FROM tasks WHERE id=?",
+                           (task,)).fetchone()
+        require(row is not None, "unknown card")
+        claim_evidence(conn, db, m, m["cards"][task], task, *row)
+        return True
+    except Exception:
+        return False
+
+
 def record_admission(conn, task, run, action, snapshot, receipt_digest):
     payload = json.dumps(dict(action=action, checked_sha=snapshot["checked_sha"], tree_sha=snapshot["tree_sha"],
                               snapshot=digest(snapshot), receipt=receipt_digest), sort_keys=True)
@@ -186,14 +237,12 @@ def attach(conn, db):
     db = Path(db).resolve()
     # Detect accidental loss of the seal on restart (e.g. restored old DB).
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'ace_sdlc_*'")}
-    columns = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
-    governed = "tenant" in columns and conn.execute(
-        "SELECT 1 FROM tasks WHERE tenant LIKE 'ace-sdlc:%' LIMIT 1").fetchone() is not None
-    if names or manifest_path(db).exists() or governed:
+    if names or manifest_path(db).exists() or governed(conn):
         require(names == TRIGGERS, "incomplete board seal")
         m = validate_manifest(protected_json(manifest_path(db)))
-        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='ace_sdlc_transition'").fetchone()[0]
-        require(digest(m) in sql and graph_digest(conn) == m["graph"], "sealed board drift")
+        actual = dict(conn.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger' "
+                                   "AND name GLOB 'ace_sdlc_*'"))
+        require(actual == trigger_sql(m) and graph_digest(conn) == m["graph"], "sealed board drift")
 
     def admit(seal, task, old, new, run, claim, assignee, next_assignee):
         try:
@@ -214,6 +263,8 @@ def attach(conn, db):
             if new == "running":
                 require(old in ("ready", "review") and assignee == next_assignee
                         and assignee == (reviewer if old == "review" else impl), "invalid claim")
+                snapshot, receipt_digest = claim_evidence(conn, db, m, card, task, old, run, claim, assignee)
+                record_admission(conn, task, run, "claim", snapshot, receipt_digest)
                 return 1
             if new == "review" and old == "running" and reviewer and assignee == next_assignee == reviewer:
                 # Native reviewer recovery returns to its already admitted lane.
@@ -242,7 +293,8 @@ def attach(conn, db):
                                            "AND kind='pr_acceptance' ORDER BY id DESC LIMIT 1", (task, run)).fetchone()
                         require(row is not None, "missing native PR acceptance")
                         pr = json.loads(row[0])
-                        require(pr.get("ok") is True and pr.get("head_sha") == snapshot["checked_sha"],
+                        require(pr.get("ok") is True and pr.get("head_sha") == snapshot["checked_sha"]
+                                and pr.get("pr_url") == contract,
                                 "native PR acceptance SHA mismatch")
                 record_admission(conn, task, run, new, snapshot, receipt_digest)
                 return 1
@@ -254,7 +306,7 @@ def attach(conn, db):
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
             if new == "ready":
                 require(next_assignee == impl, "wrong implementation lane")
-            require(next_assignee == assignee or (old == "running" and new in ("todo", "ready")
+            require(next_assignee == assignee or (old in ("running", "review") and new in ("todo", "ready")
                     and assignee == reviewer and next_assignee == impl), "invalid reassignment")
             return 1
         except Exception:
@@ -266,6 +318,23 @@ def attach(conn, db):
 
 TRIGGERS = {"ace_sdlc_tasks_insert", "ace_sdlc_tasks_delete", "ace_sdlc_task_links_insert",
             "ace_sdlc_task_links_update", "ace_sdlc_task_links_delete", "ace_sdlc_frozen", "ace_sdlc_transition"}
+
+
+def trigger_sql(m):
+    result = {}
+    for table, verbs in (("tasks", ("INSERT", "DELETE")), ("task_links", ("INSERT", "UPDATE", "DELETE"))):
+        for verb in verbs:
+            name = f"ace_sdlc_{table}_{verb.lower()}"
+            result[name] = f"CREATE TRIGGER {name} BEFORE {verb} ON {table} BEGIN SELECT RAISE(ABORT,'ACE sealed graph'); END"
+    frozen = " OR ".join(f"OLD.{col} IS NOT NEW.{col}" for col in FROZEN)
+    result["ace_sdlc_frozen"] = (f"CREATE TRIGGER ace_sdlc_frozen BEFORE UPDATE ON tasks WHEN {frozen} "
+                                 "BEGIN SELECT RAISE(ABORT,'ACE sealed policy'); END")
+    result["ace_sdlc_transition"] = ("CREATE TRIGGER ace_sdlc_transition BEFORE UPDATE OF status,assignee ON tasks "
+        "WHEN OLD.status IS NOT NEW.status OR OLD.assignee IS NOT NEW.assignee "
+        "BEGIN SELECT CASE WHEN ace_sdlc_admit('" + digest(m) + "',OLD.id,OLD.status,NEW.status,"
+        "OLD.current_run_id,OLD.claim_lock,OLD.assignee,NEW.assignee) != 1 "
+        "THEN RAISE(ABORT,'ACE transition denied') END; END")
+    return result
 
 
 def is_sealed(conn):
@@ -302,20 +371,8 @@ def seal_board(conn, db):
         require(not conn.execute("WITH RECURSIVE reach(a,b) AS (SELECT parent_id,child_id FROM task_links "
                                  "UNION SELECT reach.a,l.child_id FROM reach JOIN task_links l ON reach.b=l.parent_id) "
                                  "SELECT 1 FROM reach WHERE a=b LIMIT 1").fetchone(), "cyclic graph")
-        for table, verbs in (("tasks", ("INSERT", "DELETE")), ("task_links", ("INSERT", "UPDATE", "DELETE"))):
-            for verb in verbs:
-                conn.execute(f"CREATE TRIGGER ace_sdlc_{table}_{verb.lower()} BEFORE {verb} ON {table} "
-                             "BEGIN SELECT RAISE(ABORT,'ACE sealed graph'); END")
-        frozen = " OR ".join(f"OLD.{col} IS NOT NEW.{col}" for col in FROZEN)
-        conn.execute(f"CREATE TRIGGER ace_sdlc_frozen BEFORE UPDATE ON tasks WHEN {frozen} "
-                     "BEGIN SELECT RAISE(ABORT,'ACE sealed policy'); END")
-        # Persistent trigger fires even for CLI/dashboard/direct SQL connections.
-        # A connection lacking the registered callback fails rather than allows.
-        conn.execute("CREATE TRIGGER ace_sdlc_transition BEFORE UPDATE OF status,assignee ON tasks "
-                     "WHEN OLD.status IS NOT NEW.status OR OLD.assignee IS NOT NEW.assignee "
-                     "BEGIN SELECT CASE WHEN ace_sdlc_admit('" + digest(m) + "',OLD.id,OLD.status,NEW.status,"
-                     "OLD.current_run_id,OLD.claim_lock,OLD.assignee,NEW.assignee) != 1 "
-                     "THEN RAISE(ABORT,'ACE transition denied') END; END")
+        for statement in trigger_sql(m).values():
+            conn.execute(statement)
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -359,17 +416,25 @@ def publish_evidence(conn, db, task, action, snapshot, receipt):
     require(Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve() == db,
             "wrong board")
     require(is_sealed(conn) and not conn.in_transaction, "sealed board required")
-    require(action in ("done", "review", "resume"), "unknown action")
+    require(action in ("done", "review", "resume", "claim"), "unknown action")
     conn.execute("BEGIN IMMEDIATE")
     try:
         m = validate_manifest(protected_json(manifest_path(db)))
         card = m["cards"][task]
-        row = conn.execute("SELECT status,current_run_id,claim_lock FROM tasks WHERE id=?", (task,)).fetchone()
+        row = conn.execute("SELECT status,current_run_id,claim_lock,assignee FROM tasks WHERE id=?", (task,)).fetchone()
         require(row is not None, "unknown task")
-        status, run, claim = row
+        status, run, claim, assignee = row
         event = None
-        if action == "resume":
-            require(status in ("blocked", "scheduled", "triage", "review"), "not resumable")
+        if action in ("resume", "claim"):
+            allowed = ("blocked", "scheduled", "triage", "review") if action == "resume" else ("ready", "review")
+            require(status in allowed, "not eligible for control admission")
+            if action == "claim":
+                require(run is None and claim is None and snapshot.get("lane") == status
+                        and snapshot.get("assignee") == assignee
+                        and assignee == (card["reviewer"] if status == "review" else card["implementer"]),
+                        "invalid claim authorization")
+                if status == "review":
+                    require_review_head(conn, task, card, "done", snapshot)
             event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
             require(type(event) is int, "missing blocked event")
         else:
@@ -394,7 +459,7 @@ def revoke_evidence(conn, db, task, action):
     require(Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve() == db,
             "wrong board")
     require(is_sealed(conn) and not conn.in_transaction, "sealed board required")
-    require(action in ("done", "review", "resume"), "unknown action")
+    require(action in ("done", "review", "resume", "claim"), "unknown action")
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()

@@ -55,12 +55,14 @@ def main(source):
             def publish(action):
                 t = kb.get_task(conn,parent)
                 event = None
-                if action == 'resume':
-                    event = conn.execute('SELECT MAX(id) FROM task_events WHERE task_id=?',(parent,)).fetchone()[0]
+                if action in ('resume', 'claim'):
+                    event = g.latest_event(conn,parent)
                 snap = dict(schema=g.SCHEMA,manifest=g.digest(m),board=m['board'],task=parent,
                             phase=card['phase'],stage=card['stage'],action=action,run=t.current_run_id,
                             claim=g.digest(t.claim_lock),event=event,source_sha=card['source_sha'],
                             policy=m['policy'],inputs=m['inputs'],checked_sha='d'*40,tree_sha='e'*40)
+                if action == 'claim':
+                    snap.update(lane=t.status, assignee=t.assignee)
                 receipt = dict(snap,snapshot=g.digest(snap),executor='trusted',environment='synthetic-native-fixture',
                                timestamp=1,artifact='f'*64,verdict='PASS',owner_authorized=True,
                                checks={'fixture':dict(command=['fixture'],exit=0,artifact='f'*64)},
@@ -74,12 +76,16 @@ def main(source):
             blocked(lambda: kb.delete_task(conn,parent))
             publish('resume')
             assert kb.unblock_task(conn,parent)
+            assert kb.claim_task(conn,parent) is None
+            publish('claim')
             impl = kb.claim_task(conn,parent)
             assert impl is not None
             blocked(lambda: kb.complete_task(conn,parent,result='claimed success',force=True))
             blocked(lambda: kb.request_review(conn,parent,reviewer='review',summary='claimed success',expected_run_id=impl.current_run_id))
             publish('review')
             assert kb.request_review(conn,parent,reviewer='review',summary='fixture',expected_run_id=impl.current_run_id)
+            assert kb.claim_review_task(conn,parent) is None
+            publish('claim')
             reviewer = kb.claim_review_task(conn,parent)
             assert reviewer is not None
             blocked(lambda: kb.complete_task(conn,parent,result='claimed success',expected_run_id=reviewer.current_run_id))
@@ -87,7 +93,8 @@ def main(source):
             assert kb.complete_task(conn,parent,result='verified fixture',expected_run_id=reviewer.current_run_id)
             assert kb.get_task(conn,parent).status == 'done'
             assert kb.get_task(conn,child).status == 'ready'
-            assert conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0] == 3
+            assert kb.claim_task(conn,child) is None
+            assert conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0] == 5
         print('Native lifecycle conformance fixture PASS; no real agent/provider/host isolation acceptance')
 
 

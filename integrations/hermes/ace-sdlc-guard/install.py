@@ -12,6 +12,7 @@ PIN = "5b147ab036d6d19131bff8d20701b5001eab844a"
 SOURCE_BLOBS = {
     "hermes_cli/kanban_db_connect.py": "27fcf568db9c4a67a349dd53f17748b55897cf6c",
     "hermes_cli/kanban_db.py": "4279503ff55521f2d7b17579c982f6c5b6b12ab2",
+    "hermes_cli/kanban_db_dispatch.py": "e25346e58dd39fd567ad764534a64ad157e46786",
 }
 HERE = Path(__file__).resolve().parent
 

@@ -59,7 +59,16 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.conn.execute('SELECT * FROM tasks ORDER BY id').fetchall(),before)
         self.assertEqual(self.status('c'),'todo')
 
+    def authorize_claim(self):
+        snap, r = self.receipt('claim')
+        snap.update(run=None, claim=g.digest(None), event=g.latest_event(self.conn, 'p'),
+                    lane=self.status(), assignee=self.conn.execute("SELECT assignee FROM tasks WHERE id='p'").fetchone()[0])
+        r.update(snap, snapshot=g.digest(snap), owner_authorized=True)
+        g.publish_evidence(self.conn, self.db, 'p', 'claim', snap, r)
+
     def claim(self, role='impl', run=1):
+        self.authorize_claim()
+        self.assertTrue(g.claim_allowed(self.conn, 'p'))
         self.conn.execute("UPDATE tasks SET status='running',current_run_id=?,claim_lock=? WHERE id='p'",(run,'lock'+str(run)))
         self.conn.execute("INSERT INTO task_runs VALUES (?,'p','running',?,?)",(run,'lock'+str(run),role))
 
@@ -74,7 +83,7 @@ class GuardTest(unittest.TestCase):
                reviews={k:dict(verdict='PASS',sha='d'*40,reviewer='independent',artifact='f'*64)
                         for k in ('BUILD','ARCH','SEC','PLAN')})
         r.update(overrides)
-        if action != 'resume':
+        if action not in ('resume', 'claim'):
             # Invalid verdict/check/reviewer cases must fail even at publication.
             if not overrides:
                 g.publish_evidence(self.conn,self.db,'p',action,snap,r)
@@ -126,9 +135,10 @@ class GuardTest(unittest.TestCase):
         self.to_review();self.receipt('done',2)
         self.conn.execute("UPDATE tasks SET status='done',claim_lock=NULL WHERE id='p'")
         self.assertEqual(self.status(),'done');self.assertEqual(self.status('c'),'todo')
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],3)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],5)
         self.conn.execute("UPDATE tasks SET status='ready' WHERE id='c'")
         self.assertEqual(self.status('c'),'ready')
+        self.assertFalse(g.claim_allowed(self.conn, 'c'))
         with self.assertRaises(sqlite3.DatabaseError):self.conn.execute("UPDATE tasks SET status='todo' WHERE id='p'")
 
     def test_direct_connection_without_udf(self):
@@ -170,6 +180,33 @@ class GuardTest(unittest.TestCase):
             del m['cards']['p'][key]
             with self.assertRaises(g.Denied):g.validate_manifest(m)
 
+    def test_each_claim_requires_fresh_authorization(self):
+        self.assertFalse(g.claim_allowed(self.conn, 'p'))
+        self.reject("UPDATE tasks SET status='running' WHERE id='p'")
+        self.claim()
+        self.conn.execute("UPDATE tasks SET status='ready',current_run_id=NULL,claim_lock=NULL WHERE id='p'")
+        self.assertFalse(g.claim_allowed(self.conn, 'p'))
+        self.reject("UPDATE tasks SET status='running' WHERE id='p'")
+        self.claim(run=2)
+
+    def test_owner_can_reopen_review(self):
+        self.claim();self.receipt('review')
+        self.conn.execute("UPDATE tasks SET status='review',assignee='review',current_run_id=NULL,claim_lock=NULL WHERE id='p'")
+        self.reject("UPDATE tasks SET status='ready',assignee='impl' WHERE id='p'")
+        snap,r=self.receipt('resume')
+        snap.update(run=None,claim=g.digest(None),event=g.latest_event(self.conn,'p'))
+        r.update(snap,snapshot=g.digest(snap),owner_authorized=True)
+        g.publish_evidence(self.conn,self.db,'p','resume',snap,r)
+        self.conn.execute("UPDATE tasks SET status='ready',assignee='impl' WHERE id='p'")
+        self.assertEqual(self.status(),'ready')
+        self.assertFalse(g.claim_allowed(self.conn,'p'))
+
+    def test_same_name_trigger_drift_denied(self):
+        self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
+        self.conn.execute("CREATE TRIGGER ace_sdlc_tasks_delete BEFORE DELETE ON tasks BEGIN SELECT 1; END")
+        with closing(sqlite3.connect(self.db)) as other:
+            with self.assertRaises(g.Denied): g.attach(other,self.db)
+
     def test_unprotected_receipt(self):
         self.to_review();self.receipt('done',2)
         g.receipt_path(self.db,'p','done').chmod(0o644)
@@ -185,7 +222,7 @@ class GuardTest(unittest.TestCase):
         self.conn.execute("UPDATE tasks SET status='done' WHERE id='p'")
         self.conn.rollback()
         self.assertEqual(self.status(),'running')
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],4)
 
     def test_missing_trigger_fails_reconnect(self):
         self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
