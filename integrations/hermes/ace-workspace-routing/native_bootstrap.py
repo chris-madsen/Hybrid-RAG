@@ -231,6 +231,14 @@ def managed_profile_environment(binary, checkout):
             or (entry.get("tools") or {}).get("prompts") is not False
             or set((entry.get("tools") or {}).get("include") or ()) != READ_TOOLS):
         raise RuntimeError("Managed native CBM profile binding changed")
+    hooks = [hook for hook in (config.get("hooks") or {}).get("pre_llm_call", [])
+             if hook.get("id") == NATIVE_ID]
+    try:
+        argv = shlex.split(hooks[0].get("command") or "") if len(hooks) == 1 else []
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Managed native CBM hook binding changed") from exc
+    if argv != [str(binary), "hook-augment", "--dialect", "hermes"]:
+        raise RuntimeError("Managed native CBM hook binding changed")
     hook_env = build_subprocess_env(scrub_secrets=is_multiplex_active())
     if any(hook_env.get(name) != value for name, value in storage.items()):
         raise RuntimeError("Managed native CBM hook environment does not match the profile")
