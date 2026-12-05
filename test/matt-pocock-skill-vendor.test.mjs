@@ -109,14 +109,16 @@ test('vendored Markdown references resolve within the selected skill set', () =>
   }
 });
 
-test('ACE overlay bounds questions and prevents parallel-agent or tracker side effects', () => {
+test('ACE overlay bounds questions and restricts parallel execution and prevents tracker side effects', () => {
   const overlay = readRepoFile('.agents/skills/ace-sdlc/references/matt-pocock-compatibility.md').toString('utf8');
   assert.match(overlay, /at most \*\*three independent decision questions in one round\*\*/u);
   assert.match(overlay, /at most \*\*two rounds per scoped task\*\*/u);
   assert.match(overlay, /Never repeat a question/u);
-  assert.match(overlay, /one agent/u);
+  assert.match(overlay, /qualified parallel native Hermes workers/u);
+  assert.match(overlay, /sequential isolated contexts are fallback/u);
   assert.match(overlay, /publish tracker tickets/u);
-  assert.match(overlay, /parallel-subagent procedure conflicts with ACE policy/u);
+  assert.match(overlay, /never activate a second orchestrator/u);
+  assert.match(overlay, /Sequential self-review remains valid but is not independent/u);
 
   const spec = readRepoFile('openspec/changes/011-pinned-agent-skills/specs/agent-sdlc-skills/spec.md').toString('utf8');
   const example = readRepoFile('docs/research/sdlc/examples/matt-skills-prd-to-openspec.md').toString('utf8');

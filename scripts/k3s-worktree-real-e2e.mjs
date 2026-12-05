@@ -25,6 +25,9 @@ const namespace = process.env.ACE_LOCAL_KUBERNETES_NAMESPACE ?? 'ace-local';
 if (!/^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/u.test(namespace)) {
   throw new Error('ACE_LOCAL_KUBERNETES_NAMESPACE must be a DNS label');
 }
+if (namespace === 'default') {
+  throw new Error('K3S-10 requires the ACE namespace to differ from the unrelated default namespace');
+}
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const fileDigest = async (path) => digest(await readFile(path));

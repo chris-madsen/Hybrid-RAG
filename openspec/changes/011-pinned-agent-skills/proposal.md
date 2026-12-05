@@ -2,6 +2,8 @@
 
 ## Why
 
+Historical proposal at initial acceptance. The single-agent restriction described below was superseded by the owner-selected parallel-first policy on 2026-12-05; the current capability spec controls and the original evidence is retained.
+
 The 2026-11-15 SDLC conformance review found that the selected Matt Pocock helper skills were verified at a pinned source but were not present in the repository's agent-discovery path. Vendoring only the needed MIT-licensed skills, with an ACE compatibility layer, makes the techniques available without displacing ACE's single-agent process, accepted ADR/OpenSpec authority, or existing OpenSpec skills.
 
 ## What Changes

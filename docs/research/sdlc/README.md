@@ -27,7 +27,7 @@ This directory contains a **multi-file practical instruction set**, designed for
 - [blast-radius-analyzer.md](source/agents/blast-radius-analyzer.md)
 - [bug-tracer.md](source/agents/bug-tracer.md)
 
-A single agent can run these as distinct sequential instruction sets. This does not create independence that is not present.
+Qualified native Hermes workers can run independent instruction sets concurrently; sequential execution is a fallback and does not create independence that is not present.
 
 ## Engineering standards
 - [Architecture Layers](source/standards/Architecture%20Layers.md)
@@ -50,7 +50,7 @@ A single agent can run these as distinct sequential instruction sets. This does 
 - [Template: progress checkpoint](source/templates/progress-checkpoint.md)
 - [Template: manual QA](source/templates/manual-qa.md)
 - [Example: user-avatar design and 8-phase plan](source/examples/user-avatar/README.md) — illustrative Go service, not ACE modules.
-- [Single-agent ACE architecture](ACE-SINGLE-AGENT-SDLC.md)
+- [Historical single-agent ACE architecture (superseded execution policy)](ACE-SINGLE-AGENT-SDLC.md)
 - [Adoption plan](ADOPTION-PLAN.md)
 - [Prompt acceptance scenarios](PROMPT-ACCEPTANCE-SCENARIOS.md)
 - [Related open source projects](REFERENCE-PROJECTS.md)
@@ -70,13 +70,13 @@ Root AGENTS.md, Accepted ADRs, OpenSpec and existing CI retain full authority. N
 - [Quality Gates reviewer standard](source/standards/Quality%20Gates.md)
 - [Portable gate-selection skill](skills/quality-gate-selection/SKILL.md)
 
-The operational SDLC routes Design G02 before code and directs the one-agent reviewer to apply actually installed checks. These documents do **not** mean the optional scanners are already enabled in GitHub Actions.
+The operational SDLC routes Design G02 before code and directs the reviewer to apply actually installed checks. These documents do **not** mean the optional scanners are already enabled in GitHub Actions.
 
 ## Functional DDD, TypeSpec and original Matt skills
 
 - [Owner-selected functional DDD + TypeSpec architecture](ARCHITECTURE-FUNCTIONAL-DDD-TYPESPEC.md): Event Storming, ADT, pure functions and Effect shell.
 - [Expanded TypeSpec codegen coverage](TYPESPEC-CODEGEN-COVERAGE.md): server interfaces, SDK, validators, mapping, permission metadata, test fixtures/docs and fail-on-unmapped gates.
-- [Matt Pocock skills pinned selection](MATT-POCOCK-SKILLS.md): eight ACE-vendored MIT-licensed helper directories from v1.3.2, with per-file provenance and single-agent/OpenSpec compatibility constraints.
+- [Matt Pocock skills pinned selection](MATT-POCOCK-SKILLS.md): eight ACE-vendored MIT-licensed helper directories from v1.3.2, with per-file provenance and native parallel execution/OpenSpec compatibility constraints.
 - [Functional Domain Modeling standard](source/standards/Functional%20Domain%20Modeling.md)
 - [TypeSpec Contract First standard](source/standards/TypeSpec%20Contract%20First.md)
 - [Project-owned ACE TypeSpec Codegen skill](../../../.agents/skills/ace-typespec-codegen/SKILL.md)

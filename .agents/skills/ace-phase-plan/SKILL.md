@@ -5,7 +5,7 @@ description: Expand each automatically sized ACE To-tickets chunk into an unambi
 
 # ACE Phase Plan — executable plans before code
 
-**Stage:** detailed Plan, immediately **after** `ace-to-tickets` selects coherent chunk boundaries. This one-agent skill is planning-only; never edits product source or claims a hypothetical RED/GREEN test passed. Use principles of small checkable steps and self-reviewed spec coverage (informed by MIT-licensed Superpowers `writing-plans`), but keep ACE's existing files and one-agent execution model.
+**Stage:** detailed Plan, immediately **after** `ace-to-tickets` selects coherent chunk boundaries. This skill is planning-only; never edits product source or claims a hypothetical RED/GREEN test passed. Use principles of small checkable steps and self-reviewed spec coverage (informed by MIT-licensed Superpowers `writing-plans`), but keep ACE's existing files and parallel-first execution model.
 
 ## Inputs and authority
 
@@ -13,7 +13,7 @@ Read root/scoped `AGENTS.md`, current `main` and active stage PRs, accepted ADRs
 
 ## Artifact contract — ONE canonical tracker
 
-- `openspec/changes/<change>/tasks.md` keeps **the only phase list, acceptance-to-phase crosswalk, dependencies, status checkboxes and LOC forecasts**. Append a relative link to `phases/<id>.md` for each chunk. Do not introduce tracker issues, a second task ledger or competing OpenSpec change.
+- `openspec/changes/<change>/tasks.md` keeps **the only phase list, acceptance-to-phase crosswalk, dependencies, status checkboxes and LOC forecasts**. Record intended write scope, typed dependencies and integration evidence per chunk; separate offline code readiness from acceptance readiness. Independent briefs may be prepared in isolated contexts, with one canonical plan writer. Append a relative link to `phases/<id>.md` for each chunk. Do not introduce tracker issues, a second task ledger or competing OpenSpec change.
 - A detailed `openspec/changes/<change>/phases/<id>.md` is an **implementation brief**, not a competing status file. Fill the entire relevant `phase-template.md`; retain its headings `Identity`, `Objective`, `Requirements and invariants`, `Architecture contract`, `File map`, `Task steps`, `Verification commands and expected proof`, `Gate review`, `Completion`. Use numbered steps, **no duplicate task-status checkboxes**.
 - At top include `**Phase ID:** <id>`, `**Acceptance IDs:** <IDs>`, `**Design blob SHA:** <40 hex>` and `**Specs SHA-256:** <64 hex>`. Design SHA is the Git blob of current `design.md` bytes, not PR commit SHA. Specs fingerprint is SHA-256 of sorted UTF-8 `<relative_path>\n<content>\n` pairs for every current `specs/**/spec.md`. This binds a plan to its *actual architecture and requirement inputs*. A later change invalidates the brief until revalidated and refreshed; don't treat a PR URL as immutable.
 - Include source branch/ref and exact HEAD, current owned file paths, whether source is clean, G02 decision/status, required owner/provider permissions, dependency IDs and forecast source/test/other changes. Separate verified existing paths from proposed new paths.

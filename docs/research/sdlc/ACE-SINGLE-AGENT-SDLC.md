@@ -1,6 +1,8 @@
 > **Current architecture note (2026-12-04):** Hermes may use the original upstream Codebase Memory tools, skill and hooks for native code discovery. Bifröst remains the sole model-generation route; ACE provides no generic model-invoked tool server and does not automatically retrieve or inject code into model requests. Older ACE-tool and automatic-projection descriptions below are historical where superseded. Current authority: `docs/references/ADR-021-bifrost-single-gateway-ace-context-service.md`; current implementation/readiness: `docs/operations/current-architecture.md`.
 
-# ACE — single-agent, agent-neutral SDLC architecture
+# ACE — historical single-agent, agent-neutral SDLC architecture
+
+**Superseded execution policy (2026-12-05):** the temporary single-agent restriction is replaced by parallel-first native harness execution. This document records the earlier design; its single-agent/sequential statements are historical, not current instructions. Follow [operational SDLC](../../operations/ai-assisted-sdlc.md) and [Hermes roadmap](../../plans/hermes-native-parallel-sdlc.md). The no-second-orchestrator and artifact/evidence principles remain.
 
 ## Purpose and authority
 
