@@ -59,7 +59,8 @@ const nativeHermesReferences = {
     "from tools.\u006dcp_schema_cache import config_fingerprint, get_cached_entry",
     "from tools.\u006dcp_tool_config import _load_\u006dcp_config",
     "configured = _load_\u006dcp_config()[NATIVE_ID]",
-    "initial = _load_\u006dcp_config()[NATIVE_ID]"
+    "initial = _load_\u006dcp_config()[NATIVE_ID]",
+    "cache_logger = logging.getLogger(\"tools.\u006dcp_tool\")"
   ],
   "test/hermes_native_cbm_source_view.py": [
     "from tools.\u006dcp_tool_discovery import discover_\u006dcp_tools",

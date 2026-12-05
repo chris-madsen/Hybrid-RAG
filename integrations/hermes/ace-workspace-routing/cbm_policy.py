@@ -85,7 +85,7 @@ def _error_fields(value):
         or value.get("is_error") is True or value.get("status") in ("error", "failed", "cancelled"))
 
 
-def _result_shape(name, value):
+def _result_shape(name, value, args=None):
     """Recognize known upstream result headers only, not graph/source truth.
 
     Native tree and JSON results are preserved byte-for-byte. Unknown modes
@@ -122,6 +122,26 @@ def _result_shape(name, value):
     if name == "trace_path":
         return has("function") and (count("callers_total") or count("callees_total"))
     if name == "get_architecture":
+        # system_structure is an upstream asynchronous JSON operation even
+        # when the ordinary default format is tree. Pending is not a result;
+        # a ready envelope can contain a limited projection (attempt only).
+        if isinstance(args, dict) and args.get("aspects") == ["system_structure"]:
+            if (not isinstance(value, dict) or value.get("status") != "ready"
+                    or not isinstance(value.get("generation"), str) or not value["generation"]):
+                return False
+            projection = value.get("result")
+            if not isinstance(projection, dict) or _error_fields(projection):
+                return False
+            totals = projection.get("totals")
+            return (type(projection.get("schema_version")) is int
+                    and projection["schema_version"] == 1
+                    and projection.get("kind") == "static_projection"
+                    and projection.get("project") == args.get("project")
+                    and projection.get("status") in ("ready", "limited")
+                    and type(projection.get("complete")) is bool
+                    and isinstance(totals, dict)
+                    and all(type(totals.get(key)) is int and totals[key] >= 0
+                            for key in ("nodes", "edges")))
         return has("project") and count("total_nodes") and count("total_edges")
     if name == "query_graph":
         # A compact table is `rows: N  (cols: ...)`; the budget floor
@@ -130,7 +150,7 @@ def _result_shape(name, value):
     return False
 
 
-def _successful_payload(tool, result):
+def _successful_payload(tool, result, args=None):
     try:
         envelope = json.loads(result) if isinstance(result, str) else result
         if not isinstance(envelope, dict) or _error_fields(envelope):
@@ -144,7 +164,7 @@ def _successful_payload(tool, result):
                 payload = json.loads(payload)
             except json.JSONDecodeError:
                 pass  # Keep original compact tree; do not convert it to JSON.
-        return _result_shape(tool[len(_PREFIX):], payload)
+        return _result_shape(tool[len(_PREFIX):], payload, args)
     except (TypeError, ValueError):
         return False
 
@@ -316,7 +336,7 @@ class CbmFirstPolicy:
                     or args.get("project") != scope["project"]):
                 self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
-            if status == "ok" and _successful_payload(tool_name, result):
+            if status == "ok" and _successful_payload(tool_name, result, args):
                 scope["credit"] = "native_attempt"
                 self._event(key, tool_call_id, "native_attempt", api_request_id)
             elif status == "error" and self._down(scope, key, tool_call_id, api_request_id):

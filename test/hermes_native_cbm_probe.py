@@ -645,6 +645,7 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     from tools.mcp_tool_discovery import discover_mcp_tools
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
     from tools.registry import registry
+    import logging
     from model_tools import get_tool_definitions
     from tools.mcp_schema_cache import config_fingerprint, get_cached_entry
     from tools.mcp_tool_config import _load_mcp_config
@@ -652,6 +653,17 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     expected = {prefix + name for name in expected_tools}
     initial = _load_mcp_config()[NATIVE_ID]
     initial_fingerprint = config_fingerprint(initial)
+    cache_errors = []
+    class CacheErrors(logging.Handler):
+        def emit(self, record):
+            # Synthetic fixture only; record the exact upstream cache failure.
+            if "schema cache write failed" in record.getMessage():
+                cache_errors.append(record.getMessage())
+    cache_logger = logging.getLogger("tools.mcp_tool")
+    handler = CacheErrors()
+    previous_level = cache_logger.level
+    cache_logger.setLevel(logging.DEBUG)
+    cache_logger.addHandler(handler)
 
     def snapshot():
         raw = get_tool_definitions([NATIVE_ID], quiet_mode=True, skip_tool_search_assembly=True)
@@ -720,7 +732,7 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     cache_hit = get_cached_entry(NATIVE_ID, fingerprint) is not None
     before_restart = {"initial_cache_hit": initial_cache_hit,
                       "same_fingerprint": initial_fingerprint == fingerprint,
-                      "cache_hit": cache_hit}
+                      "cache_hit": cache_hit, "cache_write_errors": list(cache_errors)}
     matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
     live_before_discovery = sum(server.session is not None for server in matching)
     assert live_before_discovery == 0, "eager shutdown was incomplete"
@@ -772,10 +784,13 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
                 "cache_hit": warm_cache_hit, "startup_ms": warm_ms,
                 "first_call_ms": wake_ms, "schemas": warm,
                 "deferred_start_observed": warm_cache_hit and warm["live_connections"] == 0,
-                "schema_equal_to_eager": warm["visible_schema_sha256"] == eager["visible_schema_sha256"]}},
+                "schema_equal_to_eager": warm["visible_schema_sha256"] == eager["visible_schema_sha256"],
+                "cache_write_errors": cache_errors}},
                 sort_keys=True), flush=True)
         finally:
             shutdown_mcp_servers(names={NATIVE_ID})
+    cache_logger.removeHandler(handler)
+    cache_logger.setLevel(previous_level)
 
 
 def verify_cbm_first_policy(checkout, project, marker, prefix):
@@ -808,7 +823,8 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         raw = handle_function_call(tool, args, task_id=task, session_id=session,
                                    turn_id=active_turn, tool_call_id=f"fixture-{counter}",
                                    api_request_id=f"{active_turn}:api:fixture",
-                                   skip_pre_tool_call_hook=skip)
+                                   skip_pre_tool_call_hook=skip,
+                                   enabled_toolsets=[NATIVE_ID])
         last_wire_bytes = len(raw.encode("utf-8"))
         return json.loads(raw)
 
@@ -854,6 +870,65 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
                           "token_usage": "NOT_MEASURED",
                           "full_agent_compaction_final_wire": "NOT_RUN"}, sort_keys=True), flush=True)
 
+    def verify_deferred_bridge():
+        from types import SimpleNamespace
+        from agent.tool_executor import _parse_tool_call
+        active_turn = "fixture-native-tool-bridge"
+        policy.open_turn(session, task, active_turn, project, str(checkout))
+        try:
+            target = prefix + "search_graph"
+            args = {"project": project, "name_pattern": "^" + marker + "$", "format": "json"}
+            wrapper = {"calls": [{"name": target, "arguments": args}]}
+            agent = SimpleNamespace(enabled_toolsets=[NATIVE_ID], disabled_toolsets=[])
+            model_call = SimpleNamespace(id="fixture-bridge",
+                function=SimpleNamespace(name="tool_call", arguments=json.dumps(wrapper)))
+            parsed = _parse_tool_call(agent, model_call)
+            assert parsed.parse_error is None and parsed.scope_block is None, parsed
+            assert parsed.name == target and parsed.args == args, parsed
+            assert model_call.function.name == "tool_call"
+            result = invoke("tool_call", wrapper, active_turn=active_turn)
+            assert contains_symbol(json.loads(result["result"]), marker), result
+            foreign = {"calls": [{"name": target, "arguments": {**args, "project": "fixture-foreign"}}]}
+            assert "bound project" in invoke("tool_call", foreign, active_turn=active_turn).get("error", "")
+        finally:
+            summary = policy.close_turn(session, task, active_turn)
+        assert summary["native_attempt_observed"] is True and summary["observation_complete"] is True, summary
+        print(json.dumps({"native_tool_search_bridge": "PASS",
+                          "native_agent_call_parser": "PASS",
+                          "full_agent_loop": "NOT_RUN",
+                          "policy_summary": summary}, sort_keys=True), flush=True)
+
+    def verify_system_structure():
+        args = {"project": project, "aspects": ["system_structure"]}
+        deadline = time.monotonic() + 8
+        statuses = []
+        while time.monotonic() < deadline:
+            active_turn = f"fixture-system-structure-{len(statuses)}"
+            policy.open_turn(session, task, active_turn, project, str(checkout))
+            try:
+                envelope = invoke(prefix + "get_architecture", args, active_turn=active_turn)
+                assert "error" not in envelope, envelope
+                payload = json.loads(envelope["result"])
+            finally:
+                summary = policy.close_turn(session, task, active_turn)
+            status = payload.get("status")
+            statuses.append(status)
+            assert summary["observation_complete"] is True, summary
+            if status == "ready":
+                assert payload["result"]["project"] == project, payload
+                assert summary["native_attempt_observed"] is True, summary
+                print(json.dumps({"native_system_structure": "PASS", "statuses": statuses,
+                                  "projection_status": payload["result"]["status"],
+                                  "projection_complete": payload["result"]["complete"],
+                                  "policy_attempt": True}, sort_keys=True), flush=True)
+                return
+            assert status == "pending" and summary["native_attempt_observed"] is False, (payload, summary)
+            args["expected_generation"] = payload["generation"]
+            delay = payload["retry_after_ms"]
+            assert type(delay) is int and 0 < delay <= 3000, payload
+            time.sleep(delay / 1000)
+        raise AssertionError("Native architecture job did not finish in the diagnostic window")
+
     try:
         blocked = invoke("search_files", broad)
         assert "Try a relevant native CBM" in blocked.get("error", ""), blocked
@@ -898,6 +973,8 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
                           "policy_outcomes": sorted(outcomes),
                           "security_boundary": "NOT_CERTIFIED"}, sort_keys=True), flush=True)
         verify_format_pairs()
+        verify_deferred_bridge()
+        verify_system_structure()
     finally:
         policy.close_turn(session, task, turn)
         clear_session_cwd(task)

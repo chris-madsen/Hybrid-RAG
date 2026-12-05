@@ -244,6 +244,40 @@ class PolicyTest(unittest.TestCase):
         ):
             self.assertFalse(module._successful_payload(tool, {"result": payload}))
 
+    def test_native_system_structure_ready_and_pending_are_distinct(self):
+        # Pinned CBM emits an asynchronous JSON envelope and a nested static
+        # projection, not the ordinary architecture counters. No new polling,
+        # projection or formatter is implemented by this policy.
+        tool = PREFIX + "get_architecture"
+        args = {"project": "p-left", "aspects": ["system_structure"]}
+        projection = {"schema_version": 1, "kind": "static_projection",
+                      "project": "p-left", "status": "ready", "complete": True,
+                      "totals": {"nodes": 7, "edges": 3}}
+        ready = {"status": "ready", "generation": "native-generation", "result": projection}
+        for payload, expected in (
+            ({"status": "pending", "generation": "native-generation", "retry_after_ms": 100}, False),
+            ({"status": "failed", "generation": "native-generation", "error": "index changed"}, False),
+            ({**ready, "generation": ""}, False),
+            ({**ready, "result": {**projection, "project": "p-right"}}, False),
+            ({**ready, "result": {**projection, "schema_version": True}}, False),
+            ({**ready, "result": {**projection, "complete": None}}, False),
+            ({**ready, "result": {**projection, "totals": {"nodes": False, "edges": 3}}}, False),
+            ({"project": "p-left", "total_nodes": 7, "total_edges": 3}, False),
+            (ready, True),
+            ({**ready, "result": {**projection, "status": "limited", "complete": False}}, True),
+        ):
+            with self.subTest(payload=payload):
+                events = []
+                policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
+                policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+                policy.before(tool, args, **self.ids("native"))
+                policy.after(tool, args, json.dumps({"result": json.dumps(payload)}),
+                             "ok", **self.ids("native"))
+                summary = policy.close_turn("s-left", "t-left", "turn-1")
+                self.assertEqual(summary["native_attempt_observed"], expected)
+                self.assertTrue(summary["observation_complete"])
+        self.assertFalse(module._successful_payload(tool, {"result": ready}, {"project": "p-left"}))
+
     def test_ambiguous_broad_identity_never_claims_complete_observation(self):
         self.assertIsNone(self.policy.before("search_files", BROAD, **self.ids("no-api", api="")))
         summary = self.policy.close_turn("s-left", "t-left", "turn-1")
