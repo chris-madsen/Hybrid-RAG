@@ -3,7 +3,7 @@
 ## 1. Vendor and constrain the selected skills
 
 - [x] 1.1 Copy the eight selected/required skill directories from the pinned upstream commit into `.agents/skills/`; verify every destination file's SHA-256 and Git blob against the source manifest, and confirm no other skill or script was added. **Evidence:** 8 directories / 20 files; source and destination bytes match; manifest test passes.
-- [x] 1.2 Add the ACE compatibility overlay and route `ace-sdlc` through it; verify the two-round/three-question cap, no-repeat rule, one-agent rule, OpenSpec-only planning, and no-installer/no-tracker restrictions with focused tests. **Evidence:** focused vendor test passes 5/5.
+- [x] 1.2 (Historical initial qualification; one-agent policy superseded 2026-12-05, native parallel execution not yet qualified.) Add the ACE compatibility overlay and route `ace-sdlc` through it; verify the two-round/three-question cap, no-repeat rule, one-agent rule, OpenSpec-only planning, and no-installer/no-tracker restrictions with focused tests. **Evidence:** focused vendor test passes 5/5.
 
 ## 2. Demonstrate the request-to-acceptance handoff
 

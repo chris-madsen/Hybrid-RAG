@@ -26,12 +26,14 @@ test('new pinned codebase-design files are byte-exact and original 8-skill vendo
   assert.match(source, /DESIGN-IT-TWICE\.md/u);
   const overlay = file('.agents/skills/ace-sdlc/references/matt-pocock-compatibility.md');
   assert.match(overlay, /codebase-design/u);
-  assert.match(overlay, /single.agent|one agent/iu);
+  assert.match(overlay, /qualified native Hermes parallel planning/u);
+  assert.match(overlay, /never activate a second orchestrator/u);
+  assert.match(overlay, /isolate candidates/u);
   assert.match(overlay, /one approved, unblocked canonical phase per implementation pass/iu);
   assert.match(overlay, /loop until all tasks are done/iu);
 });
 
-test('one-agent ACE skills are discoverable, routed and keep G02 separate', () => {
+test('parallel-first ACE skills are discoverable, routed and keep G02 separate', () => {
   const parent = file('.agents/skills/ace-sdlc/SKILL.md');
   const ops = file('docs/operations/ai-assisted-sdlc.md');
   const handoff = file('docs/operations/staged-sdlc-pipeline.md');

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Make selected licensed helper skills discoverable to repository agents without replacing ACE's accepted single-agent SDLC, OpenSpec authority, or privacy and review rules.
+Make selected licensed helper skills discoverable to repository agents without replacing ACE's owner-selected parallel-first SDLC, OpenSpec authority, or privacy and review rules.
 
 ## ADDED Requirements
 
@@ -22,17 +22,17 @@ Repository agents SHALL discover only the approved helper skills from `.agents/s
 
 ### Requirement: ACE governance remains authoritative
 
-Imported helper skills SHALL remain subordinate to root `AGENTS.md`, accepted ADRs, applicable OpenSpec contracts, and the ACE single-agent workflow.
+Imported helper skills SHALL remain subordinate to root `AGENTS.md`, accepted ADRs, applicable OpenSpec contracts, and the ACE parallel-first workflow; native Hermes execution is permitted only within authorized scope and qualified isolation.
 
-#### Scenario: SKILL-003 — No parallel executor or tracker
+#### Scenario: SKILL-003 — No competing executor or tracker
 - **WHEN** an imported skill recommends sub-agents, a separate issue tracker, or skill-setup automation
 - **THEN** the agent follows the ACE compatibility overlay instead
-- **AND** uses one agent and the existing OpenSpec task graph without publishing duplicate tickets.
+- **AND** uses the existing canonical OpenSpec task graph without publishing duplicate tickets; qualified native Hermes workers claim isolated dependency-ready chunks, never invoke a competing executor, and serialize conflicting writes.
 
 #### Scenario: SKILL-004 — Domain and review compatibility
 - **WHEN** an imported skill recommends creating generic ADR/glossary files or parallel review agents
 - **THEN** the agent uses ACE's existing decision records and functional DDD rules
-- **AND** performs the applicable BUILD/ARCH/SEC/PLAN review passes sequentially without claiming independent review.
+- **AND** performs all applicable BUILD/ARCH/SEC/PLAN reviews against the same frozen diff; independent native workers may review concurrently when qualified, while sequential self-review is never claimed to be independent.
 
 ### Requirement: Requirement questions are bounded and non-repeating
 

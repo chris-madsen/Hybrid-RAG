@@ -25,7 +25,9 @@ test('same first-party skill is routed at shared-input preparation and post-X sy
 test('independent free and skills candidates use the same pinned inputs, without model context leakage', () => {
   assert.match(skill, /A — Free Planning/u);
   assert.match(skill, /B — Skills Planning/u);
-  assert.match(skill, /two sessions \*\*sequentially\*\*/u);
+  assert.match(skill, /parallel native Hermes workers for the two sessions when qualified/u);
+  assert.match(skill, /sequential fresh isolated sessions remain valid fallback/u);
+  assert.match(skill, /Keep candidate outputs and generated memory inaccessible to the other until C/u);
   assert.match(skill, /Two passes in one continuing model context are NOT independent/u);
   assert.match(skill, /same neutral bundle/u);
   assert.match(skill, /Freeze A with an exact artifact digest/u);
