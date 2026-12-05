@@ -68,7 +68,7 @@ jobs:
               requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
-              scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
+              scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/gitops-app-configuration.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
               scripts/build-bifrost-ace-plugin.sh|.github/workflows/ace-contracts.yml)
@@ -191,7 +191,7 @@ jobs:
       - name: Verify bounded deployment and retention contracts
         if: needs.scope.outputs.local_environment == 'true'
         run: |
-          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs
+          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs
           bash test/openbao-host-manager.sh
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh

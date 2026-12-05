@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 const workflow = readFileSync('.github/workflows/ace-gitops-images.yml', 'utf8');
@@ -20,7 +21,6 @@ test('digest promotion keeps the GitHub App private key secret and checks setup 
 
 // Execute the actual workflow shell with a controlled gh/sleep implementation.
 // No network, credentials, or GitHub mutation are used by these fixtures.
-import { spawnSync } from 'node:child_process';
 
 const registrationStart = workflow.indexOf('          # Wait for the complete documented required-check baseline');
 const registrationEnd = workflow.indexOf('          git fetch --no-tags origin main', registrationStart);
@@ -69,7 +69,7 @@ const simulate = (mode) => {
     registration,
     'echo READY_TO_MERGE',
   ].join('\n');
-  return spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+  return spawnSync('bash', ['-c', script], { encoding: 'utf8', timeout: 10000 });
 };
 
 test('digest promotion waits for absent and partially registered required checks', () => {
@@ -82,6 +82,7 @@ test('digest promotion waits for absent and partially registered required checks
 test('digest promotion fails closed on timeout, API errors, malformed status, failed checks and moved heads', () => {
   for (const mode of ['timeout', 'api_error', 'malformed', 'failed', 'moved', 'watch_failure']) {
     const result = simulate(mode);
+    assert.equal(result.error, undefined, mode);
     assert.notEqual(result.status, 0, mode);
     assert.doesNotMatch(result.stdout, /READY_TO_MERGE/u, mode);
     if (mode !== 'watch_failure') assert.doesNotMatch(result.stdout, /^WATCH$/mu, mode);
