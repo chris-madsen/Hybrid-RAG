@@ -98,7 +98,10 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
         _require(isinstance(writes, list) and all(_path(w) for w in writes) and len(set(writes)) == len(writes),
                  f"{pid}: invalid write scope")
         workspace, branch = phase["workspace"], phase["branch"]
-        _require(_path(workspace, absolute=True) and not any(_overlaps(workspace, w) for w in workspaces),
+        _require(_path(workspace, absolute=True)
+                 and PurePosixPath(workspace).parent.name == ".worktrees"
+                 and re.fullmatch(r"subagent-[A-Za-z0-9_-]+", PurePosixPath(workspace).name)
+                 and not any(_overlaps(workspace, w) for w in workspaces),
                  f"{pid}: shared or invalid workspace")
         _require(isinstance(branch, str) and re.fullmatch(r"codex/[A-Za-z0-9][A-Za-z0-9_-]{0,127}", branch)
                  and branch not in branches, f"{pid}: shared or invalid task branch")
@@ -186,9 +189,9 @@ def project(conn, manifest, *, expected_manifest_sha256, expected_source_sha, ex
         # outer IMMEDIATE transaction serializes this lookup and every insert.
         for card in kb.list_tasks(conn, include_archived=True):
             key = card.idempotency_key or ""
-            if card.tenant == tenant or key.startswith(prefix):
-                _require(key in keys and key not in cards and card.status != "archived", "unknown, duplicate or archived card")
-                cards[key] = card
+            _require(card.tenant == tenant and key.startswith(prefix), "foreign card in dedicated board")
+            _require(key in keys and key not in cards and card.status != "archived", "unknown, duplicate or archived card")
+            cards[key] = card
         existing = bool(cards)
         _require(not existing or set(cards) == set(keys), "partial graph; manual protected reconciliation required")
         ids = {keys[k]: card.id for k, card in cards.items()}

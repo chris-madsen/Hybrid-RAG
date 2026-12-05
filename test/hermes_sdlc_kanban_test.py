@@ -20,7 +20,7 @@ spec.loader.exec_module(p)
 def phase(pid, kind="code", depends=(), owns=(), writes=()):
     return dict(id=pid, kind=kind, brief=f"openspec/changes/demo/phases/{pid}.md",
                 brief_sha256="c" * 64, profile="worker", skills=["ace-sdlc"],
-                owns=list(owns), writes=list(writes), workspace=f"/tmp/ace-test/{pid}",
+                owns=list(owns), writes=list(writes), workspace=f"/tmp/ace-test/.worktrees/subagent-{pid}",
                 branch=f"codex/demo-{pid}", priority=0, max_runtime_seconds=60,
                 max_retries=2, depends=[dict(phase=k, kind=t) for k, t in depends])
 
@@ -68,6 +68,7 @@ class ValidationTests(unittest.TestCase):
             (lambda m: m["phases"][2].update(writes=["src"]), "write conflict"),
             (lambda m: m["phases"][2].update(writes=["../src"]), "write scope"),
             (lambda m: m["phases"][2].update(workspace=m["phases"][1]["workspace"]), "workspace"),
+            (lambda m: m["phases"][2].update(workspace="/tmp/.worktrees/t_native"), "workspace"),
             (lambda m: m["phases"][2].update(branch=m["phases"][1]["branch"]), "branch"),
             (lambda m: m["phases"][2]["depends"].append(dict(phase="A", kind="integration")), "integration dependency"),
             (lambda m: m["phases"].append(deepcopy(m["phases"][1])), "phase id"),
@@ -145,7 +146,7 @@ class NativeTests(unittest.TestCase):
     def fixture(self, candidate=False):
         data = candidate_manifest() if candidate else manifest()
         for node in data["phases"]:
-            node["workspace"] = str(self.root / "phase-worktrees" / node["id"])
+            node["workspace"] = str(self.root / ".worktrees" / ("subagent-" + node["id"]))
         return data
 
     def test_atomic_projection_replay_and_parked_roots(self):
@@ -208,6 +209,13 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(self.kb.parent_ids(self.conn, ids[candidate]), [ids["R"]])
             self.assertEqual(self.kb.get_task(self.conn, ids[candidate]).status, "todo")
         self.assertIsNone(self.kb.claim_task(self.conn, ids["C"]))
+
+    def test_foreign_card_cannot_share_governed_board(self):
+        m = self.fixture()
+        foreign = self.kb.create_task(self.conn, title="ordinary card", assignee="worker")
+        with self.assertRaisesRegex(p.ProjectionError, "foreign card"):
+            p.project(self.conn, m, **params(m))
+        self.assertEqual([x.id for x in self.kb.list_tasks(self.conn)], [foreign])
 
     def test_archived_card_replay_refused(self):
         m = self.fixture()
