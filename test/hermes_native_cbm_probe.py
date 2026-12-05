@@ -637,6 +637,47 @@ def verify_native_spill(registry, checkout, project, prefix):
         clear_session_cwd(task)
 
 
+def observe_harbor_session_project(profile, workspace, project, expected_tools):
+    """Use actual Hermes discovery/registry to observe native project aliasing."""
+    from hermes_cli.config import load_config_readonly
+    from agent import shell_hooks
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    from tools.registry import registry
+    prefix = "mcp__codebase_memory_mcp__"
+    try:
+        names = discover_mcp_tools([NATIVE_ID])
+        assert set(names) == {prefix + name for name in expected_tools}, names
+
+        def call(tool, **args):
+            result = json.loads(registry.dispatch(prefix + tool, {**args, "format": "json"}))
+            assert "error" not in result, result
+            payload = result["result"]
+            return json.loads(payload) if isinstance(payload, str) else payload
+
+        projects = call("list_projects")
+        status = call("index_status", project=project, verbose=True)
+        assert status["project"] == project and status["root_path"] == str(workspace), status
+        assert contains_symbol(call("search_graph", project=project,
+                                    name_pattern="^harbor_fixture_symbol$"), "harbor_fixture_symbol")
+        config = load_config_readonly()
+        hooks = [spec for spec in shell_hooks.iter_configured_hooks(config)
+                 if spec.event == "pre_llm_call" and Path(shlex.split(spec.command)[0]).is_relative_to(profile)]
+        assert len(hooks) == 1, hooks
+        hook = shell_hooks.run_once(hooks[0], {"session_id": "harbor-fixture",
+            "task_id": "harbor-fixture", "user_message": "Find the fixture symbol.",
+            "conversation_history": [], "is_first_turn": True, "platform": "cli"})
+        context = (hook.get("parsed") or {}).get("context", "")
+        print(json.dumps({"harbor_native_session": "OBSERVATION_ONLY",
+                          "declared_project": project, "projects": projects,
+                          "watch": status.get("watch"),
+                          "hook_project_matches": 'graph project="' + project + '"' in context,
+                          "hook_context": context,
+                          "registered_tool_count": len(names)}, sort_keys=True), flush=True)
+    finally:
+        shutdown_mcp_servers(names={NATIVE_ID})
+
+
 def verify_cbm_first_policy(checkout, project, marker, prefix):
     # Attach the policy to Hermes's real plugin context and invoke the real
     # dispatcher (not registry.dispatch, which skips pre/post callbacks).

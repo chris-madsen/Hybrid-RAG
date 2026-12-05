@@ -87,6 +87,9 @@ def main():
         assert set(entries[0]["tools"]["include"]) == bootstrap.READ_TOOLS
         skill = json.loads(skill_view("codebase-memory", preprocess=False))
         assert skill.get("success") is True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from hermes_native_cbm_probe import observe_harbor_session_project
+        observe_harbor_session_project(profile, workspace, receipt["projectName"], bootstrap.READ_TOOLS)
         assert not (profile / "auth.json").exists(), "no credential material in fixture"
         assert not git(workspace, "status", "--porcelain", "--untracked-files=all")
         print(json.dumps({"actual_staged_harbor_activation": "PASS",
