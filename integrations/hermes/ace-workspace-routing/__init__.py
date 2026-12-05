@@ -55,7 +55,7 @@ GUARDED_BLOBS = {
     "hermes_cli/kanban_db_dispatch.py": "734e4514be4af34c7d0652e74d0d59eab04200ba",
     "gateway/session_kanban.py": "23b925c9986d8d61580f32e47d5056903b431c7b",
     "tools/kanban_tools.py": "ec16715b2c0b92d3c69305c9977be8f2b42da1c6",
-    "hermes_cli/ace_sdlc_runtime/__init__.py": "1cec019c06998306228579ec0e73acf5e3e2d1fe",
+    "hermes_cli/ace_sdlc_runtime/__init__.py": "6d23f6e6f59026b7ccb4ba6feece9ba29f2eeb6e",
     "hermes_cli/ace_sdlc_runtime/ace_sdlc_binding.py": "fccfbc3c755df9d6587a9ec9fc57472e246218ae",
     "hermes_cli/ace_sdlc_runtime/ace_sdlc_policy.py": "620521d92bd0bcb47c0e2750059f186693fd6885",
     "hermes_cli/ace_sdlc_runtime/ace_sdlc_evidence.py": "ffd7370cb2068f746b5367d188869b77857687cd",

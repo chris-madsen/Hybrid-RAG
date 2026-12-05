@@ -276,6 +276,10 @@ def worker_turn_context(context, kb, guard, conn):
     db, m, settings, task = require_worker(conn,kb,guard,context["task_id"],context["run_id"])
     require(context["claim_lock"] == task.claim_lock and context["profile"] == task.assignee,
             "NATIVE_FRAME_CHANGED")
+    snap = _claim_snapshot(conn,db,guard,task.id)
+    checked = _checkout(task)
+    require((checked.commit,checked.tree)==(snap["checked_sha"],snap["tree_sha"]),
+            "CLAIM_CHECKOUT_CHANGED_BEFORE_WORKER_ENTRY")
     expected = list(task.skills or ())
     if task.assignee == m["cards"][task.id].get("reviewer"):
         expected = list(dict.fromkeys([*expected,"sdlc-review"]))

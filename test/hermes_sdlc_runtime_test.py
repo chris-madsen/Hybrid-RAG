@@ -127,8 +127,9 @@ def native_trial(source):
                 env=dict(HERMES_KANBAN_TASK=tid,HERMES_KANBAN_DB=str(db),
                          HERMES_KANBAN_RUN_ID=str(task.current_run_id),HERMES_KANBAN_CLAIM_LOCK=task.claim_lock,
                          HERMES_KANBAN_BOARD="fixture")
-                with patch.dict(os.environ,env),patch.object(runtime,"docker_runner",return_value=run_trusted_offline):
-                    assert runtime.before_handoff(conn,kb,g,tid,task.current_run_id,action) is None
+                with patch.dict(os.environ,env),patch.object(runtime,"docker_runner",return_value=runtime.run_trusted_offline):
+                    failure=runtime.before_handoff(conn,kb,g,tid,task.current_run_id,action)
+                    assert failure is None, failure
                 return task
             task=handoff("review")
             assert kb.request_review(conn,tid,summary="fixture",reviewer=a.reviewer,
