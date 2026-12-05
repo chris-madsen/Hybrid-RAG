@@ -15,6 +15,11 @@ export const planPackageRetention = ({ versions, activeDigests, now, keepLatest 
     throw new TypeError('versions, activeDigests and a valid now timestamp are required');
   }
   if (!Number.isSafeInteger(keepLatest) || keepLatest < 1 || !Number.isSafeInteger(minimumAgeMs) || minimumAgeMs < 0) throw new TypeError('invalid retention bounds');
+  if (activeDigests.some((digest) => typeof digest !== 'string' || !digestPattern.test(digest))) {
+    throw new TypeError('invalid active OCI digest');
+  }
+  if (new Set(versions.map((v) => String(v.id))).size !== versions.length
+      || new Set(versions.map((v) => v.name)).size !== versions.length) throw new Error('duplicate registry inventory identity');
   const timestamp = Date.parse(now);
   const ordered = [...versions].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   // Keep the latest tagged release versions, not the latest platform children.
@@ -36,6 +41,14 @@ export const planPackageRetention = ({ versions, activeDigests, now, keepLatest 
     return { id: String(version.id), digest, tags, createdAt: version.created_at, active, newest, eligible };
   });
   if (manifestGraph === undefined) return plan;
+  for (const digest of [...plan.map((entry) => entry.digest), ...activeDigests]) {
+    const manifest = manifestGraph.get(digest);
+    if (!manifest || !Array.isArray(manifest.children)
+        || manifest.children.some((child) => !digestPattern.test(child) || !manifestGraph.has(child))
+        || (manifest.subject !== undefined && (!digestPattern.test(manifest.subject) || !manifestGraph.has(manifest.subject)))) {
+      throw new Error('incomplete OCI graph for ' + digest);
+    }
+  }
   // Protect all OCI children of every retained root, plus attestations
   // attached to a retained subject. Missing inventory is an error, not
   // permission to delete. Without a verified graph, callers only inventory.
@@ -77,6 +90,19 @@ export const deletionOrder = (plan, graph) => {
   }
   if (result.length !== candidates.size) throw new Error('cyclic OCI manifest graph');
   return result;
+};
+
+// Compare the entire remaining package inventory, not merely the version
+// about to be deleted: a newly pushed or retagged parent can reference it.
+export const inventoryFingerprint = (versions) => JSON.stringify(versions.map((version) => ({
+  id: String(version.id), name: version.name, created: version.created_at,
+  updated: version.updated_at ?? null, tags: [...version.metadata.container.tags].sort(),
+})).sort((a, b) => a.id.localeCompare(b.id)));
+
+export const assertUnchangedInventory = (expected, observed) => {
+  if (inventoryFingerprint(expected) !== inventoryFingerprint(observed)) {
+    throw new Error('registry inventory changed during retention; rerun');
+  }
 };
 
 const gh = (args, token) => JSON.parse(execFileSync('gh', ['api', ...args], {
@@ -164,7 +190,11 @@ const run = async () => {
   }
   if (!apply) return;
   for (const { endpoint, entries, versions } of pending) {
+    let remaining = versions;
     for (const entry of entries) {
+      const inventory = gh(['--paginate', '--slurp', endpoint + '?per_page=100'], token).flat();
+      planPackageRetention({ versions: inventory, activeDigests: [], now });
+      assertUnchangedInventory(remaining, inventory);
       const latest = currentMain(token);
       if (latest !== main || activeDigests(token, latest).fingerprint !== fingerprint) throw new Error('deployment or pending promotion changed; rerun retention');
       const current = gh([endpoint + '/' + entry.id], token);
@@ -176,6 +206,7 @@ const run = async () => {
       execFileSync('gh', ['api', '--method', 'DELETE', endpoint + '/' + entry.id], {
         cwd: root, env: { ...process.env, GH_TOKEN: token }, stdio: 'inherit',
       });
+      remaining = remaining.filter((version) => String(version.id) !== entry.id);
       process.stdout.write('DELETED ' + entry.digest + '\n');
     }
   }

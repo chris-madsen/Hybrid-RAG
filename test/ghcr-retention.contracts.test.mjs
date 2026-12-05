@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deletionOrder, planPackageRetention } from '../scripts/ghcr-retention.mjs';
+import { assertUnchangedInventory, deletionOrder, planPackageRetention } from '../scripts/ghcr-retention.mjs';
 
 const version = (id, day, tags = [`commit-${id}`]) => ({
   id,
@@ -70,4 +70,20 @@ test('recently updated old image versions remain protected', () => {
   const old = { ...version(1, 1), updated_at: '2026-12-04T20:00:00Z' };
   const plan = planPackageRetention({ versions: [old, version(2, 2), version(3, 3), version(4, 4)], activeDigests: [], now: '2026-12-05T00:00:00Z' });
   assert.equal(plan.find((entry) => entry.id === '1').eligible, false);
+});
+
+test('retention aborts if another version or parent appears or changes before deletion', () => {
+  const versions = [version(1, 1, []), version(2, 2), version(3, 3)];
+  assert.doesNotThrow(() => assertUnchangedInventory(versions, [...versions].reverse()));
+  assert.throws(() => assertUnchangedInventory(versions, [...versions, version(4, 4)]), /inventory changed/u);
+  assert.throws(() => assertUnchangedInventory(versions, versions.slice(1)), /inventory changed/u);
+  assert.throws(() => assertUnchangedInventory(versions, [versions[0], {...versions[1], updated_at: '2026-12-05T00:00:00Z'}, versions[2]]), /inventory changed/u);
+  assert.throws(() => assertUnchangedInventory(versions, [versions[0], version(2, 2, ['new-tag']), versions[2]]), /inventory changed/u);
+});
+
+test('incomplete graph for even an unprotected candidate stops retention', () => {
+  const versions = [version(1, 1, []), version(2, 2), version(3, 3), version(4, 4)];
+  const graph = new Map(versions.slice(1).map((item) => [item.name, { children: [] }]));
+  assert.throws(() => planPackageRetention({ versions, activeDigests: [], now: '2026-12-05T00:00:00Z', manifestGraph: graph }), /incomplete OCI graph/u);
+  assert.throws(() => planPackageRetention({ versions: [...versions, versions[0]], activeDigests: [], now: '2026-12-05T00:00:00Z' }), /duplicate registry/u);
 });

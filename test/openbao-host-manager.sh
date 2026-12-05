@@ -106,6 +106,24 @@ grep -q -- '--with-key=host --name=seal-key' "$test_root/systemd-creds.log"
 bash "$manager" install
 [[ "$(grep -c '^encrypt ' "$test_root/systemd-creds.log")" == '1' ]]
 
+# A foreign regular unit must never be replaced or removed, even with an
+# existing ownership manifest. Exercise both install and uninstall.
+for link in "$unit_link" "$agent_unit_link"; do
+  original="$(readlink -- "$link")"
+  rm -- "$link"
+  printf '%s\n' 'foreign unit' >"$link"
+  for operation in install uninstall; do
+    if bash "$manager" "$operation"; then
+      printf 'Unexpected acceptance of foreign unit during %s\n' "$operation" >&2
+      exit 1
+    fi
+    [[ ! -L "$link" && "$(cat -- "$link")" == 'foreign unit' ]]
+    [[ -f "$test_root/active" ]]
+  done
+  rm -- "$link"
+  ln -s -- "$original" "$link"
+done
+
 mkdir -p "$test_root/var/lib/ace-openbao"
 printf '%s\n' 'persistent data' >"$test_root/var/lib/ace-openbao/data.marker"
 bash "$manager" uninstall

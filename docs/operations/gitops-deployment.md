@@ -45,7 +45,7 @@ export BAO_ADDR=http://127.0.0.1:8200
 bao operator init -recovery-shares=5 -recovery-threshold=3
 ```
 
-Keep the output private. Do not paste it into chat, shell history, CI, or a ticket. Static seal configuration removes routine unseal prompts; it does not replace recovery shares for data recovery or a lost host credential.
+Keep the output private. Do not paste it into chat, shell history, CI, or a ticket. Static seal configuration removes routine unseal prompts. Recovery shares authorize recovery operations but cannot decrypt the root key if the static seal key is lost. Preserve the static seal key and a tested way to decrypt its host-encrypted credential independently of the original host.
 
 Provide the one-time root token through a hidden prompt to the bootstrap script, not as a command-line argument:
 
@@ -53,7 +53,7 @@ Provide the one-time root token through a hidden prompt to the bootstrap script,
 nix develop .#default --command make bootstrap-openbao-local
 ```
 
-The bootstrap provisions KV v2 entries for the existing ACE/Bifröst local credential, Kubernetes auth for External Secrets Operator, and a read-only AppRole for the host agent. It revokes the supplied root token on a best-effort basis after setup. Rotate/revoke the initial root token immediately if the bootstrap reports that revocation failed. The operator should retain a separately controlled recovery procedure.
+The bootstrap creates KV v2 entries using create-only CAS or verifies that existing values match the local credentials; mismatches stop for operator recovery rather than silently rotating a live secret. It provisions Kubernetes auth for External Secrets Operator, and a read-only AppRole for the host agent. It revokes the supplied root token on a best-effort basis after setup. Rotate/revoke the initial root token immediately if the bootstrap reports that revocation failed. The operator should retain a separately controlled recovery procedure.
 
 ## Publish and promote application images
 
@@ -84,13 +84,13 @@ kubectl get helmcharts.helm.cattle.io -A
 
 - Revert the digest and matching source markers together through a normal digest-only PR. Flux pulls the prior digest and reconciles it.
 - For an unavailable registry, restore the package or credential access and let Flux retry; do not edit the live release as an undocumented substitute.
-- Back up OpenBao's host-managed Raft data directory and encrypted systemd credential together using an approved protected backup mechanism. The repository does not yet automate or validate that backup. Recovery key shares are required if the seal credential is lost.
+- Back up OpenBao's host-managed Raft data using a consistent Raft snapshot, together with the static seal key using an approved protected offline backup mechanism. Backing up the systemd encrypted credential alone is insufficient on a replacement host unless its host encryption key can also be recovered. Recovery shares cannot substitute for the static seal key; losing it can make the data permanently inaccessible. The repository does not yet automate or validate that backup or restore. See [OpenBao seal and unseal](https://openbao.org/docs/concepts/seal/).
 - Do not remove OpenBao data, seal credential or ACE PVCs as part of ordinary uninstall. Use the host manager's documented uninstall and confirm preservation before changing storage.
 - If Flux ownership or release identity is ambiguous, stop before adoption and compare the Helm release metadata with the bootstrap checks. Do not force takeover of a foreign release.
 
 ## Image retention
 
-The weekly GHCR retention workflow automatically deletes expired versions of the two dedicated application packages. Keep the newest three tagged versions per package, all versions created or updated within 24 hours, current GitOps digests, pending digest-promotion references, and their reachable OCI children and attestations. Old unreferenced tagged or untagged versions are deleted in parent-before-child order. Manual dispatch defaults to inventory only; set `apply=true` to apply immediately. The workflow uses package write access only for these two packages and aborts on incomplete manifests, inventory changes or advancing deployment references. No cluster credentials are used. The policy protects declared deployment state and the recent rollback window; deployments outside the registered targets or long-disconnected clusters are not certified by registry retention.
+The weekly GHCR retention workflow automatically deletes expired versions of the two dedicated application packages. Keep the newest three tagged versions per package, all versions created or updated within 24 hours, current GitOps digests, pending digest-promotion references, and their reachable OCI children and attestations. Old unreferenced tagged or untagged versions are deleted in parent-before-child order. Manual dispatch defaults to inventory only; set `apply=true` to apply immediately. The workflow uses package write access only for these two packages and aborts on incomplete manifests, changes to the complete remaining package inventory or advancing deployment references. The REST deletion endpoint is not a transaction with Git or the registry; revalidation narrows but cannot eliminate concurrent-write races. Do not manually publish, retag or change deployment references while cleanup is running. GHCR may reject deletion of public versions with more than 5,000 downloads or insufficient package administration rights. No cluster credentials are used. The policy protects declared deployment state and the recent rollback window; deployments outside the registered targets or long-disconnected clusters are not certified by registry retention.
 
 ## Acceptance boundary
 

@@ -131,7 +131,8 @@ verify_current_resources() {
   if [[ -e "$unit_link" || -L "$unit_link" ]]; then
     local link_target
     link_target="$(realpath -e -- "$unit_link")"
-    if [[ -L "$unit_link" && -n "$manifest_bundle" \
+    [[ -L "$unit_link" && -n "$manifest_bundle" ]] || fail 'an unowned or modified OpenBao systemd unit already exists'
+    if [[ -n "$manifest_bundle" \
       && "$link_target" != "$(realpath -e -- "$manifest_bundle/ace-openbao.service")" \
       && ( -z "$manifest_previous_bundle" \
         || "$link_target" != "$(realpath -e -- "$manifest_previous_bundle/ace-openbao.service")") ]]; then
@@ -143,7 +144,8 @@ verify_current_resources() {
   if [[ -e "$agent_template_link" || -L "$agent_template_link" ]]; then
     local agent_link_target
     agent_link_target="$(realpath -e -- "$agent_template_link")"
-    if [[ -L "$agent_template_link" && -n "$manifest_bundle" \
+    [[ -L "$agent_template_link" && -n "$manifest_bundle" ]] || fail 'an unowned or modified OpenBao agent template already exists'
+    if [[ -n "$manifest_bundle" \
       && "$agent_link_target" != "$(realpath -e -- "$manifest_bundle/$agent_template")" \
       && ( -z "$manifest_previous_bundle" \
         || "$agent_link_target" != "$(realpath -e -- "$manifest_previous_bundle/$agent_template")") ]]; then
@@ -155,7 +157,8 @@ verify_current_resources() {
   if [[ -e "$service_profile" || -L "$service_profile" ]]; then
     local profile_target
     profile_target="$(realpath -e -- "$service_profile")"
-    if [[ -L "$service_profile" && -n "$manifest_bundle" \
+    [[ -L "$service_profile" && -n "$manifest_bundle" ]] || fail 'the OpenBao Nix profile is unowned or has changed'
+    if [[ -n "$manifest_bundle" \
       && "$profile_target" != "$(realpath -e -- "$manifest_bundle")" \
       && ( -z "$manifest_previous_bundle" \
         || "$profile_target" != "$(realpath -e -- "$manifest_previous_bundle")") ]]; then

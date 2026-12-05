@@ -132,8 +132,27 @@ bao write auth/approle/role/ace-hermes-routing \
   token_policies=ace-hermes-routing-read \
   token_period=24h token_num_uses=0 secret_id_ttl=0 secret_id_num_uses=0
 
-bao kv put -mount=kv ace/local/context-rpc "token=@$context_token"
-bao kv put -mount=kv ace/local/hermes-routing "workspace-routing-key=@$workspace_key"
+# Compare-and-set prevents a retry or a second bootstrap from silently
+# replacing the secret that is already consumed by a running deployment.
+ensure_kv_value() {
+  local path="$1" field="$2" file="$3" existing
+  existing="$(mktemp "$temp_root/kv-value.XXXXXX")"
+  if bao kv get -mount=kv -format=json "$path" >"$existing" 2>/dev/null; then
+    if ! jq -e --arg field "$field" --rawfile expected "$file" \
+      '.data.data[$field] == $expected' "$existing" >/dev/null; then
+      printf 'Existing OpenBao KV value differs from the local credential at %s; stop for recovery.\n' "$path" >&2
+      exit 2
+    fi
+  else
+    # CAS zero only succeeds for a never-created key; deleted or inaccessible
+    # existing keys cannot be overwritten by this fallback.
+    bao kv put -cas=0 -mount=kv "$path" "$field=@$file" >/dev/null
+  fi
+  rm -f -- "$existing"
+}
+
+ensure_kv_value ace/local/context-rpc token "$context_token"
+ensure_kv_value ace/local/hermes-routing workspace-routing-key "$workspace_key"
 
 agent_role_id_credential="$config_dir/agent-role-id.cred"
 agent_secret_id_credential="$config_dir/agent-secret-id.cred"
@@ -168,7 +187,6 @@ secret_id_json="$(jq -rn --arg path "$secret_id_path" '$path | @json')"
 template_json="$(jq -rn --arg path "$workspace_template" '$path | @json')"
 destination_json="$(jq -rn --arg path "$workspace_key" '$path | @json')"
 ready_json="$(jq -rn --arg path "$agent_ready" '$path | @json')"
-ready_template_json="$(jq -rn --arg template '{{ with secret "kv/data/ace/local/hermes-routing" }}{{ if index .Data.data "workspace-routing-key" }}ready{{ end }}{{ end }}' '$template | @json')"
 cat >"$agent_config" <<HCL
 vault {
   address = "$bao_addr"
@@ -233,8 +251,9 @@ printf 'schemaVersion=1\ntargetKey=local-k3s\noperator=%s\n' "$operator" \
 sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
 
 token_info="$temp_root/token-lookup.json"
-if BAO_ADDR="$bao_addr" bao token lookup -format=json >"$token_info" 2>/dev/null \
-  && jq -e '.data.policies | index("root") != null' "$token_info" >/dev/null; then
+if ! BAO_ADDR="$bao_addr" bao token lookup -format=json >"$token_info" 2>/dev/null; then
+  printf '%s\n' 'OpenBao was configured, but setup token verification failed; verify and revoke the setup token through the reviewed recovery procedure.' >&2
+elif jq -e '.data.policies | index("root") != null' "$token_info" >/dev/null; then
   if ! bao token revoke -self >/dev/null; then
     printf '%s\n' 'OpenBao was configured, but the one-time root token could not be revoked; revoke it through the reviewed recovery procedure.' >&2
   fi
