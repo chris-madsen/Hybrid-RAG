@@ -112,7 +112,7 @@ const maskOpaqueReasoningKeyFragments = (value: string): string => {
   const tokenLength = value.replace(/=+$/u, '').length;
   return value.replace(/\bsk-/gu, (prefix, offset: number) =>
     offset >= 16 && tokenLength - offset - prefix.length > 512
-      && !/^(?:proj|svcacct|admin|live|test)-/u.test(value.slice(offset + prefix.length, offset + prefix.length + 8))
+      && !/^(?:or-v1|proj|svcacct|admin|live|test)-/u.test(value.slice(offset + prefix.length, offset + prefix.length + 8))
       ? 'xx-' : prefix);
 };
 
