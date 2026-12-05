@@ -7,6 +7,7 @@ the main LLM middleware does not cover auxiliary/compression calls.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import contextvars
 import functools
 import hashlib
@@ -18,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import stat
 import subprocess
 import time
@@ -28,6 +30,10 @@ PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
     "agent/auxiliary_client.py": "88f1fa59b52e374382666b5258c7348a9e32d62e",
+    "gateway/session_kanban.py": "6b89dfa3737d29f613b2fa5320bd5ca444e2b005",
+    "agent/kanban_turn_recovery.py": "eecea3149168f6f7a1a56b580d5fd05633138a7b",
+    "hermes_cli/kanban_db.py": "4279503ff55521f2d7b17579c982f6c5b6b12ab2",
+    "hermes_cli/auth_codex.py": "257b43145cafa599c853815c9e7c6cf5a737d4ef",
     "agent/turn_facade.py": "3830058dce47b13f1846a6805e994f0a468a02de",
     "tools/environments/ssh.py": "1ece284eb5bac384c10277e9dc540c1a5c693129",
     "agent/shell_hooks.py": "f3ac817de7aa39eeef0e63d66736ed240afbe8ca",
@@ -41,6 +47,8 @@ SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/s
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
            "x-ace-workspace-id", "x-workspace-id", "x-bf-workspace-id"}
 _SCOPE = contextvars.ContextVar("ace_hermes_workspace_scope", default=None)
+_KANBAN_SCOPE = contextvars.ContextVar("ace_hermes_kanban_scope", default=None)
+_NATIVE_CODEX_BASE = "https://chatgpt.com/backend-api/codex"
 
 
 def git(root, *args):
@@ -146,6 +154,81 @@ def selector_for(root, cwd, child, child_id=None):
             git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir").strip():
         raise RuntimeError("ACE_HERMES_WORKTREE_NOT_REGISTERED")
     return "hermes-worktree:" + relative
+
+
+def managed_checkout_selector(root, workspace, branch):
+    """Validate the exact native card checkout, not just repository membership.
+
+    Keep the existing signed selector namespace until the gateway contract is
+    reconciled. This does not claim that linked worktrees confine file access.
+    """
+    if not isinstance(workspace, str) or not isinstance(branch, str) or not branch:
+        raise RuntimeError("ACE_HERMES_KANBAN_WORKSPACE_REQUIRED")
+    try:
+        checkout = Path(workspace)
+        if not checkout.is_absolute() or checkout.resolve(strict=True) != checkout:
+            raise RuntimeError("ACE_HERMES_KANBAN_WORKSPACE_ALIAS")
+        if Path(git(checkout, "rev-parse", "--show-toplevel").strip()) != checkout:
+            raise RuntimeError("ACE_HERMES_KANBAN_CHECKOUT_MISMATCH")
+        selector = selector_for(root, checkout, False)
+        if selector == "root":
+            raise RuntimeError("ACE_HERMES_KANBAN_WORKTREE_REQUIRED")
+        # Managed phases use disjoint, explicitly allocated flat checkouts.
+        # Nested delegated paths and native wrong-branch reuse are not admitted.
+        if checkout.parent != Path(root).resolve(strict=True) / ".worktrees":
+            raise RuntimeError("ACE_HERMES_KANBAN_FLAT_WORKTREE_REQUIRED")
+        if git(checkout, "symbolic-ref", "--short", "HEAD").strip() != branch:
+            raise RuntimeError("ACE_HERMES_KANBAN_BRANCH_MISMATCH")
+        return selector
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("ACE_HERMES_KANBAN_WORKSPACE_UNAVAILABLE") from exc
+
+
+def live_managed_selector(root, context, *, claim_is_live, get_task):
+    """Re-use the pinned native claim oracle and current native card record.
+
+    Read-only observation, not a second board or scheduler. Board write authority
+    and atomic stage-transition admission remain the protected executor's job.
+    """
+    try:
+        if not claim_is_live(context):
+            raise RuntimeError("ACE_HERMES_KANBAN_CLAIM_STALE")
+        db = Path(context["db"]).resolve(strict=True)
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            card = get_task(conn, context["task_id"])
+        if (card is None or card.status != "running"
+                or card.current_run_id != context["run_id"]
+                or card.claim_lock != context["claim_lock"]
+                or card.assignee != context["profile"]
+                or card.workspace_kind != "worktree"
+                or card.workspace_path != context["workspace"]
+                or card.branch_name != context["branch"]):
+            raise RuntimeError("ACE_HERMES_KANBAN_CARD_BINDING_CHANGED")
+        selector = managed_checkout_selector(root, context["workspace"], context["branch"])
+        if not claim_is_live(context):
+            raise RuntimeError("ACE_HERMES_KANBAN_CLAIM_STALE")
+        return selector
+    except (KeyError, OSError, ValueError, sqlite3.Error) as exc:
+        raise RuntimeError("ACE_HERMES_KANBAN_BINDING_UNAVAILABLE") from exc
+
+
+def configured_auxiliary_endpoint(base, endpoint, model, resolve_native_base):
+    """Correct the pinned singleton OAuth default through native route logic.
+
+    Do not substitute a different credential, silently rewrite a foreign
+    credential endpoint, or invent an endpoint if the active profile disagrees.
+    """
+    if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
+            or str(model.get("base_url", "")).rstrip("/") != endpoint):
+        raise RuntimeError("ACE_HERMES_AUX_PROFILE_ROUTE_MISMATCH")
+    selected = str(base).rstrip("/")
+    if selected == endpoint:
+        return endpoint
+    if (selected == _NATIVE_CODEX_BASE
+            and str(resolve_native_base(selected)).rstrip("/") == endpoint):
+        return endpoint
+    raise RuntimeError("ACE_HERMES_AUX_ROUTE_DENIED")
 
 
 def signed_headers(key, selector, session, now=None):
@@ -373,6 +456,10 @@ def load_native_bootstrap():
 def install_execution_binding(root, endpoint, key, *, native_binary=None):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
+    from gateway import session_kanban
+    from hermes_cli import kanban_db
+    from hermes_cli.auth_codex import _codex_pool_route_base_url
+    from hermes_cli.config import load_config_readonly
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
@@ -389,6 +476,47 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
     if conversation_loop.perform_api_call is not turn_api_call.perform_api_call:
         raise RuntimeError("ACE_HERMES_EXECUTION_SEAM_CHANGED")
 
+    def live_selector(context):
+        return live_managed_selector(root, context,
+                                     claim_is_live=session_kanban._bound_claim_is_live,
+                                     get_task=kanban_db.get_task)
+
+    def verify_managed_turn(session, selector, child, backend):
+        managed = _KANBAN_SCOPE.get()
+        if managed is None:
+            # Ambient worker markers can deny, but never authorize a turn.
+            if os.environ.get("HERMES_KANBAN_TASK"):
+                raise RuntimeError("ACE_HERMES_KANBAN_FRAME_REQUIRED")
+            return
+        expected_session, context = managed
+        if session != expected_session or child or backend not in {"local", "docker"}:
+            raise RuntimeError("ACE_HERMES_KANBAN_TURN_SCOPE_MISMATCH")
+        if live_selector(context) != selector:
+            raise RuntimeError("ACE_HERMES_KANBAN_CHECKOUT_MISMATCH")
+
+    native_managed_turn = session_kanban._run_task_turns
+
+    @functools.wraps(native_managed_turn)
+    def managed_turn(agent, frame, history, context):
+        session = str(getattr(agent, "session_id", "") or "")
+        if (not session or (frame.get("scope") or {}).get("session_id") != session
+                or (frame.get("policy") or {}).get("source") != "kanban"
+                or _KANBAN_SCOPE.get() is not None):
+            raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID")
+        # Freeze only native identity coordinates; never retain raw prompt,
+        # credentials, or model output in the routing scope.
+        fields = ("db", "board", "task_id", "run_id", "claim_lock", "profile", "workspace", "branch")
+        try:
+            binding = {name: context[name] for name in fields}
+        except KeyError as exc:
+            raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID") from exc
+        live_selector(binding)
+        token = _KANBAN_SCOPE.set((session, binding))
+        try:
+            return native_managed_turn(agent, frame, history, context)
+        finally:
+            _KANBAN_SCOPE.reset(token)
+
     def current_scope():
         scope = _SCOPE.get()
         if scope is None:
@@ -398,6 +526,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
             raise RuntimeError("ACE_HERMES_TERMINAL_BACKEND_CHANGED_DURING_TURN")
         if selector_for_backend(root, task, child, child_id, backend) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
+        verify_managed_turn(session, selector, child, backend)
         return selector, session
 
     def request_for(request, actual_endpoint):
@@ -415,6 +544,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
             return None
         if selector_for_backend(root, task, child, child_id, backend) != selector:
             raise RuntimeError("ACE_HERMES_WORKSPACE_CHANGED_DURING_TURN")
+        verify_managed_turn(session, selector, child, backend)
         return root if selector == "root" else root / selector.removeprefix("hermes-worktree:")
 
     native_turn = conversation_loop.run_conversation
@@ -434,6 +564,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
         selector = selector_for_backend(root, task, child, child_id, backend)
         if child and task != child_id:
             raise RuntimeError("ACE_HERMES_CHILD_TASK_MISMATCH")
+        verify_managed_turn(session, selector, child, backend)
         if backend == "docker" and not child:
             bind_docker_session_workspace(root, task)
         token = _SCOPE.set((task, session, selector, child, child_id, backend))
@@ -454,16 +585,36 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
             raise RuntimeError("ACE_HERMES_NATIVE_RESPONSES_REQUIRED")
         return native_call(agent, api_kwargs=request_for(api_kwargs, agent.base_url), **kwargs)
 
+    native_aux_resolve = auxiliary_client._resolve_codex_credential_and_base
+
+    @functools.wraps(native_aux_resolve)
+    def resolve_auxiliary():
+        credential, base = native_aux_resolve()
+        if not credential:
+            return credential, base
+        return credential, configured_auxiliary_endpoint(
+            base, endpoint, load_config_readonly().get("model"),
+            _codex_pool_route_base_url)
+
+    def auxiliary_request(client, kwargs):
+        request = request_for(kwargs, client.base_url)
+        if not isinstance(client, (auxiliary_client.CodexAuxiliaryClient,
+                                   auxiliary_client.AsyncCodexAuxiliaryClient)):
+            raise RuntimeError("ACE_HERMES_AUX_NATIVE_RESPONSES_REQUIRED")
+        if str(client._real_client.base_url).rstrip("/") != endpoint:
+            raise RuntimeError("ACE_HERMES_AUX_ROUTE_DENIED")
+        return request
+
     def sync_wrapper(native):
         @functools.wraps(native)
         def wrapped(client, kwargs, *args, **options):
-            return native(client, request_for(kwargs, client.base_url), *args, **options)
+            return native(client, auxiliary_request(client, kwargs), *args, **options)
         return wrapped
 
     def async_wrapper(native):
         @functools.wraps(native)
         async def wrapped(client, kwargs, *args, **options):
-            return await native(client, request_for(kwargs, client.base_url), *args, **options)
+            return await native(client, auxiliary_request(client, kwargs), *args, **options)
         return wrapped
 
     # These are the native relay attempt funnels, including retries, fallback
@@ -479,6 +630,8 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
     conversation_loop.run_conversation = turn
     conversation_loop.perform_api_call = call
     turn_api_call.perform_api_call = call
+    session_kanban._run_task_turns = managed_turn
+    auxiliary_client._resolve_codex_credential_and_base = resolve_auxiliary
     for name, replacement in replacements.items():
         setattr(auxiliary_client, name, replacement)
 
