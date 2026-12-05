@@ -183,7 +183,7 @@ def managed_storage(profile, checkout, *, create=False):
     """
     from hermes_constants import get_default_hermes_root
     profile = verify_profile(profile)
-    if profile == Path(get_default_hermes_root()).resolve():
+    if profile == Path(get_default_hermes_root(home=profile)).resolve():
         raise RuntimeError("Managed CBM requires a dedicated non-default Hermes profile")
     checkout = Path(checkout).resolve(strict=True)
     if profile.is_relative_to(checkout) or checkout.is_relative_to(profile):
