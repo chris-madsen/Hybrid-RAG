@@ -216,10 +216,15 @@ def verify_refresh_status_contract():
 
 def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch):
     """Refresh and query one native project across uncommitted source changes."""
+    from model_tools import handle_function_call
+    from tools.terminal_tool import clear_session_cwd, record_session_cwd, terminal_tool
+
     fixture = checkout / "fixture.py"
     original = fixture.read_bytes()
     original_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
     renamed = marker + "_renamed"
+    task, session, turn = "ace-fixture-left", "ace-freshness-session", "ace-freshness-turn"
+    edit_number = 0
 
     def graph(name):
         return dispatch("search_graph", {
@@ -239,6 +244,24 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert snippet["source"] == expected, snippet
         return snippet
 
+    def patch_source(old, new):
+        nonlocal edit_number
+        edit_number += 1
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(fixture),
+            "old_string": old, "new_string": new,
+        }, task_id=task, session_id=session, turn_id=turn,
+           tool_call_id=f"fixture-freshness-patch-{edit_number}"))
+        assert "error" not in result, result
+        return result
+
+    def has_callee(name):
+        result = dispatch("trace_path", {
+            "project": project, "function_name": "ace_fixture_caller",
+            "direction": "outbound", "mode": "calls", "depth": 1,
+        })
+        return name in json.dumps(result.get("callees", []))
+
     def observe(stage):
         status = dispatch("index_status", {"project": project, "format": "json"})
         watch = status.get("watch")
@@ -249,6 +272,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
     observations = [observe("initial")]
     assert contains_symbol(graph(marker), marker)
     assert not contains_symbol(graph(renamed), renamed)
+    record_session_cwd(task, str(checkout))
     try:
         source = original.decode("utf-8")
         old_function = f"def {marker}():\n    return 1\n"
@@ -256,41 +280,56 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         old_call = f"def ace_fixture_caller():\n    return {marker}()\n"
         new_call = f"def ace_fixture_caller():\n    return {renamed}()\n"
         assert old_function in source and old_call in source
-        edited = source.replace(old_function, new_function, 1).replace(old_call, new_call, 1)
-        fixture.write_text(edited, encoding="utf-8")
+        patch_source(old_function, new_function)
+        patch_source(old_call, new_call)
         refresh()
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(renamed), renamed)
+        assert has_callee(renamed) and not has_callee(marker)
         exact_source(renamed, new_function)
         observations.append(observe("rename_and_edit_without_head_change"))
 
-        deleted = edited.replace(new_function, "", 1).replace(
-            new_call, "def ace_fixture_caller():\n    return 3\n", 1)
-        fixture.write_text(deleted, encoding="utf-8")
+        terminal_function = new_function.replace("return 2", "return 5")
+        terminal_result = json.loads(terminal_tool(
+            "sed -i " + shlex.quote("s/return 2/return 5/") + " " + shlex.quote(str(fixture)),
+            task_id=task,
+        ))
+        assert "error" not in terminal_result, terminal_result
+        assert terminal_function in fixture.read_text(encoding="utf-8")
+        refresh()
+        exact_source(renamed, terminal_function)
+        observations.append(observe("terminal_generated_edit"))
+
+        patch_source(terminal_function, "")
+        patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
         refresh()
         assert not contains_symbol(graph(renamed), renamed)
+        assert not has_callee(renamed)
         exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
         observations.append(observe("delete_and_update_caller"))
 
-        fixture.write_bytes(original)
+        patch_source("def ace_fixture_caller():\n    return 3\n",
+                     old_function + old_call)
         refresh()
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(renamed), renamed)
+        assert has_callee(marker)
         exact_source(marker, old_function)
         observations.append(observe("edit_then_revert"))
 
         branched = marker + "_alternate_branch"
         branch_function = f"def {branched}():\n    return 4\n"
         branch_call = f"def ace_fixture_caller():\n    return {branched}()\n"
-        alternate = source.replace(old_function, branch_function, 1).replace(old_call, branch_call, 1)
         run(["git", "switch", "-c", "ace-native-freshness-alternate"], cwd=checkout)
-        fixture.write_text(alternate, encoding="utf-8")
+        patch_source(old_function, branch_function)
+        patch_source(old_call, branch_call)
         run(["git", "add", "fixture.py"], cwd=checkout)
         run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
              "commit", "-qm", "alternate fixture branch"], cwd=checkout)
         refresh()
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(branched), branched)
+        assert has_callee(branched) and not has_callee(marker)
         exact_source(branched, branch_function)
         observations.append(observe("branch_switch_to_alternate"))
 
@@ -298,6 +337,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         refresh()
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(branched), branched)
+        assert has_callee(marker) and not has_callee(branched)
         exact_source(marker, old_function)
         observations.append(observe("branch_switch_back"))
     finally:
@@ -305,6 +345,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         if current_head != original_head:
             run(["git", "switch", "--force", "--detach", original_head], cwd=checkout)
         fixture.write_bytes(original)
+        clear_session_cwd(task)
     final_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
     assert final_head == original_head, (original_head, final_head)
     print(json.dumps({"native_same_task_freshness": "PASS",
