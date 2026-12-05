@@ -4,6 +4,7 @@
 **Governing plan:** `docs/plans/cbm-three-agent-qualification-plan.md`, Agent B **B0** (freeze experiment and repair treatment activation), with bounded native profile evidence for B1/B2.  
 **Status:** B0 `BLOCKED`; native profile bootstrap `PARTIAL PASS`; Harbor treatment `NOT RUN`; provider egress `NOT RUN`.
 **Deployment impact:** none; this report records local evidence only and changes no image, infrastructure, or runtime behavior.
+**PR slice deployment impact:** business-logic; the offline preflight classification/reporting changes, with no deployed workload or image change.
 
 ## Finding
 
