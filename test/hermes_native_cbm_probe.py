@@ -18,6 +18,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
 NATIVE_VERSION = "0.12.1"
@@ -144,6 +145,120 @@ def verify_search_table_oracle():
         {"qn_prefix": marker, "rows": [["other"]]},
     ]}, marker)
     assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
+
+
+def verify_refresh_status_contract():
+    """Only a completed native index may satisfy the turn-boundary refresh."""
+    bootstrap = load_native_bootstrap()
+    completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    accepted = {"status": "indexed", "project": "fixture-project"}
+    pending_or_failed = (
+        {"status": "queued", "project": "fixture-project"},
+        {"status": "running", "project": "fixture-project"},
+        {"status": "succeeded", "project": "fixture-project"},
+        {"status": "failed", "project": "fixture-project"},
+        {"status": "cancelled", "project": "fixture-project"},
+        {"status": "degraded", "project": "fixture-project"},
+        {"status": "error", "project": "fixture-project"},
+        {"status": "success", "project": "fixture-project"},
+        {"project": "fixture-project"},
+    )
+    with tempfile.TemporaryDirectory(prefix="ace-native-refresh-contract-") as temporary:
+        root = Path(temporary).resolve()
+        checkout = root / "checkout"
+        checkout.mkdir()
+
+        def invoke(payload):
+            completed.stdout = json.dumps(payload)
+            with patch.object(bootstrap.subprocess, "run", return_value=completed) as native_run:
+                try:
+                    result = bootstrap.refresh_workspace("cbm-fixture", root, checkout,
+                                                         environment={})
+                except RuntimeError as error:
+                    assert str(error) == "ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE", error
+                    return False, native_run.call_args
+                return result == "fixture-project", native_run.call_args
+
+        ok, call = invoke(accepted)
+        assert ok, accepted
+        assert json.loads(call.kwargs["input"]) == {"repo_path": str(checkout)}
+        assert call.kwargs["env"]["CBM_ALLOWED_ROOT"] == str(root)
+        for payload in pending_or_failed:
+            ok, _ = invoke(payload)
+            assert not ok, payload
+
+
+def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch):
+    """Refresh and query one native project across uncommitted source changes."""
+    fixture = checkout / "fixture.py"
+    original = fixture.read_bytes()
+    original_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
+    renamed = marker + "_renamed"
+
+    def graph(name):
+        return dispatch("search_graph", {
+            "project": project, "name_pattern": "^" + name + "$",
+            "label": "Function", "format": "json",
+        })
+
+    def refresh():
+        selected = bootstrap.refresh_workspace(binary, checkout, checkout)
+        assert selected == project, (selected, project)
+
+    def exact_source(symbol, expected):
+        snippet = dispatch("get_code_snippet", {
+            "project": project, "qualified_name": symbol,
+            "source_mode": "full", "format": "json",
+        })
+        assert snippet["source"] == expected, snippet
+        return snippet
+
+    def observe(stage):
+        status = dispatch("index_status", {"project": project, "format": "json"})
+        watch = status.get("watch")
+        assert isinstance(watch, dict) and isinstance(watch.get("watched"), bool), status
+        fields = ("watched", "strategy", "poll_interval_ms", "last_scan_at", "reason")
+        return {"stage": stage, "watch": {key: watch[key] for key in fields if key in watch}}
+
+    observations = [observe("initial")]
+    assert contains_symbol(graph(marker), marker)
+    assert not contains_symbol(graph(renamed), renamed)
+    try:
+        source = original.decode("utf-8")
+        old_function = f"def {marker}():\n    return 1\n"
+        new_function = f"def {renamed}():\n    return 2\n"
+        old_call = f"def ace_fixture_caller():\n    return {marker}()\n"
+        new_call = f"def ace_fixture_caller():\n    return {renamed}()\n"
+        assert old_function in source and old_call in source
+        edited = source.replace(old_function, new_function, 1).replace(old_call, new_call, 1)
+        fixture.write_text(edited, encoding="utf-8")
+        refresh()
+        assert not contains_symbol(graph(marker), marker)
+        assert contains_symbol(graph(renamed), renamed)
+        exact_source(renamed, new_function)
+        observations.append(observe("rename_and_edit_without_head_change"))
+
+        deleted = edited.replace(new_function, "", 1).replace(
+            new_call, "def ace_fixture_caller():\n    return 3\n", 1)
+        fixture.write_text(deleted, encoding="utf-8")
+        refresh()
+        assert not contains_symbol(graph(renamed), renamed)
+        exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
+        observations.append(observe("delete_and_update_caller"))
+
+        fixture.write_bytes(original)
+        refresh()
+        assert contains_symbol(graph(marker), marker)
+        assert not contains_symbol(graph(renamed), renamed)
+        exact_source(marker, old_function)
+        observations.append(observe("edit_then_revert"))
+    finally:
+        fixture.write_bytes(original)
+    final_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
+    assert final_head == original_head, (original_head, final_head)
+    print(json.dumps({"native_same_task_freshness": "PASS",
+                      "head_unchanged": True, "observations": observations}, sort_keys=True),
+          flush=True)
 
 
 def observe_foreign_query(binary, project, marker, allowed_root):
@@ -474,6 +589,7 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
             return payload
 
         verify_native_operations(dispatch, checkout, project, marker)
+        verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch)
         verify_native_spill(registry, checkout, project, prefix)
         compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
         assert marker in json.dumps(compared["nodes"]["removed"]), compared
@@ -605,6 +721,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
 def main():
     verify_search_table_oracle()
+    verify_refresh_status_contract()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--native", type=Path, required=True)

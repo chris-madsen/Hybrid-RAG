@@ -269,8 +269,8 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
         if (not isinstance(payload, dict) or payload.get("isError") or payload.get("error")
                 or not isinstance(payload.get("project"), str) or not payload["project"]):
             raise ValueError("Native index did not return a project")
-        if payload.get("status") in {"error", "failed", "degraded", "cancelled"}:
-            raise ValueError("Native index is not ready")
+        if payload.get("status") != "indexed":
+            raise ValueError("Native index did not complete successfully")
         return payload["project"]
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         # The old parent project must not be presented as the child graph.
