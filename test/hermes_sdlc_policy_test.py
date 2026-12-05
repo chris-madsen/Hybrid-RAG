@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integrations.hermes.ace_sdlc_policy import (  # noqa: E402
     Authority, DecisionCode, Intent, Mode, Observation, PolicyError, Request,
-    Risk, Stage, StageInput, build_manifest, next_stage as decide, select_route,
+    Risk, Stage, StageInput, build_manifest, next_stage as decide, select_route, stage_requirement,
 )
 
 
@@ -28,7 +28,7 @@ def fixture(risk=Risk.T2, *, mode=Mode.STANDARD, floor=None, intent=Intent.FULL,
     selection = select_route(request, authority)
     required = selection.route if intent is Intent.FULL else selection.route[:selection.route.index(selection.target) + 1]
     inputs = tuple(StageInput(s, CHANGE, phase if s in (Stage.I, Stage.V) else None,
-                              SHA, DIGEST, POLICY) for s in required)
+                              SHA, DIGEST, POLICY, stage_requirement(s, selection.risk, selection.mode).digest) for s in required)
     return request, authority, inputs
 
 
@@ -165,6 +165,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(next_stage(m, i, (), current_authority=replace(a, offline_code=False)).code, DecisionCode.STALE_MANIFEST)
         with self.assertRaises(PolicyError):
             next_stage(replace(m, selected=(Stage.V,)), i, ())
+
+    def test_compressed_evidence_cannot_satisfy_full_plan(self):
+        r, a, i = fixture()
+        m = build_manifest(r, a, i)
+        _, _, hotfix = fixture(Risk.T1, mode=Mode.HOTFIX)
+        partial = (*observations(i[:3]), Observation(hotfix[0], ARTIFACT))
+        self.assertEqual(next_stage(m, i, partial).stage, Stage.P)
+        with self.assertRaises(PolicyError):
+            build_manifest(r, a, (*i[:3], hotfix[0], *i[4:]))
 
     def test_verify_is_not_code_or_acceptance_grant(self):
         r, a, i = fixture(intent=Intent.STAGE, target=Stage.V, allowed=(Stage.V,), offline=False)

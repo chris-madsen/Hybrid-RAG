@@ -170,13 +170,14 @@ class StageInput:
     source_sha: str
     input_digest: str
     policy_digest: str
+    requirement_digest: str
 
     def validate(self):
         _require(type(self.stage) is Stage and _identity(self.change_id), "INVALID_STAGE_IDENTITY")
         _require(self.phase_id is None or _identity(self.phase_id), "INVALID_PHASE")
         _require(self.stage in (Stage.I, Stage.V) or self.phase_id is None, "UNEXPECTED_PHASE")
-        _require(_hex(self.source_sha, 40) and _hex(self.input_digest, 64) and _hex(self.policy_digest, 64),
-                 "INVALID_STAGE_DIGEST")
+        _require(_hex(self.source_sha, 40) and _hex(self.input_digest, 64) and _hex(self.policy_digest, 64)
+                 and _hex(self.requirement_digest, 64), "INVALID_STAGE_DIGEST")
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +203,13 @@ class StageRequirement:
     skills: tuple[str, ...]
     evidence: tuple[str, ...]
 
+    @property
+    def digest(self):
+        return _digest(self)
 
-def _requirement(stage, risk, mode):
+
+def stage_requirement(stage: Stage, risk: Risk, mode: Mode) -> StageRequirement:
+    _require(type(stage) is Stage and type(risk) is Risk and type(mode) is Mode, "INVALID_REQUIREMENT_SCOPE")
     compressed = risk is Risk.T0 or mode is Mode.HOTFIX
     match stage:
         case Stage.R:
@@ -258,7 +264,7 @@ class RouteManifest:
         return False
 
 
-def _validate_inputs(request, authority, required, inputs):
+def _validate_inputs(request, authority, required, inputs, risk, mode):
     _require(type(inputs) is tuple and all(type(i) is StageInput for i in inputs), "INVALID_INPUTS")
     _require(tuple(i.stage for i in inputs) == required, "MISSING_DUPLICATE_OR_UNORDERED_INPUT")
     for i in inputs:
@@ -266,16 +272,18 @@ def _validate_inputs(request, authority, required, inputs):
         phase = request.phase_id if i.stage in (Stage.I, Stage.V) else None
         _require(i.change_id == request.change_id and i.phase_id == phase, "INPUT_SCOPE_MISMATCH")
         _require(i.policy_digest == authority.policy_digest, "INPUT_POLICY_MISMATCH")
+        _require(i.requirement_digest == stage_requirement(i.stage, risk, mode).digest,
+                 "INPUT_REQUIREMENT_MISMATCH")
 
 
 def build_manifest(request: Request, authority: Authority, inputs: tuple[StageInput, ...]) -> RouteManifest:
     """Freeze scope, selected route and exact input identities for review."""
     selected = select_route(request, authority)
     required = selected.route[:selected.route.index(selected.target) + 1]
-    _validate_inputs(request, authority, required, inputs)
+    _validate_inputs(request, authority, required, inputs, selected.risk, selected.mode)
     return RouteManifest(request, authority, selected.risk, selected.mode, selected.route,
                          selected.selected, inputs,
-                         tuple(_requirement(s, selected.risk, selected.mode) for s in required), selected.escalated)
+                         tuple(stage_requirement(s, selected.risk, selected.mode) for s in required), selected.escalated)
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,7 +319,7 @@ def next_stage(manifest: RouteManifest, current_inputs: tuple[StageInput, ...],
     if current_authority != manifest.authority:
         return Decision(DecisionCode.STALE_MANIFEST)
     required = tuple(i.stage for i in manifest.inputs)
-    _validate_inputs(manifest.request, current_authority, required, current_inputs)
+    _validate_inputs(manifest.request, current_authority, required, current_inputs, manifest.risk, manifest.mode)
     if current_inputs != manifest.inputs:
         offset = next(n for n, (old, new) in enumerate(zip(manifest.inputs, current_inputs)) if old != new)
         return Decision(DecisionCode.STALE_MANIFEST, required[offset], invalidated=required[offset:])
