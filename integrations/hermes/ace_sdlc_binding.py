@@ -186,13 +186,21 @@ def prepare_projection(reports, assignments, *, source_sha, policy_digest,
             "CANONICAL_BUNDLE_MISMATCH")
     require(type(assignments) is tuple and all(type(a) is Assignment for a in assignments),
             "INVALID_ASSIGNMENTS")
-    by_phase = {a.phase: a for a in assignments}
-    require(len(by_phase) == len(assignments) and set(by_phase) == set(facts),
+    # Each phase has one acceptance milestone; code is an independently
+    # authorized operational card, not another AC owner or canonical task.
+    by_phase = {(a.phase, a.kind): a for a in assignments}
+    expected = {(pid, "verify") for pid in facts} | {(pid, "code") for pid, f in facts.items() if f["writes"]}
+    require(len(by_phase) == len(assignments) and set(by_phase) == expected,
             "ASSIGNMENT_PHASE_MISMATCH")
+    node_ids = {key: key[0] + ("-code" if key[1] == "code" else "") for key in expected}
+    require(len(set(node_ids.values())) == len(node_ids), "OPERATIONAL_NODE_COLLISION")
+    def code_node(pid):
+        return node_ids.get((pid, "code"), pid)
     phases, cards, gate_catalog = [], {}, {}
     workspaces, branches = [], set()
-    for pid in sorted(facts):
-        a, f = by_phase[pid], facts[pid]
+    for pid, kind in sorted(by_phase):
+        a, f = by_phase[(pid, kind)], facts[pid]
+        node = node_ids[(pid, kind)]
         m = a.route
         require(type(m) is RouteManifest and type(a.current_authority) is Authority
                 and m == build_manifest(m.request, m.authority, m.inputs)
@@ -212,8 +220,24 @@ def prepare_projection(reports, assignments, *, source_sha, policy_digest,
                 "ROUTE_CANONICAL_INPUT_MISMATCH")
         requirement = m.requirements[-1]
         require(target.requirement_digest == requirement.digest, "REQUIREMENT_DIGEST_MISMATCH")
-        require(a.kind != "code" or all(e["kind"] != "integration" for e in f["depends"]),
-                "INTEGRATION_EDGE_ON_CODE")
+        edges = []
+        if kind == "code":
+            # Integration/acceptance is deliberately not a source prerequisite.
+            edges = [{"phase": code_node(e["phase"]), "kind": e["kind"]}
+                     for e in f["depends"] if e["kind"] in ("code", "conflict")]
+            edges += [{"phase": e["phase"], "kind": "stage"}
+                      for e in f["depends"] if e["kind"] == "stage"]
+        else:
+            if (pid, "code") in node_ids:
+                edges.append({"phase": code_node(pid), "kind": "code"})
+            edges += [{"phase": e["phase"], "kind": e["kind"]}
+                      for e in f["depends"] if e["kind"] in ("integration", "stage")]
+            # Source/write ordering is already enforced by the code milestone.
+            # A purely read-only phase still needs its explicit prerequisites.
+            if (pid, "code") not in node_ids:
+                edges += [{"phase": code_node(e["phase"]), "kind": e["kind"]}
+                          for e in f["depends"] if e["kind"] in ("code", "conflict")]
+        require(len({e["phase"] for e in edges}) == len(edges), "DUPLICATE_OPERATIONAL_EDGE")
         require(type(a.writes) is tuple and all(path_ok(w) for w in a.writes)
                 and len(set(a.writes)) == len(a.writes) and set(a.writes) <= set(f["writes"]),
                 "WRITE_SCOPE_WIDENED")
@@ -244,13 +268,13 @@ def prepare_projection(reports, assignments, *, source_sha, policy_digest,
         # Review axes remain independent review receipts in addition to gates.
         required = set(requirement.evidence) - {"BUILD", "ARCH", "SEC", "PLAN"}
         require(len(gates) == len(a.gates) and set(gates) == required, "GATE_REQUIREMENT_MISMATCH")
-        gate_catalog[pid] = gates
-        phases.append({"id": pid, "kind": a.kind, "brief": f["brief"], "brief_sha256": f["brief_sha256"],
-                       "profile": a.profile, "skills": list(requirement.skills), "owns": f["owns"],
+        gate_catalog[node] = gates
+        phases.append({"id": node, "kind": a.kind, "brief": f["brief"], "brief_sha256": f["brief_sha256"],
+                       "profile": a.profile, "skills": list(requirement.skills), "owns": f["owns"] if kind == "verify" else [],
                        "writes": sorted(a.writes), "workspace": a.workspace, "branch": a.branch,
                        "priority": a.priority, "max_runtime_seconds": a.max_runtime_seconds,
-                       "max_retries": a.max_retries, "depends": f["depends"]})
-        cards[pid] = {"phase": pid, "stage": stage.value, "source_sha": source_sha,
+                       "max_retries": a.max_retries, "depends": edges})
+        cards[node] = {"phase": pid, "stage": stage.value, "source_sha": source_sha,
                       "implementer": a.profile, "reviewer": a.reviewer,
                       "reviewers": list(a.reviewers), "gates": gates,
                       "route_digest": m.digest, "requirement_digest": requirement.digest,
@@ -300,7 +324,8 @@ def check_activation(prepared, assignment, current_inputs, observations, *,
             and prepared.binding_digest == expected_binding_digest, "PROJECTION_BINDING_MISMATCH")
     binding, projection = prepared.binding, prepared.projection
     require(binding["projection"] == prepared.projection_digest, "ALTERED_PROJECTION")
-    card = binding["cards"].get(assignment.phase)
+    node = assignment.phase + ("-code" if assignment.kind == "code" else "")
+    card = binding["cards"].get(node)
     require(card is not None and type(assignment.route) is RouteManifest
             and card["route_digest"] == assignment.route.digest,
             "ACTIVATION_ROUTE_MISMATCH")

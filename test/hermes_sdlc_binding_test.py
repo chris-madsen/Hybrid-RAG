@@ -40,7 +40,7 @@ def actual_reports():
 
 def assignment(fact, *, stage=Stage.I):
     phase = fact["phase"]
-    request = Request("request-" + phase, CHANGE, Risk.T2, Mode.STANDARD,
+    request = Request("request-" + phase + "-" + stage.value, CHANGE, Risk.T2, Mode.STANDARD,
                       Intent.STAGE, stage, phase)
     authority = Authority(request.digest, Risk.T2, (stage,), True, True, True, POLICY)
     selection = select_route(request, authority)
@@ -54,8 +54,8 @@ def assignment(fact, *, stage=Stage.I):
     gates = tuple((name, ("fixture-check", name)) for name in route.requirements[-1].evidence
                   if name not in ("BUILD", "ARCH", "SEC", "PLAN"))
     return Assignment(phase, "code" if stage is Stage.I else "verify", route, authority,
-                      "worker-" + phase.lower(), "/repo/.worktrees/subagent-" + phase,
-                      "codex/task-" + phase, tuple(fact["writes"]) if stage is Stage.I else (), gates,
+                      "worker-" + phase.lower(), "/repo/.worktrees/subagent-" + phase + "-" + stage.value,
+                      "codex/task-" + phase + "-" + stage.value, tuple(fact["writes"]) if stage is Stage.I else (), gates,
                       "review-" + phase.lower(), ("independent-" + phase.lower(),), 10, 300, 2)
 
 
@@ -63,7 +63,7 @@ def compile_bundle(reports, assignments, **kwargs):
     defaults = dict(source_sha=SOURCE, policy_digest=POLICY,
                     expected_canonical_digest=digest(sorted((r["canonical"] for r in reports),
                                                           key=lambda f: f["phase"])),
-                    expected_gate_catalog_digest=digest({a.phase: dict(a.gates) for a in assignments}))
+                    expected_gate_catalog_digest=digest({a.phase + ("-code" if a.kind == "code" else ""): dict(a.gates) for a in assignments}))
     defaults.update(kwargs)
     return prepare_projection(reports, assignments, **defaults)
 
@@ -92,14 +92,13 @@ class BindingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.reports = actual_reports()
-        cls.assignments = tuple(assignment(r["canonical"], stage=Stage.V if
-            any(e["kind"] == "integration" for e in r["canonical"]["depends"]) else Stage.I)
-            for r in cls.reports)
+        cls.assignments = tuple(assignment(r["canonical"], stage=stage)
+            for r in cls.reports for stage in ((Stage.I, Stage.V) if r["canonical"]["writes"] else (Stage.V,)))
         cls.prepared = compile_bundle(cls.reports, cls.assignments)
 
     def test_exact_canonical_exports_and_peer_shape(self):
         p = self.prepared.projection
-        self.assertEqual(len(p["phases"]), 9)
+        self.assertEqual(len(p["phases"]), 18)
         self.assertEqual(len(p["required_acs"]), 20)
         self.assertEqual(p["source_sha"], SOURCE)
         self.assertEqual(p["policy_sha256"], POLICY)
@@ -109,7 +108,7 @@ class BindingTests(unittest.TestCase):
         manifest = seal_input(self.prepared)
         self.assertEqual(manifest["inputs"], self.prepared.binding_digest)
         for a in self.assignments:
-            card = manifest["cards"]["t_" + a.phase]
+            card = manifest["cards"]["t_" + a.phase + ("-code" if a.kind == "code" else "")]
             self.assertEqual(card["route_digest"], a.route.digest)
             self.assertEqual(card["requirement_digest"], a.route.requirements[-1].digest)
             self.assertEqual(card["stage_input_digest"], a.route.inputs[-1].input_digest)
@@ -120,7 +119,7 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(self.prepared, other)
         projection = self.prepared.projection
         projection["phases"].clear()
-        self.assertEqual(len(self.prepared.projection["phases"]), 9)
+        self.assertEqual(len(self.prepared.projection["phases"]), 18)
 
     def test_missing_duplicate_and_mixed_canonical_exports_denied(self):
         bad = copy.deepcopy(self.reports)
@@ -156,17 +155,25 @@ class BindingTests(unittest.TestCase):
     def test_verify_cannot_acquire_implementation_write_scope(self):
         a = next(a for a in self.assignments if a.kind == "verify")
         f = next(r["canonical"] for r in self.reports if r["canonical"]["phase"] == a.phase)
-        changed = tuple(replace(a, writes=tuple(f["writes"])) if v.phase == a.phase else v
+        changed = tuple(replace(a, writes=tuple(f["writes"])) if v.phase == a.phase and v.kind == a.kind else v
                         for v in self.assignments)
         with self.assertRaisesRegex(PolicyError, "VERIFY_MUST_BE_READ_ONLY"):
             compile_bundle(self.reports, changed)
 
-    def test_integration_only_dependency_not_projected_as_code(self):
-        fact = next(r["canonical"] for r in self.reports if
-                    any(e["kind"] == "integration" for e in r["canonical"]["depends"]))
-        changed = tuple(assignment(fact) if a.phase == fact["phase"] else a for a in self.assignments)
-        with self.assertRaisesRegex(PolicyError, "INTEGRATION_EDGE_ON_CODE"):
-            compile_bundle(self.reports, changed)
+    def test_integration_only_dependency_releases_independent_code(self):
+        phases = {p["id"]: p for p in self.prepared.projection["phases"]}
+        for r in self.reports:
+            f = r["canonical"]
+            pid = f["phase"]
+            code, verify = phases[pid + "-code"], phases[pid]
+            self.assertEqual(code["owns"], [])
+            self.assertEqual(verify["owns"], f["owns"])
+            self.assertEqual(verify["writes"], [])
+            self.assertIn({"phase": pid + "-code", "kind": "code"}, verify["depends"])
+            for e in f["depends"]:
+                if e["kind"] == "integration":
+                    self.assertNotIn(e, code["depends"])
+                    self.assertIn(e, verify["depends"])
 
     def test_seal_identity_and_binding_tamper(self):
         ids = {p["id"]: "t_" + p["id"] for p in self.prepared.projection["phases"]}
@@ -214,7 +221,7 @@ class BindingTests(unittest.TestCase):
             expected_manifest_sha256=self.prepared.projection_digest,
             expected_source_sha=SOURCE, expected_policy_sha256=POLICY)
         self.assertEqual(data, self.prepared.projection)
-        self.assertEqual(set(order), {a.phase for a in self.assignments})
+        self.assertEqual(set(order), {a.phase + ("-code" if a.kind == "code" else "") for a in self.assignments})
         self.assertEqual(c.validate_manifest(seal_input(self.prepared)), seal_input(self.prepared))
 
 
