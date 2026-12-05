@@ -148,6 +148,14 @@ def _validate_candidates(by_id, parents):
     _require(len({by_id[x]["profile"] for x in (a, b, c)}) == 3, "A/B/C requires distinct profiles")
     _require({a, b} <= parents[c], "synthesis requires both candidate outputs")
     _require(all(not ({a, b} & ps) for p, ps in parents.items() if p != c), "only synthesis consumes candidates")
+    _require(by_id[c]["writes"], "synthesis must declare its canonical write scope")
+    for candidate in (a, b):
+        writes = by_id[candidate]["writes"]
+        _require(writes and not any(_overlaps(w, "openspec") for w in writes),
+                 f"{candidate}: candidate cannot write canonical OpenSpec")
+        _require(not any(_overlaps(w, other) for w in writes for pid, node in by_id.items()
+                         if pid != candidate for other in node["writes"]),
+                 f"{candidate}: candidate output requires an exclusive write scope")
     # This proves graph structure, not confidentiality of the underlying storage.
 
 

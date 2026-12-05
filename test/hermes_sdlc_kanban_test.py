@@ -109,6 +109,9 @@ class ValidationTests(unittest.TestCase):
             lambda d: d["phases"][2]["depends"].append(dict(phase="A", kind="stage")),
             lambda d: d["phases"][3]["depends"].pop(),
             lambda d: d["phases"][2].update(profile="candidate-a"),
+            lambda d: d["phases"][1].update(writes=["openspec/changes/demo/proposal.md"]),
+            lambda d: d["phases"][3].update(writes=["private/a.md"]),
+            lambda d: d["phases"][3].update(writes=[]),
         ):
             with self.subTest(mutate=mutate):
                 invalid = deepcopy(m)
