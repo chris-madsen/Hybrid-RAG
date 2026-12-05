@@ -225,6 +225,17 @@ const parseNativeCbmTreatment = (
   }));
 };
 
+// Match the actual declared prompt additions as well as the caller-supplied
+// runtime digest. Omission is equivalent to an empty list; order and text
+// are significant. Do not retain or print instruction content in errors.
+const declaredExtraInstructions = (job: unknown): readonly string[] | undefined => {
+  const value = object(job)?.extra_instructions;
+  if (value === undefined) return [];
+  return Array.isArray(value) && value.every((part: unknown) => typeof part === 'string')
+    ? value as readonly string[]
+    : undefined;
+};
+
 /**
  * Validates only a frozen configuration declaration pair. The digest fields and
  * discovered tool IDs must come from separately retained runtime evidence;
@@ -238,6 +249,13 @@ export const validateFeedbackNativeCbmTreatmentPair = (
 ): Result<FeedbackNativeCbmTreatmentPairIdentity, DomainError> => {
   const jobIdentity = validateMatchingFeedbackHarborJobs(baselineJob, nativeCbmJob);
   if (jobIdentity._tag === 'Err') return jobIdentity;
+  const baselineInstructions = declaredExtraInstructions(baselineJob);
+  const nativeInstructions = declaredExtraInstructions(nativeCbmJob);
+  if (baselineInstructions === undefined || nativeInstructions === undefined
+    || baselineInstructions.length !== nativeInstructions.length
+    || baselineInstructions.some((part, index) => part !== nativeInstructions[index])) {
+    return invalid('harbor_jobs.extra_instructions', 'native-CBM treatment declarations must have identical explicit prompt additions');
+  }
   const baseline = parseNativeCbmTreatment(baselineTreatment, 'baseline_treatment');
   if (baseline._tag === 'Err') return baseline;
   const nativeCbm = parseNativeCbmTreatment(nativeCbmTreatment, 'native_cbm_treatment');

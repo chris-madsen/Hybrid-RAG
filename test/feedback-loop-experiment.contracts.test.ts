@@ -644,6 +644,30 @@ test('native CBM treatment declarations validate a distinct profile pair without
     assert.ok(Object.isFrozen(checked.value.nativeCbmToolIds));
   }
 
+  // A shared caller-supplied digest is not a substitute for checking the
+  // observable prompt configuration. Do not silently normalize prompt text.
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    harborJob(), harborJob(false, { extra_instructions: [] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    harborJob(false, { extra_instructions: ['Verify tests.'] }),
+    harborJob(false, { extra_instructions: ['Verify tests.'] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  for (const [left, right] of [
+    [[], ['Use the index first.']],
+    [['Verify tests.'], ['Verify tests. ']],
+    [['First.', 'Second.'], ['Second.', 'First.']],
+    [[], 'not an array'],
+    [[42], [42]],
+  ]) {
+    const mismatch = validateFeedbackNativeCbmTreatmentPair(
+      harborJob(false, { extra_instructions: left }),
+      harborJob(false, { extra_instructions: right }), baseline, nativeCbm,
+    );
+    assert.equal(mismatch._tag, 'Err');
+    if (mismatch._tag === 'Err') assert.match(mismatch.error.message, /identical explicit prompt additions/u);
+  }
+
   assert.equal(validateFeedbackNativeCbmTreatmentPair(
     harborJob(), harborJob(), baseline, { ...nativeCbm, profileConfigSha256: baseline.profileConfigSha256 },
   )._tag, 'Err');
