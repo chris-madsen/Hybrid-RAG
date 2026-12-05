@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -215,6 +216,55 @@ class WorktreeRouting(unittest.TestCase):
             with self.subTest(config=wrong):
                 with self.assertRaisesRegex(RuntimeError, "AUX_PROFILE_ROUTE_MISMATCH"):
                     routing.configured_auxiliary_endpoint(endpoint, endpoint, wrong, resolve)
+
+
+    def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
+        spec = importlib.util.spec_from_file_location(
+            "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
+        native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native)
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            default = base / ".hermes"
+            default.mkdir(mode=0o700)
+            profiles = default / "profiles"
+            profiles.mkdir(mode=0o700)
+            left, right = profiles / "left", profiles / "right"
+            left.mkdir(mode=0o700)
+            right.mkdir(mode=0o700)
+            source = base / "source"
+            source.mkdir()
+            checkouts = [source / "left", source / "right"]
+            for checkout in checkouts:
+                checkout.mkdir()
+            active = [left]
+            constants = SimpleNamespace(
+                get_hermes_home=lambda: active[0],
+                get_default_hermes_root=lambda **kwargs: default)
+            with patch.dict(sys.modules, {"hermes_constants": constants}):
+                left_storage = native.managed_storage(left, checkouts[0], create=True)
+                active[0] = right
+                right_storage = native.managed_storage(right, checkouts[1], create=True)
+                self.assertEqual(left_storage["CBM_ALLOWED_ROOT"], str(checkouts[0]))
+                self.assertEqual(right_storage["CBM_ALLOWED_ROOT"], str(checkouts[1]))
+                for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
+                    self.assertNotEqual(left_storage[key], right_storage[key])
+                    self.assertTrue(Path(left_storage[key]).is_relative_to(left))
+                    self.assertTrue(Path(right_storage[key]).is_relative_to(right))
+                with self.assertRaisesRegex(RuntimeError, "Selected Hermes profile"):
+                    native.managed_storage(left, checkouts[0])
+                cache = Path(right_storage["CBM_CACHE_DIR"])
+                cache.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, "owner-private"):
+                    native.managed_storage(right, checkouts[1])
+                cache.chmod(0o700)
+                cache.rmdir()
+                cache.symlink_to(left_storage["CBM_CACHE_DIR"], target_is_directory=True)
+                with self.assertRaisesRegex(RuntimeError, "canonical private"):
+                    native.managed_storage(right, checkouts[1])
+                active[0] = default
+                with self.assertRaisesRegex(RuntimeError, "dedicated non-default"):
+                    native.managed_storage(default, checkouts[0], create=True)
 
 
 if __name__ == "__main__":
