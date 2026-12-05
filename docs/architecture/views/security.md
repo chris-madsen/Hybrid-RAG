@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-05 · **Model kinds:** MK-06, MK-09 · **Concerns:** C-02, C-04, C-05, C-10.
 
-**Identity/version:** V-05 v1.4; ACE-AD-001 v1.6; 2026-12-05. **Perspectives:** SP-03, SP-04. **Aspects:** AS-05, AS-03. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-05 v1.5; ACE-AD-001 v1.7; 2026-12-05. **Perspectives:** SP-03, SP-04. **Aspects:** AS-05, AS-03. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Trust boundaries and control model
 
@@ -16,6 +16,7 @@
 | Source/build/release evidence | Secret leakage, compromised workflow or unverifiable artifact | Pinned dependencies/tools, secret scanning, workflow security checks, SBOM/provenance and explicit signature evidence requirements | Report failure or missing evidence; do not claim promotion |
 | CI image promotion | CI cluster access, workflow-token PR approval deadlock, mutable image substitution or branch-rule bypass | CI publishes only selected immutable GHCR images; a repository-scoped GitHub App token creates a normal digest PR, waits for required checks and uses the ordinary protected-branch merge API; no kubeconfig or OpenBao secret is available to CI | Fail the promotion and leave the PR open if the App, checks, package publication or merge is unavailable |
 | Local secret authority | Cluster compromise taking down or exposing its own secret authority; repeated interactive unseal | OpenBao runs under Nix/systemd on the host, uses a systemd host-encrypted static seal credential and host-local Raft data; External Secrets receives only read-scoped KV access | Host root is within the accepted trust boundary; preserve recovery shares and protected backups, and report missing live recovery evidence |
+| Private GHCR image pulls | Registry credential exposure, use for package mutation, or delivery of an untrusted image | A classic PAT with only `read:packages` is stored in host OpenBao; ESO's Kubernetes identity can read only the required KV entry and renders a namespace-local `kubernetes.io/dockerconfigjson` Secret; the BifrГ¶st pod references it; CI has no registry pull credential | Missing/unreadable credential leaves the ExternalSecret not Ready and blocks the apps Kustomization; the PAT owner account may read any package it is authorized to access, so the token is not repository-scoped |
 | Local context RPC token | Token theft or confusion with provider credentials | Generate a high-entropy local token, keep the host file mode 0600, mount it only into the Bifrost/ACE pod, and bind ACE RPC to loopback | Reject unauthorized RPC; do not copy provider OAuth credentials into the cluster |
 | Local Kubernetes lifecycle | Same-name resources could be overwritten or removed by accident | Verify the ACE ownership label on all fixed-name Helm releases and the RPC Secret before lifecycle changes; validate uninstall inputs before deleting any release | Fail closed on foreign resources or API errors; preserve the workloads and PVCs |
 | Workspace and local database storage | Workspace mutation or accidental memory-data loss | Mount the workspace read-only; use local ClusterIP services and retained PVCs for ACE state, Bifrost SQLite, and FalkorDB | Deny external service exposure; uninstall preserves the PVCs and k3s data |
@@ -36,8 +37,8 @@ The listed controls are not a formal threat-model completion or a certification 
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-05A v1.4 | Trust and control matrix | MK-06 |
-| VC-05B v1.4 | Control/decision/evidence relationships | MK-09 |
+| VC-05A v1.5 | Trust and control matrix | MK-06 |
+| VC-05B v1.5 | Control/decision/evidence relationships | MK-09 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction/analysis methods and interpretation legends. Linked historical source documents are supporting material, not automatically current components. Correspondence methods: CR-03, CR-05, CR-08, CR-09.
 

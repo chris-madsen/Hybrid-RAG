@@ -22,7 +22,7 @@ grep -Fq 'address = "127.0.0.1:8200"' "$openbao_config"
 grep -Fq 'cluster_addr = "https://127.0.0.1:8201"' "$openbao_config"
 grep -Fq 'cluster_address = "127.0.0.1:8201"' "$openbao_config"
 grep -Fxq 'StateDirectory=ace-openbao' "$unit"
-grep -Eq '^ExecStartPre=/nix/store/[^ ]+/bin/mkdir -p /var/lib/ace-openbao/data
+grep -Eq '^ExecStartPre=/nix/store/[^ ]+/bin/mkdir -p /var/lib/ace-openbao/data$' "$unit"
 grep -Fq 'tls_disable = true' "$openbao_config"
 grep -Fq 'path = "/var/lib/ace-openbao/data"' "$openbao_config"
 ! grep -Fq 'address = "0.0.0.0:8200"' "$openbao_config"
@@ -34,16 +34,11 @@ grep -Fq 'IPAddressAllow=localhost' "$agent_unit"
 grep -Fq 'kv/data/ace/local/hermes-routing' "$workspace_template"
 grep -Fq 'index .Data.data "workspace-routing-key"' "$workspace_template"
 
-printf '%s\n' 'OpenBao static-seal unit is loopback-only and reads its key from the systemd credential directory.'
- "$unit"
-grep -Fq 'tls_disable = true' "$openbao_config"
-grep -Fq 'path = "/var/lib/ace-openbao/data"' "$openbao_config"
-! grep -Fq 'address = "0.0.0.0:8200"' "$openbao_config"
-! grep -Eq 'token_reviewer_jwt|root_token|seal_key\s*=' "$openbao_config"
-grep -Fq 'LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred' "$agent_unit"
-grep -Fq 'LoadCredentialEncrypted=secret-id:/etc/ace/openbao/agent-secret-id.cred' "$agent_unit"
-grep -Fq 'IPAddressDeny=any' "$agent_unit"
-grep -Fq 'IPAddressAllow=localhost' "$agent_unit"
-grep -Fq 'kv/data/ace/local/hermes-routing' "$workspace_template"
+bootstrap_script="$repository_root/scripts/bootstrap-openbao-local.sh"
+grep -Fq 'read -r -s -p' "$bootstrap_script"
+grep -Fq 'GitHub classic PAT with read:packages' "$bootstrap_script"
+grep -Fq 'path "kv/data/ace/local/ghcr-pull"' "$bootstrap_script"
+grep -Fq 'bao kv put -cas=0 -mount=kv ace/local/ghcr-pull' "$bootstrap_script"
+grep -Fq 'ghcrPullCredential=kv/ace/local/ghcr-pull' "$bootstrap_script"
 
-printf '%s\n' 'OpenBao static-seal unit is loopback-only and reads its key from the systemd credential directory.'
+printf '%s\n' 'OpenBao static-seal unit and local GHCR credential bootstrap contracts are present.'

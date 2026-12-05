@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.5; ACE-AD-001 v1.6; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.6; ACE-AD-001 v1.7; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -22,6 +22,7 @@ flowchart TD
             SQLite["Bifrost SQLite PVC"]
             F["FalkorDB StatefulSet and retained PVC"]
             ESO["External Secrets Operator"]
+            PullSecret["ace-ghcr-pull Secret"]
             GHCR["GHCR immutable image digests"]
             Harbor["Harbor Runner Job candidate"]
         end
@@ -29,11 +30,13 @@ flowchart TD
         Flux -->|"HelmRelease"| A
         Flux -->|"HelmRelease"| B
         Flux -->|"HelmRelease"| F
-        GHCR -->|"immutable digests pulled by kubelet"| A
-        GHCR -->|"immutable digests pulled by kubelet"| B
+        GHCR -->|"authenticated immutable-digest pulls"| A
+        GHCR -->|"authenticated immutable-digest pulls"| B
         Flux -->|"infrastructure"| ESO
         Bao -->|"KV v2 over loopback"| ESO
         ESO -->|"Kubernetes Secret"| B
+        ESO -->|"registry pull Secret in ace-local"| PullSecret
+        PullSecret -->|"imagePullSecrets"| B
         BaoAgent -->|"KV v2 over loopback"| Bao
         B -. "preloaded experimental runner" .-> Harbor
         Service --> B
@@ -79,8 +82,11 @@ trust decision, not a claim against privileged host compromise.
 Changed image inputs select only ACE or Bifröst. PR selection and contracts do not publish; full OCI validation is nightly;
 main publishes the selected image and opens a digest-update PR using the
 repository-scoped GitHub App. Required checks run on the ordinary PR and the
-publisher merges through normal branch protection. GHCR visibility and App
-secrets require repository configuration. Weekly retention removes old unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies. Manual dry-run remains available.
+publisher merges through normal branch protection. The local target authenticates private GHCR pulls with a
+classic account PAT held in OpenBao; External Secrets renders the namespace-scoped Docker config Secret consumed by
+the BifrГ¶st pod. GitHub App secrets still require repository configuration for promotion. Weekly retention removes old
+unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies.
+Manual dry-run remains available.
 
 ## Owner-directed migration candidate (#408)
 
@@ -94,7 +100,7 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
-| Flux GitOps target | Target-key strategy registry, pinned Flux resources, image input selector and digest promotion workflow | GitHub App configuration, GHCR anonymous pull, safe live adoption, first reconcile and PVC preservation |
+| Flux GitOps target | Target-key strategy registry, pinned Flux resources, private GHCR ExternalSecret and pod pull-secret reference, image input selector and digest promotion workflow | GitHub App configuration, OpenBao initialization and PAT provisioning, authenticated live pull, safe live adoption, first reconcile and PVC preservation |
 | Nix and host OpenBao | Locked flake, OpenBao systemd unit, host-encrypted static credential and AppRole agent unit | Clean-host installation, one-time init, recovery-key custody, backup/restore and interrupted recovery |
 | Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s unit and native profile, Helm, BuildKit and the Python extension C++ runtime | Exact combined-head clean-host lifecycle and interrupted recovery |
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |
@@ -123,8 +129,8 @@ manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-06A v1.5 | Deployment topology and ownership | MK-07 |
-| VC-06B v1.5 | Operational verification matrix | MK-08 |
+| VC-06A v1.6 | Deployment topology and ownership | MK-07 |
+| VC-06B v1.6 | Operational verification matrix | MK-08 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction
 and analysis methods, and interpretation legends. Linked historical source

@@ -18,7 +18,7 @@ Correspondences relate architecture-description elements and support consistency
 
 ## Recorded correspondences and evaluation
 
-The participating architecture description for each CO relation is ACE-AD-001 v1.6. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
+The participating architecture description for each CO relation is ACE-AD-001 v1.7. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
 
 | Correspondence | Participating AD elements | Method | Evaluated result and known gap |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ The participating architecture description for each CO relation is ACE-AD-001 v1
 | CO-05 | VC-01A, VC-04A, VC-05A, VC-06A, VC-07A | CR-05 | NOT SATISFIED: source-level Bifröst/ACE unchanged-body admission is implemented, but deployment, final provider bytes, native stream, physical-attempt evidence and source isolation remain open |
 | CO-06 | VC-02A, VC-07A | CR-06 | NOT SATISFIED for full composition: native CBM code composition and independent LSP contracts exist; real provider/agent acceptance remains incomplete |
 | CO-07 | VC-03A, VC-07A, VC-08A | CR-07 | NOT SATISFIED: absolute native retrieval/scale and accepted-task economics remain unproven; no claimed fivefold saving |
-| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED operationally: target-key dispatch, Flux manifests, selective image workflows, digest PR promotion and host OpenBao units are implemented and statically checked; GitHub App/GHCR setup, live host initialization, cluster adoption, PVC retention, signed release, backup and recovery evidence remain unverified |
+| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED operationally: target-key dispatch, Flux manifests, private GHCR ExternalSecret wiring, selective image workflows, digest PR promotion and host OpenBao units are implemented and statically checked; GitHub App setup, OpenBao initialization and PAT provisioning, authenticated live pulls, cluster adoption, PVC retention, signed release, backup and recovery evidence remain unverified |
 | CO-09 | VC-05B, VC-07B, VC-08A, C-11 | CR-09 | HOLDS for the AD: current/target/acceptance states remain separate; migration does not approve a release or promote tracker status |
 
 Methods with unsatisfied outcomes are recorded rather than silently treated as passed. Such open architecture/evidence findings are distinct from a missing mandatory AD element. Before changing a result, review the method's stated evidence and exact configuration. These methods apply to the AD and the linked viewpoint/model-kind specifications.

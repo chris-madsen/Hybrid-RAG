@@ -3,6 +3,9 @@ set -euo pipefail
 umask 077
 
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+bootstrap_mode="${1:-initial}"
+[[ $# -le 1 && ( "$bootstrap_mode" == initial || "$bootstrap_mode" == --add-ghcr-pull-credential ) ]] \
+  || { printf '%s\n' 'Usage: bootstrap-openbao-local.sh [--add-ghcr-pull-credential]' >&2; exit 2; }
 operator="${SUDO_USER:-${USER:-}}"
 [[ "$operator" =~ ^[a-z_][a-z0-9_-]*$ ]] || { printf '%s\n' 'A valid local operator account is required.' >&2; exit 2; }
 operator_record="$(getent passwd "$operator")"
@@ -21,16 +24,23 @@ readonly completion_marker="$config_dir/local-bootstrap.complete"
 readonly operator_config="$operator_home/.config/ace"
 readonly context_token="$operator_config/local-bifrost-context-token"
 readonly workspace_key="$operator_config/local-bifrost-workspace-key"
+readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
 readonly temp_root="$(mktemp -d "${TMPDIR:-/tmp}/ace-openbao-bootstrap.XXXXXX")"
-trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN' EXIT
+trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token' EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
   sudo -n grep -Fxq "operator=$operator" "$completion_marker" && systemctl --system is-active --quiet "ace-openbao-agent@$operator.service" \
     || { printf '%s\n' 'OpenBao bootstrap marker does not establish a healthy agent for this operator.' >&2; exit 2; }
-  printf '%s\n' 'OpenBao local auth and host agent are already configured; no token prompt is needed.'
-  exit 0
+  if [[ "$bootstrap_mode" == initial ]]; then
+    printf '%s\n' 'OpenBao local auth and host agent are already configured; no token prompt is needed.'
+    exit 0
+  fi
+  printf '%s\n' 'Adding the GHCR pull credential through the idempotent OpenBao bootstrap.'
+elif [[ "$bootstrap_mode" == --add-ghcr-pull-credential ]]; then
+  printf '%s\n' 'GHCR credential add mode requires an existing healthy OpenBao bootstrap marker.' >&2
+  exit 2
 fi
 
 command -v bao >/dev/null
@@ -58,6 +68,18 @@ if [[ -z "${BAO_TOKEN:-}" ]]; then
 fi
 [[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
 export BAO_ADDR="$bao_addr" BAO_TOKEN
+
+if [[ ! -t 0 ]]; then
+  printf '%s\n' 'Run from a private local console to enter the GitHub classic PAT with read:packages through hidden input.' >&2
+  exit 2
+fi
+read -r -s -p 'GitHub classic PAT with read:packages (chris-madsen account; hidden input): ' ghcr_read_packages_token
+printf '\n'
+[[ -n "$ghcr_read_packages_token" && "$ghcr_read_packages_token" != *$'\n'* && "$ghcr_read_packages_token" != *$'\r'* ]] \
+  || { printf '%s\n' 'A single-line GitHub classic PAT is required.' >&2; exit 2; }
+printf '%s' "$ghcr_read_packages_token" >"$temp_root/ghcr-read-packages-token"
+chmod 600 "$temp_root/ghcr-read-packages-token"
+unset ghcr_read_packages_token
 
 if [[ -e "$operator_config" || -L "$operator_config" ]]; then
   [[ -d "$operator_config" && ! -L "$operator_config" && -O "$operator_config" ]] \
@@ -109,6 +131,10 @@ path "kv/data/ace/local/context-rpc" {
 path "kv/data/ace/local/hermes-routing" {
   capabilities = ["read"]
 }
+
+path "kv/data/ace/local/ghcr-pull" {
+  capabilities = ["read"]
+}
 POLICY
 cat >"$temp_root/hermes-policy.hcl" <<'POLICY'
 path "kv/data/ace/local/hermes-routing" {
@@ -153,6 +179,24 @@ ensure_kv_value() {
 
 ensure_kv_value ace/local/context-rpc token "$context_token"
 ensure_kv_value ace/local/hermes-routing workspace-routing-key "$workspace_key"
+
+ensure_ghcr_kv_value() {
+  local existing
+  existing="$(mktemp "$temp_root/ghcr-kv-value.XXXXXX")"
+  if bao kv get -mount=kv -format=json ace/local/ghcr-pull >"$existing" 2>/dev/null; then
+    if ! jq -e --arg username "$ghcr_username" --rawfile token "$temp_root/ghcr-read-packages-token" \
+      '.data.data.username == $username and .data.data.token == $token' "$existing" >/dev/null; then
+      printf '%s\n' 'Existing OpenBao GHCR credential differs from the entered PAT; stop for operator recovery.' >&2
+      exit 2
+    fi
+  else
+    bao kv put -cas=0 -mount=kv ace/local/ghcr-pull \
+      "username=$ghcr_username" "token=@$temp_root/ghcr-read-packages-token" >/dev/null
+  fi
+  rm -f -- "$existing"
+}
+
+ensure_ghcr_kv_value
 
 agent_role_id_credential="$config_dir/agent-role-id.cred"
 agent_secret_id_credential="$config_dir/agent-secret-id.cred"
@@ -246,7 +290,7 @@ done
   || { printf '%s\n' 'OpenBao Agent did not render the Hermes workspace key within 30 seconds.' >&2; exit 1; }
 
 sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
-printf 'schemaVersion=1\ntargetKey=local-k3s\noperator=%s\n' "$operator" \
+printf 'schemaVersion=2\ntargetKey=local-k3s\noperator=%s\nghcrPullCredential=kv/ace/local/ghcr-pull\n' "$operator" \
   | sudo -n tee "$completion_marker.tmp" >/dev/null
 sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
 

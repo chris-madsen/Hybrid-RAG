@@ -16,7 +16,13 @@ grep -Fq 'name: falkordb' <<<"$application_manifest"
 grep -Fq 'name: bifrost' <<<"$application_manifest"
 
 secret_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/secrets/local-k3s")"
-grep -Fq 'kind: ExternalSecret' <<<"$secret_manifest"
+[[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 2 ]]
+grep -Fq 'name: ace-ghcr-pull' <<<"$secret_manifest"
+grep -Fq 'type: kubernetes.io/dockerconfigjson' <<<"$secret_manifest"
+grep -Fq 'key: ace/local/ghcr-pull' <<<"$secret_manifest"
+grep -Fq '.dockerconfigjson:' <<<"$secret_manifest"
+grep -Fq 'imagePullSecrets:' <<<"$application_manifest"
+grep -Fq 'name: ace-ghcr-pull' <<<"$application_manifest"
 ! grep -Eq 'token:[[:space:]]+[[:alnum:]]{20,}' <<<"$secret_manifest"
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
