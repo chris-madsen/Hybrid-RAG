@@ -58,3 +58,7 @@ The enabled treatment's `project_name` pins the name returned by the original CB
 ### Local R&D credentials (owner decision 2026-12-06)
 
 Both explicit paired arms reuse the existing Hermes subscription OAuth staging, refresh-state synchronization and cleanup lifecycle in owner-controlled local Harbor tasks. Use a dedicated Hermes auth store, serial trials and the configured Bifröst Responses route. The former unconditional NCBM-A10 startup block is removed for this local workflow; the existing actual credential and route checks remain. No production credential-isolation certification is implied. Do not use another agent's active auth store, share it across concurrent runs, or publish credentials in evidence. Production hardening remains separate from functional and economics testing.
+
+### Optional treatment declarations
+
+The optional `--cbm-treatment-manifest` input to paired preflight records the expected baseline/native profile digests, shared runtime digest and native binary, skill, hook and tool identities. The check is informational, not an additional startup gate. It is not proof of actual activation or execution eligibility; collect actual runtime evidence separately.

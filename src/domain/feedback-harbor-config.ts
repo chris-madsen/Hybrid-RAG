@@ -48,6 +48,45 @@ export interface FeedbackHarborPairIdentity extends FeedbackHarborJobIdentity {
   readonly gatewayDelivery: 'bifrost-provider-endpoint';
 }
 
+export type FeedbackNativeCbmTreatmentIdentity =
+  | {
+    readonly schemaVersion: 1;
+    readonly arm: 'baseline';
+    /** Digest of matched non-CBM runtime settings; this is a declaration, not runtime proof. */
+    readonly sharedRuntimeSha256: string;
+    /** Digest of the effective Hermes profile configuration expected for this arm. */
+    readonly profileConfigSha256: string;
+    readonly nativeCbm: null;
+  }
+  | {
+    readonly schemaVersion: 1;
+    readonly arm: 'original-native-cbm';
+    /** Digest of matched non-CBM runtime settings; this is a declaration, not runtime proof. */
+    readonly sharedRuntimeSha256: string;
+    /** Digest of the effective Hermes profile configuration expected for this arm. */
+    readonly profileConfigSha256: string;
+    readonly nativeCbm: {
+      readonly binarySha256: string;
+      readonly skillSha256: string;
+      readonly hookSha256: string;
+      readonly toolIds: readonly string[];
+    };
+  };
+
+export interface FeedbackNativeCbmTreatmentPairIdentity {
+  readonly jobIdentity: FeedbackHarborPairIdentity;
+  readonly sharedRuntimeSha256: string;
+  readonly baselineProfileConfigSha256: string;
+  readonly nativeCbmProfileConfigSha256: string;
+  readonly nativeCbmBinarySha256: string;
+  readonly nativeCbmSkillSha256: string;
+  readonly nativeCbmHookSha256: string;
+  readonly nativeCbmToolIds: readonly string[];
+  readonly declarationPair: 'validated';
+  readonly activationEvidence: 'not-verified';
+  readonly executionEligible: false;
+}
+
 type JsonObject = Readonly<Record<string, unknown>>;
 
 const object = (value: unknown): JsonObject | undefined =>
@@ -61,6 +100,7 @@ export const isFeedbackReasoningEffort = (value: unknown): value is FeedbackReas
 
 export const ociImageDigestPattern = /^sha256:[a-f0-9]{64}$/u;
 const sha256HexPattern = /^[a-f0-9]{64}$/u;
+const sha256Hex = (value: unknown): value is string => typeof value === 'string' && sha256HexPattern.test(value);
 
 const validateNativeCbm = (
   kwargs: JsonObject,
@@ -308,4 +348,97 @@ export const validateMatchingFeedbackHarborJobs = (
     taskRuntime: baselineRuntime.value,
     gatewayDelivery: 'bifrost-provider-endpoint',
   });
+};
+
+const parseNativeCbmTreatment = (
+  value: unknown,
+  path: string,
+): Result<FeedbackNativeCbmTreatmentIdentity, DomainError> => {
+  const root = object(value);
+  if (root === undefined || root.schemaVersion !== 1
+    || (root.arm !== 'baseline' && root.arm !== 'original-native-cbm')
+    || !sha256Hex(root.sharedRuntimeSha256) || !sha256Hex(root.profileConfigSha256)) {
+    return invalid(path, 'treatment declaration requires schema version, arm and pinned runtime/profile SHA-256 digests');
+  }
+  if (root.arm === 'baseline') {
+    if (root.nativeCbm !== null) {
+      return invalid(`${path}.nativeCbm`, 'baseline must explicitly declare that native CBM is absent');
+    }
+    return ok(Object.freeze({
+      schemaVersion: 1,
+      arm: 'baseline',
+      sharedRuntimeSha256: root.sharedRuntimeSha256,
+      profileConfigSha256: root.profileConfigSha256,
+      nativeCbm: null,
+    }));
+  }
+
+  const nativeCbm = object(root.nativeCbm);
+  const toolIds = nativeCbm?.toolIds;
+  const toolIdsAreValid = Array.isArray(toolIds) && toolIds.length > 0
+    && toolIds.every((toolId: unknown) => nonEmpty(toolId) && toolId.trim() === toolId);
+  if (nativeCbm === undefined || !sha256Hex(nativeCbm.binarySha256)
+    || !sha256Hex(nativeCbm.skillSha256) || !sha256Hex(nativeCbm.hookSha256)
+    || !toolIdsAreValid
+    || new Set(toolIds).size !== toolIds.length) {
+    return invalid(`${path}.nativeCbm`, 'native treatment requires binary, skill and hook digests plus unique discovered tool IDs');
+  }
+  const discoveredToolIds = Object.freeze([...(toolIds as string[])]);
+  return ok(Object.freeze({
+    schemaVersion: 1,
+    arm: 'original-native-cbm',
+    sharedRuntimeSha256: root.sharedRuntimeSha256,
+    profileConfigSha256: root.profileConfigSha256,
+    nativeCbm: Object.freeze({
+      binarySha256: nativeCbm.binarySha256,
+      skillSha256: nativeCbm.skillSha256,
+      hookSha256: nativeCbm.hookSha256,
+      toolIds: discoveredToolIds,
+    }),
+  }));
+};
+
+/**
+ * Validates only a frozen configuration declaration pair. The digest fields and
+ * discovered tool IDs must come from separately retained runtime evidence;
+ * this pure contract cannot prove profile activation or authorize a trial.
+ */
+export const validateFeedbackNativeCbmTreatmentPair = (
+  baselineJob: unknown,
+  nativeCbmJob: unknown,
+  baselineTreatment: unknown,
+  nativeCbmTreatment: unknown,
+): Result<FeedbackNativeCbmTreatmentPairIdentity, DomainError> => {
+  const jobIdentity = validateMatchingFeedbackHarborJobs(baselineJob, nativeCbmJob);
+  if (jobIdentity._tag === 'Err') return jobIdentity;
+  const baseline = parseNativeCbmTreatment(baselineTreatment, 'baseline_treatment');
+  if (baseline._tag === 'Err') return baseline;
+  const nativeCbm = parseNativeCbmTreatment(nativeCbmTreatment, 'native_cbm_treatment');
+  if (nativeCbm._tag === 'Err') return nativeCbm;
+  if (baseline.value.arm !== 'baseline' || nativeCbm.value.arm !== 'original-native-cbm') {
+    return invalid('treatment_pair', 'treatments must be ordered baseline then original native CBM');
+  }
+  if (baseline.value.sharedRuntimeSha256 !== nativeCbm.value.sharedRuntimeSha256) {
+    return invalid('treatment_pair.sharedRuntimeSha256', 'non-CBM runtime identity must match across arms');
+  }
+  if (baseline.value.profileConfigSha256 === nativeCbm.value.profileConfigSha256) {
+    return invalid('treatment_pair.profileConfigSha256', 'baseline and native-CBM profile configurations must be distinct');
+  }
+  const native = nativeCbm.value.nativeCbm;
+  if (native === null || native.binarySha256 !== jobIdentity.value.nativeCbm.binarySha256) {
+    return invalid('native_cbm_treatment.nativeCbm', 'native-CBM declaration must match the job binary pin');
+  }
+  return ok(Object.freeze({
+    jobIdentity: jobIdentity.value,
+    sharedRuntimeSha256: baseline.value.sharedRuntimeSha256,
+    baselineProfileConfigSha256: baseline.value.profileConfigSha256,
+    nativeCbmProfileConfigSha256: nativeCbm.value.profileConfigSha256,
+    nativeCbmBinarySha256: native.binarySha256,
+    nativeCbmSkillSha256: native.skillSha256,
+    nativeCbmHookSha256: native.hookSha256,
+    nativeCbmToolIds: native.toolIds,
+    declarationPair: 'validated',
+    activationEvidence: 'not-verified',
+    executionEligible: false,
+  }));
 };

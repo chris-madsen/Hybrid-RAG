@@ -633,14 +633,24 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     await writeFile(join(temporary, 'auth.json'), JSON.stringify({ credential_pool: { 'openai-codex': [{
       auth_type: 'oauth', access_token: 'fixture-access', refresh_token: 'fixture-refresh',
     }] } }));
+    const treatmentManifest = join(temporary, 'cbm-treatments.json');
+    await writeFile(treatmentManifest, JSON.stringify({
+      schemaVersion: 1,
+      baseline: { schemaVersion: 1, arm: 'baseline', sharedRuntimeSha256: '1'.repeat(64), profileConfigSha256: '2'.repeat(64), nativeCbm: null },
+      originalNativeCbm: { schemaVersion: 1, arm: 'original-native-cbm', sharedRuntimeSha256: '1'.repeat(64), profileConfigSha256: '3'.repeat(64),
+        nativeCbm: { binarySha256: treatmentJob.agents[0]!.kwargs.cbm_native.binary_sha256,
+          skillSha256: '5'.repeat(64), hookSha256: '6'.repeat(64), toolIds: ['cbm.search_graph'] } },
+    }));
     const matchedOutput = join(temporary, 'matched-output');
     const matched = await readResult(invoke('paired-harbor-benchmark', matchedOutput, [
       '--native-job', baselineJobPath,
       '--cbm-job', cbmJobPath,
+      '--cbm-treatment-manifest', treatmentManifest,
       '--harbor-runner-manifest', runnerManifestPath,
       '--task-manifest', taskManifestPath,
     ]), matchedOutput);
     assert.equal(matched.manifest.checks.harborJobs?.status, 'ready');
+    assert.equal(matched.manifest.checks.harborTreatmentDeclaration?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmNativeRuntime?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmDatasetBinding?.status, 'ready');
     assert.equal(matched.manifest.checks.hermesCodexAuth?.status, 'ready');

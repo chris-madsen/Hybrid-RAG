@@ -18,6 +18,7 @@ import {
   feedbackHermesAgentImportPath,
   feedbackHermesVersion,
   validateFeedbackHarborJob,
+  validateFeedbackNativeCbmTreatmentPair,
   validateMatchingFeedbackHarborJobs,
 } from '../src/domain/feedback-harbor-config.js';
 
@@ -809,6 +810,85 @@ test('feedback Harbor identity rejects different frozen task sets between Hermes
   assert.equal(validateMatchingFeedbackHarborJobs(
     nativeCbmHarborJob(false),
     nativeCbmHarborJob(true, { tasks: [{ path: '/frozen/task-b' }] }),
+  )._tag, 'Err');
+});
+
+test('native CBM treatment declarations validate a distinct profile pair without qualifying runtime activation', () => {
+  const baseline = {
+    schemaVersion: 1,
+    arm: 'baseline',
+    sharedRuntimeSha256: digest('1'),
+    profileConfigSha256: digest('2'),
+    nativeCbm: null,
+  };
+  const nativeCbm = {
+    schemaVersion: 1,
+    arm: 'original-native-cbm',
+    sharedRuntimeSha256: digest('1'),
+    profileConfigSha256: digest('3'),
+    nativeCbm: {
+      binarySha256: digest('f'),
+      skillSha256: digest('5'),
+      hookSha256: digest('6'),
+      toolIds: ['cbm.search_graph', 'cbm.trace_path'],
+    },
+  };
+  const checked = validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, nativeCbm,
+  );
+  assert.equal(checked._tag, 'Ok');
+  if (checked._tag === 'Ok') {
+    assert.equal(checked.value.declarationPair, 'validated');
+    assert.equal(checked.value.activationEvidence, 'not-verified');
+    assert.equal(checked.value.executionEligible, false);
+    assert.ok(Object.isFrozen(checked.value));
+    assert.ok(Object.isFrozen(checked.value.nativeCbmToolIds));
+  }
+
+  // A shared caller-supplied digest is not a substitute for checking the
+  // observable prompt configuration. Do not silently normalize prompt text.
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true, { extra_instructions: [] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false, { extra_instructions: ['Verify tests.'] }),
+    nativeCbmHarborJob(true, { extra_instructions: ['Verify tests.'] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  for (const [left, right] of [
+    [[], ['Use the index first.']],
+    [['Verify tests.'], ['Verify tests. ']],
+    [['First.', 'Second.'], ['Second.', 'First.']],
+    [[], 'not an array'],
+    [[42], [42]],
+  ]) {
+    const mismatch = validateFeedbackNativeCbmTreatmentPair(
+      nativeCbmHarborJob(false, { extra_instructions: left }),
+      nativeCbmHarborJob(true, { extra_instructions: right }), baseline, nativeCbm,
+    );
+    assert.equal(mismatch._tag, 'Err');
+    if (mismatch._tag === 'Err') assert.match(mismatch.error.message, /identical explicit prompt additions/u);
+  }
+
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, { ...nativeCbm, profileConfigSha256: baseline.profileConfigSha256 },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, { ...nativeCbm, sharedRuntimeSha256: digest('7') },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), { ...baseline, nativeCbm: { binarySha256: digest('f') } }, nativeCbm,
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, {
+      ...nativeCbm,
+      nativeCbm: { ...nativeCbm.nativeCbm, toolIds: [] },
+    },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, {
+      ...nativeCbm,
+      nativeCbm: { ...nativeCbm.nativeCbm, toolIds: ['duplicate', 'duplicate'] },
+    },
   )._tag, 'Err');
 });
 
