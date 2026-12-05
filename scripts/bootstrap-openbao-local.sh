@@ -3,12 +3,12 @@ set +x +v +a
 set -euo pipefail
 umask 077
 # Do not inherit an exported registry credential or write it to the checkout.
-unset GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token
+unset GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path
 
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 bootstrap_mode="${1:-initial}"
-[[ $# -le 1 && ( "$bootstrap_mode" == initial || "$bootstrap_mode" == --add-ghcr-pull-credential ) ]] \
-  || { printf '%s\n' 'Usage: bootstrap-openbao-local.sh [--add-ghcr-pull-credential]' >&2; exit 2; }
+[[ $# -le 1 && ( "$bootstrap_mode" == initial || "$bootstrap_mode" == --add-ghcr-pull-credential || "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --rotate-e2e-app-credential ) ]] \
+  || { printf '%s\n' 'Usage: bootstrap-openbao-local.sh [--add-ghcr-pull-credential|--add-e2e-app-credential|--rotate-e2e-app-credential]' >&2; exit 2; }
 operator="${SUDO_USER:-${USER:-}}"
 [[ "$operator" =~ ^[a-z_][a-z0-9_-]*$ ]] || { printf '%s\n' 'A valid local operator account is required.' >&2; exit 2; }
 operator_record="$(getent passwd "$operator")"
@@ -27,28 +27,32 @@ readonly completion_marker="$config_dir/local-bootstrap.complete"
 readonly operator_config="$operator_home/.config/ace"
 readonly context_token="$operator_config/local-bifrost-context-token"
 readonly workspace_key="$operator_config/local-bifrost-workspace-key"
+readonly release_app_key="/run/ace-openbao-agent-$operator/github-app-private-key.pem"
 readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
 temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
 readonly temp_root
-trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token' EXIT
+trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path' EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
   sudo -n grep -Fxq "operator=$operator" "$completion_marker" && systemctl --system is-active --quiet "ace-openbao-agent@$operator.service" \
     || { printf '%s\n' 'OpenBao bootstrap marker does not establish a healthy agent for this operator.' >&2; exit 2; }
   if [[ "$bootstrap_mode" == initial ]]; then
-    if sudo -n grep -Fxq 'ghcrPullCredential=kv/ace/local/ghcr-pull' "$completion_marker"; then
+    if sudo -n grep -Fxq 'ghcrPullCredential=kv/ace/local/ghcr-pull' "$completion_marker" \
+      && sudo -n grep -Fxq 'githubAppCredential=kv/ace/local/release-github-app' "$completion_marker"; then
       printf '%s\n' 'OpenBao local auth, registry credential and host agent are already configured.'
       exit 0
     fi
-    printf '%s\n' 'Existing bootstrap lacks the registry credential; rerun with --add-ghcr-pull-credential.' >&2
+    printf '%s\n' 'Existing bootstrap lacks a required credential; rerun with --add-ghcr-pull-credential or --add-e2e-app-credential.' >&2
     exit 2
   fi
   printf '%s\n' 'Adding the GHCR pull credential through the idempotent OpenBao bootstrap.'
 elif [[ "$bootstrap_mode" == --add-ghcr-pull-credential ]]; then
   printf '%s\n' 'GHCR credential add mode requires an existing healthy OpenBao bootstrap marker.' >&2
   exit 2
+elif [[ "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --rotate-e2e-app-credential ]]; then
+  printf '%s\n' 'Adding the GitHub App E2E credential through the idempotent OpenBao bootstrap.'
 fi
 
 command -v bao >/dev/null
@@ -77,14 +81,16 @@ fi
 [[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
 export BAO_ADDR="$bao_addr" BAO_TOKEN
 
-if [[ ! -t 0 ]]; then
-  printf '%s\n' 'Run from a private local console to enter the GitHub classic PAT with read:packages through hidden input.' >&2
-  exit 2
+if [[ "$bootstrap_mode" != --add-e2e-app-credential && "$bootstrap_mode" != --rotate-e2e-app-credential ]]; then
+  if [[ ! -t 0 ]]; then
+    printf '%s\n' 'Run from a private local console to enter the GitHub classic PAT with read:packages through hidden input.' >&2
+    exit 2
+  fi
+  read -r -s -p 'GitHub classic PAT with read:packages (chris-madsen account; hidden input): ' ghcr_read_packages_token
+  printf '\n'
+  [[ "$ghcr_read_packages_token" =~ ^ghp_[A-Za-z0-9]{36}$ ]] \
+    || { printf '%s\n' 'Expected a GitHub classic PAT; verify read:packages scope separately.' >&2; exit 2; }
 fi
-read -r -s -p 'GitHub classic PAT with read:packages (chris-madsen account; hidden input): ' ghcr_read_packages_token
-printf '\n'
-[[ "$ghcr_read_packages_token" =~ ^ghp_[A-Za-z0-9]{36}$ ]] \
-  || { printf '%s\n' 'Expected a GitHub classic PAT; verify read:packages scope separately.' >&2; exit 2; }
 
 ensure_ghcr_kv_value() {
   local existing expected
@@ -118,10 +124,26 @@ POLICY
   bao policy write ace-local-context-read "$temp_root/eso-policy.hcl" >/dev/null
 }
 
+write_agent_policy() {
+  cat >"$temp_root/agent-policy.hcl" <<'POLICY'
+path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
+}
+path "kv/data/ace/local/release-github-app" {
+  capabilities = ["read"]
+}
+POLICY
+  bao policy write ace-hermes-routing-read "$temp_root/agent-policy.hcl" >/dev/null
+}
+
 write_completion_marker() {
   sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
-  printf 'schemaVersion=2\ntargetKey=local-k3s\noperator=%s\nghcrPullCredential=kv/ace/local/ghcr-pull\n' "$operator" \
-    | sudo -n tee "$completion_marker.tmp" >/dev/null
+  {
+    printf 'schemaVersion=2\ntargetKey=local-k3s\noperator=%s\nghcrPullCredential=kv/ace/local/ghcr-pull\n' "$operator"
+    if [[ -s "$release_app_key" && ! -L "$release_app_key" ]] && openssl rsa -in "$release_app_key" -check -noout >/dev/null 2>&1; then
+      printf '%s\n' 'githubAppCredential=kv/ace/local/release-github-app'
+    fi
+  } | sudo -n tee "$completion_marker.tmp" >/dev/null
   sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
 }
 
@@ -145,6 +167,69 @@ if [[ "$bootstrap_mode" == --add-ghcr-pull-credential ]]; then
   write_completion_marker
   finish_setup_token
   printf '%s\n' 'GHCR pull credential and ESO read policy configured; existing agent untouched.'
+  exit 0
+fi
+
+if [[ "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --rotate-e2e-app-credential ]]; then
+  [[ -f "$completion_marker" && ! -L "$completion_marker" ]] \
+    || { printf '%s\n' 'E2E App-key mode requires a completed OpenBao bootstrap.' >&2; exit 2; }
+  if [[ ! -t 0 ]]; then
+    printf '%s\n' 'Run from a private local console and enter the path to the replacement GitHub App PEM key.' >&2
+    exit 2
+  fi
+  read -r -p 'Path to the rotated GitHub App private-key PEM file (path only; key stays in file): ' ace_github_app_key_path
+  [[ -f "$ace_github_app_key_path" && ! -L "$ace_github_app_key_path" ]] \
+    || { printf '%s\n' 'The GitHub App key path must name a regular, non-symlink file.' >&2; exit 2; }
+  install -m 600 -- "$ace_github_app_key_path" "$temp_root/github-app-private-key.pem"
+  openssl rsa -in "$temp_root/github-app-private-key.pem" -check -noout >/dev/null 2>&1 \
+    || { printf '%s\n' 'The supplied file is not a valid private key.' >&2; exit 2; }
+  chmod 600 "$temp_root/github-app-private-key.pem"
+  if bao kv get -mount=kv -format=json ace/local/release-github-app >"$temp_root/app-key-existing.json" 2>/dev/null; then
+    if ! jq -e --rawfile expected "$temp_root/github-app-private-key.pem" '.data.data["private-key"] == $expected' "$temp_root/app-key-existing.json" >/dev/null; then
+      [[ "$bootstrap_mode" == --rotate-e2e-app-credential ]] \
+        || { printf '%s\n' 'A different GitHub App key is already stored; use --rotate-e2e-app-credential only after updating the GitHub Actions secret.' >&2; exit 2; }
+      bao kv put -mount=kv ace/local/release-github-app "private-key=@$temp_root/github-app-private-key.pem" >/dev/null 2>&1 \
+        || { printf '%s\n' 'Could not rotate the GitHub App key in OpenBao.' >&2; exit 2; }
+    fi
+  else
+    bao kv put -cas=0 -mount=kv ace/local/release-github-app "private-key=@$temp_root/github-app-private-key.pem" >/dev/null 2>&1 \
+      || { printf '%s\n' 'Could not create GitHub App credential using CAS zero.' >&2; exit 2; }
+  fi
+  write_agent_policy
+  bao write auth/approle/role/ace-hermes-routing token_policies=ace-hermes-routing-read token_period=24h token_num_uses=0 secret_id_ttl=0 secret_id_num_uses=0 >/dev/null
+  # Update the marker only after the agent has rendered and validated the key.
+  release_template="$(dirname -- "$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)")/ace-openbao-release-app-key.ctmpl"
+  [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
+  sudo -n cat "$config_dir/agent-$operator.hcl" >"$temp_root/agent-$operator.hcl"
+  if ! grep -Fq 'ace-openbao-release-app-key.ctmpl' "$temp_root/agent-$operator.hcl"; then
+    cat >>"$temp_root/agent-$operator.hcl" <<HCL
+
+template {
+  source = "$(jq -rn --arg path "$release_template" '$path | @json')"
+  destination = "$(jq -rn --arg path "$release_app_key" '$path | @json')"
+  perms = "0600"
+  error_on_missing_key = true
+}
+HCL
+    sudo -n install -o root -g "$operator_gid" -m 640 "$temp_root/agent-$operator.hcl" "$config_dir/agent-$operator.hcl"
+  fi
+  sudo -n systemctl daemon-reload
+  sudo -n systemctl restart "ace-openbao-agent@$operator.service"
+  for attempt in {1..30}; do
+    [[ -s "$release_app_key" && ! -L "$release_app_key" && -O "$release_app_key" && "$(stat -c '%a' "$release_app_key")" == 600 ]] && break
+    sleep 1
+  done
+  [[ -s "$release_app_key" && ! -L "$release_app_key" && -O "$release_app_key" && "$(stat -c '%a' "$release_app_key")" == 600 ]] \
+    && openssl rsa -in "$release_app_key" -check -noout >/dev/null 2>&1 \
+    || { printf '%s\n' 'OpenBao Agent did not render a valid owner-private App key within 30 seconds.' >&2; exit 1; }
+  sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
+  sudo -n sh -c 'cat "$1" > "$2"' sh "$completion_marker" "$completion_marker.tmp"
+  if ! sudo -n grep -Fxq 'githubAppCredential=kv/ace/local/release-github-app' "$completion_marker.tmp"; then
+    printf '%s\n' 'githubAppCredential=kv/ace/local/release-github-app' | sudo -n tee -a "$completion_marker.tmp" >/dev/null
+  fi
+  sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
+  finish_setup_token
+  printf '%s\n' 'Release automation GitHub App key is stored in OpenBao and rendered to the owner-only systemd runtime directory.'
   exit 0
 fi
 
@@ -193,6 +278,9 @@ if ! jq -e 'has("approle/")' "$auth_methods" >/dev/null; then bao auth enable ap
 write_eso_policy
 cat >"$temp_root/hermes-policy.hcl" <<'POLICY'
 path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
+}
+path "kv/data/ace/local/release-github-app" {
   capabilities = ["read"]
 }
 POLICY
@@ -261,7 +349,9 @@ fi
 
 agent_unit="$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)"
 workspace_template="$(dirname -- "$agent_unit")/ace-openbao-workspace-key.ctmpl"
-[[ -f "$workspace_template" && ! -L "$workspace_template" ]] || { printf '%s\n' 'Pinned OpenBao workspace template is missing.' >&2; exit 2; }
+[[ -f "$workspace_template" && "$(realpath -e -- "$workspace_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao workspace template is missing or outside the Nix store.' >&2; exit 2; }
+release_template="$(dirname -- "$agent_unit")/ace-openbao-release-app-key.ctmpl"
+[[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
 agent_config="$temp_root/agent-$operator.hcl"
 role_id_path="/run/credentials/ace-openbao-agent@${operator}.service/role-id"
 secret_id_path="/run/credentials/ace-openbao-agent@${operator}.service/secret-id"
