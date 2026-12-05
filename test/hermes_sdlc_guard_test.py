@@ -3,6 +3,8 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integrations/hermes/ace-sdlc-guard'))
@@ -118,7 +120,7 @@ class GuardTest(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):self.conn.execute("UPDATE tasks SET status='todo' WHERE id='p'")
 
     def test_direct_connection_without_udf(self):
-        with sqlite3.connect(self.db) as other:
+        with closing(sqlite3.connect(self.db)) as other:
             with self.assertRaises(sqlite3.DatabaseError):other.execute("UPDATE tasks SET status='done' WHERE id='p'")
         self.assertEqual(self.status(),'ready')
 
@@ -161,18 +163,40 @@ class GuardTest(unittest.TestCase):
 
     def test_missing_trigger_fails_reconnect(self):
         self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
-        with sqlite3.connect(self.db) as other:
+        with closing(sqlite3.connect(self.db)) as other:
             with self.assertRaises(g.Denied): g.attach(other,self.db)
+
+    def test_failed_publication_cannot_commit_evidence(self):
+        self.to_review()
+        original = g._atomic_json
+        def fail_after_receipt(path, value):
+            original(path, value)
+            if path == g.receipt_path(self.db, 'p', 'done'):
+                raise OSError('simulated fsync failure')
+        with patch.object(g, '_atomic_json', side_effect=fail_after_receipt):
+            with self.assertRaises(OSError): self.receipt('done', 2)
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_publication_and_completion_share_writer_lock(self):
+        self.to_review();self.receipt('done', 2)
+        with closing(sqlite3.connect(self.db, timeout=0, isolation_level=None)) as other:
+            g.attach(other, self.db)
+            self.conn.execute('BEGIN IMMEDIATE')
+            with self.assertRaises(sqlite3.OperationalError):
+                g.revoke_evidence(other, self.db, 'p', 'done')
+            self.conn.rollback()
+            g.revoke_evidence(other, self.db, 'p', 'done')
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
 
     def test_unsealed_governed_board_denied(self):
         db = Path(self.tmp.name) / "unsealed.db"
-        with sqlite3.connect(db) as other:
+        with closing(sqlite3.connect(db)) as other:
             other.executescript("CREATE TABLE tasks(tenant TEXT); INSERT INTO tasks VALUES ('ace-sdlc:test')")
             with self.assertRaises(g.Denied): g.attach(other, db)
 
     def test_ordinary_board_unchanged(self):
         db=Path(self.tmp.name)/'ordinary.db'
-        with sqlite3.connect(db) as other:
+        with closing(sqlite3.connect(db)) as other:
             g.attach(other,db);self.assertFalse(g.is_sealed(other))
             other.executescript("CREATE TABLE tasks(id TEXT,status TEXT);INSERT INTO tasks VALUES ('p','ready');UPDATE tasks SET status='done'")
             self.assertEqual(other.execute('SELECT status FROM tasks').fetchone()[0],'done')
