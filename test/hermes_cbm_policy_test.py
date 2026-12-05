@@ -25,9 +25,9 @@ class PolicyTest(unittest.TestCase):
         self.policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
         self.policy.open_turn("s-right", "t-right", "turn-1", "p-right", "/right")
 
-    def ids(self, call="call", side="left", turn="turn-1"):
+    def ids(self, call="call", side="left", turn="turn-1", api="api-default"):
         return dict(session_id="s-" + side, task_id="t-" + side,
-                    turn_id=turn, tool_call_id=call)
+                    turn_id=turn, tool_call_id=call, api_request_id=api)
 
     def blocked(self, side="left", turn="turn-1"):
         response = self.policy.before("search_files", BROAD, **self.ids(f"broad-{len(self.events)}", side, turn))
@@ -82,7 +82,8 @@ class PolicyTest(unittest.TestCase):
             list(pool.map(lambda call: self.policy.before(SEARCH, NATIVE, **self.ids(call, turn="turn-3")), ("a", "b")))
             list(pool.map(lambda call: self.policy.after(SEARCH, NATIVE, OK, "ok", **self.ids(call, turn="turn-3")), ("b", "a")))
         self.assertFalse(self.blocked(turn="turn-3"))
-        self.assertTrue(self.blocked(turn="turn-2"))
+        self.assertFalse(self.blocked(turn="turn-2"))
+        self.assertEqual(self.events[-1]["outcome"], "fallback_unqualified_after_redirect")
 
     def test_observe_and_no_shell_parser(self):
         policy = module.CbmFirstPolicy("observe", self.events.append, lambda _: False)
@@ -114,6 +115,8 @@ class PolicyTest(unittest.TestCase):
         for i, payload in enumerate((
             {"result": "not a native result"},
             {"result": "{}"},
+            {"result": '{"total":"0","returned":false,"has_more":null}'},
+            {"result": "total: unknown\nreturned: 0\nhas_more: false\n"},
             {"result": '{"error":"failed"}'},
             {"result": '{"total":0,"returned":0,"has_more":false}', "isError": True},
             {"result": "total: 0\nreturned: 0\nhas_more: false\n", "structuredContent": {"error": "failed"}},
@@ -125,13 +128,13 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(self.blocked())
 
     def test_native_tree_and_request_identity(self):
-        self.policy.before(SEARCH, NATIVE, api_request_id="api-1", **self.ids("first"))
-        self.policy.after(SEARCH, NATIVE, OK, "ok", api_request_id="api-2", **self.ids("first"))
+        self.policy.before(SEARCH, NATIVE, **self.ids("first", api="api-1"))
+        self.policy.after(SEARCH, NATIVE, OK, "ok", **self.ids("first", api="api-2"))
         self.assertNotIn("native_attempt", [x["outcome"] for x in self.events])
-        self.policy.before(SEARCH, NATIVE, api_request_id="api-3", **self.ids("second"))
+        self.policy.before(SEARCH, NATIVE, **self.ids("second", api="api-3"))
         self.policy.after(SEARCH, NATIVE, json.dumps({"result":
             "total: 0\nreturned: 0\nhas_more: false\n"}), "ok",
-            api_request_id="api-3", **self.ids("second"))
+            **self.ids("second", api="api-3"))
         self.assertIn("native_attempt", [x["outcome"] for x in self.events])
         self.assertFalse(self.blocked())
 
@@ -144,6 +147,41 @@ class PolicyTest(unittest.TestCase):
         self.assertIsNone(policy.before("search_files", BROAD, **self.ids("second")))
         self.assertNotIn("private diagnostic", json.dumps(self.events))
         self.assertNotIn("technical_unavailable", [x["outcome"] for x in self.events])
+
+    def test_outage_recovery_requires_fresh_observation(self):
+        self.down = True
+        self.assertFalse(self.blocked())
+        self.down = False
+        self.assertTrue(self.blocked())
+        self.assertFalse(self.blocked())
+        self.assertEqual(self.events[-1]["outcome"], "fallback_unqualified_after_redirect")
+
+    def test_missing_request_identity_and_cross_tool_reuse(self):
+        self.policy.before(SEARCH, NATIVE, **self.ids("missing", api=""))
+        self.policy.after(SEARCH, NATIVE, OK, "ok", **self.ids("missing", api=""))
+        self.start("reused")
+        self.policy.before("read_file", {"path": "fixture.py"}, **self.ids("reused"))
+        self.finish("reused")
+        self.assertTrue(self.blocked())
+
+    def test_observer_failure_and_inflight_close_are_explicit(self):
+        def broken(_):
+            raise RuntimeError("private diagnostic")
+        policy = module.CbmFirstPolicy("control", broken, lambda _: False)
+        policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+        self.assertEqual(policy.before("search_files", BROAD, **self.ids("broad"))["action"], "block")
+        policy.before(SEARCH, NATIVE, **self.ids("pending"))
+        summary = policy.close_turn("s-left", "t-left", "turn-1")
+        self.assertEqual(summary, {"observation_complete": False, "pending_calls": 1,
+                                   "native_attempt_observed": False, "redirected": True})
+        self.assertIsNone(policy.close_turn("s-left", "t-left", "turn-1"))
+
+    def test_cancelled_and_blocked_outcomes_do_not_earn_credit(self):
+        for status in ("cancelled", "blocked", None):
+            call = str(status)
+            self.start(call)
+            self.finish(call, status=status)
+        self.assertTrue(self.blocked())
 
 
 if __name__ == "__main__":

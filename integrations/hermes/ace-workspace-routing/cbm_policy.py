@@ -83,22 +83,26 @@ def _result_shape(name, value):
         if _error_fields(value):
             return False
         has = value.__contains__
+        count = lambda key: type(value.get(key)) is int and value[key] >= 0
+        flag = lambda key: type(value.get(key)) is bool
     elif isinstance(value, str) and value.strip():
         # Top-level tree headers only; don't interpret embedded source lines.
         headers = set(re.findall(r"^([a-z][a-z0-9_]*)(?:\[[^\r\n]*?\])?\s*:", value, re.M))
         if "error" in headers or re.search(r"^isError:\s*true\s*$", value, re.M):
             return False
         has = headers.__contains__
+        count = lambda key: re.search(r"^" + key + r":[ \t]*[0-9]+[ \t]*$", value, re.M) is not None
+        flag = lambda key: re.search(r"^" + key + r":[ \t]*(?:true|false)[ \t]*$", value, re.M) is not None
     else:
         return False
     if name == "search_graph":
-        return all(has(k) for k in ("total", "returned", "has_more")) or has("semantic")
+        return count("total") and count("returned") and flag("has_more")
     if name == "search_code":
         return has("results") and any(has(k) for k in ("total", "count", "returned", "has_more", "total_matches"))
     if name == "trace_path":
-        return has("function") and (has("callers_total") or has("callees_total"))
+        return has("function") and (count("callers_total") or count("callees_total"))
     if name == "get_architecture":
-        return has("project") and has("total_nodes") and has("total_edges")
+        return has("project") and count("total_nodes") and count("total_edges")
     if name == "query_graph":
         return has("rows") and any(has(k) for k in ("cols", "columns", "total", "has_more"))
     return False
@@ -152,11 +156,20 @@ class CbmFirstPolicy:
             if key in self._turns:
                 raise RuntimeError("CBM policy turn already open")
             self._turns[key] = {"project": project, "root": root, "pending": {},
-                                "credit": None, "seen": set(), "redirected": False}
+                                "credit": None, "seen": set(), "redirected": False,
+                                "observation_failed": False}
 
     def close_turn(self, session_id, task_id, turn_id):
         with self._lock:
-            self._turns.pop(_key(session_id, task_id, turn_id), None)
+            scope = self._turns.pop(_key(session_id, task_id, turn_id), None)
+            if scope is None:
+                return None
+            # Host records this in existing protected trial evidence. No
+            # source, argument digest, model payload or persistent policy state.
+            return {"observation_complete": not scope["observation_failed"] and not scope["pending"],
+                    "pending_calls": len(scope["pending"]),
+                    "native_attempt_observed": scope["credit"] == "native_attempt",
+                    "redirected": scope["redirected"]}
 
     def attach(self, ctx):
         return (
@@ -184,7 +197,9 @@ class CbmFirstPolicy:
         except Exception:
             # Observation is not admission. Missing telemetry disqualifies a
             # benchmark, not an ordinary authorized local operation.
-            pass
+            scope = self._turns.get(key)
+            if scope is not None:
+                scope["observation_failed"] = True
 
     def before(self, tool_name, args, session_id="", task_id="", turn_id="",
                tool_call_id="", api_request_id="", **_):
@@ -210,7 +225,7 @@ class CbmFirstPolicy:
                 return None
             if _native_discovery(tool_name, args) and args.get("project") == scope["project"]:
                 identity = _identity(args)
-                if fresh and identity is not None and isinstance(api_request_id, str):
+                if fresh and identity is not None and isinstance(api_request_id, str) and api_request_id:
                     scope["pending"][tool_call_id] = (tool_name, identity, api_request_id)
                 else:
                     self._event(key, tool_call_id, "ambiguous_native_call")
@@ -220,16 +235,15 @@ class CbmFirstPolicy:
                 return None
             if not _broad_source_search(tool_name, args, scope["root"]):
                 return None
-            if scope["credit"] is not None:
-                self._event(key, tool_call_id, "fallback_" + scope["credit"])
+            if scope["credit"] == "native_attempt":
+                self._event(key, tool_call_id, "fallback_native_attempt")
                 return None
             if self._down(scope, key, tool_call_id):
                 # Before dispatch is important: an absent native tool cannot
                 # generate a post hook to report a connection failure.
-                scope["credit"] = "technical_unavailable"
                 self._event(key, tool_call_id, "fallback_technical_unavailable")
                 return None
-            if not fresh:
+            if not fresh or not isinstance(api_request_id, str) or not api_request_id:
                 self._event(key, tool_call_id, "uncontrolled_surface")
                 return None
             if scope["redirected"]:
@@ -267,8 +281,8 @@ class CbmFirstPolicy:
                 scope["credit"] = "native_attempt"
                 self._event(key, tool_call_id, "native_attempt")
             elif status == "error" and self._down(scope, key, tool_call_id):
-                if scope["credit"] is None:
-                    scope["credit"] = "technical_unavailable"
+                # Never turn transient connection state into permanent credit.
+                # A subsequent broad call observes current transport state.
                 self._event(key, tool_call_id, "technical_unavailable")
             else:
                 self._event(key, tool_call_id, "native_failed_unclassified")
