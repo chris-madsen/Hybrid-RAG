@@ -28,6 +28,7 @@ jobs:
       transport_changed: ${{ steps.paths.outputs.transport_changed }}
       provider_deps: ${{ steps.paths.outputs.provider_deps }}
       local_environment: ${{ steps.paths.outputs.local_environment }}
+      cbm_policy: ${{ steps.paths.outputs.cbm_policy }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +64,7 @@ jobs:
           root_deps=false
           provider_deps=false
           local_environment=false
+          cbm_policy=false
           count=0
           lsp_changed=false
           while IFS= read -r -d '' path; do
@@ -77,11 +79,13 @@ jobs:
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
               scripts/build-bifrost-ace-plugin.sh) node=true; go=true ;;
+              integrations/hermes/ace-workspace-routing/cbm_policy.py|test/hermes_cbm_policy_test.py)
+                node=true; cbm_policy=true ;;
               .github/workflows/ace-contracts.yml)
                 # A verification recipe edit is not a Go or dependency change.
                 # Exercise the bounded CI/deployment contracts; enable other
                 # language lanes only for their actual changed inputs.
-                node=true; local_environment=true ;;
+                node=true; local_environment=true; cbm_policy=true ;;
               scripts/dependency-provider-smoke.py)
                 node=true; root_deps=true; provider_deps=true ;;
               .github/fixtures/contracts/*) node=true; go=true ;;
@@ -134,7 +138,8 @@ jobs:
           fi
           if [[ "$lsp_changed" == true ]]; then typescript_changed=true; fi
           printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\ntransport_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" "$transport_changed" >> "$GITHUB_OUTPUT"
-          echo "[scope] PR node=$node go=$go effect_major=$effect_major"
+          printf 'cbm_policy=%s\n' "$cbm_policy" >> "$GITHUB_OUTPUT"
+          echo "[scope] PR node=$node go=$go effect_major=$effect_major cbm_policy=$cbm_policy"
 
   native-nix-profile:
     name: Real isolated Nix profile generation
@@ -171,6 +176,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Python for affected CBM policy unit tests
+        if: github.event_name == 'pull_request' && needs.scope.outputs.cbm_policy == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Run affected CBM policy unit tests
+        if: github.event_name == 'pull_request' && needs.scope.outputs.cbm_policy == 'true'
+        run: python -B test/hermes_cbm_policy_test.py -v
       - name: Verify native Responses v2 is the sole active contract
         if: github.event_name == 'pull_request'
         shell: bash
