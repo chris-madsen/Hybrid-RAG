@@ -151,6 +151,11 @@ def activate_shared_profile(binary, profile, root):
         binary, profile, root, include=READ_TOOLS | {INDEX_TOOL},
         shared_worktrees=True,
     )
+    approve_original_hook(binary)
+    return tools
+
+
+def approve_original_hook(binary):
     # Explicit native activation is consent for this exact original hook only.
     # Hermes normally skips an unapproved shell hook even if installed in YAML.
     # Do not set hooks_auto_accept or approve unrelated user commands.
@@ -168,10 +173,72 @@ def activate_shared_profile(binary, profile, root):
         {"hooks": {"pre_llm_call": owned}}, accept_hooks=True)
     if ("pre_llm_call", owned[0]["command"]) not in shell_hooks.allowlisted_pairs():
         raise RuntimeError("Original native hook consent did not persist")
+
+
+def managed_storage(profile, checkout, *, create=False):
+    """Dedicated existing profile; native CBM owns the cache and daemon.
+
+    Owner-private directories separate configurations, not OS identities.
+    Actual filesystem/process isolation is an independent acceptance gate.
+    """
+    from hermes_constants import get_default_hermes_root
+    profile = verify_profile(profile)
+    if profile == Path(get_default_hermes_root()).resolve():
+        raise RuntimeError("Managed CBM requires a dedicated non-default Hermes profile")
+    checkout = Path(checkout).resolve(strict=True)
+    if profile.is_relative_to(checkout) or checkout.is_relative_to(profile):
+        raise RuntimeError("Managed CBM profile must be outside the checkout")
+    state = profile / "ace-managed-cbm"
+    for path in (state, state / "cache", state / "runtime"):
+        if create:
+            path.mkdir(mode=0o700, exist_ok=True)
+        _private_directory(path)
+    return {"CBM_ALLOWED_ROOT": str(checkout),
+            "CBM_CACHE_DIR": str(state / "cache"),
+            "CBM_RUNTIME_DIR": str(state / "runtime")}
+
+
+def activate_managed_profile(binary, profile, checkout):
+    """Explicit configuration only, no OAuth copy or shared-cache adoption."""
+    from hermes_cli.config import save_env_value
+    storage = managed_storage(profile, checkout, create=True)
+    install_original(binary, profile, checkout)
+    tools = configure_native_profile(binary, profile, checkout,
+        Path(storage["CBM_CACHE_DIR"]), Path(storage["CBM_RUNTIME_DIR"]))
+    for name, value in storage.items():
+        save_env_value(name, value)
+    approve_original_hook(binary)
     return tools
 
 
-def refresh_workspace(binary, root, checkout):
+def managed_profile_environment(binary, checkout):
+    """Compare native server, hook child environment and exact checkout."""
+    from agent.secret_scope import is_multiplex_active
+    from hermes_cli.config import load_config_readonly
+    from hermes_constants import get_hermes_home
+    from tools.environments.local import build_subprocess_env
+    storage = managed_storage(get_hermes_home(), checkout)
+    config = load_config_readonly()
+    entry = (config.get("mcp_servers") or {}).get(NATIVE_ID) or {}
+    if (entry.get("command") != str(binary) or entry.get("url")
+            or entry.get("cwd") != str(checkout)
+            or any((entry.get("env") or {}).get(name) != value
+                   for name, value in storage.items())
+            or (entry.get("sampling") or {}).get("enabled") is not False
+            or (entry.get("elicitation") or {}).get("enabled") is not False
+            or (entry.get("tools") or {}).get("resources") is not False
+            or (entry.get("tools") or {}).get("prompts") is not False
+            or set((entry.get("tools") or {}).get("include") or ()) != READ_TOOLS):
+        raise RuntimeError("Managed native CBM profile binding changed")
+    hook_env = build_subprocess_env(scrub_secrets=is_multiplex_active())
+    if any(hook_env.get(name) != value for name, value in storage.items()):
+        raise RuntimeError("Managed native CBM hook environment does not match the profile")
+    # Match the original hook's selected storage; use native secret scrubbing
+    # for the explicit incremental index subprocess.
+    return build_subprocess_env(scrub_secrets=True, extra=storage)
+
+
+def refresh_workspace(binary, root, checkout, *, environment=None):
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
@@ -184,7 +251,8 @@ def refresh_workspace(binary, root, checkout):
     try:
         result = subprocess.run(
             [str(binary), "cli", "--quiet", INDEX_TOOL],
-            cwd=checkout, env={**os.environ, "CBM_ALLOWED_ROOT": str(root)},
+            cwd=checkout, env={**(os.environ if environment is None else environment),
+                               "CBM_ALLOWED_ROOT": str(root)},
             input=json.dumps({"repo_path": str(checkout)}), text=True,
             capture_output=True, check=True, timeout=300,
         )
