@@ -16,6 +16,9 @@ on:
       - 'test/hermes_sdlc_guard_test.py'
       - 'test/hermes_sdlc_guard_native_probe.py'
       - 'test/hermes_sdlc_native_trial.py'
+      - 'test/hermes_sdlc_parallel_trial.py'
+      - 'test/hermes_sdlc_route_native_trial.py'
+      - 'test/hermes_sdlc_independent_planning_test.py'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'
@@ -154,14 +157,7 @@ jobs:
           wait "$right_pid" || status=1
           test "$status" = 0
           sha256sum -c "$fixture/protected.sha256"
-          python - "$fixture" "$neutral" <<'PY'
-          import json, pathlib, sys
-          root, neutral = pathlib.Path(sys.argv[1]), sys.argv[2]
-          for side in ("left", "right"):
-              value = json.loads((root / ("state-" + side) / "plan.json").read_text())
-              assert value == {"role": side, "neutral": neutral, "fixture": "not-a-model-plan"}
-          print("Two isolated native-tool candidate fixture outputs collected; actual A/B model independence NOT_RUN")
-          PY
+          python -B test/hermes_sdlc_independent_planning_test.py "$fixture" "$neutral"
 
       - name: Exercise stock Hermes Docker execution with writable native worktrees
         if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}

@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "test"))
 import hermes_sdlc_binding_test as fixture
 from integrations.hermes.ace_sdlc_binding import check_activation
 from integrations.hermes.ace_sdlc_native import publish_parked_board
-from integrations.hermes.ace_sdlc_policy import Observation, Stage
+from integrations.hermes.ace_sdlc_policy import Observation, Stage, Risk, Mode
 from integrations.hermes.ace_sdlc_evidence import observe_checkout, execute_and_publish, run_trusted_offline
 from integrations.hermes.ace_sdlc_budget_native import NativeBudget, contract
 from integrations.hermes.ace_sdlc_control import authorize_claim
@@ -199,52 +199,6 @@ def single_slot(source):
         print("Integrated parked graph -> exact guard -> protected native claim/review/release PASS")
 
 
-def parallel(source):
-    with board(source) as (_, _, _, kb, _, dispatch, conn, ids, m, _, _, _, _, publish, activate):
-        roots = ["SD01-code", "SD02-code", "SD03-code"]
-        later = "SD04-code"
-        for node in roots:
-            activate(node)
-        processes = {}
-        def spawn(task, workspace, board=None):
-            assert task.id not in processes
-            proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"],
-                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            processes[task.id] = proc
-            return proc.pid
-        def tick():
-            return dispatch.dispatch_once(conn, spawn_fn=spawn, max_spawn=3,
-                max_in_progress=3, max_in_progress_per_profile=3)
-        try:
-            with patch.object(dispatch, "_profile_exists_fn", return_value=lambda _: True), \
-                 patch.object(dispatch, "_system_memory_sample", return_value={}):
-                tick()
-                assert set(processes) == {ids[n] for n in roots}
-                assert all(p.poll() is None for p in processes.values())
-                activate(later)
-                tick()
-                assert ids[later] not in processes
-                first = ids[roots[0]]
-                t = kb.get_task(conn, first)
-                publish(roots[0], "review")
-                assert kb.request_review(conn, first, reviewer=m["cards"][first]["reviewer"],
-                                         summary="fixture handoff", expected_run_id=t.current_run_id)
-                processes[first].communicate(input=b"finish\n", timeout=10)
-                tick()
-                assert ids[later] in processes
-                assert all(processes[ids[n]].poll() is None for n in (*roots[1:], later))
-                assert kb.get_task(conn, ids["SD01"]).status == "todo"
-                assert kb.claim_review_task(conn, first) is None
-                assert ids["SD01"] not in processes
-        finally:
-            for proc in processes.values():
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.communicate(timeout=10)
-        print("Integrated protected native three-slot refill fixture PASS; not agent E2E")
-
-
-
 def atomic_budget(source):
     with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, publish, _):
         from hermes_cli import kanban_db_connect as kbc
@@ -330,7 +284,11 @@ def budget_claim_revocation(source):
 if __name__ == "__main__":
     source = Path(sys.argv[1]).resolve(strict=True)
     single_slot(source)
-    parallel(source)
+    from hermes_sdlc_parallel_trial import parallel
+    from hermes_sdlc_route_native_trial import qualify_route
+    parallel(source, board)
     atomic_budget(source)
     budget_claim_revocation(source)
     host_admission(source)
+    for risk, mode in ((Risk.T2,Mode.STANDARD),(Risk.T0,Mode.STANDARD),(Risk.T0,Mode.HOTFIX)):
+        qualify_route(source, git, ROOT, risk, mode)
