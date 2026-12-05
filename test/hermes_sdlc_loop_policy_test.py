@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integrations.hermes.ace_sdlc_loop_policy import (  # noqa: E402
     GateStatus, JudgeVerdict, LearningTarget, Limits, LoopCode, Reservation,
-    Snapshot, evaluate_loop, learning_policy, reserve_attempt,
+    Snapshot, evaluate_loop, learning_policy, reserve_attempt, reserve_snapshot, settle_snapshot,
 )
 from integrations.hermes.ace_sdlc_policy import PolicyError, Stage  # noqa: E402
 
@@ -90,6 +90,37 @@ class LoopTests(unittest.TestCase):
                                   (LearningTarget.SKILL, True)):
             self.assertEqual(learning_policy(target=target, proposal_digest="a" * 64,
                 approved_digest="a" * 64, affects_protected_policy=protected).code, LoopCode.DENIED)
+
+    def test_reserve_and_settle_snapshot_without_double_counting(self):
+        decision, reserved = reserve_snapshot(LIMITS, EMPTY, Reservation("a", 30, 300))
+        self.assertEqual(decision.code, LoopCode.RESERVATION_REQUIRED)
+        self.assertEqual(reserved.started_attempts, ("a",))
+        self.assertEqual(reserved.active, (Reservation("a", 30, 300),))
+        settled = settle_snapshot(reserved, "a", actual_tokens=20, actual_cost_micros=200)
+        self.assertEqual((settled.settled_tokens, settled.settled_cost_micros, settled.active), (20, 200, ()))
+        self.assertEqual(settled.started_attempts, ("a",))
+        self.assertEqual(reserve_snapshot(LIMITS, settled, Reservation("a", 1, 1))[1], settled)
+        with self.assertRaisesRegex(PolicyError, "UNKNOWN_OR_SETTLED_ATTEMPT"):
+            settle_snapshot(settled, "a", actual_tokens=20, actual_cost_micros=200)
+
+    def test_unknown_settlement_pauses_and_overrun_is_recorded(self):
+        _, reserved = reserve_snapshot(LIMITS, EMPTY, Reservation("a", 30, 300))
+        unknown = settle_snapshot(reserved, "a", actual_tokens=None, actual_cost_micros=100)
+        self.assertIsNone(unknown.settled_tokens)
+        self.assertEqual(reserve_attempt(LIMITS, unknown, Reservation("b", 1, 1)).code,
+                         LoopCode.PAUSED_UNKNOWN_USAGE)
+        overrun = settle_snapshot(reserved, "a", actual_tokens=40, actual_cost_micros=100)
+        self.assertTrue(overrun.paused)
+        self.assertEqual(overrun.settled_tokens, 40)
+        self.assertEqual(reserve_attempt(LIMITS, overrun, Reservation("b", 1, 1)).code, LoopCode.PAUSED)
+
+    def test_cancelled_work_still_accounts_observed_usage(self):
+        _, reserved = reserve_snapshot(LIMITS, EMPTY, Reservation("a", 30, 300))
+        settled = settle_snapshot(replace(reserved, cancelled=True), "a",
+                                  actual_tokens=3, actual_cost_micros=10)
+        self.assertTrue(settled.cancelled)
+        self.assertEqual((settled.settled_tokens, settled.settled_cost_micros), (3, 10))
+        self.assertEqual(reserve_snapshot(LIMITS, settled, Reservation("b", 1, 1))[1], settled)
 
     def test_invalid_budget_data_denied(self):
         for snapshot in (replace(EMPTY, elapsed_ms=-1), replace(EMPTY, settled_tokens=True),

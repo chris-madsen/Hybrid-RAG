@@ -5,7 +5,7 @@ and verified gate/review outcomes. Reserve atomically in that existing boundary
 before dispatch or physical send; this module neither records usage nor starts
 or accepts work. Unknown accounting is never zero.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 import re
 
@@ -177,6 +177,49 @@ def reserve_attempt(limits: Limits, snapshot: Snapshot, proposed: Reservation) -
         return Decision(LoopCode.PAUSED_BUDGET)
     return Decision(LoopCode.RESERVATION_REQUIRED, remaining_tokens=status.remaining_tokens - proposed.tokens,
                     remaining_cost_micros=status.remaining_cost_micros - proposed.cost_micros)
+
+
+def reserve_snapshot(limits: Limits, snapshot: Snapshot, proposed: Reservation):
+    """Pure next snapshot. Commit under the existing protected writer/CAS.
+
+    The caller must compare the actual current snapshot, reserve before the
+    corresponding effect, and persist the result atomically. No I/O or permit.
+    """
+    decision = reserve_attempt(limits, snapshot, proposed)
+    if decision.code is not LoopCode.RESERVATION_REQUIRED:
+        return decision, snapshot
+    updated = replace(snapshot, started_attempts=(*snapshot.started_attempts, proposed.attempt_id),
+                      active=(*snapshot.active, proposed))
+    updated.validate()
+    return decision, updated
+
+
+def settle_snapshot(snapshot: Snapshot, attempt_id: str, *, actual_tokens: int | None,
+                    actual_cost_micros: int | None) -> Snapshot:
+    """Replace one reservation with observed usage, even after cancellation.
+
+    An unknown outcome stays unknown; an overrun pauses subsequent work.
+    Do not release an active reservation merely because a worker disappeared:
+    the protected caller must reconcile actual usage or explicitly record it
+    as unknown. Replays cannot charge or release a second time.
+    """
+    require(type(snapshot) is Snapshot and identifier(attempt_id), "INVALID_SETTLEMENT")
+    snapshot.validate()
+    require(all(v is None or integer(v) for v in (actual_tokens, actual_cost_micros)),
+            "INVALID_SETTLEMENT_USAGE")
+    reserved = next((v for v in snapshot.active if v.attempt_id == attempt_id), None)
+    require(reserved is not None, "UNKNOWN_OR_SETTLED_ATTEMPT")
+    tokens = (None if snapshot.settled_tokens is None or actual_tokens is None
+              else snapshot.settled_tokens + actual_tokens)
+    cost = (None if snapshot.settled_cost_micros is None or actual_cost_micros is None
+            else snapshot.settled_cost_micros + actual_cost_micros)
+    overrun = ((actual_tokens is not None and actual_tokens > reserved.tokens) or
+               (actual_cost_micros is not None and actual_cost_micros > reserved.cost_micros))
+    updated = replace(snapshot, settled_tokens=tokens, settled_cost_micros=cost,
+                      active=tuple(v for v in snapshot.active if v.attempt_id != attempt_id),
+                      paused=snapshot.paused or overrun)
+    updated.validate()
+    return updated
 
 
 def evaluate_loop(limits: Limits, snapshot: Snapshot, *, stage: Stage, gates: GateStatus,
