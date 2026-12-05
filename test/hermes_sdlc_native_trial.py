@@ -28,6 +28,7 @@ from integrations.hermes.ace_sdlc_native import publish_parked_board
 from integrations.hermes.ace_sdlc_policy import Observation, Stage
 from integrations.hermes.ace_sdlc_evidence import observe_checkout, execute_and_publish, run_trusted_offline
 from integrations.hermes.ace_sdlc_budget_native import NativeBudget, contract
+from integrations.hermes.ace_sdlc_control import authorize_claim
 from integrations.hermes.ace_sdlc_loop_policy import Limits, Reservation, LoopCode
 
 
@@ -144,6 +145,13 @@ def board(source, *, budgeted=False):
                     expected_binding_digest=prepared.binding_digest, current_authority=a.current_authority)
                 assert eligible and not decision.grants_transition
                 t = kb.get_task(conn, ids[node])
+                if budgeted:
+                    authorize_claim(conn, db, source, checkout, prepared, a, a.route.inputs, observed,
+                        expected_binding_digest=prepared.binding_digest, expected_manifest_digest=g.digest(m),
+                        native_ids=ids, current_authority=a.current_authority, expected_checkout_sha=fixture.SOURCE,
+                        executor="trusted-publisher", attempt_id="host-"+node,
+                        resume_blocked=t.status == "blocked")
+                    return
                 if t.status == "blocked":
                     publish(node, "resume")
                     assert kb.unblock_task(conn, ids[node])
@@ -289,6 +297,19 @@ def atomic_budget(source):
         print("Native atomic board budget: concurrent reservations, restart, unknown usage and cancellation PASS")
 
 
+def host_admission(source):
+    with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, _, activate):
+        activate("SD01-code")
+        assert [row["id"] for row in dispatch._lane_rows(conn, "ready")] == [ids["SD01-code"]]
+        # Lost receipt acknowledgement retries the same active reservation.
+        activate("SD01-code")
+        budget = NativeBudget(conn, db, g, expected_manifest_digest=g.digest(m))
+        assert len(budget.read().started_attempts) == 1
+        assert kb.claim_task(conn, ids["SD01-code"]) is not None
+        assert not dispatch._lane_rows(conn, "ready")
+        print("Protected host scope -> exact source -> native budget -> claim PASS")
+
+
 def budget_claim_revocation(source):
     with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, publish, _):
         budget = NativeBudget(conn, db, g, expected_manifest_digest=g.digest(m))
@@ -312,3 +333,4 @@ if __name__ == "__main__":
     parallel(source)
     atomic_budget(source)
     budget_claim_revocation(source)
+    host_admission(source)

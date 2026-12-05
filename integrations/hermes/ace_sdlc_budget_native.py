@@ -124,6 +124,16 @@ class NativeBudget:
                 event = None
             subject = dict(task=task, purpose=purpose, run=run, claim=digest(claim),
                            lane=status, assignee=assignee, event=event)
+            # A lost publication acknowledgement may retry the exact active
+            # dispatch reservation, but never start a second physical send.
+            if purpose == "dispatch" and subjects.get(proposal.attempt_id) == subject:
+                original = next(v for v in state.active if v.attempt_id == proposal.attempt_id)
+                require(original == proposal, "DISPATCH_RESERVATION_CHANGED")
+                require(not state.paused and not state.cancelled and state.settled_tokens is not None
+                        and state.settled_cost_micros is not None and state.elapsed_ms < limits.wall_ms,
+                        "BUDGET_UNAVAILABLE")
+                from .ace_sdlc_loop_policy import Decision
+                return Decision(LoopCode.RESERVATION_REQUIRED), state, subjects, None
             require(not (purpose == "dispatch" and any(v == subject for v in subjects.values())),
                     "DISPATCH_ALREADY_RESERVED")
             decision, updated = reserve_snapshot(limits, state, proposal)
