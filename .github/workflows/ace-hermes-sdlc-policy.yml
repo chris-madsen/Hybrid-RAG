@@ -8,6 +8,8 @@ on:
       - 'integrations/hermes/ace_sdlc_binding.py'
       - 'integrations/hermes/ace_sdlc_synthesis.py'
       - 'integrations/hermes/ace_sdlc_evidence.py'
+      - 'integrations/hermes/ace_sdlc_route_stage.py'
+      - 'test/hermes_sdlc_route_stage_test.py'
       - 'test/hermes_sdlc_evidence_test.py'
       - 'integrations/hermes/ace-sdlc-kanban/projector.py'
       - 'integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py'
@@ -51,6 +53,7 @@ jobs:
           fi
           python -B test/hermes_sdlc_synthesis_policy_test.py
           python -B test/hermes_sdlc_evidence_test.py
+          python -B test/hermes_sdlc_route_stage_test.py
       - name: Validate canonical phase links and fingerprints
         run: |
           set -eu

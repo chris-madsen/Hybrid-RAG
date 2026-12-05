@@ -68,7 +68,9 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
     Digests are freshness bindings from the caller, not proof of authorization.
     Dependency ordering is validation/projection only, never dispatch scheduling.
     """
-    _require(isinstance(manifest, dict) and set(manifest) == MANIFEST_FIELDS, "manifest fields")
+    route_stage = isinstance(manifest, dict) and manifest.get("mode") == "route-stage"
+    expected_fields = (MANIFEST_FIELDS - {"spec_sha256"}) | {"mode", "route_input_sha256"} if route_stage else MANIFEST_FIELDS
+    _require(isinstance(manifest, dict) and set(manifest) == expected_fields, "manifest fields")
     try:
         data = json.loads(_json(manifest))
     except (TypeError, ValueError) as exc:
@@ -78,9 +80,11 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
     _require(_token(data["change"]), "invalid change id")
     _require(_hash(data["source_sha"], 40) and data["source_sha"] == expected_source_sha, "stale source")
     _require(_hash(data["policy_sha256"]) and data["policy_sha256"] == expected_policy_sha256, "stale policy")
-    _require(_hash(data["spec_sha256"]), "invalid spec digest")
-    _require(_tokens(data["required_acs"]) and data["required_acs"], "invalid required ACs")
+    _require(_hash(data["route_input_sha256"] if route_stage else data["spec_sha256"]), "invalid input digest")
+    _require(_tokens(data["required_acs"]) and (not data["required_acs"] if route_stage else bool(data["required_acs"])),
+             "invalid required ACs")
     _require(isinstance(data["phases"], list) and data["phases"], "empty phase graph")
+    _require(not route_stage or len(data["phases"]) == 1, "route-stage requires one eligible card")
     by_id, parents, owners, branches, workspaces = {}, {}, {}, set(), []
     for phase in data["phases"]:
         _require(isinstance(phase, dict) and set(phase) == PHASE_FIELDS, "phase fields")
@@ -88,8 +92,14 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
         _require(_token(pid) and pid not in by_id, "duplicate or invalid phase id")
         _require(isinstance(phase["kind"], str) and phase["kind"] in KINDS, f"{pid}: invalid kind")
         canonical_id = pid.removesuffix("-code") if phase["kind"] == "code" and pid.endswith("-code") else pid
-        _require(phase["brief"] == f"openspec/changes/{data['change']}/phases/{canonical_id}.md"
-                 and _hash(phase["brief_sha256"]), f"{pid}: invalid canonical brief")
+        expected_brief = ("docs/operations/ai-assisted-sdlc.md" if route_stage else
+                          f"openspec/changes/{data['change']}/phases/{canonical_id}.md")
+        _require(phase["brief"] == expected_brief and _hash(phase["brief_sha256"]),
+                 f"{pid}: invalid canonical brief")
+        if route_stage:
+            _require(phase["kind"] == "stage" and re.fullmatch(r"route-[RSAPXIV]", pid)
+                     and not phase["owns"] and not phase["depends"]
+                     and (pid != "route-V" or not phase["writes"]), "invalid scoped route stage")
         _require(_token(phase["profile"]) and phase["profile"] == phase["profile"].lower(), f"{pid}: invalid profile")
         _require(_tokens(phase["skills"]) and phase["skills"], f"{pid}: invalid skills")
         _require(_tokens(phase["owns"]), f"{pid}: invalid AC ownership")
@@ -179,7 +189,8 @@ def _validate_candidates(change, by_id, parents):
 
 
 def _body(data, phase, manifest_sha):
-    binding = {k: data[k] for k in ("change", "source_sha", "spec_sha256", "policy_sha256")}
+    keys = ("change", "source_sha", "policy_sha256", "mode", "route_input_sha256") if data.get("mode") == "route-stage" else ("change", "source_sha", "spec_sha256", "policy_sha256")
+    binding = {k: data[k] for k in keys}
     binding.update(manifest_sha256=manifest_sha, phase=phase)
     return "Governed ACE phase. Read the bound phase brief; completion requires protected admission.\n" + _json(binding)
 
