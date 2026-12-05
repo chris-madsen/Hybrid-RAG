@@ -126,8 +126,11 @@ THEN READ .agents/skills/ace-phase-plan/SKILL.md: for each chunk fill the
 phase-template as a linked non-tracking phases/<ID>.md executable brief,
 with exact code/test owners, command/expected result and material decisions.
 Run check:ace-phase-plan for each completed phase, reporting evidence limits.
-Publish an ordinary Ready-for-review planning PR via ace-stage-handoff; do not implement until
-G02 and material decisions are actually approved.
+Publish an ordinary Ready-for-review planning PR via ace-stage-handoff. Planning may
+continue provisionally. Implement only an explicitly owner-authorized current canonical
+phase; obtain G02 for a new unresolved material decision before its dependent edit.
+Do not block independent planned offline code on generic REVIEW_REQUIRED or incomplete
+acceptance prerequisites. Provider egress and final acceptance remain separate.
 ```
 
 ### Success conditions
@@ -227,9 +230,10 @@ package.json, CI and AGENTS.md at HEAD rather than trusting a plan.
 Classify the current change (T0/T1/T2) and select applicable gate IDs.
 
 BEFORE T2 implementation apply G02 Design Consistency: trace each
-acceptance criterion to its owner, contract, approved decision, phase,
-test oracle and required real-provider evidence. Stop for unresolved
-material decisions. During development use the existing ACE scripts
+acceptance criterion to its owner, contract, decision/status, phase,
+test oracle and required real-provider evidence. Stop the affected edit for a new
+unresolved material decision; continue independently authorized offline code.
+A structural check or a plan cannot approve G02. During development use the existing ACE scripts
 and any ACTUALLY INSTALLED scoped static rules. In the PR stage
 perform separate BUILD, ARCH, SECURITY and PLAN passes, and check
 link/secret/dependency/contract categories only if applicable.

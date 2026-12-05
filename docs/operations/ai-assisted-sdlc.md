@@ -51,7 +51,7 @@ The checker validates Markdown artifact presence and acceptance-ID links, not de
 
 ## Staged skill pipeline and review-overlap PRs
 
-For multi-stage T1/T2 tasks follow [ACE staged SDLC](staged-sdlc-pipeline.md) and the first-party `ace-stage-handoff` router. Separate Requirements from **Architecture** (`ace-architecture-design` integrates the change into existing DDD bounded contexts/immutable ADTs/Effect, applies Event Storming, optional FSM, TypeSpec and Meyer DbC), then G02 owner decision, then `ace-to-tickets` and **`ace-phase-plan`**. Use **stacked PRs** to progress planning while the owner reviews; do not infer approval or begin dependent T2 code. Full one-pass SDD preparation remains supported when separate stage PRs were not requested.
+For multi-stage T1/T2 tasks follow [ACE staged SDLC](staged-sdlc-pipeline.md) and the first-party `ace-stage-handoff` router. Separate Requirements from **Architecture** (`ace-architecture-design` integrates the change into existing DDD bounded contexts/immutable ADTs/Effect, applies Event Storming, optional FSM, TypeSpec and Meyer DbC), then `ace-to-tickets` and **`ace-phase-plan`**. Use **stacked PRs** to progress provisional planning while the owner reviews; obtain G02 for a new unresolved material choice before its dependent edit. An explicit owner request to implement an existing canonical phase permits independently scoped offline code without repeating G02, while dependent integration, egress and acceptance remain gated. Full one-pass SDD preparation remains supported when separate stage PRs were not requested.
 
 ## 1. Research stage
 Full procedure: [research_codebase.md](../research/sdlc/source/commands/research_codebase.md).
