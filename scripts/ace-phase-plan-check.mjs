@@ -253,23 +253,17 @@ const main = () => {
       }
       const depends = [];
       for (const [label, kind] of [['Stage', 'stage'], ['Code', 'code'], ['Integration', 'integration'], ['Conflict', 'conflict']]) {
-        const pattern = new RegExp('^\\\\*\\\\*' + label + ' dependencies:\\\\*\\\\*\\\\s*(.+)
-};
-try { main(); }
-catch (e) { record('EXECUTION', 'BLOCKED', e instanceof Error ? e.message : String(e)); }
-process.stdout.write(JSON.stringify(out, null, 2) + '\n');
-if (out.verdict === 'BLOCKED') process.exitCode = 2;
-, 'gmu');
-        const matches = [...plan.matchAll(pattern)];
+        const prefix = '**' + label + ' dependencies:**';
+        const matches = plan.split('\n').filter((line) => line.startsWith(prefix));
         if (matches.length !== 1) fail('exactly one ' + label + ' dependencies declaration required for export');
-        for (const parent of csv(matches[0][1], phasePattern, kind + ' dependencies', true)) depends.push({ phase: parent, kind });
+        for (const parent of csv(matches[0].slice(prefix.length), phasePattern, kind + ' dependencies', true)) depends.push({ phase: parent, kind });
       }
       const parents = depends.map((edge) => edge.phase);
       if (new Set(parents).size !== parents.length ||
           JSON.stringify([...parents].sort()) !== JSON.stringify([...row.dependencies].sort())) {
         fail('typed dependencies differ from canonical phase DAG');
       }
-      const joined = specs.map(({ path, content }) => path + '\\n' + content + '\\n').join('');
+      const joined = specs.map(({ path, content }) => path + '\n' + content + '\n').join('');
       out.canonical = {
         schema: 'ace.sdlc.canonical-phase.v1',
         change, phase, design_blob_sha: blob(design), spec_sha256: sha256(joined), tasks_sha256: sha256(tasks),
