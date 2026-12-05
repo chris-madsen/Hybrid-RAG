@@ -144,6 +144,7 @@ def select_route(request: Request, authority: Authority) -> Selection:
     mode = request.mode
     if mode is Mode.HOTFIX and (risk is Risk.T2 or not authority.bounded_repair or not authority.known_invariant):
         mode = Mode.STANDARD
+        risk = Risk.T2
     if mode is Mode.HOTFIX:
         route = (Stage.P, Stage.I, Stage.V)
     elif risk is Risk.T0:
@@ -219,20 +220,23 @@ def stage_requirement(stage: Stage, risk: Risk, mode: Mode) -> StageRequirement:
             return StageRequirement(stage, "Requirements", ("ace-sdd-prepare",),
                                     ("acceptance-ids", "positive-negative-oracles"))
         case Stage.A:
-            return StageRequirement(stage, "Architecture", ("ace-architecture-design",),
-                                    ("reuse", "decision-crosswalk", "material-G02-status"))
+            return StageRequirement(stage, "Architecture", ("ace-plan-refinement", "ace-architecture-design"),
+                                    ("frozen-neutral-input", "candidate-preparation", "reuse",
+                                     "decision-crosswalk", "material-G02-status"))
         case Stage.P:
             return StageRequirement(stage, "Fast Plan" if mode is Mode.HOTFIX else "Plan",
                                     ("ace-sdlc",) if compressed else ("ace-to-tickets", "ace-phase-plan") if risk is Risk.T1 else ("ace-to-tickets",),
                                     ("bounded-invariant", "regression-oracle", "dependencies", "write-scope", "rollback") if compressed else
-                                    ("acceptance-map", "typed-DAG", "write-scope", "LOC-forecast"))
+                                    ("acceptance-map", "typed-DAG", "write-scope", "LOC-forecast", "minimal-requirements-design")
+                                    if risk is Risk.T1 else ("acceptance-map", "typed-DAG", "write-scope", "LOC-forecast"))
         case Stage.X:
             return StageRequirement(stage, "Executable Plans", ("ace-phase-plan", "ace-plan-refinement"),
                                     ("phase-fingerprint", "phase-structure", "independent-synthesis-status"))
         case Stage.I:
             return StageRequirement(stage, "Edit" if risk is Risk.T0 else "Implement",
                                     ("ace-sdlc",) if compressed else ("openspec-apply-change",),
-                                    ("worktree-preflight", "owner-scope", "RED-GREEN", "affected-checks"))
+                                    ("worktree-preflight", "owner-scope", "RED-GREEN", "affected-checks",
+                                     "BUILD", "ARCH", "SEC", "PLAN"))
         case Stage.V:
             return StageRequirement(stage, "Verify", ("ace-sdlc",) if compressed else ("openspec-verify-change",),
                                     ("BUILD", "ARCH", "SEC", "PLAN", "verify:pr", "applicable-runtime-evidence"))

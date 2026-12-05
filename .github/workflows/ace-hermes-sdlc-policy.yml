@@ -5,8 +5,10 @@ on:
     paths:
       - 'integrations/hermes/ace_sdlc_policy.py'
       - 'integrations/hermes/ace_sdlc_loop_policy.py'
+      - 'integrations/hermes/ace_sdlc_binding.py'
       - 'test/hermes_sdlc_policy_test.py'
       - 'test/hermes_sdlc_loop_policy_test.py'
+      - 'test/hermes_sdlc_binding_test.py'
       - 'test/ace-sdlc-canonical-export.test.mjs'
       - 'openspec/changes/015-hermes-native-sdlc/**'
       - 'scripts/ace-phase-plan-check.mjs'
@@ -36,6 +38,7 @@ jobs:
         run: |
           python -B test/hermes_sdlc_policy_test.py
           python -B test/hermes_sdlc_loop_policy_test.py
+          python -B test/hermes_sdlc_binding_test.py
       - name: Validate canonical phase links and fingerprints
         run: |
           set -eu

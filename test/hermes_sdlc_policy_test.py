@@ -60,7 +60,9 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(build_manifest(r, a, i).risk, Risk.T2)
         self.assertEqual(build_manifest(r, a, i).mode, Mode.STANDARD)
         r, a, i = fixture(Risk.T1, mode=Mode.HOTFIX, known_invariant=False)
-        self.assertEqual(build_manifest(r, a, i).route, (Stage.R, Stage.P, Stage.I, Stage.V))
+        self.assertEqual(build_manifest(r, a, i).route, tuple(Stage))
+        r, a, i = fixture(Risk.T0, mode=Mode.HOTFIX, bounded=False)
+        self.assertEqual(build_manifest(r, a, i).risk, Risk.T2)
 
     def test_unknown_risk_and_wrong_request_rejected(self):
         r, a, i = fixture()
@@ -142,7 +144,10 @@ class PolicyTests(unittest.TestCase):
         r, a, i = fixture()
         m = build_manifest(r, a, i)
         self.assertEqual(m.digest, build_manifest(r, a, i).digest)
-        self.assertEqual(m.requirements[2].skills, ("ace-architecture-design",))
+        self.assertEqual(m.requirements[2].skills, ("ace-plan-refinement", "ace-architecture-design"))
+        self.assertIn("candidate-preparation", m.requirements[2].evidence)
+        self.assertIn("minimal-requirements-design", stage_requirement(Stage.P, Risk.T1, Mode.STANDARD).evidence)
+        self.assertTrue({"BUILD", "ARCH", "SEC", "PLAN"} <= set(m.requirements[-2].evidence))
         self.assertIn("ace-plan-refinement", m.requirements[4].skills)
         with self.assertRaises(FrozenInstanceError):
             m.risk = Risk.T0
