@@ -34,7 +34,8 @@ def main(source):
             parent = create('parent', [], 'blocked')
             child = create('child', [parent], 'running')
             card = dict(phase='phase1', stage='I', implementer='impl', reviewer='review',
-                        reviewers=['independent'], source_sha='a'*40, gates={'fixture':['fixture']})
+                        reviewers=['independent'], source_sha='a'*40, route_digest='1'*64,
+                        requirement_digest='2'*64, stage_input_digest='3'*64, gates={'fixture':['fixture']})
             m = dict(schema=g.SCHEMA, board='native-offline-fixture', graph=g.graph_digest(conn),
                      policy='b'*64, inputs='c'*64, executors=['trusted'],
                      cards={parent:card,child:dict(card,phase='phase2')})

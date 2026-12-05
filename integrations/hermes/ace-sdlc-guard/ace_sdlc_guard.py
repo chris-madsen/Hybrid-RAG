@@ -91,9 +91,13 @@ def validate_manifest(m):
         require(type(card) is dict and all(type(card.get(k)) is str and card[k]
                 for k in ("phase", "stage", "implementer", "source_sha")), "invalid card contract")
         require(SHA.fullmatch(card["source_sha"]), "invalid source SHA")
+        require(card["stage"] in ("R", "S", "A", "P", "X", "I", "V"), "invalid stage")
+        for field in ("route_digest", "requirement_digest", "stage_input_digest"):
+            require(type(card.get(field)) is str and HEX.fullmatch(card[field]), "missing exact stage binding")
         reviewer = card.get("reviewer")
         require(reviewer is None or (type(reviewer) is str and reviewer and reviewer != card["implementer"]),
                 "reviewer must be distinct")
+        require(card["stage"] not in ("I", "V") or reviewer is not None, "implementation/verify requires review")
         if reviewer:
             require(type(card.get("reviewers")) is list and card["reviewers"] and
                     all(type(x) is str and x and x != card["implementer"] for x in card["reviewers"]),
@@ -148,6 +152,7 @@ def verify_files(conn, db, m, card, task, action, run, claim, event):
     snapshot = protected_json(receipt_path(db, task, action + "-snapshot"))
     receipt = protected_json(receipt_path(db, task, action))
     verify_receipt(m, card, task, action, run, claim, event, snapshot, receipt)
+    require_review_head(conn, task, card, action, snapshot)
     receipt_digest = digest(receipt)
     # File replacement is not a commit. Require the latest trusted publication
     # event in the same native board transaction, so failed/partial writes deny.
@@ -159,8 +164,18 @@ def verify_files(conn, db, m, card, task, action, run, claim, event):
     return snapshot, receipt_digest
 
 
+def require_review_head(conn, task, card, action, snapshot):
+    if action != "done" or not card.get("reviewer"):
+        return
+    rows = conn.execute("SELECT payload FROM task_events WHERE task_id=? "
+                        "AND kind='ace_sdlc_admitted' ORDER BY id DESC", (task,))
+    prior = next((p for (raw,) in rows if (p := json.loads(raw)).get("action") == "review"), None)
+    require(prior is not None and prior.get("checked_sha") == snapshot["checked_sha"]
+            and prior.get("tree_sha") == snapshot["tree_sha"], "review head/tree differs from implementation handoff")
+
+
 def record_admission(conn, task, run, action, snapshot, receipt_digest):
-    payload = json.dumps(dict(action=action, checked_sha=snapshot["checked_sha"],
+    payload = json.dumps(dict(action=action, checked_sha=snapshot["checked_sha"], tree_sha=snapshot["tree_sha"],
                               snapshot=digest(snapshot), receipt=receipt_digest), sort_keys=True)
     conn.execute("INSERT INTO task_events(task_id,run_id,kind,payload,created_at) VALUES (?,?,?,?,?)",
                  (task, run, "ace_sdlc_admitted", payload, int(time.time())))
@@ -269,7 +284,8 @@ def seal_board(conn, db):
         rows = conn.execute("SELECT id,status,assignee,goal_mode,current_run_id,claim_lock FROM tasks").fetchall()
         require({row[0] for row in rows} == set(m["cards"]), "card manifest mismatch")
         for task, status, assignee, goal, run, claim in rows:
-            require(status in ("todo", "ready", "blocked") and assignee == m["cards"][task]["implementer"]
+            parent = conn.execute("SELECT 1 FROM task_links WHERE child_id=? LIMIT 1", (task,)).fetchone()
+            require(status == ("todo" if parent else "blocked") and assignee == m["cards"][task]["implementer"]
                     and not goal and run is None and claim is None, "board must be new and quiescent")
         require(not conn.execute("SELECT 1 FROM task_links l LEFT JOIN tasks p ON p.id=l.parent_id "
                                  "LEFT JOIN tasks c ON c.id=l.child_id WHERE p.id IS NULL OR c.id IS NULL "
@@ -359,6 +375,7 @@ def publish_evidence(conn, db, task, action, snapshot, receipt):
         else:
             require(status == "running" and type(run) is int and claim, "no active run")
         verify_receipt(m, card, task, action, run, claim, event, snapshot, receipt)
+        require_review_head(conn, task, card, action, snapshot)
         # Snapshot first: a crash between replacements leaves a mismatch and denies completion.
         _atomic_json(receipt_path(db, task, action + "-snapshot"), snapshot)
         _atomic_json(receipt_path(db, task, action), receipt)

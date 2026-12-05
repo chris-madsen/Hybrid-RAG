@@ -89,3 +89,7 @@ BUILD/ARCH/SEC/PLAN independent reviews are not yet attested. Agent-authored che
 - C: review native CI results and H09 bounded recovery/verification/learning, including archive/import/repair, stale claims, role scope and real E2E. Native local-only fixture does not establish exact PR branch-protection behavior, and no direct host isolation proof exists yet.
 
 The selected mechanism is a provisional sealed-board policy on native SQLite, not a claim that upstream Hermes has a general pre-transition plugin API. It deliberately trades in-place graph mutation and automatic unblock for deterministic initial-pilot safety. The canonical plan and integrated runtime can refine this after evidence and review, without bypassing the protected state transition.
+
+## Review correction (2026-12-05)
+
+The seal accepts only parked roots and dependency-held descendants. Each card must bind exact route, stage requirement and stage input digests. Implementation and verification cards require an independent review lane. Completion must match the admitted implementation handoff's checked commit and tree; a new head needs rework and a fresh review handoff. This prevents a different head from satisfying the original review. Actual evidence publication and OS privilege separation remain mandatory; this does not certify worker confinement.

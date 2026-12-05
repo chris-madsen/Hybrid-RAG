@@ -26,15 +26,26 @@ class GuardTest(unittest.TestCase):
             CREATE TABLE task_runs(id INTEGER PRIMARY KEY, task_id TEXT, status TEXT, claim_lock TEXT, profile TEXT);
             CREATE TABLE task_events(id INTEGER PRIMARY KEY, task_id TEXT, run_id INTEGER, kind TEXT, payload TEXT, created_at INTEGER);
             INSERT INTO tasks(id,status,assignee,goal_mode,workspace_kind,workspace_path,branch_name)
-            VALUES ('p','ready','impl',0,'worktree','/test/p','wt/p'),('c','todo','impl',0,'worktree','/test/c','wt/c');
+            VALUES ('p','blocked','impl',0,'worktree','/test/p','wt/p'),('c','todo','impl',0,'worktree','/test/c','wt/c');
             INSERT INTO task_links VALUES ('p','c');''')
         card = dict(phase='phase1', stage='I', implementer='impl', reviewer='review',
-                    reviewers=['independent'], source_sha='a'*40, gates={'unit':['pytest','-q']})
+                    reviewers=['independent'], source_sha='a'*40, route_digest='1'*64,
+                    requirement_digest='2'*64, stage_input_digest='3'*64, gates={'unit':['pytest','-q']})
         self.m = dict(schema=g.SCHEMA, board='unique-board', graph=g.graph_digest(c), policy='b'*64,
                       inputs='c'*64, executors=['trusted'], cards={'p':card, 'c':dict(card,phase='phase2')})
         self.write(g.manifest_path(self.db), self.m)
         g.receipt_path(self.db,'p','done').parent.mkdir(mode=0o700)
         g.seal_board(c,self.db)
+        self.resume_parent()
+
+    def resume_parent(self):
+        self.conn.execute("INSERT INTO task_events(task_id,kind) VALUES ('p','owner_request')")
+        event = self.conn.execute("SELECT MAX(id) FROM task_events WHERE task_id='p'").fetchone()[0]
+        snap,r=self.receipt('resume')
+        snap.update(run=None,claim=g.digest(None),event=event)
+        r.update(snap,snapshot=g.digest(snap),owner_authorized=True)
+        g.publish_evidence(self.conn,self.db,'p','resume',snap,r)
+        self.conn.execute("UPDATE tasks SET status='ready' WHERE id='p'")
 
     def write(self,path,value):
         path.write_text(json.dumps(value)); path.chmod(0o600)
@@ -91,7 +102,8 @@ class GuardTest(unittest.TestCase):
         self.reject("UPDATE tasks SET status='done' WHERE id='p'")
         self.claim();self.reject("UPDATE tasks SET status='done' WHERE id='p'")
         self.reject("UPDATE tasks SET status='review',assignee='review' WHERE id='p'")
-        self.receipt('done');self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        with self.assertRaises(g.Denied): self.receipt('done')
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
 
     def test_invalid_receipts(self):
         self.to_review()
@@ -114,7 +126,7 @@ class GuardTest(unittest.TestCase):
         self.to_review();self.receipt('done',2)
         self.conn.execute("UPDATE tasks SET status='done',claim_lock=NULL WHERE id='p'")
         self.assertEqual(self.status(),'done');self.assertEqual(self.status('c'),'todo')
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],3)
         self.conn.execute("UPDATE tasks SET status='ready' WHERE id='c'")
         self.assertEqual(self.status('c'),'ready')
         with self.assertRaises(sqlite3.DatabaseError):self.conn.execute("UPDATE tasks SET status='todo' WHERE id='p'")
@@ -126,13 +138,10 @@ class GuardTest(unittest.TestCase):
 
     def test_owner_resume_required(self):
         self.conn.execute("UPDATE tasks SET status='blocked' WHERE id='p'")
-        self.conn.execute("INSERT INTO task_events(id,task_id) VALUES (1,'p')")
+        self.conn.execute("INSERT INTO task_events(task_id) VALUES ('p')")
         self.reject("UPDATE tasks SET status='ready' WHERE id='p'")
         self.reject("UPDATE tasks SET status='todo' WHERE id='p'")
-        snap,r=self.receipt('resume');snap.update(run=None,claim=g.digest(None),event=1)
-        r.update(snap,snapshot=g.digest(snap),owner_authorized=True)
-        g.publish_evidence(self.conn,self.db,'p','resume',snap,r)
-        self.conn.execute("UPDATE tasks SET status='ready' WHERE id='p'")
+        self.resume_parent()
         self.conn.execute("UPDATE tasks SET status='blocked' WHERE id='p'")
         self.conn.execute("INSERT INTO task_events(task_id) VALUES ('p')")
         self.reject("UPDATE tasks SET status='ready' WHERE id='p'")
@@ -143,6 +152,23 @@ class GuardTest(unittest.TestCase):
         self.claim('impl',3);self.receipt('review',3)
         self.conn.execute("UPDATE tasks SET status='review',assignee='review',claim_lock=NULL,current_run_id=NULL WHERE id='p'")
         self.claim('review',4);self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_review_cannot_accept_a_different_head_or_tree(self):
+        self.to_review()
+        snap, receipt = self.receipt('done', 2)
+        for key in ('checked_sha', 'tree_sha'):
+            changed = dict(snap, **{key: '9'*40})
+            changed_receipt = dict(receipt, **{key: '9'*40}, snapshot=g.digest(changed))
+            if key == 'checked_sha':
+                changed_receipt['reviews'] = {k:dict(v,sha='9'*40) for k,v in receipt['reviews'].items()}
+            with self.assertRaisesRegex(g.Denied, "review head/tree"):
+                g.publish_evidence(self.conn,self.db,'p','done',changed,changed_receipt)
+
+    def test_exact_stage_bindings_required(self):
+        for key in ('route_digest','requirement_digest','stage_input_digest'):
+            m=json.loads(json.dumps(self.m))
+            del m['cards']['p'][key]
+            with self.assertRaises(g.Denied):g.validate_manifest(m)
 
     def test_unprotected_receipt(self):
         self.to_review();self.receipt('done',2)
@@ -159,7 +185,7 @@ class GuardTest(unittest.TestCase):
         self.conn.execute("UPDATE tasks SET status='done' WHERE id='p'")
         self.conn.rollback()
         self.assertEqual(self.status(),'running')
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],2)
 
     def test_missing_trigger_fails_reconnect(self):
         self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
