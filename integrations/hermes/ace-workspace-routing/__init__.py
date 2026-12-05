@@ -370,6 +370,13 @@ def check_docker_worktrees(root, terminal):
         raise RuntimeError("ACE_HERMES_DOCKER_WORKTREE_CONFIG_REQUIRED")
 
 
+def check_private_planning_mounts(root, terminal):
+    """Independent planning profiles must not share writable host mounts."""
+    check_docker_worktrees(root, terminal)
+    if terminal.get("docker_volumes") != docker_worktree_settings(root, {})["docker_volumes"]:
+        raise RuntimeError("ACE_HERMES_PLANNING_SHARED_MOUNT_DENIED")
+
+
 def bind_docker_session_workspace(root, task):
     """Use Hermes's native per-session mount registration, including CLI tasks.
 
@@ -570,8 +577,10 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         if session != expected_session or child or backend not in {"local", "docker"}:
             raise RuntimeError("ACE_HERMES_KANBAN_TURN_SCOPE_MISMATCH")
         card = require_managed_board(context)
-        if card.get("planning") and backend != "docker":
-            raise RuntimeError("ACE_HERMES_PLANNING_DOCKER_REQUIRED")
+        if card.get("planning"):
+            if backend != "docker":
+                raise RuntimeError("ACE_HERMES_PLANNING_DOCKER_REQUIRED")
+            check_private_planning_mounts(root, load_config_readonly().get("terminal") or {})
         if live_selector(context) != selector:
             raise RuntimeError("ACE_HERMES_KANBAN_CHECKOUT_MISMATCH")
         native.managed_profile_environment(native_binary, Path(context["workspace"]))

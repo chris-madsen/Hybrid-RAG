@@ -96,6 +96,8 @@ def main():
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
     parser.add_argument("--managed-worktree", type=Path,
                         help="Bind an existing dedicated native CBM profile to one registered phase checkout")
+    parser.add_argument("--planning-role", choices=("A", "B", "C"),
+                        help="Use a dedicated private Docker planning profile without shared package mounts")
     parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
     parser.add_argument("--terminal-backend", choices=("docker", "local", "k3s-task-shell"),
                         help="Native terminal execution; inherits the configured backend, otherwise defaults to docker for --native-cbm")
@@ -133,6 +135,8 @@ def main():
             arguments += ["--pnpm-archive", str(args.pnpm_archive.resolve(strict=True))]
         if args.managed_worktree:
             arguments += ["--managed-worktree", str(args.managed_worktree)]
+        if args.planning_role:
+            arguments += ["--planning-role", args.planning_role]
         os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
@@ -209,6 +213,10 @@ def main():
     terminal_update = (plugin.docker_worktree_settings(workspace_root, terminal)
                        if terminal_backend == "docker" else
                        {"backend": terminal_backend})
+    if args.planning_role:
+        if managed is None or terminal_backend != "docker":
+            raise RuntimeError("Planning roles require a dedicated managed Docker checkout")
+        plugin.check_private_planning_mounts(workspace_root, terminal_update)
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.workspace_routing_key(plugin.read_key(key_file), workspace_id, workspace_root)
     # Reject an invalid native executable before changing profile files.
@@ -247,7 +255,7 @@ def main():
                 binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
     if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker", "k3s-task-shell"}:
         raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
-    if binding.get("nativeCbmBinary") and terminal_backend in {"local", "docker"}:
+    if binding.get("nativeCbmBinary") and terminal_backend in {"local", "docker"} and not args.planning_role:
         # The K3s task-shell backend is read-only and has its own pinned tools;
         # it must not gain host PNPM store/cache mounts for retrieval trials.
         spec = importlib.util.spec_from_file_location("ace_pnpm_runtime", PLUGIN / "pnpm_runtime.py")
@@ -307,6 +315,8 @@ def main():
         raise RuntimeError("Hermes configuration did not retain the workspace activation")
     if terminal_backend == "docker":
         plugin.check_docker_worktrees(workspace_root, current.get("terminal") or {})
+        if args.planning_role:
+            plugin.check_private_planning_mounts(workspace_root, current.get("terminal") or {})
     if terminal_backend == "k3s-task-shell":
         from agent.terminal_env_registry import get_provider
         from hermes_cli.plugins import discover_plugins

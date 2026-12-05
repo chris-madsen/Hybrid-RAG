@@ -117,3 +117,7 @@ The focused native regression uses the real patched database with controlled
 worker identity and real offline fixture commands. It does not certify the
 Docker runner, worker isolation, actual model loop, native Skills execution,
 or real independent review. Those remain explicit local E2E observations.
+
+### Independent planning mounts
+
+Install each dedicated A, B and C profile with `--planning-role A`, `--planning-role B` or `--planning-role C` in addition to its own `--managed-worktree`, `--native-cbm` and `--terminal-backend docker`. Use distinct private repository roots and fresh profiles without extra host volumes. Planning profiles deliberately skip the shared host pnpm store/cache; the isolated gate image supplies its own toolchain. The routing hook rechecks the exact private repository mounts during planning turns. Physical isolation, including the actual container network and profile state, is still part of the local acceptance run.

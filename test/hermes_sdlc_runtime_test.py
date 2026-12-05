@@ -48,6 +48,16 @@ class RuntimeBindingTest(unittest.TestCase):
         with self.assertRaises(PolicyError):
             bind_runtime(prepared,config,expected_runtime_digest="0"*64)
 
+    def test_private_planning_mounts(self):
+        plugin=load_peer("runtime_planning_mounts","integrations/hermes/ace-workspace-routing/__init__.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            terminal=plugin.docker_worktree_settings(root,{})
+            plugin.check_private_planning_mounts(root,terminal)
+            terminal["docker_volumes"].append("/tmp/shared:/shared")
+            with self.assertRaisesRegex(RuntimeError,"PLANNING_SHARED_MOUNT_DENIED"):
+                plugin.check_private_planning_mounts(root,terminal)
+
     def test_planning_fan_in_no_shared_candidate_scope(self):
         p=load_peer("runtime_planning_projection","integrations/hermes/ace-sdlc-kanban/projector.py")
         phases=[]
