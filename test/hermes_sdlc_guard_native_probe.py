@@ -22,6 +22,7 @@ def main(source):
         sys.path.insert(0, str(source))
         from hermes_cli import kanban_db as kb
         from hermes_cli import kanban_db_connect as kbc
+        from hermes_cli import kanban_db_dispatch as kbd
         from hermes_cli import ace_sdlc_guard as g
         assert Path(g.__file__).resolve().is_relative_to(source)
         db = root / 'kanban.db'
@@ -77,24 +78,64 @@ def main(source):
             publish('resume')
             assert kb.unblock_task(conn,parent)
             assert kb.claim_task(conn,parent) is None
+            assert not kbd._lane_rows(conn, 'ready')
             publish('claim')
+            assert [r['id'] for r in kbd._lane_rows(conn, 'ready')] == [parent]
             impl = kb.claim_task(conn,parent)
             assert impl is not None
             blocked(lambda: kb.complete_task(conn,parent,result='claimed success',force=True))
             blocked(lambda: kb.request_review(conn,parent,reviewer='review',summary='claimed success',expected_run_id=impl.current_run_id))
             publish('review')
             assert kb.request_review(conn,parent,reviewer='review',summary='fixture',expected_run_id=impl.current_run_id)
+            # Native review reopen needs fresh owner authority; it returns to the implementation lane.
+            blocked(lambda: kb.reopen_review_task(conn,parent))
+            publish('resume')
+            assert kb.reopen_review_task(conn,parent)
+            assert kb.get_task(conn,parent).status == 'ready'
+            assert kb.get_task(conn,parent).assignee == 'impl'
+            publish('claim')
+            impl = kb.claim_task(conn,parent)
+            assert impl is not None
+            publish('review')
+            assert kb.request_review(conn,parent,reviewer='review',summary='fresh fixture',expected_run_id=impl.current_run_id)
+
+            assert kb.claim_review_task(conn,parent) is None
+            assert not kbd._lane_rows(conn, 'review')
+            publish('claim')
+            assert [r['id'] for r in kbd._lane_rows(conn, 'review')] == [parent]
+            reviewer = kb.claim_review_task(conn,parent)
+            assert reviewer is not None
+            blocked(lambda: kb.complete_task(conn,parent,result='claimed success',expected_run_id=reviewer.current_run_id))
+            publish('done')
+            assert kb.schedule_task(conn,parent,reason='wait for owner',expected_run_id=reviewer.current_run_id)
+            blocked(lambda: kb.unblock_task(conn,parent))
+            publish('resume')
+            assert kb.unblock_task(conn,parent)
+            assert kb.get_task(conn,parent).status == 'review'
             assert kb.claim_review_task(conn,parent) is None
             publish('claim')
             reviewer = kb.claim_review_task(conn,parent)
             assert reviewer is not None
-            blocked(lambda: kb.complete_task(conn,parent,result='claimed success',expected_run_id=reviewer.current_run_id))
+            # The prior review attempt's PASS is stale even for the same source.
+            blocked(lambda: kb.complete_task(conn,parent,result='old evidence',expected_run_id=reviewer.current_run_id))
+            ok, implementer = kb.request_changes(conn,parent,reason='fixture rework',expected_run_id=reviewer.current_run_id)
+            assert ok and implementer == 'impl'
+            assert kb.get_task(conn,parent).status == 'ready'
+            assert kb.claim_task(conn,parent) is None
+            publish('claim')
+            impl = kb.claim_task(conn,parent)
+            assert impl is not None
+            publish('review')
+            assert kb.request_review(conn,parent,reviewer='review',summary='reworked fixture',expected_run_id=impl.current_run_id)
+            publish('claim')
+            reviewer = kb.claim_review_task(conn,parent)
+            assert reviewer is not None
             publish('done')
             assert kb.complete_task(conn,parent,result='verified fixture',expected_run_id=reviewer.current_run_id)
             assert kb.get_task(conn,parent).status == 'done'
             assert kb.get_task(conn,child).status == 'ready'
             assert kb.claim_task(conn,child) is None
-            assert conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0] == 5
+            assert conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0] == 13
         print('Native lifecycle conformance fixture PASS; no real agent/provider/host isolation acceptance')
 
 

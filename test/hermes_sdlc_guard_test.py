@@ -13,6 +13,9 @@ import ace_sdlc_guard as g
 
 class GuardTest(unittest.TestCase):
     def setUp(self):
+        self.build_board()
+
+    def build_board(self, pr_url=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = Path(self.tmp.name) / 'kanban.db'
@@ -28,6 +31,8 @@ class GuardTest(unittest.TestCase):
             INSERT INTO tasks(id,status,assignee,goal_mode,workspace_kind,workspace_path,branch_name)
             VALUES ('p','blocked','impl',0,'worktree','/test/p','wt/p'),('c','todo','impl',0,'worktree','/test/c','wt/c');
             INSERT INTO task_links VALUES ('p','c');''')
+        if pr_url:
+            c.execute("UPDATE tasks SET completion_contract=? WHERE id='p'", (pr_url,))
         card = dict(phase='phase1', stage='I', implementer='impl', reviewer='review',
                     reviewers=['independent'], source_sha='a'*40, route_digest='1'*64,
                     requirement_digest='2'*64, stage_input_digest='3'*64, gates={'unit':['pytest','-q']})
@@ -200,6 +205,21 @@ class GuardTest(unittest.TestCase):
         self.conn.execute("UPDATE tasks SET status='ready',assignee='impl' WHERE id='p'")
         self.assertEqual(self.status(),'ready')
         self.assertFalse(g.claim_allowed(self.conn,'p'))
+
+    def test_exact_native_pr_binding(self):
+        url = 'https://github.com/example/project/pull/42'
+        self.build_board(pr_url=url)
+        self.to_review()
+        self.receipt('done', 2)
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        for pr_url, sha in ((url.replace('/42','/43'), 'd'*40), (url, '9'*40)):
+            self.conn.execute("INSERT INTO task_events(task_id,run_id,kind,payload) VALUES ('p',2,'pr_acceptance',?)",
+                              (json.dumps(dict(ok=True,head_sha=sha,pr_url=pr_url)),))
+            self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        self.conn.execute("INSERT INTO task_events(task_id,run_id,kind,payload) VALUES ('p',2,'pr_acceptance',?)",
+                          (json.dumps(dict(ok=True,head_sha='d'*40,pr_url=url)),))
+        self.conn.execute("UPDATE tasks SET status='done' WHERE id='p'")
+        self.assertEqual(self.status(),'done')
 
     def test_same_name_trigger_drift_denied(self):
         self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
