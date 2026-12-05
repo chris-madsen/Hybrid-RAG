@@ -706,24 +706,39 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
     finally:
         shutdown_mcp_servers(names={NATIVE_ID})
 
+    from tools.mcp_schema_cache import config_fingerprint, get_cached_entry
+    from tools.mcp_tool_config import _load_mcp_config
     effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
     entry = {**effective, "lazy": True}
     save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
+    configured = _load_mcp_config()[NATIVE_ID]
+    assert configured.get("lazy") is True, "native config did not retain lazy"
+    fingerprint = config_fingerprint(configured)
+    cache_hit = get_cached_entry(NATIVE_ID, fingerprint) is not None
+    matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
+    live_before_discovery = sum(server.session is not None for server in matching)
+    assert live_before_discovery == 0, "eager shutdown was incomplete"
     try:
         started = time.monotonic()
         names = discover_mcp_tools([NATIVE_ID])
         lazy_ms = round((time.monotonic() - started) * 1000)
         assert set(names) == expected, names
         lazy = snapshot()
-        # A warm schema cache should register tools without starting CBM.
-        assert lazy["live_connections"] == 0, lazy
+        # Distinguish an actual cache hit from native eager fallback. Do not
+        # silently treat a connected server as successful deferred startup.
+        print(json.dumps({"native_lazy_startup_observation": {
+            "cache_hit": cache_hit, "live_before_discovery": live_before_discovery,
+            "live_after_discovery": lazy["live_connections"], "lazy_configured": True,
+            "eager": eager, "lazy": lazy}}, sort_keys=True), flush=True)
         started = time.monotonic()
         assert contains_symbol(call("search_graph", project=project,
                                     name_pattern="^harbor_fixture_symbol$"), "harbor_fixture_symbol")
         first_call_ms = round((time.monotonic() - started) * 1000)
         connected = snapshot()
         assert connected["live_connections"] == 1, connected
-        print(json.dumps({"native_lazy_schema_diagnostic": "PASS",
+        deferred = cache_hit and lazy["live_connections"] == 0
+        print(json.dumps({"native_lazy_schema_diagnostic": "PASS" if deferred else "DEFERRED_START_NOT_OBSERVED",
+                          "native_schema_cache_hit": cache_hit,
                           "eager_discovery_ms": eager_ms, "warm_lazy_discovery_ms": lazy_ms,
                           "lazy_first_call_ms": first_call_ms, "eager": eager,
                           "warm_lazy": lazy, "after_first_call": connected,

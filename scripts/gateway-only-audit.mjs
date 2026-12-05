@@ -55,7 +55,10 @@ const nativeHermesReferences = {
     "prefix = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "shutdown_\u006dcp_servers(names={NATIVE_ID})",
     "effective = load_config_readonly()[\"\u006dcp_servers\"][NATIVE_ID]",
-    "save_config({\"\u006dcp_servers\": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)"
+    "save_config({\"\u006dcp_servers\": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)",
+    "from tools.\u006dcp_schema_cache import config_fingerprint, get_cached_entry",
+    "from tools.\u006dcp_tool_config import _load_\u006dcp_config",
+    "configured = _load_\u006dcp_config()[NATIVE_ID]"
   ],
   "test/hermes_native_cbm_source_view.py": [
     "from tools.\u006dcp_tool_discovery import discover_\u006dcp_tools",
