@@ -532,9 +532,10 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
     from tools.registry import registry
 
     bootstrap = load_native_bootstrap()
+    binary = Path(raw["mcp_servers"][NATIVE_ID]["command"]).resolve(strict=True)
     # The public synthetic fixture explicitly owns both comparison snapshots.
     expected_read = bootstrap.configure_native_profile(
-        raw["mcp_servers"][NATIVE_ID]["command"], os.environ["HERMES_HOME"],
+        binary, os.environ["HERMES_HOME"],
         checkout, os.environ["CBM_CACHE_DIR"], os.environ["CBM_RUNTIME_DIR"],
         include=bootstrap.READ_TOOLS | {bootstrap.COMPARISON_TOOL}, authorized_comparison=True,
     )
