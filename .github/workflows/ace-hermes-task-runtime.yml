@@ -15,6 +15,7 @@ on:
       - 'test/hermes_cbm_policy_test.py'
       - 'test/hermes_sdlc_guard_test.py'
       - 'test/hermes_sdlc_guard_native_probe.py'
+      - 'test/hermes_sdlc_native_trial.py'
       - 'scripts/ace-container-runtime-smoke.mjs'
       - 'src/domain/hermes-task-runtime-probe.ts'
       - '.github/workflows/ace-hermes-task-runtime.yml'
@@ -66,6 +67,17 @@ jobs:
           python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
           python test/hermes_worktree_routing_test.py
           python test/hermes_cbm_policy_test.py
+      - name: Qualify integrated SDLC protected projection and native refill
+        if: ${{ hashFiles('integrations/hermes/ace_sdlc_binding.py', 'integrations/hermes/ace-sdlc-kanban/projector.py', 'test/hermes_sdlc_native_trial.py') != '' }}
+        run: |
+          set -eu
+          test -f integrations/hermes/ace_sdlc_binding.py
+          test -f integrations/hermes/ace-sdlc-kanban/projector.py
+          test -f test/hermes_sdlc_native_trial.py
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" -B "$PWD/test/hermes_sdlc_native_trial.py" "$PWD/.cache/hermes-sdlc-probe"
+
       - name: Install and load ACE plugin with actual pinned Hermes profile
         run: |
           sudo unshare --net -- runuser -u "$(id -un)" -- env \

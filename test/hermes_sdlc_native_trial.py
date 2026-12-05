@@ -1,0 +1,213 @@
+"""Integrated, network-disabled native SDLC board conformance.
+
+Actual pinned Hermes DB/dispatcher, A/B/C adapters and D source/worktree checks.
+Synthetic owner receipts, controlled subprocesses and a disposable Git fixture;
+this is NOT a model session, real Skill execution, sandbox or provider trial.
+"""
+from contextlib import closing, contextmanager
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "test"))
+import hermes_sdlc_binding_test as fixture
+from integrations.hermes.ace_sdlc_binding import check_activation
+from integrations.hermes.ace_sdlc_policy import Observation, Stage
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True,
+                                   stderr=subprocess.DEVNULL, timeout=30).strip()
+
+
+def denied(fn):
+    try:
+        value = fn()
+    except (sqlite3.DatabaseError, RuntimeError, ValueError):
+        return
+    assert value is False or value is None, "unapproved operation succeeded"
+
+
+@contextmanager
+def board(source):
+    with tempfile.TemporaryDirectory(prefix="ace-sdlc-integrated-") as tmp:
+        root = Path(tmp).resolve()
+        os.environ["HERMES_HOME"] = str(root / "home")
+        for key in list(os.environ):
+            if key.startswith("HERMES_KANBAN_"):
+                os.environ.pop(key)
+        sys.path.insert(0, str(source))
+        from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+        from hermes_cli import ace_sdlc_guard as g
+        from hermes_cli import kanban_db_dispatch as dispatch
+        assert Path(g.__file__).resolve().is_relative_to(source)
+        routing = fixture.load_peer("ace_sdlc_integrated_routing",
+                                    "integrations/hermes/ace-workspace-routing/__init__.py")
+        routing.verify_source(source, require_guard=True)
+        projector = fixture.load_peer("ace_sdlc_integrated_projector",
+                                      "integrations/hermes/ace-sdlc-kanban/projector.py")
+        checkout = root / "repo"
+        checkout.mkdir()
+        git(checkout, "init", "-q")
+        git(checkout, "config", "user.email", "fixture@example.invalid")
+        git(checkout, "config", "user.name", "Offline fixture")
+        (checkout / "fixture.py").write_text("value = 1\n")
+        git(checkout, "add", "fixture.py")
+        git(checkout, "commit", "-qm", "offline fixture")
+        fixture.SOURCE = git(checkout, "rev-parse", "HEAD")
+        tree = git(checkout, "rev-parse", "HEAD^{tree}")
+        reports = fixture.actual_reports()
+        assignments = tuple(
+            replace(fixture.assignment(r["canonical"], stage=stage),
+                    workspace=str(checkout / ".worktrees" / ("subagent-" + r["canonical"]["phase"] + "-" + stage.value)))
+            for r in reports for stage in (Stage.I, Stage.V))
+        for a in assignments:
+            git(checkout, "worktree", "add", "-qb", a.branch, a.workspace, fixture.SOURCE)
+        prepared = fixture.compile_bundle(reports, assignments)
+        options = dict(expected_manifest_sha256=prepared.projection_digest,
+                       expected_source_sha=fixture.SOURCE, expected_policy_sha256=fixture.POLICY)
+        db = root / "kanban.db"
+        with closing(kbc.connect(db)) as conn:
+            ids = projector.project(conn, prepared.projection, **options)
+            assert len(ids) == 18
+            assert projector.project(conn, prepared.projection, expected_native_ids=ids, **options) == ids
+            m = fixture.seal_input(prepared, board="integrated-fixture", graph_digest=g.graph_digest(conn),
+                                   native_ids=ids, executors=["trusted-publisher"])
+            g.manifest_path(db).write_text(json.dumps(m))
+            g.manifest_path(db).chmod(0o600)
+            g.receipt_path(db, next(iter(ids.values())), "claim").parent.mkdir(mode=0o700)
+            g.seal_board(conn, db)
+        with closing(kbc.connect(db)) as conn:
+            def publish(node, action):
+                tid = ids[node]
+                card = m["cards"][tid]
+                t = kb.get_task(conn, tid)
+                event = g.latest_event(conn, tid) if action in ("resume", "claim") else None
+                snap = dict(schema=g.SCHEMA, manifest=g.digest(m), board=m["board"], task=tid,
+                            phase=card["phase"], stage=card["stage"], action=action,
+                            run=t.current_run_id, claim=g.digest(t.claim_lock), event=event,
+                            source_sha=card["source_sha"], policy=m["policy"], inputs=m["inputs"],
+                            checked_sha=fixture.SOURCE, tree_sha=tree)
+                if action == "claim":
+                    snap.update(lane=t.status, assignee=t.assignee)
+                receipt = dict(snap, snapshot=g.digest(snap), executor="trusted-publisher",
+                               environment="synthetic-native-fixture", timestamp=1, artifact="f"*64,
+                               verdict="PASS", owner_authorized=True,
+                               checks={name: dict(command=argv, exit=0, artifact="f"*64)
+                                       for name, argv in card["gates"].items()},
+                               reviews={k: dict(verdict="PASS", sha=fixture.SOURCE,
+                                               reviewer=card["reviewers"][0], artifact="f"*64)
+                                        for k in ("BUILD", "ARCH", "SEC", "PLAN")})
+                g.publish_evidence(conn, db, tid, action, snap, receipt)
+
+            def activate(node):
+                a = next(a for a in assignments if a.phase + ("-code" if a.kind == "code" else "") == node)
+                observed = tuple(Observation(i, "5"*64) for i in a.route.inputs[:-1])
+                decision, eligible = check_activation(prepared, a, a.route.inputs, observed,
+                    expected_binding_digest=prepared.binding_digest, current_authority=a.current_authority)
+                assert eligible and not decision.grants_transition
+                t = kb.get_task(conn, ids[node])
+                if t.status == "blocked":
+                    publish(node, "resume")
+                    assert kb.unblock_task(conn, ids[node])
+                assert kb.get_task(conn, ids[node]).status in ("ready", "review")
+                publish(node, "claim")
+
+            yield root, checkout, db, kb, g, dispatch, conn, ids, m, prepared, projector, options, routing, publish, activate
+
+
+def single_slot(source):
+    with board(source) as (_, checkout, db, kb, g, dispatch, conn, ids, m, prepared, projector, options, routing, publish, activate):
+        node = "SD01-code"
+        tid = ids[node]
+        successor = ids["SD01"]
+        assert not dispatch._lane_rows(conn, "ready")
+        denied(lambda: kb.unblock_task(conn, tid))
+        denied(lambda: kb.claim_task(conn, successor))
+        activate(node)
+        assert [row["id"] for row in dispatch._lane_rows(conn, "ready")] == [tid]
+        claim = kb.claim_task(conn, tid)
+        assert claim is not None
+        context = dict(db=str(db), board=m["board"], task_id=tid, profile=claim.assignee,
+                       workspace=claim.workspace_path, branch=claim.branch_name)
+        routing.require_managed_board(context)
+        routing.managed_checkout_selector(checkout, claim.workspace_path, claim.branch_name)
+        denied(lambda: routing.require_managed_board(dict(context, board="foreign-board")))
+        denied(lambda: routing.managed_checkout_selector(checkout, claim.workspace_path, "codex/wrong"))
+        denied(lambda: kb.complete_task(conn, tid, result="false done", force=True))
+        assert kb.get_task(conn, successor).status == "todo"
+        publish(node, "review")
+        assert kb.request_review(conn, tid, reviewer=m["cards"][tid]["reviewer"],
+                                 summary="fixture handoff", expected_run_id=claim.current_run_id)
+        assert kb.claim_review_task(conn, tid) is None
+        publish(node, "claim")
+        review = kb.claim_review_task(conn, tid)
+        assert review is not None
+        denied(lambda: kb.complete_task(conn, tid, result="unverified review", expected_run_id=review.current_run_id))
+        publish(node, "done")
+        assert kb.complete_task(conn, tid, result="verified fixture", expected_run_id=review.current_run_id)
+        assert kb.get_task(conn, successor).status == "ready"
+        assert kb.claim_task(conn, successor) is None
+        assert not dispatch._lane_rows(conn, "ready")
+        assert projector.reconcile(conn, prepared.projection, expected_native_ids=ids,
+            reviewers={p: m["cards"][tid]["reviewer"] for p, tid in ids.items()}, **options) == ids
+        print("Integrated parked graph -> exact guard -> protected native claim/review/release PASS")
+
+
+def parallel(source):
+    with board(source) as (_, _, _, kb, _, dispatch, conn, ids, m, _, _, _, _, publish, activate):
+        roots = ["SD01-code", "SD02-code", "SD03-code"]
+        later = "SD04-code"
+        for node in roots:
+            activate(node)
+        processes = {}
+        def spawn(task, workspace, board=None):
+            assert task.id not in processes
+            proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            processes[task.id] = proc
+            return proc.pid
+        def tick():
+            return dispatch.dispatch_once(conn, spawn_fn=spawn, max_spawn=3,
+                max_in_progress=3, max_in_progress_per_profile=3)
+        try:
+            with patch.object(dispatch, "_profile_exists_fn", return_value=lambda _: True), \
+                 patch.object(dispatch, "_system_memory_sample", return_value={}):
+                tick()
+                assert set(processes) == {ids[n] for n in roots}
+                assert all(p.poll() is None for p in processes.values())
+                activate(later)
+                tick()
+                assert ids[later] not in processes
+                first = ids[roots[0]]
+                t = kb.get_task(conn, first)
+                publish(roots[0], "review")
+                assert kb.request_review(conn, first, reviewer=m["cards"][first]["reviewer"],
+                                         summary="fixture handoff", expected_run_id=t.current_run_id)
+                processes[first].communicate(input=b"finish\n", timeout=10)
+                tick()
+                assert ids[later] in processes
+                assert all(processes[ids[n]].poll() is None for n in (*roots[1:], later))
+                assert kb.get_task(conn, ids["SD01"]).status == "todo"
+                assert kb.claim_review_task(conn, first) is None
+                assert ids["SD01"] not in processes
+        finally:
+            for proc in processes.values():
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=10)
+        print("Integrated protected native three-slot refill fixture PASS; not agent E2E")
+
+
+if __name__ == "__main__":
+    source = Path(sys.argv[1]).resolve(strict=True)
+    single_slot(source)
+    parallel(source)
