@@ -35,12 +35,21 @@ export interface RuntimeProvenanceObservation {
   readonly runtime: RuntimeIdentity;
 }
 
+// These scripts operate on the source checkout or registry, never the running
+// ACE image. Keep the exact exclusions aligned with .dockerignore and the
+// deployment input map; all other scripts remain provenance-bound.
+const hostOnlyScripts: ReadonlySet<string> = new Set([
+  'scripts/deployment-plan.mjs',
+  'scripts/ghcr-retention.mjs',
+  'scripts/run-affected-tests.mjs',
+]);
+
 export const runtimeRelevantPath = (path: string): boolean =>
   path === 'package.json'
   || path === 'package-lock.json'
   || path === 'tsconfig.json'
   || path.startsWith('src/')
-  || path.startsWith('scripts/');
+  || (path.startsWith('scripts/') && !hostOnlyScripts.has(path));
 
 export const sourceManifestBytes = (entries: readonly RuntimeSourceManifestEntry[]): string =>
   JSON.stringify([...entries].sort((left, right) => left.path.localeCompare(right.path)));

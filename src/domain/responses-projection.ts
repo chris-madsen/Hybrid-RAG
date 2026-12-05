@@ -103,12 +103,55 @@ export const decodeNativeResponsesBody = (
   return ok(value);
 };
 
-/** Defense in depth: inspect original bytes and decoded JSON using the existing secret guard. */
+// A long unlabelled sk- substring inside a base64url-shaped opaque reasoning
+// value is not by itself a complete provider key. Keep leading candidates,
+// known key families and short candidates subject to the ordinary guard.
+// This is a narrow false-positive heuristic, not ciphertext authentication.
+const maskOpaqueReasoningKeyFragments = (value: string): string => {
+  if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value) || value.startsWith('sk-')) return value;
+  const tokenLength = value.replace(/=+$/u, '').length;
+  return value.replace(/\bsk-/gu, (prefix, offset: number) =>
+    offset >= 16 && tokenLength - offset - prefix.length > 512
+      && !/^(?:proj|svcacct|admin|live|test)-/u.test(value.slice(offset + prefix.length, offset + prefix.length + 8))
+      ? 'xx-' : prefix);
+};
+
+/** Inspect original bytes and decoded JSON; only mask qualifying fragments in
+ * direct reasoning encrypted_content fields in the inspection copies. */
 export const nativeResponsesContainsLikelySecret = (
   request: Pick<ResponsesProjectionRequest, 'bodyBase64'>,
   body: Readonly<Record<string, unknown>>,
-): boolean => containsLikelySecret(Buffer.from(request.bodyBase64, 'base64').toString('utf8'))
-  || containsLikelySecret(JSON.stringify(body));
+): boolean => {
+  const raw = Buffer.from(request.bodyBase64, 'base64').toString('utf8');
+  const strict = () => containsLikelySecret(raw) || containsLikelySecret(JSON.stringify(body));
+  if (!Array.isArray(body.input)) return strict();
+  const candidates = new Map<string, { masked: string; remaining: number }>();
+  const input = body.input.map((item: unknown) => {
+    if (!object(item) || item.type !== 'reasoning' || typeof item.encrypted_content !== 'string') return item;
+    const value = item.encrypted_content;
+    const masked = maskOpaqueReasoningKeyFragments(value);
+    if (masked === value) return item;
+    const previous = candidates.get(value);
+    candidates.set(value, { masked, remaining: (previous?.remaining ?? 0) + 1 });
+    return { ...item, encrypted_content: masked };
+  });
+  if (candidates.size === 0) return strict();
+
+  // Match only the exact unescaped JSON field/value representation. If raw
+  // occurrences do not agree with the decoded items (including duplicate keys
+  // or alternate encodings), do not grant any exemption.
+  let ambiguous = false;
+  const inspectedRaw = raw.replace(/("encrypted_content"\s*:\s*")([A-Za-z0-9_-]+={0,2})(")/gu,
+    (match, prefix: string, value: string, suffix: string) => {
+      const candidate = candidates.get(value);
+      if (!candidate) return match;
+      if (candidate.remaining <= 0) { ambiguous = true; return match; }
+      candidate.remaining -= 1;
+      return prefix + candidate.masked + suffix;
+    });
+  if (ambiguous || [...candidates.values()].some(({ remaining }) => remaining !== 0)) return strict();
+  return containsLikelySecret(inspectedRaw) || containsLikelySecret(JSON.stringify({ ...body, input }));
+};
 
 // Historical projection evidence helpers: no live Gateway consumer.
 const visibleQuery = (body: Record<string, unknown>): string | null => {

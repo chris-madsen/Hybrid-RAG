@@ -7,19 +7,6 @@ const runPlan = (...args) => spawnSync(process.execPath, ['scripts/deployment-pl
   encoding: 'utf8',
 });
 
-const placeholderDeploymentSource = (target) => {
-  const zeroDigest = 'sha256:' + '0'.repeat(64);
-  const zeroSourceSha = '0'.repeat(40);
-  const sourceVariable = (digestVariable) => digestVariable.replace(/_DIGEST$/u, '_SOURCE_SHA');
-
-  return [
-    `${target.imageDigestVariables.ace}: "${zeroDigest}"`,
-    `${target.imageDigestVariables.bifrost}: "${zeroDigest}"`,
-    `${sourceVariable(target.imageDigestVariables.ace)}: "${zeroSourceSha}"`,
-    `${sourceVariable(target.imageDigestVariables.bifrost)}: "${zeroSourceSha}"`,
-  ].join('\n') + '\n';
-};
-
 test('documentation-only changes select no application images', () => {
   const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
     'README.md',
@@ -50,13 +37,43 @@ test('BifrГ¶st image inputs do not rebuild ACE', () => {
   assert.deepEqual(JSON.parse(result.stdout), { images: ['bifrost'] });
 });
 
-test('ACE source identity changes rebuild both coupled images', () => {
-  const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
-    'src/application/runtime-provenance.ts',
-  ]));
+test('ordinary TypeScript runtime changes rebuild ACE only', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of ['src/application/runtime-provenance.ts', 'src/domain/sensitive-text.ts', 'src/new-runtime.ts']) {
+    assert.deepEqual(selectImageTargets([path]), ['ace'], path);
+  }
+});
 
+test('shared wire contracts and build recipe changes rebuild both images', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of [
+    'src/generated/ace-context/v3/types.gen.ts', 'src/transport/context-rpc-http.ts',
+    'src/domain/gateway-request-binding.ts', 'typespec/context-v3.tsp',
+    'typespec/generated/schema/ProjectionRequest.json', '.github/workflows/ace-gitops-images.yml',
+    'integrations/bifrost/ace-connector/plugin/main.go',
+  ]) assert.deepEqual(selectImageTargets([path]), ['ace', 'bifrost'], path);
+});
+
+test('CI-only scripts do not trigger builds but runtime scripts still do', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of [
+    'scripts/deployment-plan.mjs', 'scripts/ghcr-retention.mjs', 'scripts/run-affected-tests.mjs',
+  ]) {
+    assert.deepEqual(selectImageTargets([path]), [], path);
+    assert.deepEqual(selectImageTargets([path + '.new']), ['ace'], path);
+  }
+  assert.deepEqual(selectImageTargets(['scripts/generate-runtime-provenance.mjs']), ['ace']);
+  assert.deepEqual(selectImageTargets(['scripts/build-bifrost-subscriber-server.sh']), ['ace', 'bifrost']);
+  assert.deepEqual(selectImageTargets(['scripts/deployment-plan.mjs', 'src/domain/sensitive-text.ts']), ['ace']);
+  assert.deepEqual(selectImageTargets(['src/domain/sensitive-text.ts', 'infra/k8s/ace-local/Dockerfile.bifrost']), ['ace', 'bifrost']);
+  assert.throws(() => selectImageTargets(['scripts/deployment-plan.mjs', 'unclassified/new']), /unclassified changed path/u);
+});
+
+test('every tracked repository path is classified', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  const result = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { images: ['ace', 'bifrost'] });
+  assert.doesNotThrow(() => selectImageTargets(result.stdout.split('\0').filter(Boolean)));
 });
 
 test('the local target resolves through a named strategy', () => {
@@ -110,52 +127,60 @@ test('digest promotion rejects malformed digests and non-unique markers', async 
   assert.throws(() => deploymentPlan.updateDigestVariable(source + source, 'ACE_IMAGE_DIGEST', 'sha256:' + 'a'.repeat(64)), /expected exactly one image digest marker/u);
 });
 
+// Bootstrap fixtures are independent of mutable, promoted deployment state.
+const unpublishedManifest = [
+  'ACE_IMAGE_DIGEST: "sha256:' + '0'.repeat(64) + '"',
+  'BIFROST_IMAGE_DIGEST: "sha256:' + '0'.repeat(64) + '"',
+  'ACE_IMAGE_SOURCE_SHA: "' + '0'.repeat(40) + '"',
+  'BIFROST_IMAGE_SOURCE_SHA: "' + '0'.repeat(40) + '"',
+].join('\n') + '\n';
+
 test('the local Flux target contains one independently updateable marker per image', async () => {
-  const deploymentPlan = await import('../scripts/deployment-plan.mjs');
+  const { updateDigestVariable, updateSourceVariable } = await import('../scripts/deployment-plan.mjs');
   const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
   const target = targetConfig.targets['local-k3s'];
-  const deployedSource = readFileSync(target.digestFile, 'utf8');
-  for (const variableName of Object.values(target.imageDigestVariables)) {
-    const marker = new RegExp(`^\\s*${variableName}:\\s*"sha256:[a-f0-9]{64}"`, 'gmu');
-    assert.equal([...deployedSource.matchAll(marker)].length, 1, `${variableName} must occur exactly once`);
+  const source = readFileSync(target.digestFile, 'utf8');
+  for (const [image, variable] of Object.entries(target.imageDigestVariables)) {
+    const sourceVariable = variable.replace('_DIGEST', '_SOURCE_SHA');
+    const digestMarker = new RegExp('^([ \\t]*' + variable + ': *)"sha256:([a-f0-9]{64})" *$', 'gmu');
+    const sourceMarker = new RegExp('^([ \\t]*' + sourceVariable + ': *)"([a-f0-9]{40})" *$', 'gmu');
+    const digests = [...source.matchAll(digestMarker)];
+    const sources = [...source.matchAll(sourceMarker)];
+    assert.equal(digests.length, 1, image);
+    assert.equal(sources.length, 1, image);
+    assert.equal(/^0{64}$/u.test(digests[0][2]), /^0{40}$/u.test(sources[0][2]), 'digest and source must be promoted together');
+    const digest = 'sha256:' + (digests[0][2] === 'a'.repeat(64) ? 'b' : 'a').repeat(64);
+    const sha = (sources[0][2] === 'a'.repeat(40) ? 'b' : 'a').repeat(40);
+    const updated = updateSourceVariable(updateDigestVariable(source, variable, digest), sourceVariable, sha);
+    assert.notEqual(updated, source);
+    assert.equal(updated, source.replace(digestMarker, (_, prefix) => prefix + '"' + digest + '"')
+      .replace(sourceMarker, (_, prefix) => prefix + '"' + sha + '"'));
   }
-  const source = placeholderDeploymentSource(target);
-  const aceDigest = 'sha256:' + 'a'.repeat(64);
-  const bifrostDigest = 'sha256:' + 'b'.repeat(64);
-
-  const aceUpdated = deploymentPlan.updateDigestVariable(source, target.imageDigestVariables.ace, aceDigest);
-  assert.match(aceUpdated, new RegExp(`ACE_IMAGE_DIGEST: "${aceDigest}"`, 'u'));
-  assert.match(aceUpdated, /BIFROST_IMAGE_DIGEST: "sha256:0{64}"/u);
-  const bothUpdated = deploymentPlan.updateDigestVariable(aceUpdated, target.imageDigestVariables.bifrost, bifrostDigest);
-  assert.match(bothUpdated, new RegExp(`BIFROST_IMAGE_DIGEST: "${bifrostDigest}"`, 'u'));
 });
 
 test('Flux bootstrap rejects unpublished or placeholder image digests', async () => {
-  const deploymentPlan = await import('../scripts/deployment-plan.mjs');
-  const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
-  const target = targetConfig.targets['local-k3s'];
-  const source = placeholderDeploymentSource(target);
-
-  assert.throws(() => deploymentPlan.validateImageDigests('local-k3s', source), /ACE image digest is not publishable/u);
-  const aceUpdated = deploymentPlan.updateDigestVariable(source, 'ACE_IMAGE_DIGEST', 'sha256:' + 'a'.repeat(64));
-  const bothUpdated = deploymentPlan.updateDigestVariable(aceUpdated, 'BIFROST_IMAGE_DIGEST', 'sha256:' + 'b'.repeat(64));
-  assert.deepEqual(deploymentPlan.validateImageDigests('local-k3s', bothUpdated), {
-    ace: 'sha256:' + 'a'.repeat(64),
-    bifrost: 'sha256:' + 'b'.repeat(64),
-  });
+  const { validateImageDigests, updateDigestVariable } = await import('../scripts/deployment-plan.mjs');
+  const aceDigest = 'sha256:' + 'a'.repeat(64);
+  const bifrostDigest = 'sha256:' + 'b'.repeat(64);
+  assert.throws(() => validateImageDigests('local-k3s', unpublishedManifest), /ACE image digest is not publishable/u);
+  const aceUpdated = updateDigestVariable(unpublishedManifest, 'ACE_IMAGE_DIGEST', aceDigest);
+  assert.throws(() => validateImageDigests('local-k3s', aceUpdated), /BIFROST image digest is not publishable/u);
+  const bothUpdated = updateDigestVariable(aceUpdated, 'BIFROST_IMAGE_DIGEST', bifrostDigest);
+  assert.deepEqual(validateImageDigests('local-k3s', bothUpdated), { ace: aceDigest, bifrost: bifrostDigest });
 });
-
 
 test('pending selection catches up failed builds, preserves separate component sources, and ignores empty diffs', async () => {
   const { selectPendingImages, selectImageTargets, updateSourceVariable } = await import('../scripts/deployment-plan.mjs');
-  const targetConfig = JSON.parse(readFileSync('infra/deployment/deployment-targets.json', 'utf8'));
-  const target = targetConfig.targets['local-k3s'];
-  const source = placeholderDeploymentSource(target);
+  const source = unpublishedManifest;
   assert.deepEqual(selectPendingImages('local-k3s', source, () => { throw new Error('first publication needs no old source'); }), ['ace', 'bifrost']);
   const ace = 'a'.repeat(40);
   const bifrost = 'b'.repeat(40);
-  const promoted = updateSourceVariable(updateSourceVariable(source, 'ACE_IMAGE_SOURCE_SHA', ace), 'BIFROST_IMAGE_SOURCE_SHA', bifrost);
+  const partial = updateSourceVariable(source, 'ACE_IMAGE_SOURCE_SHA', ace);
+  assert.deepEqual(selectPendingImages('local-k3s', partial, (base) => { assert.equal(base, ace); return []; }), ['bifrost']);
+  const promoted = updateSourceVariable(partial, 'BIFROST_IMAGE_SOURCE_SHA', bifrost);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? [] : ['infra/k8s/ace-local/Dockerfile.bifrost']), ['bifrost']);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? ['src/domain/sensitive-text.ts'] : []), ['ace']);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, () => ['scripts/ghcr-retention.mjs']), []);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, () => []), []);
   assert.deepEqual(selectImageTargets([]), []);
   assert.throws(() => updateSourceVariable(promoted, 'ACE_IMAGE_SOURCE_SHA', '0'.repeat(40)), /invalid image source SHA/u);

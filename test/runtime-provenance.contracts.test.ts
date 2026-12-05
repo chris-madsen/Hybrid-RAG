@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { isSourceAceRuntimeEntrypoint, verifyCompiledRuntimeProvenance } from '../src/application/runtime-provenance.js';
 import {
@@ -86,6 +87,24 @@ test('relevant untracked source is not treated as an absent change', () => {
   assert.equal(runtimeRelevantPath('docs/untracked-note.md'), false);
   const failures = validateRuntimeProvenance(base, { ...observed, sourceCleanAtBuild: false }, sourceManifestSha256);
   assert.ok(failures.includes('source_worktree_dirty'));
+});
+
+test('CI-only script exclusions agree with the image context and publication map', () => {
+  const inputs = JSON.parse(readFileSync('infra/release/image-build-inputs.json', 'utf8')) as {
+    imageExclusions: { ace: string[] };
+  };
+  const ignored = readFileSync('.dockerignore', 'utf8').split(/\r?\n/u);
+  const excluded = [
+    'scripts/deployment-plan.mjs', 'scripts/ghcr-retention.mjs', 'scripts/run-affected-tests.mjs',
+  ];
+  assert.deepEqual(inputs.imageExclusions.ace, excluded);
+  for (const path of excluded) {
+    assert.ok(ignored.includes(path), path);
+    assert.equal(runtimeRelevantPath(path), false, path);
+    assert.equal(runtimeRelevantPath(path + '.new'), true, 'exclusions must be exact');
+  }
+  assert.equal(runtimeRelevantPath('scripts/generate-runtime-provenance.mjs'), true);
+  assert.equal(runtimeRelevantPath('scripts/new-runtime-script.mjs'), true);
 });
 
 test('stale or replaced dist executable fails the digest binding', () => {
