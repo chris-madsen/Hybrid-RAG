@@ -142,7 +142,7 @@ Run the experiment in section 9 using existing authorized subscription route. Re
 
 ### C0 — exact source investigation (CBM-01–10)
 
-Read ACE at baseline and current main, pinned Hermes `model_tools.py`, native MCP client/content, `tools/budget_config.py`, `tools/tool_result_storage.py`, `agent/conversation_loop.py`, shell hook/plugin dispatch, tool selection and compaction/auxiliary paths; CBM original README, configuration, upstream `src/cli/hook_augment.c`, installer and actual schemas/implementation. Follow call paths rather than inferring behavior from names. Verify current source and prior CI logs separately. Record exact file:line links, native compatibility, supported extension points, evidence gaps and reproducible negatives for A/B.
+Read ACE at baseline and current main, pinned Hermes `model_tools.py`, native tool client/content, `tools/budget_config.py`, `tools/tool_result_storage.py`, `agent/conversation_loop.py`, shell hook/plugin dispatch, tool selection and compaction/auxiliary paths; CBM original README, configuration, upstream `src/cli/hook_augment.c`, installer and actual schemas/implementation. Follow call paths rather than inferring behavior from names. Verify current source and prior CI logs separately. Record exact file:line links, native compatibility, supported extension points, evidence gaps and reproducible negatives for A/B.
 
 ### C1 — CBM-first policy semantics (CBM-02)
 
