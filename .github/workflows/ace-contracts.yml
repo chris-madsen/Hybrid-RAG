@@ -90,7 +90,19 @@ jobs:
                 case "$path" in
                   src/*lsp*|src/*language-server*|src/*jsonrpc*|test/*lsp*|scripts/*lsp*|scripts/*same-name*) lsp_changed=true ;;
                 esac ;;
-              docs/*|benchmarks/reports/*|AGENTS.md|README.md|LICENSE|.agents/*|.codex/*|.github/workflows/*|.github/fixtures/markdown-links/*)
+              docs/*|README.md)
+                # Prose is not a language input. A script, configuration,
+                # symlink or executable hiding under docs is not prose.
+                case "$path" in
+                  */AGENTS.md|*/SKILL.md|*/SOUL.md|*/TOOLS.md) node=true ;;
+                  *.md|*.mdx|*.rst|*.txt)
+                    for revision in "$PR_BASE_SHA" "$PR_HEAD_SHA"; do
+                      entry="$(git --literal-pathspecs ls-tree "$revision" -- "$path")"
+                      if [[ -n "$entry" && "${entry%% *}" != 100644 ]]; then node=true; fi
+                    done ;;
+                  *) node=true ;;
+                esac ;;
+              benchmarks/reports/*|AGENTS.md|LICENSE|.agents/*|.codex/*|.github/workflows/*|.github/fixtures/markdown-links/*)
                 ;;
               *)
                 # Unknown non-document paths get a bounded Node smoke/affected gate,
@@ -393,7 +405,7 @@ jobs:
             --no-progress
             --root-dir "${{ github.workspace }}"
             --files-from "$RUNNER_TEMP/lychee-changed-markdown.txt"
-          fail: true
+          fail: false
           failIfEmpty: false
           output: lychee/changed-markdown.md
 

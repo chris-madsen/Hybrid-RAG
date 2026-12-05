@@ -1,6 +1,6 @@
 # Offline Markdown link verification
 
-ACE checks local links in changed Markdown files with pinned Lychee during pull-request CI.
+ACE checks local links in changed Markdown files with pinned Lychee during pull-request CI. Broken links in ordinary documentation are advisory and do not block merging. Scope integrity and the checker self-tests remain blocking.
 
 ## Scope
 
@@ -53,4 +53,4 @@ The negative fixture is expected to return non-zero. Do not "fix" it by weakenin
 
 ## Evidence discipline
 
-A successful production gate proves only local file/anchor integrity for the changed Markdown inputs. It does not prove remote URLs are reachable. Remote-link health remains a separate nonblocking/scheduled concern under the SDLC quality-gate plan.
+A successful advisory job does not prove that the changed links are valid; inspect its Lychee findings. A clean link report proves only local file/anchor integrity for the changed Markdown inputs. It does not prove remote URLs are reachable. Remote-link health remains a separate nonblocking/scheduled concern under the SDLC quality-gate plan.

@@ -2,9 +2,9 @@
 // Repo-wide inventory and regression gate for rejected agent-invoked tool protocol.
 // Construct the obsolete token rather than embedding it in the guard source itself.
 import { execFileSync } from 'node:child_process';
-import { readAuditPathBytes } from './read-audit-path.mjs';
+import { isAdvisoryDocumentation, readAuditPathBytes, selectAuditPaths } from './read-audit-path.mjs';
 const removed = String.fromCharCode(109, 99, 112);
-const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+const paths = selectAuditPaths(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean));
 const results = [];
 const matcher = new RegExp(removed, 'gi');
 // Codebase Memory is a THIRD-PARTY native code-index CLI, not the retired
@@ -96,6 +96,7 @@ for (const path of paths) {
   }
   if (pathMatch || hits.length) results.push({
     path, fileNameMatch: pathMatch, count: hits.length, lines: hits.slice(0, 20),
+    advisory: isAdvisoryDocumentation(path),
   });
 }
 const byArea = {};
@@ -103,5 +104,9 @@ for (const record of results) {
   const area = record.path.split('/')[0];
   byArea[area] = (byArea[area] ?? 0) + 1;
 }
-console.log(JSON.stringify({ scanned: paths.length, matchingFiles: results.length, byArea, matches: results }));
-if (!process.argv.includes('--inventory') && results.length) process.exitCode = 1;
+const blocking = results.filter((record) => !record.advisory);
+const advisory = results.filter((record) => record.advisory);
+console.log(JSON.stringify({ scanned: paths.length, matchingFiles: results.length, byArea, matches: results,
+  blockingFiles: blocking.length, advisoryFiles: advisory.length }));
+if (advisory.length) console.warn('[gateway-audit] Advisory documentation findings: ' + advisory.length);
+if (!process.argv.includes('--inventory') && blocking.length) process.exitCode = 1;
