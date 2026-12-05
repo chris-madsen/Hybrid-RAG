@@ -1,5 +1,35 @@
 name: Harbor native k3s candidate acceptance
 on:
+  pull_request:
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'scripts/bootstrap-local-nix.sh'
+      - 'nix/local-environment.nix'
+      - 'scripts/build-local-images.sh'
+      - 'scripts/build-ace-oci.sh'
+      - 'scripts/local-helm-environment.sh'
+      - 'scripts/local-environment-root.sh'
+      - 'test/harbor-native-task-build.py'
+      - 'scripts/generate-runtime-provenance.mjs'
+      - 'Dockerfile.ace'
+      - 'infra/k8s/ace-local/**'
+      - 'infra/k8s/flux/**'
+      - 'scripts/bootstrap-flux-local.sh'
+      - 'scripts/bootstrap-openbao-local.sh'
+      - 'scripts/openbao-host-manager.sh'
+      - 'test/openbao-host*.sh'
+      - 'infra/k8s/ace-local/ace-state-values.yaml'
+      - 'infra/k8s/ace-local/bifrost-values.yaml.in'
+      - 'test/local-environment.contracts.test.ts'
+      - 'infra/k8s/harbor-sandbox/**'
+      - 'infra/k8s/app-template.oci-ref'
+      - 'scripts/fetch-harbor-kubernetes-source.sh'
+      - 'scripts/build-harbor-runner-image.sh'
+      - 'scripts/resolve-harbor-kubernetes-task-image.sh'
+      - 'test/harbor-kubernetes-acceptance.sh'
+      - 'test/fixtures/harbor-kubernetes/**'
+      - '.github/workflows/ace-harbor-kubernetes.yml'
   schedule:
     - cron: "47 1 * * *"
   workflow_dispatch:

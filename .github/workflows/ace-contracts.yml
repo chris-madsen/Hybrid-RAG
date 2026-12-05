@@ -52,18 +52,19 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
           changed="${RUNNER_TEMP}/ace-changed-pr-paths.nul"
-          git diff --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
+          git diff --no-renames --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
           node=false
           go=false
           root_deps=false
           provider_deps=false
           local_environment=false
           count=0
+          lsp_changed=false
           while IFS= read -r -d '' path; do
             count=$((count + 1))
             echo "[scope] changed path: ${path}"
             case "${path}" in
-              package.json|package-lock.json|knip.jsonc|knip.json|knip.config.*) node=true; root_deps=true ;;
+              package.json|package-lock.json|pnpm-lock.yaml|pnpm-workspace.yaml|knip.jsonc|knip.json|knip.config.*) node=true; root_deps=true ;;
               requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
@@ -78,7 +79,10 @@ jobs:
                 node=true; root_deps=true; provider_deps=true ;;
               .github/fixtures/contracts/*) node=true; go=true ;;
               src/*|test/*|scripts/*|architecture/*|contracts/*|tsconfig.json|tsconfig.eslint.json|eslint.config.mjs|benchmarks/fixtures/*)
-                node=true ;;
+                node=true
+                case "$path" in
+                  src/*lsp*|src/*language-server*|src/*jsonrpc*|test/*lsp*|scripts/*lsp*|scripts/*same-name*) lsp_changed=true ;;
+                esac ;;
               docs/*|benchmarks/reports/*|AGENTS.md|README.md|LICENSE|.agents/*|.codex/*|.github/workflows/*|.github/fixtures/markdown-links/*)
                 ;;
               *)
@@ -104,9 +108,12 @@ jobs:
             head_ts_lock="$(git show "$PR_HEAD_SHA:package-lock.json" | jq -Sc '[.packages | to_entries[] | select(.key | test("(^|/)node_modules/(typescript|typescript-native|typescript-language-server|vscode-languageserver|vscode-languageserver-protocol|vscode-jsonrpc)(/|$)")) | {path: .key, version: .value.version, resolved: .value.resolved, integrity: .value.integrity, dependencies: .value.dependencies, optionalDependencies: .value.optionalDependencies}]')"
             if [[ "$base_ts" != "$head_ts" || "$base_ts_lock" != "$head_ts_lock" ]]; then typescript_changed=true; fi
             base_transport="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
+            base_transport_lock="$(git show "$PR_BASE_SHA:package-lock.json" | jq -Sc '[.packages | to_entries[] | select(.key | test("(^|/)node_modules/(effect|vscode-jsonrpc)(/|$)"))]')"
             head_transport="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
-            if [[ "$base_transport" != "$head_transport" ]]; then transport_changed=true; fi
+            head_transport_lock="$(git show "$PR_HEAD_SHA:package-lock.json" | jq -Sc '[.packages | to_entries[] | select(.key | test("(^|/)node_modules/(effect|vscode-jsonrpc)(/|$)"))]')"
+            if [[ "$base_transport" != "$head_transport" || "$base_transport_lock" != "$head_transport_lock" ]]; then transport_changed=true; fi
           fi
+          if [[ "$lsp_changed" == true ]]; then typescript_changed=true; fi
           printf 'node=%s\ngo=%s\nroot_deps=%s\nprovider_deps=%s\nlocal_environment=%s\neffect_major=%s\ntypescript_changed=%s\ntransport_changed=%s\n' "$node" "$go" "$root_deps" "$provider_deps" "$local_environment" "$effect_major" "$typescript_changed" "$transport_changed" >> "$GITHUB_OUTPUT"
           echo "[scope] PR node=$node go=$go effect_major=$effect_major"
 

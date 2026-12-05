@@ -8,6 +8,13 @@ on:
       - "scripts/**"
       - "package.json"
       - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig*.json"
+      - "eslint.config.mjs"
+      - "integrations/**"
+      - "contracts/**"
+      - "typespec/**"
       - ".github/workflows/ace-code-health.yml"
       - ".github/codeql/codeql-config.yml"
   push:
@@ -54,11 +61,11 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
           changed="${RUNNER_TEMP}/ace-critical-mutation-paths.nul"
-          git diff --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
+          git diff --no-renames --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
           critical=false
           while IFS= read -r -d '' path; do
             case "${path}" in
-              src/domain/policy.ts|src/application/responses-projection-service.ts|src/application/gateway-attempt-authorization-service.ts|test/data-class-policy.contracts.test.ts|test/responses-projection-service.contracts.test.ts|test/native-execution-attribution.contracts.test.ts|scripts/nightly-targeted-mutation.mjs|package.json|package-lock.json)
+              src/domain/policy.ts|src/application/responses-projection-service.ts|src/application/gateway-attempt-authorization-service.ts|test/data-class-policy.contracts.test.ts|test/responses-projection-service.contracts.test.ts|test/native-execution-attribution.contracts.test.ts|scripts/nightly-targeted-mutation.mjs|package.json|package-lock.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|.github/workflows/ace-code-health.yml)
                 critical=true ;;
             esac
           done < "${changed}"
