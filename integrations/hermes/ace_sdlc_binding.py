@@ -218,6 +218,7 @@ def prepare_projection(reports, assignments, *, source_sha, policy_digest,
                 and len(set(a.writes)) == len(a.writes) and set(a.writes) <= set(f["writes"]),
                 "WRITE_SCOPE_WIDENED")
         require(a.kind != "code" or a.writes, "EMPTY_CODE_SCOPE")
+        require(a.kind != "verify" or not a.writes, "VERIFY_MUST_BE_READ_ONLY")
         require(token(a.profile) and a.profile == a.profile.lower()
                 and token(a.reviewer) and a.reviewer == a.reviewer.lower()
                 and a.profile != a.reviewer, "INVALID_REVIEW_LANE")

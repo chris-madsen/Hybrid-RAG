@@ -55,7 +55,7 @@ def assignment(fact, *, stage=Stage.I):
                   if name not in ("BUILD", "ARCH", "SEC", "PLAN"))
     return Assignment(phase, "code" if stage is Stage.I else "verify", route, authority,
                       "worker-" + phase.lower(), "/repo/.worktrees/subagent-" + phase,
-                      "codex/task-" + phase, tuple(fact["writes"]), gates,
+                      "codex/task-" + phase, tuple(fact["writes"]) if stage is Stage.I else (), gates,
                       "review-" + phase.lower(), ("independent-" + phase.lower(),), 10, 300, 2)
 
 
@@ -152,6 +152,14 @@ class BindingTests(unittest.TestCase):
             compile_bundle(self.reports, self.assignments, expected_canonical_digest="0" * 64)
         with self.assertRaises(PolicyError):
             compile_bundle(self.reports, self.assignments, source_sha="9" * 40)
+
+    def test_verify_cannot_acquire_implementation_write_scope(self):
+        a = next(a for a in self.assignments if a.kind == "verify")
+        f = next(r["canonical"] for r in self.reports if r["canonical"]["phase"] == a.phase)
+        changed = tuple(replace(a, writes=tuple(f["writes"])) if v.phase == a.phase else v
+                        for v in self.assignments)
+        with self.assertRaisesRegex(PolicyError, "VERIFY_MUST_BE_READ_ONLY"):
+            compile_bundle(self.reports, changed)
 
     def test_integration_only_dependency_not_projected_as_code(self):
         fact = next(r["canonical"] for r in self.reports if
