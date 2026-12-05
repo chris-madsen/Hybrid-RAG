@@ -218,6 +218,8 @@ activation_spec = importlib.util.spec_from_file_location(
     "ace_harbor_native_cbm_activation", "scripts/activate_harbor_native_cbm.py")
 activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
+native_bootstrap = activation_module._load_native_bootstrap()
+assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
 grouped = {
     "cols": ["name", "label", "lines"],
     "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],

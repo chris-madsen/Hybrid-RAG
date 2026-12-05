@@ -20,7 +20,8 @@ from typing import Any
 
 
 def _load_native_bootstrap():
-    path = Path(__file__).with_name("native_bootstrap.py")
+    path = (Path(__file__).resolve().parents[1] / "integrations" / "hermes"
+            / "ace-workspace-routing" / "native_bootstrap.py")
     spec = importlib.util.spec_from_file_location("ace_native_bootstrap", path)
     if spec is None or spec.loader is None:
         raise RuntimeError("native CBM registration helper is unavailable")
