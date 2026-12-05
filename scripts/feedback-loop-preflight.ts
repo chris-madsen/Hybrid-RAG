@@ -5,6 +5,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   ociImageDigestPattern,
+  validateFeedbackNativeCbmTreatmentPair,
   validateMatchingFeedbackHarborJobs,
   type FeedbackHarborJobIdentity,
   type FeedbackHarborPairIdentity,
@@ -208,22 +209,67 @@ const compiledRuntime = async (): Promise<PreflightCheck> => {
 const harborJobIdentity = async (
   nativeJobPath: string | undefined,
   aceJobPath: string | undefined,
-): Promise<{ readonly check: PreflightCheck; readonly identity?: FeedbackHarborPairIdentity }> => {
+  treatmentManifestPath: string | undefined,
+): Promise<{
+  readonly check: PreflightCheck;
+  readonly treatmentCheck: PreflightCheck;
+  readonly identity?: FeedbackHarborPairIdentity;
+}> => {
   if (nativeJobPath === undefined || aceJobPath === undefined) {
-    return { check: { status: 'not_ready', reason: 'native and ACE optional Harbor job paths are required' } };
+    return {
+      check: { status: 'not_ready', reason: 'matched baseline and native-CBM Harbor job paths are required' },
+      treatmentCheck: { status: 'not_ready', reason: 'treatment configuration declarations are unavailable' },
+    };
   }
   try {
     const [nativeBytes, aceBytes] = await Promise.all([readFile(nativeJobPath), readFile(aceJobPath)]);
     const nativeJob = JSON.parse(nativeBytes.toString('utf8')) as unknown;
     const aceJob = JSON.parse(aceBytes.toString('utf8')) as unknown;
     const checked = validateMatchingFeedbackHarborJobs(nativeJob, aceJob);
-    if (checked._tag === 'Err') return { check: { status: 'not_ready', reason: checked.error.message } };
+    if (checked._tag === 'Err') return {
+      check: { status: 'not_ready', reason: checked.error.message },
+      treatmentCheck: { status: 'not_ready', reason: 'treatment declarations require a valid matched Hermes job pair' },
+    };
+    let treatmentCheck: PreflightCheck = {
+      status: 'not_ready',
+      reason: 'no native-CBM treatment declaration manifest was supplied; job flags alone are not activation evidence',
+    };
+    if (treatmentManifestPath !== undefined) {
+      try {
+        const treatmentBytes = await readFile(treatmentManifestPath);
+        const treatmentRootValue = JSON.parse(treatmentBytes.toString('utf8')) as unknown;
+        const treatmentRoot = typeof treatmentRootValue === 'object' && treatmentRootValue !== null
+          && !Array.isArray(treatmentRootValue)
+          ? treatmentRootValue as Readonly<Record<string, unknown>>
+          : undefined;
+        if (treatmentRoot === undefined || treatmentRoot.schemaVersion !== 1) {
+          treatmentCheck = { status: 'not_ready', reason: 'native-CBM treatment declaration manifest is malformed or has an unsupported schema version' };
+        } else {
+          const treatments = validateFeedbackNativeCbmTreatmentPair(
+            nativeJob, aceJob, treatmentRoot.baseline, treatmentRoot.originalNativeCbm,
+          );
+          treatmentCheck = treatments._tag === 'Err'
+            ? { status: 'not_ready', reason: treatments.error.message }
+            : {
+              status: 'ready',
+              reason: 'configuration declarations are distinct and matched; native profile activation, model selection and policy evidence remain NOT_VERIFIED',
+              identity: `${treatments.value.baselineProfileConfigSha256}:${treatments.value.nativeCbmProfileConfigSha256}`,
+            };
+        }
+      } catch {
+        treatmentCheck = { status: 'not_ready', reason: 'native-CBM treatment declaration manifest is unreadable' };
+      }
+    }
     return {
       check: { status: 'not_ready', reason: 'NCBM-A10: the legacy paired jobs do not establish distinct baseline and upstream-native CBM treatments; native-agent evaluation requires a qualified treatment runner', identity: checked.value.model },
+      treatmentCheck,
       identity: checked.value,
     };
   } catch (error) {
-    return { check: { status: 'not_ready', reason: error instanceof Error ? error.message : 'Harbor job identity could not be read' } };
+    return {
+      check: { status: 'not_ready', reason: error instanceof Error ? error.message : 'Harbor job identity could not be read' },
+      treatmentCheck: { status: 'not_ready', reason: 'treatment declarations require readable Harbor job identities' },
+    };
   }
 };
 
@@ -352,18 +398,20 @@ const parseArgs = (): {
   readonly taskManifestPath?: string;
   readonly nativeJobPath?: string;
   readonly aceJobPath?: string;
+  readonly treatmentManifestPath?: string;
   readonly imageDigest?: string;
   readonly experimentManifestPath?: string;
 } => {
   type ArgumentHandler =
     | { readonly kind: 'flag'; readonly apply: () => void }
     | { readonly kind: 'value'; readonly apply: (value: string) => void };
-  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--ace-job path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
+  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--ace-job path] [--cbm-treatment-manifest path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
   let scope: FeedbackPreflightScope = 'local-agent-loop';
   let outputDirectory = process.env.ACE_FEEDBACK_OUTPUT?.trim() || 'artifacts/feedback/preflight';
   let taskManifestPath: string | undefined;
   let nativeJobPath: string | undefined;
   let aceJobPath: string | undefined;
+  let treatmentManifestPath: string | undefined;
   let imageDigest: string | undefined;
   let experimentManifestPath: string | undefined;
   const handlers: Readonly<Record<string, ArgumentHandler>> = {
@@ -372,6 +420,7 @@ const parseArgs = (): {
     '--task-manifest': { kind: 'value', apply: (value) => { taskManifestPath = resolve(value); } },
     '--native-job': { kind: 'value', apply: (value) => { nativeJobPath = resolve(value); } },
     '--ace-job': { kind: 'value', apply: (value) => { aceJobPath = resolve(value); } },
+    '--cbm-treatment-manifest': { kind: 'value', apply: (value) => { treatmentManifestPath = resolve(value); } },
     '--image-digest': { kind: 'value', apply: (value) => { imageDigest = value.trim(); } },
     '--experiment-manifest': { kind: 'value', apply: (value) => { experimentManifestPath = resolve(value); } },
   };
@@ -389,7 +438,7 @@ const parseArgs = (): {
     handler.apply(value);
   }
   if (scope === 'local-agent-loop'
-    && [taskManifestPath, nativeJobPath, aceJobPath, imageDigest, experimentManifestPath]
+    && [taskManifestPath, nativeJobPath, aceJobPath, treatmentManifestPath, imageDigest, experimentManifestPath]
       .some((value) => value !== undefined)) {
     throw new Error('Paired Harbor inputs require --paired-harbor (npm run preflight:paired-harbor).');
   }
@@ -399,6 +448,7 @@ const parseArgs = (): {
     ...(taskManifestPath === undefined ? {} : { taskManifestPath }),
     ...(nativeJobPath === undefined ? {} : { nativeJobPath }),
     ...(aceJobPath === undefined ? {} : { aceJobPath }),
+    ...(treatmentManifestPath === undefined ? {} : { treatmentManifestPath }),
     ...(imageDigest === undefined ? {} : { imageDigest }),
     ...(experimentManifestPath === undefined ? {} : { experimentManifestPath }),
   };
@@ -459,8 +509,9 @@ const main = async (): Promise<void> => {
     },
   };
   if (paired) {
-    const harborJobs = await harborJobIdentity(args.nativeJobPath, args.aceJobPath);
+    const harborJobs = await harborJobIdentity(args.nativeJobPath, args.aceJobPath, args.treatmentManifestPath);
     checks.harborJobs = harborJobs.check;
+    checks.harborTreatmentDeclaration = harborJobs.treatmentCheck;
     checks.harborDatasetPinned = harborDatasetPinned(taskManifest, taskManifestSha256, taskManifestCheck, experimentManifest);
     checks.harborImageDigest = harborImageDigest(experimentManifest, args.imageDigest);
     checks.experimentManifest = experimentCheck;

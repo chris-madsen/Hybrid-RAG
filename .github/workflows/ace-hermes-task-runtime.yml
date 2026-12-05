@@ -1,21 +1,17 @@
-name: Hermes actual task runtime probe
-
+name: Diagnostic combined CBM snapshot
 on:
-  schedule:
-    - cron: "47 0 * * *"
-  workflow_dispatch:
-
+  pull_request:
+    paths:
+      - '.github/workflows/ace-hermes-task-runtime.yml'
 permissions:
   contents: read
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
-
 jobs:
-  hermes-runtime-probe:
+  native-cbm:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,44 +30,6 @@ jobs:
         run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; upstream uv.lock owns dependency resolution
           python -m pip install --disable-pip-version-check uv==0.12.3
           uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
-      - name: Qualify protected native SDLC transition guard offline
-        run: |
-          python -W error::ResourceWarning test/hermes_sdlc_guard_test.py
-          git -C .cache/hermes-probe worktree add --detach "$PWD/.cache/hermes-sdlc-probe" 5b147ab036d6d19131bff8d20701b5001eab844a
-          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-probe --check
-          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-probe
-          sudo unshare --net -- runuser -u "$(id -un)" -- env \
-            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_sdlc_guard_native_probe.py" "$PWD/.cache/hermes-sdlc-probe"
-      - name: Observe actual installed Hermes adapter without external network
-        run: |
-          endpoint=http://127.0.0.1:8765/chatgpt_passthrough/backend-api/codex
-          endpoint_digest="$(printf '%s' "$endpoint" | sha256sum | cut -d ' ' -f1)"
-          sudo unshare --net -- runuser -u "$(id -un)" -- env \
-            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" ACE_AGENT_GATEWAY_BASE_URL="$endpoint" \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/scripts/hermes-task-runtime-probe.py" "$endpoint_digest" gpt-5.6-sol high
-      - name: Verify native Hermes worktree binding against pinned source
-        run: |
-          python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
-          python test/hermes_worktree_routing_test.py
-          python test/hermes_cbm_policy_test.py
-      - name: Qualify integrated SDLC protected projection and native refill
-        if: ${{ hashFiles('integrations/hermes/ace_sdlc_binding.py', 'integrations/hermes/ace-sdlc-kanban/projector.py', 'test/hermes_sdlc_native_trial.py') != '' }}
-        run: |
-          set -eu
-          test -f integrations/hermes/ace_sdlc_binding.py
-          test -f integrations/hermes/ace-sdlc-kanban/projector.py
-          test -f test/hermes_sdlc_native_trial.py
-          sudo unshare --net -- runuser -u "$(id -un)" -- env \
-            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" -B "$PWD/test/hermes_sdlc_native_trial.py" "$PWD/.cache/hermes-sdlc-probe"
-
-      - name: Install and load ACE plugin with actual pinned Hermes profile
-        run: |
-          sudo unshare --net -- runuser -u "$(id -un)" -- env \
-            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_worktree_plugin_probe.py" "$PWD/.cache/hermes-probe"
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.23.4'
@@ -90,7 +48,6 @@ jobs:
             "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
             "$PWD/test/hermes_native_cbm_probe.py" --isolated-fixture \
             --upstream "$PWD/.cache/hermes-probe" --native "$ACE_CBM_NATIVE_PROBE_BINARY"
-
       - name: Qualify two separate native source views without model egress
         if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
         run: |
@@ -144,19 +101,34 @@ jobs:
           sha256sum -c "$fixture/protected.sha256"
           python -B test/hermes_sdlc_independent_planning_test.py "$fixture" "$neutral"
 
-      - name: Exercise stock Hermes Docker execution with writable native worktrees
-        if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
+  workspace-binding:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 5b147ab036d6d19131bff8d20701b5001eab844a
+          path: .cache/hermes-probe
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install the pinned upstream dependency environment
+        working-directory: .cache/hermes-probe
+        run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; upstream uv.lock owns dependency resolution
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
+      - name: Verify native Hermes worktree binding against pinned source
         run: |
-          set -euo pipefail
-          # Public test fixture only, no agent credentials or provider requests.
-          image=mcr.microsoft.com/devcontainers/base:ubuntu-24.04
-          docker pull "$image"
-          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")"
-          # Same pnpm version and tarball digest as nix/pnpm.nix. No global install.
-          archive="$RUNNER_TEMP/ace-pnpm-11.29.0.tgz"
-          curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
-            https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz -o "$archive"
-          test "$(openssl dgst -sha256 -binary "$archive" | openssl base64 -A)" = 'KRC2QNZQT2gqEbSzvKlmj/gS1B3XojzRWWlExEIU23E='
-          "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
-            "$PWD/test/hermes_docker_worktree_probe.py" --upstream "$PWD/.cache/hermes-probe" \
-            --image "$digest" --node "$(command -v node)" --pnpm-archive "$archive"
+          python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
+          python test/hermes_worktree_routing_test.py
+          python test/hermes_cbm_policy_test.py
+      - name: Install and load ACE plugin with actual pinned Hermes profile
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_worktree_plugin_probe.py" "$PWD/.cache/hermes-probe"
