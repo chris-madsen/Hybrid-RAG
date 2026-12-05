@@ -1,10 +1,9 @@
 import { domainError, type DomainError } from './errors.js';
 import { err, ok, type Result } from './result.js';
-import type { ContentDigest, RepoPath, WorkspaceId } from './workspace.js';
+import type { ContentDigest, RepoPath } from './workspace.js';
 import type { SourceCoverage, SourceRequirements } from './source-coverage.js';
 import type { StructuralKind } from './semantic.js';
 
-export type CandidateId = string & { readonly __brand: 'CandidateId' };
 export type RequestId = string & { readonly __brand: 'RetrievalRequestId' };
 export type Generation = number & { readonly __brand: 'IndexGeneration' };
 export type EvidenceId = string & { readonly __brand: 'EvidenceId' };
@@ -26,48 +25,7 @@ export interface SourceRange {
   readonly endColumn?: number;
 }
 
-export interface SemanticAnchorRange {
-  readonly line: number;
-  readonly byteColumn: number;
-  readonly endLine: number;
-  readonly endByteColumn: number;
-}
-
-export interface CodeCandidate {
-  readonly candidateId: CandidateId;
-  readonly workspaceId: WorkspaceId;
-  readonly repoPath: RepoPath;
-  readonly range: SourceRange;
-  readonly symbolName?: string;
-  /** native CBM-derived structural metadata retained for compact navigation delivery. */
-  readonly structuralKind?: StructuralKind;
-  readonly structuralLanguage?: string;
-  readonly structuralExported?: boolean;
-  /** Exact identifier range. Columns are one-based UTF-8 byte offsets; end is exclusive. */
-  readonly semanticAnchor?: SemanticAnchorRange;
-  readonly text: string;
-  readonly sourceDigest: ContentDigest;
-  readonly generation: Generation;
-  readonly indexedAtMs: number;
-  /** Optional explicit claim topic used for cross-source contradiction checks. */
-  readonly conflictKey?: string;
-  readonly conflictValue?: string;
-  readonly invalidated: boolean;
-}
-
 export type CandidateFreshness = 'current' | 'stale' | 'changed_during_request' | 'unknown';
-
-export interface RankedCandidate {
-  readonly candidate: CodeCandidate;
-  readonly score: number;
-  readonly freshness: CandidateFreshness;
-  readonly warning?: string;
-}
-
-export interface CodeIndex {
-  readonly generation: Generation;
-  readonly candidates: readonly CodeCandidate[];
-}
 
 export type IndexCoverageFailureKind =
   | 'read_failed'
@@ -83,18 +41,6 @@ export interface IndexCoverageFailure {
   readonly repoPath: RepoPath;
   readonly kind: IndexCoverageFailureKind;
   readonly code?: string;
-}
-
-export interface IndexFileIdentity {
-  readonly repoPath: RepoPath;
-  readonly sourceDigest: ContentDigest;
-  readonly candidateIds: readonly CandidateId[];
-  /** Cheap observed state retained only as a cache/reuse discriminator. */
-  readonly sizeBytes?: number;
-  /** Structural parser/grammar identity; parser changes invalidate warm reuse. */
-  readonly parserVersion?: string;
-  /** Include/exclude scope identity; scope changes invalidate warm reuse. */
-  readonly scopeFingerprint?: string;
 }
 
 export interface IndexCoverageSummary {
@@ -191,16 +137,6 @@ export interface ContextDeliveryMetrics {
   readonly expansionHandleCount: number;
 }
 
-export interface RetrievalProvider {
-  readonly name: string;
-  readonly search: (query: string) => Result<readonly RetrievalEvidence[], DomainError>;
-}
-
-export const makeCandidateId = (value: string): Result<CandidateId, DomainError> =>
-  value.trim() === ''
-    ? err(domainError('INVALID_RETRIEVAL', 'candidate_id', 'candidate id must not be empty'))
-    : ok(value.trim() as CandidateId);
-
 export const makeRequestId = (value: string): Result<RequestId, DomainError> =>
   value.trim() === ''
     ? err(domainError('INVALID_RETRIEVAL', 'request_id', 'request id must not be empty'))
@@ -210,89 +146,6 @@ export const makeEvidenceId = (value: string): Result<EvidenceId, DomainError> =
   value.trim() === ''
     ? err(domainError('INVALID_RETRIEVAL', 'evidence_id', 'evidence id must not be empty'))
     : ok(value.trim() as EvidenceId);
-
-const validRange = (range: SourceRange): boolean =>
-  Number.isSafeInteger(range.startLine) &&
-  Number.isSafeInteger(range.endLine) &&
-  range.startLine >= 1 &&
-  range.endLine >= range.startLine;
-
-type CodeCandidateInput = Omit<
-  CodeCandidate,
-'invalidated' | 'structuralKind' | 'structuralLanguage' | 'structuralExported'
-> & {
-  /** External payload decoders may surface an absent optional field as undefined. */
-  readonly structuralKind?: StructuralKind | undefined;
-  readonly structuralLanguage?: string | undefined;
-  readonly structuralExported?: boolean | undefined;
-  readonly invalidated?: boolean;
-};
-
-export const makeCodeCandidate = (input: CodeCandidateInput): Result<CodeCandidate, DomainError> => {
-  if (input.text.length === 0) return err(domainError('INVALID_RETRIEVAL', 'text', 'candidate text must not be empty'));
-  if (!validRange(input.range)) return err(domainError('INVALID_RETRIEVAL', 'range', 'source range is invalid'));
-  if (input.semanticAnchor !== undefined) {
-    const anchor = input.semanticAnchor;
-    if (![anchor.line, anchor.byteColumn, anchor.endLine, anchor.endByteColumn]
-      .every((value) => Number.isSafeInteger(value) && value >= 1)
-      || anchor.endLine < anchor.line
-      || (anchor.endLine === anchor.line && anchor.endByteColumn <= anchor.byteColumn)) {
-      return err(domainError('INVALID_RETRIEVAL', 'semantic_anchor', 'semantic anchor must be a positive non-empty one-based UTF-8 range'));
-    }
-  }
-  const structuralKinds = new Set<StructuralKind>([
-    'class', 'function', 'interface', 'type', 'enum', 'method', 'struct', 'trait',
-    'impl', 'module', 'field', 'enum_variant', 'import', 'export', 'unknown',
-  ]);
-  if (input.structuralKind !== undefined && !structuralKinds.has(input.structuralKind)) {
-    return err(domainError('INVALID_RETRIEVAL', 'structural_kind', 'candidate structural kind is invalid'));
-  }
-  if (input.structuralLanguage !== undefined && input.structuralLanguage.trim().length === 0) {
-    return err(domainError('INVALID_RETRIEVAL', 'structural_language', 'candidate structural language must not be empty'));
-  }
-  if (!Number.isSafeInteger(input.generation) || input.generation < 1) {
-    return err(domainError('INVALID_RETRIEVAL', 'generation', 'index generation must be positive'));
-  }
-  const {
-    structuralKind,
-    structuralLanguage,
-    structuralExported,
-    invalidated,
-    ...base
-  } = input;
-  return ok({
-    ...base,
-    ...(structuralKind === undefined ? {} : { structuralKind }),
-    ...(structuralLanguage === undefined ? {} : { structuralLanguage }),
-    ...(structuralExported === undefined ? {} : { structuralExported }),
-    invalidated: invalidated ?? false,
-  });
-};
-
-export const createCodeIndex = (generation: number, candidates: readonly CodeCandidate[] = []): Result<CodeIndex, DomainError> => {
-  if (!Number.isSafeInteger(generation) || generation < 1) {
-    return err(domainError('INVALID_RETRIEVAL', 'generation', 'index generation must be positive'));
-  }
-  const seen = new Set<string>();
-  for (const candidate of candidates) {
-    if (seen.has(candidate.candidateId)) return err(domainError('INVALID_RETRIEVAL', 'candidate_id', 'duplicate candidate id'));
-    seen.add(candidate.candidateId);
-  }
-  return ok({ generation: generation as Generation, candidates: [...candidates] });
-};
-
-export const indexCandidate = (index: CodeIndex, candidate: CodeCandidate): Result<CodeIndex, DomainError> => {
-  if (index.candidates.some((item) => item.candidateId === candidate.candidateId)) {
-    return err(domainError('INVALID_RETRIEVAL', 'candidate_id', 'candidate already exists'));
-  }
-  return ok({ ...index, candidates: [...index.candidates, candidate] });
-};
-
-export const invalidatePath = (index: CodeIndex, repoPath: RepoPath): CodeIndex => ({
-  ...index,
-  candidates: index.candidates.map((candidate) =>
-    candidate.repoPath === repoPath ? { ...candidate, invalidated: true } : candidate),
-});
 
 export const mergeEvidence = (
   requestId: RequestId,
@@ -345,26 +198,3 @@ export const mergeEvidence = (
     ...(conflicts.length === 0 ? {} : { conflicts }),
   };
 };
-
-export const unavailableProvider = (name: string, reason: string): RetrievalProvider => ({
-  name,
-  search: () => err(domainError('UNSUPPORTED_PROVIDER', name, reason)),
-});
-
-export const evidenceFromCandidate = (item: RankedCandidate, id: EvidenceId): RetrievalEvidence => ({
-  evidenceId: id,
-  source: 'code',
-  citation: `${item.candidate.repoPath}:${item.candidate.range.startLine}-${item.candidate.range.endLine}`,
-  content: item.candidate.text,
-  sourceDigest: item.candidate.sourceDigest,
-  proofClass: item.freshness === 'current' ? 'direct' : 'uncertain',
-  freshness: item.freshness,
-  sourceRevision: item.candidate.sourceDigest,
-  sourceTimestampMs: item.candidate.indexedAtMs,
-  ...(item.candidate.structuralKind === undefined ? {} : { structuralKind: item.candidate.structuralKind }),
-  ...(item.candidate.symbolName === undefined ? {} : { structuralName: item.candidate.symbolName }),
-  ...(item.candidate.structuralLanguage === undefined ? {} : { structuralLanguage: item.candidate.structuralLanguage }),
-  ...(item.candidate.structuralExported === undefined ? {} : { structuralExported: item.candidate.structuralExported }),
-  ...(item.candidate.conflictKey === undefined ? {} : { conflictKey: item.candidate.conflictKey }),
-  ...(item.candidate.conflictValue === undefined ? {} : { conflictValue: item.candidate.conflictValue }),
-});
