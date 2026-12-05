@@ -7,6 +7,8 @@ on:
       - 'integrations/hermes/ace_sdlc_loop_policy.py'
       - 'integrations/hermes/ace_sdlc_binding.py'
       - 'integrations/hermes/ace_sdlc_synthesis.py'
+      - 'integrations/hermes/ace-sdlc-kanban/projector.py'
+      - 'integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py'
       - 'test/hermes_sdlc_policy_test.py'
       - 'test/hermes_sdlc_loop_policy_test.py'
       - 'test/hermes_sdlc_binding_test.py'
@@ -40,7 +42,11 @@ jobs:
         run: |
           python -B test/hermes_sdlc_policy_test.py
           python -B test/hermes_sdlc_loop_policy_test.py
-          python -B test/hermes_sdlc_binding_test.py
+          if [[ -f integrations/hermes/ace-sdlc-kanban/projector.py && -f integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py ]]; then
+            python -B test/hermes_sdlc_binding_test.py --with-peers
+          else
+            python -B test/hermes_sdlc_binding_test.py
+          fi
           python -B test/hermes_sdlc_synthesis_policy_test.py
       - name: Validate canonical phase links and fingerprints
         run: |
@@ -50,3 +56,41 @@ jobs:
           for phase in SD01 SD02 SD03 SD04 SD05 SD06 SD07 SD08 SD09; do
             node scripts/ace-phase-plan-check.mjs --change 015-hermes-native-sdlc --phase "$phase" --json --emit-canonical
           done
+
+  peer-snapshot:
+    name: Hermes SDLC exact peer snapshot compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 5caf3e222d5b83e3bc318c2f35471f7d02a2c35c
+          path: .cache/ace-sdlc-peer-b
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4340833a9d12f50399d95d68975f3a4f3d883cb3
+          path: .cache/ace-sdlc-peer-c
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.22.2'
+      - name: Validate exact peer files in disposable checkout without network
+        run: |
+          set -eu
+          test "$(git -C .cache/ace-sdlc-peer-b rev-parse HEAD)" = 5caf3e222d5b83e3bc318c2f35471f7d02a2c35c
+          test "$(git -C .cache/ace-sdlc-peer-c rev-parse HEAD)" = 4340833a9d12f50399d95d68975f3a4f3d883cb3
+          for peer in ace-sdlc-kanban/projector.py ace-sdlc-guard/ace_sdlc_guard.py; do
+            test ! -e "integrations/hermes/$peer"
+            mkdir -p "$(dirname "integrations/hermes/$peer")"
+          done
+          cp .cache/ace-sdlc-peer-b/integrations/hermes/ace-sdlc-kanban/projector.py integrations/hermes/ace-sdlc-kanban/projector.py
+          cp .cache/ace-sdlc-peer-c/integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py
+          git hash-object integrations/hermes/ace-sdlc-kanban/projector.py integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" python -B test/hermes_sdlc_binding_test.py --with-peers
