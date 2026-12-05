@@ -183,10 +183,15 @@ test('single-gateway audit skips tracked submodule directory entries', async () 
 
 test('local Bifröst image build uses a musl compiler with dynamic plugin loading', async () => {
   const nixSource = await readFile('nix/local-environment.nix', 'utf8');
+  const bifrostBuildShell = await readFile('nix/bifrost-build.nix', 'utf8');
+  const flakeSource = await readFile('flake.nix', 'utf8');
   const buildScript = await readFile('scripts/build-bifrost-subscriber-server.sh', 'utf8');
   const localImageBuild = await readFile('scripts/build-local-images.sh', 'utf8');
   const bifrostDockerfile = await readFile('infra/k8s/ace-local/Dockerfile.bifrost', 'utf8');
   assert.ok(nixSource.includes('export ACE_BIFROST_CGO_CC='));
+  assert.ok(bifrostBuildShell.includes('goPkgs.go_1_27'));
+  assert.ok(bifrostBuildShell.includes('pkgs.pkgsMusl.stdenv.cc'));
+  assert.ok(flakeSource.includes('bifrost-build = localEnvironment.bifrostBuild.devShell'));
   assert.ok(buildScript.includes('BIFROST_CGO_CC'));
   assert.ok(buildScript.includes('BIFROST_CGO_CC must target a musl C compiler'));
   assert.ok(buildScript.includes('CGO_ENABLED=1'));

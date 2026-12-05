@@ -13,12 +13,12 @@ Correspondences relate architecture-description elements and support consistency
 | CR-05 | V-01, V-04, V-05, V-06, V-07 | The original Responses body remains unchanged; every physical attempt is bound to the exact body, route and current data policy; local service remains internal | Compare route/placement/authorization and inspect final provider wire; separate streaming evidence |
 | CR-06 | V-02, V-07 | Observable capability requires actual runtime port composition, not the existence of an adapter | Fitness/DbC tests and appropriate real-provider evidence |
 | CR-07 | V-03, V-07, V-08 | Native provider acceptance uses absolute retrieval/scale evidence; agent economics use matched tasks; no unproven removal or 5× claim | Review frozen benchmark and accepted-task evidence; separate retrieval and agent outcomes |
-| CR-08 | V-05, V-06, V-07, ADR-022 | Operational and supply-chain assurance must bind exact release source, artifacts, deployment target strategy and applicable real evidence | Inspect provenance, SBOM, signature/verification records, Flux target dispatch, recovery and readiness evidence |
+| CR-08 | V-05, V-06, V-07, ADR-022 | Operational and supply-chain assurance must bind exact bundle version, source, image/chart/config/platform artifacts, deployment target and applicable live evidence | Compare immutable bundle manifest to Flux, Helm and containerd snapshots; inspect provenance, recovery and readiness evidence |
 | CR-09 | V-05, V-07, V-08 | Decision and acceptance status are not promoted by docs, a local build or a controlled exception | Compare owner/ADR/OpenSpec status, recorded source and actual verification conclusions |
 
 ## Recorded correspondences and evaluation
 
-The participating architecture description for each CO relation is ACE-AD-001 v1.7. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
+The participating architecture description for each CO relation is ACE-AD-001 v1.8. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
 
 | Correspondence | Participating AD elements | Method | Evaluated result and known gap |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ The participating architecture description for each CO relation is ACE-AD-001 v1
 | CO-05 | VC-01A, VC-04A, VC-05A, VC-06A, VC-07A | CR-05 | NOT SATISFIED: source-level Bifröst/ACE unchanged-body admission is implemented, but deployment, final provider bytes, native stream, physical-attempt evidence and source isolation remain open |
 | CO-06 | VC-02A, VC-07A | CR-06 | NOT SATISFIED for full composition: native CBM code composition and independent LSP contracts exist; real provider/agent acceptance remains incomplete |
 | CO-07 | VC-03A, VC-07A, VC-08A | CR-07 | NOT SATISFIED: absolute native retrieval/scale and accepted-task economics remain unproven; no claimed fivefold saving |
-| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED operationally: target-key dispatch, Flux manifests, private GHCR ExternalSecret wiring, selective image workflows, digest PR promotion and host OpenBao units are implemented and statically checked; GitHub App setup, OpenBao initialization and PAT provisioning, authenticated live pulls, cluster adoption, PVC retention, signed release, backup and recovery evidence remain unverified |
+| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED operationally: target-key dispatch, immutable bundle/version code, protected promotion and rollback PR helpers, exact-artifact E2E checks and host App-key rendering are implemented; hosted verification, OpenBao initialization/credential provisioning, authenticated live pulls, cluster adoption, PVC preservation and a passing live E2E remain unverified |
 | CO-09 | VC-05B, VC-07B, VC-08A, C-11 | CR-09 | HOLDS for the AD: current/target/acceptance states remain separate; migration does not approve a release or promote tracker status |
 
 Methods with unsatisfied outcomes are recorded rather than silently treated as passed. Such open architecture/evidence findings are distinct from a missing mandatory AD element. Before changing a result, review the method's stated evidence and exact configuration. These methods apply to the AD and the linked viewpoint/model-kind specifications.

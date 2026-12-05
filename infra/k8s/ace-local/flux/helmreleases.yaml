@@ -2,6 +2,8 @@ apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: ace-local-state
+  annotations:
+    ace.local/deployment-version: "${ACE_DEPLOYMENT_VERSION}"
 spec:
   interval: 10m
   releaseName: ace-local-state
@@ -26,6 +28,8 @@ apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: falkordb
+  annotations:
+    ace.local/deployment-version: "${ACE_DEPLOYMENT_VERSION}"
 spec:
   interval: 10m
   releaseName: falkordb
@@ -50,6 +54,8 @@ apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
   name: bifrost
+  annotations:
+    ace.local/deployment-version: "${ACE_DEPLOYMENT_VERSION}"
 spec:
   interval: 10m
   releaseName: bifrost

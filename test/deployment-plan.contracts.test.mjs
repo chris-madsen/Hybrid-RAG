@@ -19,6 +19,17 @@ test('documentation-only changes select no application images', () => {
   assert.deepEqual(JSON.parse(result.stdout), { images: [] });
 });
 
+test('release metadata, PR policy and E2E tooling do not rebuild runtime images', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  assert.deepEqual(selectImageTargets([
+    'infra/release/deployment-impact.json',
+    'infra/deployment/deployment-release.mjs',
+    'infra/deployment/github-app-auth.mjs',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    'test/deployment-release.contracts.test.mjs',
+  ]), []);
+});
+
 test('unclassified changed paths block image publication instead of silently skipping it', () => {
   const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
     'new-runtime-component/entrypoint.ts',
@@ -35,6 +46,11 @@ test('BifrГ¶st image inputs do not rebuild ACE', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { images: ['bifrost'] });
+});
+
+test('host Nix service edits do not rebuild BifrГ¶st; the isolated pinned build shell does', () => {
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/local-environment.nix'])).stdout), { images: [] });
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/bifrost-build.nix'])).stdout), { images: ['bifrost'] });
 });
 
 test('ordinary TypeScript runtime changes rebuild ACE only', async () => {
@@ -94,6 +110,40 @@ test('the local target resolves through a named strategy', () => {
     workspaceAccess: 'read-only-host-path',
     openbaoApiAddress: 'http://127.0.0.1:8200',
     kubernetesApiAddress: 'https://127.0.0.1:6443',
+    releaseBundle: {
+      manifestDirectory: 'infra/deployment/releases/local-k3s/versions',
+      stateFile: 'infra/deployment/releases/local-k3s/state.json',
+      resultDirectory: 'infra/deployment/releases/local-k3s/e2e-results',
+      bootstrapBaselineFile: 'infra/deployment/releases/local-k3s/bootstrap-baseline.json',
+      versionPolicyFile: 'infra/deployment/releases/local-k3s/version-policy.json',
+      initialVersion: '0.0.0',
+      versionVariable: 'ACE_DEPLOYMENT_VERSION',
+      configurationPaths: [
+        'infra/k8s/flux/clusters/local-k3s/namespace.yaml',
+        'infra/k8s/flux/clusters/local-k3s/deployment-owner.yaml',
+        'infra/k8s/flux/clusters/local-k3s/sources.yaml',
+        'infra/k8s/flux/clusters/local-k3s/kustomizations.yaml',
+        'infra/k8s/flux/clusters/local-k3s/flux-system/',
+        'infra/k8s/flux/infrastructure/local-k3s/',
+        'infra/k8s/flux/secrets/local-k3s/',
+        'infra/k8s/ace-local/',
+        'infra/k8s/app-template.oci-ref',
+        'infra/deployment/deployment-targets.json',
+        'infra/deployment/release-automation-app.json',
+        'infra/deployment/platform-runtime.json',
+        'nix/local-environment.nix',
+        'scripts/openbao-host-manager.sh',
+        'scripts/bootstrap-openbao-local.sh',
+        'scripts/bootstrap-flux-local.sh',
+        'flake.nix',
+        'flake.lock',
+      ],
+      requiredImages: ['ace', 'bifrost', 'falkordb', 'external-secrets'],
+      requiredCharts: ['bifrost', 'app-template', 'external-secrets'],
+      requiredWorkloads: ['ace-local-state', 'falkordb', 'bifrost'],
+      requiredKustomizations: ['flux-system', 'ace-local-infrastructure', 'ace-local-secrets', 'ace-local-apps'],
+      requiredHelmReleases: ['ace-local-state', 'falkordb', 'bifrost', 'external-secrets'],
+    },
   });
 });
 
@@ -182,6 +232,15 @@ test('pending selection catches up failed builds, preserves separate component s
   assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? ['src/domain/sensitive-text.ts'] : []), ['ace']);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, () => ['scripts/ghcr-retention.mjs']), []);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, () => []), []);
+  const rejectedAceSource = 'c'.repeat(40);
+  const currentHead = 'd'.repeat(40);
+  const afterRollback = (base) => base === ace ? ['src/domain/sensitive-text.ts', 'docs/rollback.md']
+    : base === rejectedAceSource ? ['docs/rollback.md'] : [];
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, afterRollback, { ace: rejectedAceSource }), []);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? ['src/domain/sensitive-text.ts', 'docs/rollback.md']
+    : base === rejectedAceSource ? ['src/domain/sensitive-text.ts'] : [], { ace: rejectedAceSource }), ['ace']);
+  assert.throws(() => selectPendingImages('local-k3s', promoted, () => [], { ace: 'not-a-commit' }), /invalid rejected source SHA/u);
+  assert.match(currentHead, /^[a-f0-9]{40}$/u);
   assert.deepEqual(selectImageTargets([]), []);
   assert.throws(() => updateSourceVariable(promoted, 'ACE_IMAGE_SOURCE_SHA', '0'.repeat(40)), /invalid image source SHA/u);
   assert.throws(() => updateSourceVariable(promoted + promoted, 'ACE_IMAGE_SOURCE_SHA', ace), /missing or duplicate/u);
