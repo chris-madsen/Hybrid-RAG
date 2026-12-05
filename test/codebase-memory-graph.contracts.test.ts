@@ -136,7 +136,7 @@ test('installed Codebase Memory indexes ACE and returns native search and graph 
         return file !== 'bin/ace-runtime.ts' && file !== '' && file !== '.'
           && !file.startsWith(sep) && !file.split(/[\\/]/u).includes('..');
       }),
-        'real ACE runtime must have a CBM-discovered cross-file dependency; '
+      'real ACE runtime must have a CBM-discovered cross-file dependency; '
         + 'a seed-only node lookup is not dependency discovery');
     }
     const exactGraphSymbol = outline._tag === 'Ok'
