@@ -46,4 +46,7 @@ test('workspace observation retains no secondary index publication state', async
   const sync = await readFile('src/application/workspace-sync.ts', 'utf8');
   assert.doesNotMatch(sync, /\b(?:makeWorkspaceSync|candidateIdsByPath|indexKey)\b/u);
   assert.match(sync, /export const observeWorkspaceManifest/u);
+  const semantic = await readFile('src/application/semantic-snapshot.ts', 'utf8');
+  assert.doesNotMatch(semantic, /\b(?:readVerifiedSemanticSnapshot|IndexFileIdentity|previousByPath)\b/u);
+  assert.match(semantic, /export const semanticSnapshotIdentity/u);
 });

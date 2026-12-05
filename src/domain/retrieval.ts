@@ -4,7 +4,6 @@ import type { ContentDigest, RepoPath } from './workspace.js';
 import type { SourceCoverage, SourceRequirements } from './source-coverage.js';
 import type { StructuralKind } from './semantic.js';
 
-export type CandidateId = string & { readonly __brand: 'CandidateId' };
 export type RequestId = string & { readonly __brand: 'RetrievalRequestId' };
 export type Generation = number & { readonly __brand: 'IndexGeneration' };
 export type EvidenceId = string & { readonly __brand: 'EvidenceId' };
@@ -42,18 +41,6 @@ export interface IndexCoverageFailure {
   readonly repoPath: RepoPath;
   readonly kind: IndexCoverageFailureKind;
   readonly code?: string;
-}
-
-export interface IndexFileIdentity {
-  readonly repoPath: RepoPath;
-  readonly sourceDigest: ContentDigest;
-  readonly candidateIds: readonly CandidateId[];
-  /** Cheap observed state retained only as a cache/reuse discriminator. */
-  readonly sizeBytes?: number;
-  /** Structural parser/grammar identity; parser changes invalidate warm reuse. */
-  readonly parserVersion?: string;
-  /** Include/exclude scope identity; scope changes invalidate warm reuse. */
-  readonly scopeFingerprint?: string;
 }
 
 export interface IndexCoverageSummary {
