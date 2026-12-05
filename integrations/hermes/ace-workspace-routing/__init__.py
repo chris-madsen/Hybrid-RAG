@@ -33,6 +33,8 @@ PINNED_BLOBS = {
     "gateway/session_kanban.py": "6b89dfa3737d29f613b2fa5320bd5ca444e2b005",
     "agent/kanban_turn_recovery.py": "eecea3149168f6f7a1a56b580d5fd05633138a7b",
     "hermes_cli/kanban_db.py": "4279503ff55521f2d7b17579c982f6c5b6b12ab2",
+    "hermes_cli/profiles.py": "f81e091e64d11359caf850656e8b4611b21c820e",
+    "tools/environments/local.py": "53c83db7009587e68c37f17557f386eea50aa5cd",
     "hermes_cli/auth_codex.py": "257b43145cafa599c853815c9e7c6cf5a737d4ef",
     "agent/turn_facade.py": "3830058dce47b13f1846a6805e994f0a468a02de",
     "tools/environments/ssh.py": "1ece284eb5bac384c10277e9dc540c1a5c693129",
@@ -460,6 +462,8 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
     from hermes_cli import kanban_db
     from hermes_cli.auth_codex import _codex_pool_route_base_url
     from hermes_cli.config import load_config_readonly
+    from hermes_cli.profiles import resolve_profile_env
+    from hermes_constants import get_hermes_home
 
     root = Path(root).resolve(strict=True)
     endpoint = validate_endpoint(endpoint)
@@ -521,6 +525,13 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         if (managed is None or managed["workspace"] != binding["workspace"]
                 or managed["branch"] != binding["branch"]):
             raise RuntimeError("ACE_HERMES_KANBAN_DEDICATED_PROFILE_REQUIRED")
+        try:
+            active_home = get_hermes_home().resolve(strict=True)
+            if (Path(frame["home"]).resolve(strict=True) != active_home
+                    or Path(resolve_profile_env(binding["profile"])).resolve(strict=True) != active_home):
+                raise RuntimeError("ACE_HERMES_KANBAN_PROFILE_MISMATCH")
+        except (KeyError, OSError, ValueError) as exc:
+            raise RuntimeError("ACE_HERMES_KANBAN_PROFILE_UNAVAILABLE") from exc
         live_selector(binding)
         native.managed_profile_environment(native_binary, Path(binding["workspace"]))
         token = _KANBAN_SCOPE.set((session, binding))
