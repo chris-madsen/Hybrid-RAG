@@ -458,7 +458,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
         PREFLIGHT_CALL_LOG: callLog,
         ACE_LOCAL_KUBECONFIG: kubeconfig,
         ACE_AGENT_GATEWAY_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
-        HERMES_CODEX_BASE_URL: 'https://chatgpt.com/backend-api/codex',
+        HERMES_CODEX_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
         HERMES_HOME: temporary,
         HOME: temporary,
       },
