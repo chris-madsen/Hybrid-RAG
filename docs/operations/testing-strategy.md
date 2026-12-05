@@ -119,6 +119,10 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 
 **Repository policy (owner decision 2026-11-24):** protect `main` with mandatory pull requests and required scoped CI. This supersedes the previous no-protection policy. Independent G02 architectural decisions, source correctness and relevant provider/release evidence are still required by their accepted contracts.
 
+### Historical secret audit
+
+The scheduled/manual security workflow is report-only for findings, not for scanner or fixture-integrity errors. It emits only rule, file, line and commit metadata, never a raw scan artifact or credential. Review every finding before describing it as a false positive; rotate or revoke any exposed real credential before considering history remediation. A green report-only job is not a clean-history certificate. The known synthetic fixture exclusion requires the exact reviewed content in reachable history.
+
 ## Main branch protection
 
 Configure the following baseline in GitHub Settings → Branches (classic rule for `main`), or an equivalent active ruleset. These are intended hosted settings, not a claim that a rule is already active. Verify the actual configuration after saving it.

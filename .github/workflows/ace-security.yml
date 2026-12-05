@@ -334,12 +334,41 @@ jobs:
             '61b671d883bc435c4e44aa9dfb362d33210a06ba084e200201054ee953da6a62' \
             '.github/fixtures/security/fake-secret.txt' | sha256sum --check --status
 
+      - name: Verify the historical synthetic fixture exclusion
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture='.github/fixtures/security/fake-secret.txt'
+          expected='61b671d883bc435c4e44aa9dfb362d33210a06ba084e200201054ee953da6a62'
+          git log --all --full-history --format=%H -- "$fixture" > "$RUNNER_TEMP/ace-fixture-commits"
+          while IFS= read -r commit; do
+            if git cat-file -e "$commit:$fixture" 2>/dev/null; then
+              actual="$(git show "$commit:$fixture" | sha256sum | cut -d ' ' -f1)"
+              [[ "$actual" == "$expected" ]] || {
+                echo "Historical fixture content differs at commit $commit; refusing the exclusion." >&2
+                exit 1
+              }
+            fi
+          done < "$RUNNER_TEMP/ace-fixture-commits"
+
       - name: Report-only full-history secret audit
         shell: bash
-        run: >-
-          betterleaks
-          git .
-          --log-opts="--full-history --all --diff-filter=tuxdb -- . ':(exclude).github/fixtures/security/fake-secret.txt'"
-          --redact
-          --no-banner
-          --exit-code=0
+        run: |
+          set -euo pipefail
+          umask 077
+          report="$RUNNER_TEMP/ace-secret-history.json"
+          trap 'rm -f -- "$report"' EXIT
+          # Never publish the raw report or secret values, even if masked.
+          # Retain only rule and source-location metadata in the run log.
+          betterleaks git . \
+            --log-opts="--full-history --all -- . ':(exclude).github/fixtures/security/fake-secret.txt'" \
+            --redact --no-banner --exit-code=0 \
+            --report-format json --report-path "$report"
+          test -s "$report"
+          jq -e 'type == "array"' "$report" >/dev/null
+          jq -c '.[] | {RuleID, File, StartLine, Commit}' "$report"
+          count="$(jq 'length' "$report")"
+          printf 'Historical scanner findings (not confirmed credentials): %s\n' "$count"
+          if (( count > 0 )); then
+            echo "::warning::Historical secret scan reported $count findings; review the redacted locations."
+          fi

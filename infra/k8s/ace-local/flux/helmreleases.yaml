@@ -68,6 +68,9 @@ spec:
     - kind: ConfigMap
       name: bifrost-values
       valuesKey: bifrost-values.yaml.in
+  values:
+    imagePullSecrets:
+      - name: ace-ghcr-pull
   postRenderers:
     - kustomize:
         images:
