@@ -25,7 +25,7 @@ HEX = re.compile(r"[0-9a-f]{64}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # Native dispatch may change workspace, run, timing and failure fields only.
 FROZEN = ("id", "title", "body", "priority", "created_by", "created_at",
-          "workspace_kind", "project_id", "tenant", "idempotency_key",
+          "workspace_kind", "workspace_path", "branch_name", "project_id", "tenant", "idempotency_key",
           "workflow_template_id", "current_step_key", "skills", "model_override",
           "provider_override", "reasoning_effort", "max_runtime_seconds",
           "max_retries", "goal_mode", "goal_max_turns", "completion_contract")
@@ -264,11 +264,15 @@ def seal_board(conn, db):
         rows = conn.execute("SELECT id,status,assignee,goal_mode,current_run_id,claim_lock FROM tasks").fetchall()
         require({row[0] for row in rows} == set(m["cards"]), "card manifest mismatch")
         for task, status, assignee, goal, run, claim in rows:
-            require(status in ("todo", "ready") and assignee == m["cards"][task]["implementer"]
+            require(status in ("todo", "ready", "blocked") and assignee == m["cards"][task]["implementer"]
                     and not goal and run is None and claim is None, "board must be new and quiescent")
         require(not conn.execute("SELECT 1 FROM task_links l LEFT JOIN tasks p ON p.id=l.parent_id "
                                  "LEFT JOIN tasks c ON c.id=l.child_id WHERE p.id IS NULL OR c.id IS NULL "
                                  "OR c.status='ready' LIMIT 1").fetchone(), "invalid initial dependency state")
+        require(all(kind == "worktree" and type(path) is str and Path(path).is_absolute()
+                    and type(branch) is str and branch for kind, path, branch in
+                    conn.execute("SELECT workspace_kind,workspace_path,branch_name FROM tasks")),
+                "prebind each worktree and branch before sealing")
         require(not conn.execute("SELECT 1 FROM task_runs LIMIT 1").fetchone(), "board has prior runs")
         require(all(contract in (None, "local-only") or re.fullmatch(
                     r"https://github\.com/[^/]+/[^/]+/pull/[1-9][0-9]*", contract)
