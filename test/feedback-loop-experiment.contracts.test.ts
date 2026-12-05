@@ -644,6 +644,33 @@ test('paired CBM jobs reject different or malformed prompt additions', () => {
   }
 });
 
+test('paired native CBM jobs differ only by CBM treatment and output labels', () => {
+  const baseline = nativeCbmHarborJob(false, { job_name: 'baseline', jobs_dir: 'artifacts/a' });
+  const treatment = nativeCbmHarborJob(true, { job_name: 'native-cbm', jobs_dir: 'artifacts/b' });
+  assert.equal(validateMatchingFeedbackHarborJobs(baseline, treatment)._tag, 'Ok');
+  const agent = (treatment.agents as Record<string, unknown>[])[0]!;
+  const kwargs = agent.kwargs as Record<string, unknown>;
+  const environment = treatment.environment as Record<string, unknown>;
+  for (const candidate of [
+    { ...treatment, agents: [{ ...agent, kwargs: { ...kwargs, max_turns: 1 } }] },
+    { ...treatment, agents: [{ ...agent, kwargs: { ...kwargs, toolsets: 'terminal' } }] },
+    { ...treatment, agents: [{ ...agent, env: { TERMINAL_ENV: 'local' } }] },
+    { ...treatment, agents: [{ ...agent, override_timeout_sec: 1 }] },
+    { ...treatment, environment: { ...environment, kwargs: {
+      ...(environment.kwargs as Record<string, unknown>), cpu_limit: '1',
+    } } },
+    { ...treatment, tasks: [{ path: '/frozen/task-a', override_agent_timeout_sec: 1 }] },
+    { ...treatment, timeout_multiplier: 2 },
+  ]) {
+    assert.equal(validateMatchingFeedbackHarborJobs(baseline, candidate)._tag, 'Err',
+      'non-CBM execution drift must not be accepted as a matched pair');
+  }
+  // JSON object ordering is not a change to execution semantics.
+  assert.equal(validateMatchingFeedbackHarborJobs(baseline, {
+    ...treatment, agents: [{ ...agent, kwargs: Object.fromEntries(Object.entries(kwargs).reverse()) }],
+  })._tag, 'Ok');
+});
+
 test('paired C08 jobs reject identical baseline treatments', () => {
   const agent = hermesAgent(false);
   const baseline = harborJob(false, {
