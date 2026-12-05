@@ -18,6 +18,7 @@ import {
   feedbackHermesAgentImportPath,
   feedbackHermesVersion,
   validateFeedbackHarborJob,
+  validateFeedbackNativeCbmTreatmentPair,
   validateMatchingFeedbackHarborJobs,
 } from '../src/domain/feedback-harbor-config.js';
 
@@ -570,11 +571,39 @@ const harborJob = (withAce = false, overrides: Record<string, unknown> = {}): Re
   agents: [hermesAgent(withAce)],
   n_concurrent_trials: 1,
   n_attempts: 1,
+  environment: {
+    type: 'kubernetes',
+    force_build: false,
+    delete: true,
+    kwargs: {
+      namespace: 'ace-harbor-cbm-test',
+      image_mode: 'prebuilt',
+      image_builder: 'none',
+      image_pull_policy: 'Never',
+      compose_strategy: 'pods',
+      service_account: 'ace-harbor-task',
+      automount_service_account_token: false,
+    },
+  },
   ...overrides,
 });
 
-test('feedback Harbor identity rejects retired direct ACE injection and accepts a Gateway-routed pair', () => {
-  const checked = validateMatchingFeedbackHarborJobs(harborJob(), harborJob());
+const nativeCbmHarborJob = (
+  cbmNativeEnabled: boolean,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> => {
+  const agent = hermesAgent(false);
+  const cbmNative = cbmNativeEnabled
+    ? { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: 'workspace-trpc', workspace_root: '/workspace/trpc', source_commit: 'a'.repeat(40), representative_symbol: 'initTRPC' }
+    : { enabled: false };
+  return harborJob(false, {
+    ...overrides,
+    agents: [{ ...agent, kwargs: { ...agent.kwargs, cbm_native: cbmNative } }],
+  });
+};
+
+test('feedback Harbor identity accepts matched baseline and native CBM treatment without direct ACE injection', () => {
+  const checked = validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), nativeCbmHarborJob(true));
   assert.equal(checked._tag, 'Ok');
   if (checked._tag === 'Ok') {
     assert.equal(checked.value.agent, 'hermes');
@@ -582,10 +611,125 @@ test('feedback Harbor identity rejects retired direct ACE injection and accepts 
     assert.equal(checked.value.model, 'openai-codex/gpt-5.6-luna');
     assert.equal(checked.value.reasoningEffort, 'high');
     assert.equal(checked.value.hasAceContextEngine, false);
+    assert.equal(checked.value.baselineNativeCbm.enabled, false);
+    assert.equal(checked.value.nativeCbm.enabled, true);
+    assert.equal(checked.value.nativeCbm.projectName, 'workspace-trpc');
     assert.equal(checked.value.gatewayDelivery, 'bifrost-provider-endpoint');
   }
+  assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), nativeCbmHarborJob(false))._tag, 'Err');
   assert.equal(validateFeedbackHarborJob(harborJob(true))._tag, 'Err');
-  assert.equal(validateMatchingFeedbackHarborJobs(harborJob(), harborJob(true))._tag, 'Err');
+  assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), harborJob(true))._tag, 'Err');
+});
+
+test('paired CBM jobs reject different or malformed prompt additions', () => {
+  const withPrompt = (enabled: boolean, extra_instructions: unknown) =>
+    nativeCbmHarborJob(enabled, { extra_instructions });
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    nativeCbmHarborJob(false), withPrompt(true, []),
+  )._tag, 'Ok');
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    withPrompt(false, ['Verify tests.']), withPrompt(true, ['Verify tests.']),
+  )._tag, 'Ok');
+  for (const [left, right] of [
+    [[], ['Use the index first.']],
+    [['Verify tests.'], ['Verify tests. ']],
+    [['First.', 'Second.'], ['Second.', 'First.']],
+    [[], 'not an array'],
+    [[42], [42]],
+  ]) {
+    const checked = validateMatchingFeedbackHarborJobs(
+      withPrompt(false, left), withPrompt(true, right),
+    );
+    assert.equal(checked._tag, 'Err');
+    if (checked._tag === 'Err') assert.match(checked.error.message, /identical explicit prompt additions/u);
+  }
+});
+
+test('paired native CBM jobs differ only by CBM treatment and output labels', () => {
+  const baseline = nativeCbmHarborJob(false, { job_name: 'baseline', jobs_dir: 'artifacts/a' });
+  const treatment = nativeCbmHarborJob(true, { job_name: 'native-cbm', jobs_dir: 'artifacts/b' });
+  assert.equal(validateMatchingFeedbackHarborJobs(baseline, treatment)._tag, 'Ok');
+  const agent = (treatment.agents as Record<string, unknown>[])[0]!;
+  const kwargs = agent.kwargs as Record<string, unknown>;
+  const environment = treatment.environment as Record<string, unknown>;
+  for (const candidate of [
+    { ...treatment, agents: [{ ...agent, kwargs: { ...kwargs, max_turns: 1 } }] },
+    { ...treatment, agents: [{ ...agent, kwargs: { ...kwargs, toolsets: 'terminal' } }] },
+    { ...treatment, agents: [{ ...agent, env: { TERMINAL_ENV: 'local' } }] },
+    { ...treatment, agents: [{ ...agent, override_timeout_sec: 1 }] },
+    { ...treatment, environment: { ...environment, kwargs: {
+      ...(environment.kwargs as Record<string, unknown>), cpu_limit: '1',
+    } } },
+    { ...treatment, tasks: [{ path: '/frozen/task-a', override_agent_timeout_sec: 1 }] },
+    { ...treatment, timeout_multiplier: 2 },
+  ]) {
+    assert.equal(validateMatchingFeedbackHarborJobs(baseline, candidate)._tag, 'Err',
+      'non-CBM execution drift must not be accepted as a matched pair');
+  }
+  // JSON object ordering is not a change to execution semantics.
+  assert.equal(validateMatchingFeedbackHarborJobs(baseline, {
+    ...treatment, agents: [{ ...agent, kwargs: Object.fromEntries(Object.entries(kwargs).reverse()) }],
+  })._tag, 'Ok');
+});
+
+test('paired C08 jobs reject identical baseline treatments', () => {
+  const agent = hermesAgent(false);
+  const baseline = harborJob(false, {
+    agents: [{ ...agent, kwargs: { ...agent.kwargs, cbm_native: { enabled: false } } }],
+  });
+  assert.equal(validateMatchingFeedbackHarborJobs(baseline, baseline)._tag, 'Err');
+});
+
+test('matched CBM Harbor jobs require the same prebuilt Kubernetes task runtime without API tokens', () => {
+  const baseline = nativeCbmHarborJob(false);
+  const treatment = nativeCbmHarborJob(true);
+  const baselineEnvironment = baseline.environment as Record<string, unknown>;
+  const treatmentEnvironment = treatment.environment as Record<string, unknown>;
+  const baselineKwargs = baselineEnvironment.kwargs as Record<string, unknown>;
+  const treatmentKwargs = treatmentEnvironment.kwargs as Record<string, unknown>;
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    { ...baseline, environment: { ...baselineEnvironment, type: 'docker' } },
+    treatment,
+  )._tag, 'Err');
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    baseline,
+    { ...treatment, environment: { ...treatmentEnvironment, kwargs: {
+      ...treatmentKwargs, automount_service_account_token: true,
+    } } },
+  )._tag, 'Err');
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    baseline,
+    { ...treatment, environment: { ...treatmentEnvironment, kwargs: {
+      ...treatmentKwargs, namespace: 'different-namespace',
+    } } },
+  )._tag, 'Err');
+  assert.equal(baselineKwargs.image_pull_policy, 'Never');
+});
+
+test('matched Harbor CBM pair preserves the treatment-arm identity', () => {
+  const baseline = hermesAgent(false);
+  const cbm = hermesAgent(false, {
+    kwargs: {
+      version: feedbackHermesVersion,
+      reasoning_effort: 'high',
+      bifrost_endpoint_sha256: digest('a'),
+      cbm_native: {
+        enabled: true,
+        version: '0.12.1',
+        binary_sha256: digest('f'),
+        project_name: 'workspace-trpc',
+        workspace_root: '/workspace/trpc',
+        source_commit: 'a'.repeat(40),
+        representative_symbol: 'initTRPC',
+      },
+    },
+  });
+  const result = validateMatchingFeedbackHarborJobs(
+    harborJob(false, { agents: [{ ...baseline, kwargs: { ...baseline.kwargs, cbm_native: { enabled: false } } }] }),
+    harborJob(false, { agents: [cbm] }),
+  );
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Ok') assert.equal(result.value.nativeCbm?.enabled, true);
 });
 
 test('preflight keeps unknown token telemetry and post-run task evidence out of startup gates', () => {
@@ -604,10 +748,147 @@ test('preflight keeps unknown token telemetry and post-run task evidence out of 
   assert.ok(feedbackPreflightRequiredChecks('paired-harbor-benchmark').includes('harborDatasetPinned'));
 });
 
+test('Harbor job rejects a native CBM treatment without pinned upstream identity', () => {
+  const agent = hermesAgent(false);
+  const incompleteTreatment = harborJob(false, {
+    agents: [{ ...agent, kwargs: { ...agent.kwargs, cbm_native: { enabled: true } } }],
+  });
+  assert.equal(validateFeedbackHarborJob(incompleteTreatment)._tag, 'Err');
+});
+
+test('Harbor job retains the pinned native CBM treatment identity', () => {
+  const agent = hermesAgent(false);
+  const cbmJob = harborJob(false, {
+    agents: [{
+      ...agent,
+      kwargs: {
+        ...agent.kwargs,
+        cbm_native: {
+          enabled: true,
+          version: '0.12.1',
+          binary_sha256: digest('f'),
+          project_name: 'workspace-trpc',
+          workspace_root: '/workspace/trpc',
+          source_commit: 'a'.repeat(40),
+          representative_symbol: 'initTRPC',
+        },
+      },
+    }],
+  });
+  const checked = validateFeedbackHarborJob(cbmJob);
+  assert.equal(checked._tag, 'Ok');
+  if (checked._tag === 'Ok') {
+    assert.deepEqual(checked.value.nativeCbm, {
+      enabled: true,
+      version: '0.12.1',
+      binarySha256: digest('f'),
+      projectName: 'workspace-trpc',
+      workspaceRoot: '/workspace/trpc',
+      sourceCommit: 'a'.repeat(40),
+      representativeSymbol: 'initTRPC',
+    });
+  }
+});
+
+test('native CBM treatment rejects an unpinned binary, unsafe project name and disabled metadata', () => {
+  const base = hermesAgent(false);
+  const invalidTreatments = [
+    { enabled: true, version: '0.12.1', project_name: 'workspace' },
+    { enabled: true, version: '0.12.1', binary_sha256: 'not-a-digest', project_name: 'workspace' },
+    { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: '../workspace' },
+    { enabled: false, version: '0.12.1' },
+  ];
+  for (const cbmNative of invalidTreatments) {
+    const job = harborJob(false, {
+      agents: [{ ...base, kwargs: { ...base.kwargs, cbm_native: cbmNative } }],
+    });
+    assert.equal(validateFeedbackHarborJob(job)._tag, 'Err');
+  }
+});
+
 test('feedback Harbor identity rejects different frozen task sets between Hermes arms', () => {
   assert.equal(validateMatchingFeedbackHarborJobs(
-    harborJob(),
-    harborJob(false, { tasks: [{ path: '/frozen/task-b' }] }),
+    nativeCbmHarborJob(false),
+    nativeCbmHarborJob(true, { tasks: [{ path: '/frozen/task-b' }] }),
+  )._tag, 'Err');
+});
+
+test('native CBM treatment declarations validate a distinct profile pair without qualifying runtime activation', () => {
+  const baseline = {
+    schemaVersion: 1,
+    arm: 'baseline',
+    sharedRuntimeSha256: digest('1'),
+    profileConfigSha256: digest('2'),
+    nativeCbm: null,
+  };
+  const nativeCbm = {
+    schemaVersion: 1,
+    arm: 'original-native-cbm',
+    sharedRuntimeSha256: digest('1'),
+    profileConfigSha256: digest('3'),
+    nativeCbm: {
+      binarySha256: digest('f'),
+      skillSha256: digest('5'),
+      hookSha256: digest('6'),
+      toolIds: ['cbm.search_graph', 'cbm.trace_path'],
+    },
+  };
+  const checked = validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, nativeCbm,
+  );
+  assert.equal(checked._tag, 'Ok');
+  if (checked._tag === 'Ok') {
+    assert.equal(checked.value.declarationPair, 'validated');
+    assert.equal(checked.value.activationEvidence, 'not-verified');
+    assert.equal(checked.value.executionEligible, false);
+    assert.ok(Object.isFrozen(checked.value));
+    assert.ok(Object.isFrozen(checked.value.nativeCbmToolIds));
+  }
+
+  // A shared caller-supplied digest is not a substitute for checking the
+  // observable prompt configuration. Do not silently normalize prompt text.
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true, { extra_instructions: [] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false, { extra_instructions: ['Verify tests.'] }),
+    nativeCbmHarborJob(true, { extra_instructions: ['Verify tests.'] }), baseline, nativeCbm,
+  )._tag, 'Ok');
+  for (const [left, right] of [
+    [[], ['Use the index first.']],
+    [['Verify tests.'], ['Verify tests. ']],
+    [['First.', 'Second.'], ['Second.', 'First.']],
+    [[], 'not an array'],
+    [[42], [42]],
+  ]) {
+    const mismatch = validateFeedbackNativeCbmTreatmentPair(
+      nativeCbmHarborJob(false, { extra_instructions: left }),
+      nativeCbmHarborJob(true, { extra_instructions: right }), baseline, nativeCbm,
+    );
+    assert.equal(mismatch._tag, 'Err');
+    if (mismatch._tag === 'Err') assert.match(mismatch.error.message, /identical explicit prompt additions/u);
+  }
+
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, { ...nativeCbm, profileConfigSha256: baseline.profileConfigSha256 },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, { ...nativeCbm, sharedRuntimeSha256: digest('7') },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), { ...baseline, nativeCbm: { binarySha256: digest('f') } }, nativeCbm,
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, {
+      ...nativeCbm,
+      nativeCbm: { ...nativeCbm.nativeCbm, toolIds: [] },
+    },
+  )._tag, 'Err');
+  assert.equal(validateFeedbackNativeCbmTreatmentPair(
+    nativeCbmHarborJob(false), nativeCbmHarborJob(true), baseline, {
+      ...nativeCbm,
+      nativeCbm: { ...nativeCbm.nativeCbm, toolIds: ['duplicate', 'duplicate'] },
+    },
   )._tag, 'Err');
 });
 

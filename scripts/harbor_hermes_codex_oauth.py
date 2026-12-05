@@ -1,10 +1,14 @@
 """Harbor Hermes adapter using ChatGPT/Codex subscription OAuth.
 
-Harbor 0.24.0's built-in Hermes adapter is incompatible with the mandated\nsubscription-only Gateway route. This custom class must be selected by\nimport_path; it never uses the built-in provider fallback. It preserves Harbor's Hermes runtime and
+Harbor 0.27.0's built-in Hermes adapter is incompatible with the mandated
+subscription-only Gateway route. This custom class must be selected by\nimport_path; it never uses the built-in provider fallback. It preserves Harbor's Hermes runtime and
 session/ATIF behavior while selecting Hermes's native openai-codex provider and
-staging a dedicated host Hermes auth store into the ephemeral task container.
-Hermes owns the refresh-token chain; Codex CLI / VS Code credentials are never
-borrowed. Credential bytes are never written to Harbor logs or artifacts.
+staging a dedicated host Hermes auth store into the ephemeral task container
+for owner-authorized local R&D, including native-CBM paired trials.
+This is not production credential-boundary qualification. Offline native
+activation is separate. Hermes owns the refresh-token chain; Codex CLI / VS
+Code credentials are never borrowed. Credential bytes are never written to
+Harbor logs or artifacts.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import hashlib
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -21,12 +26,24 @@ from typing import Any, Literal, override
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from harbor.agents.installed.base import NonZeroAgentExitCodeError, with_prompt_template
 from harbor.agents.installed.hermes import Hermes, HermesOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+
+
+class NativeCbmOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    version: Literal["0.12.1"] | None = None
+    binary_sha256: str | None = None
+    project_name: str | None = None
+    workspace_root: str | None = None
+    source_commit: str | None = None
+    representative_symbol: str | None = None
 
 
 class HermesCodexOAuthOptions(HermesOptions):
@@ -48,6 +65,9 @@ class HermesCodexOAuthOptions(HermesOptions):
     ace_evidence_source_manifest_sha256: str = ""
     ace_context_bridge_sha256: str = ""
     context_plugin_sha256: str = ""
+    # Omitted is the historical route. Explicit disabled/enabled are the two
+    # paired treatments using the same existing local OAuth lifecycle.
+    cbm_native: NativeCbmOptions | None = None
 
 
 class HermesCodexOAuth(Hermes):
@@ -112,7 +132,7 @@ class HermesCodexOAuth(Hermes):
     async def install(self, environment: BaseEnvironment) -> None:
         """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
 
-        Harbor 0.24.0 ends its upstream installer with `hermes version`,
+        Harbor 0.27.0 ends its upstream installer with `hermes version`,
         which is not supported by the pinned Hermes CLI. The upstream
         installer may already have completed before that final probe exits.
         Do not run `hermes pm repair` as a substitute for installation and
@@ -146,6 +166,7 @@ class HermesCodexOAuth(Hermes):
     @classmethod
     @override
     def preflight(cls, kwargs: dict[str, Any] | None = None, env: Mapping[str, str] | None = None) -> None:
+        cls._native_cbm_config((kwargs or {}).get("cbm_native"))
         super().preflight(kwargs, env)
         options = kwargs or {}
         bifrost_endpoint = (env or {}).get("ACE_AGENT_GATEWAY_BASE_URL") or os.environ.get("ACE_AGENT_GATEWAY_BASE_URL")
@@ -162,6 +183,171 @@ class HermesCodexOAuth(Hermes):
                 f"Hermes openai-codex requires a dedicated Hermes OAuth store: {auth_path}. "
                 "Run hermes auth add openai-codex; do not share ~/.codex/auth.json."
             )
+
+    @staticmethod
+    def _native_cbm_config(value: Any) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        if isinstance(value, NativeCbmOptions):
+            config = value.model_dump(exclude_none=True)
+        elif isinstance(value, Mapping):
+            config = dict(value)
+        else:
+            raise ValueError("Native CBM job option must be a mapping")
+        enabled = config.get("enabled", False)
+        if not isinstance(enabled, bool):
+            raise ValueError("Native CBM enabled flag must be boolean")
+        if not enabled:
+            if set(config) != {"enabled"}:
+                raise ValueError("Disabled native CBM treatment must not carry runtime identity")
+            return None
+        expected_fields = {"enabled", "version", "binary_sha256", "project_name", "workspace_root", "source_commit", "representative_symbol"}
+        if set(config) != expected_fields:
+            raise ValueError("Enabled native CBM treatment requires its complete pinned identity")
+        if config["version"] != "0.12.1":
+            raise ValueError("Native CBM version must be pinned to 0.12.1")
+        if not isinstance(config["binary_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", config["binary_sha256"]):
+            raise ValueError("Native CBM binary requires a SHA-256 pin")
+        if not isinstance(config["project_name"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", config["project_name"]):
+            raise ValueError("Native CBM expected session project must be a valid native identifier")
+        workspace_root = config["workspace_root"]
+        if (not isinstance(workspace_root, str) or not workspace_root.startswith("/")
+                or workspace_root.endswith("/") or "//" in workspace_root or ".." in Path(workspace_root).parts):
+            raise ValueError("Native CBM workspace must be an absolute normalized path")
+        if not isinstance(config["source_commit"], str) or not re.fullmatch(r"[a-f0-9]{40,64}", config["source_commit"]):
+            raise ValueError("Native CBM task source commit must be pinned")
+        if not isinstance(config["representative_symbol"], str) or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]{0,127}", config["representative_symbol"]):
+            raise ValueError("Native CBM representative symbol must be exact")
+        return config
+
+    @staticmethod
+    def _verify_native_cbm_runtime(config: Mapping[str, Any]) -> tuple[Path, Path, Path]:
+        ace_root = Path(__file__).resolve().parents[1]
+        binary = ace_root / "runtime" / "native" / "codebase-memory-mcp"
+        activation = ace_root / "scripts" / "activate_harbor_native_cbm.py"
+        bootstrap = ace_root / "integrations" / "hermes" / "ace-workspace-routing" / "native_bootstrap.py"
+        manifest_path = ace_root / "runtime-manifest.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            actual = {
+                "nativeBinarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                "agentAdapterSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "activationHelperSha256": hashlib.sha256(activation.read_bytes()).hexdigest(),
+                "nativeBootstrapSha256": hashlib.sha256(bootstrap.read_bytes()).hexdigest(),
+            }
+            version = subprocess.run(
+                [str(binary), "--version"], capture_output=True, text=True, timeout=15, check=True,
+            ).stdout.strip()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise RuntimeError("Pinned native CBM runner runtime is unavailable") from error
+        expected = {
+            "codebaseMemoryVersion": config["version"],
+            "nativeBinarySha256": config["binary_sha256"],
+            "agentAdapterSha256": actual["agentAdapterSha256"],
+            "activationHelperSha256": actual["activationHelperSha256"],
+            "nativeBootstrapSha256": actual["nativeBootstrapSha256"],
+        }
+        if any(manifest.get(name) != value or actual.get(name, value) != value for name, value in expected.items()):
+            raise RuntimeError("Native CBM job identity does not match the Harbor runner image")
+        if version != "codebase-memory-mcp 0.12.1" or actual["nativeBinarySha256"] != config["binary_sha256"]:
+            raise RuntimeError("Native CBM binary version or digest does not match the Harbor job")
+        return binary, activation, bootstrap
+
+    async def _activate_native_cbm(
+        self, environment: BaseEnvironment, agent_environment: dict[str, str],
+    ) -> dict[str, str]:
+        config = self._native_cbm_config(getattr(self.options, "cbm_native", None))
+        if config is None:
+            return agent_environment
+        binary, activation, bootstrap = self._verify_native_cbm_runtime(config)
+        remote_binary = "/tmp/hermes/native/codebase-memory-mcp"
+        # Preserve the same relative layout in the task as in the Runner.
+        # The activation helper resolves the bootstrap relative to its file.
+        remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
+        remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+        await self.exec_as_agent(
+            environment,
+            command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                     f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
+                     "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                     "/tmp/hermes/ace-runtime"),
+            env=agent_environment,
+            timeout_sec=10,
+        )
+        for source, target in (
+            (binary, remote_binary),
+            (activation, remote_activation),
+            (bootstrap, remote_bootstrap),
+        ):
+            await self._upload_agent_owned_file(environment, source, target)
+        await self.exec_as_agent(
+            environment,
+            command=f"chmod 700 {remote_binary} {remote_activation} {remote_bootstrap}",
+            env=agent_environment,
+            timeout_sec=10,
+        )
+        command = (
+            'set -eu; launcher=$(readlink -f "$(command -v hermes)"); '
+            'shebang=$(sed -n "1{s/^#!//;p;}" "$launcher"); '
+            '[ -n "$shebang" ] || { printf "%s\\n" "Hermes Python interpreter is unavailable" >&2; exit 2; }; '
+            'set -f; set -- $shebang; '
+            f'"$@" {remote_activation} --binary {remote_binary} --profile /tmp/hermes '
+            '--cache /tmp/cbm-cache --runtime /tmp/cbm-run '
+            f'--workspace-root {shlex.quote(config["workspace_root"])} '
+            f'--project-name {shlex.quote(config["project_name"])} '
+            f'--source-commit {config["source_commit"]} '
+            f'--representative-symbol {shlex.quote(config["representative_symbol"])} '
+            f'--expected-version {config["version"]} '
+            f'--expected-binary-sha256 {config["binary_sha256"]}'
+        )
+        await self.exec_as_agent(
+            environment,
+            command=command,
+            env={
+                **agent_environment,
+                "CBM_ALLOWED_ROOT": config["workspace_root"],
+                "CBM_CACHE_DIR": "/tmp/cbm-cache",
+                "CBM_RUNTIME_DIR": "/tmp/cbm-run",
+            },
+            timeout_sec=600,
+        )
+        receipt_result = await self.exec_as_agent(
+            environment,
+            command="cat /logs/agent/cbm-native-activation.json",
+            env=agent_environment,
+            timeout_sec=10,
+        )
+        output = getattr(receipt_result, "stdout", "")
+        receipt = None
+        for line in reversed(output.splitlines() if isinstance(output, str) else []):
+            try:
+                candidate = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict):
+                receipt = candidate
+                break
+        if (receipt is None or receipt.get("schemaVersion") != 1 or receipt.get("status") != "READY"
+                or receipt.get("integration") != "upstream-native-hermes"
+                or receipt.get("version") != config["version"]
+                or receipt.get("binarySha256") != config["binary_sha256"]
+                or receipt.get("projectName") != config["project_name"]
+                or receipt.get("workspaceRootSha256") != hashlib.sha256(config["workspace_root"].encode("utf-8")).hexdigest()
+                or receipt.get("sourceCommit") != config["source_commit"]
+                or receipt.get("representativeSymbol") != config["representative_symbol"]
+                or receipt.get("representativeQuery") != "PASS"
+                or receipt.get("diagnosticsEnabled") is not True
+                or receipt.get("indexStatus") != "ready"
+                or receipt.get("upstreamSkillPresent") is not True
+                or receipt.get("upstreamHookApproved") is not True):
+            raise RuntimeError("Native CBM activation receipt did not match the pinned Harbor treatment")
+        return {
+            **agent_environment,
+            "CBM_ALLOWED_ROOT": config["workspace_root"],
+            "CBM_CACHE_DIR": "/tmp/cbm-cache",
+            "CBM_RUNTIME_DIR": "/tmp/cbm-run",
+            "CBM_DIAGNOSTICS": "1",
+        }
 
     def _host_auth_path(self) -> Path:
         configured = self._extra_env.get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
@@ -185,6 +371,22 @@ class HermesCodexOAuth(Hermes):
                 raise ValueError("missing openai-codex ChatGPT OAuth state")
         except Exception as exc:
             raise RuntimeError(f"Hermes OAuth store is malformed: {path}") from exc
+
+    async def _archive_native_cbm_diagnostics(
+        self, environment: BaseEnvironment, agent_environment: Mapping[str, str],
+    ) -> None:
+        await self.exec_as_agent(
+            environment,
+            command=(
+                "if [ -s /tmp/cbm-cache/logs/cbm-daemon.log ]; then "
+                "cp /tmp/cbm-cache/logs/cbm-daemon.log /logs/agent/cbm-daemon.log && "
+                "chmod 600 /logs/agent/cbm-daemon.log; "
+                "else printf '%s\\n' NOT_AVAILABLE "
+                "> /logs/agent/cbm-diagnostics-status.txt; fi"
+            ),
+            env=dict(agent_environment),
+            timeout_sec=10,
+        )
 
     async def _stage_hermes_auth(self, environment: BaseEnvironment) -> None:
         source = self._host_auth_path()
@@ -248,20 +450,11 @@ class HermesCodexOAuth(Hermes):
         # metadata and its own fallback/opt-in aliases). Both paired arms pass
         # through the same base model config, so parity does not require a local
         # context-window guess.
-        # Both arms use the same built-in Hermes compaction policy. ACE
-        # subclasses ContextCompressor, so selecting the plugin must never
-        # silently disable native summaries or tool-result pruning.
+        # Let the pinned native Hermes release own compaction thresholds,
+        # cache-aware pruning, and model-specific Codex OAuth adjustments.
+        # Only fence off alternate compaction routes not qualified through
+        # Bifröst; both arms use the same native local compressor defaults.
         config["compression"] = {
-            "enabled": True,
-            "threshold": 0.50,
-            "threshold_tokens": None,
-            "codex_gpt55_autoraise": False,
-            "protect_first_n": 3,
-            "protect_last_n": 20,
-            "target_ratio": 0.20,
-            "micro_compact": False,
-            "proactive_prune_tokens": 0,
-            "idle_compact_after_seconds": 0,
             "codex_responses_native": False,
             "codex_app_server_auto": "off",
         }
@@ -272,6 +465,8 @@ class HermesCodexOAuth(Hermes):
     @with_prompt_template
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        # Validate the treatment before any side effects; use the existing OAuth lifecycle.
+        self._native_cbm_config(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")
@@ -313,6 +508,7 @@ class HermesCodexOAuth(Hermes):
             env=env,
             timeout_sec=10,
         )
+        env = await self._activate_native_cbm(environment, env)
         skills_command = self._build_register_skills_command()
         if skills_command:
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
@@ -344,17 +540,21 @@ class HermesCodexOAuth(Hermes):
             await self.exec_as_agent(environment, command=run_cmd, env=env)
         finally:
             try:
-                if staged:
-                    try:
-                        await self._export_session(environment)
-                    finally:
-                        await self._sync_hermes_auth(environment)
+                if self._native_cbm_config(getattr(self.options, "cbm_native", None)) is not None:
+                    await self._archive_native_cbm_diagnostics(environment, env)
             finally:
-                await self.exec_as_agent(
-                    environment,
-                    command="rm -f /tmp/hermes/auth.json",
-                    timeout_sec=10,
-                )
+                try:
+                    if staged:
+                        try:
+                            await self._export_session(environment)
+                        finally:
+                            await self._sync_hermes_auth(environment)
+                finally:
+                    await self.exec_as_agent(
+                        environment,
+                        command="rm -f /tmp/hermes/auth.json",
+                        timeout_sec=10,
+                    )
 
     async def _export_session(self, environment: BaseEnvironment) -> None:
         export_result = await self.exec_as_agent(

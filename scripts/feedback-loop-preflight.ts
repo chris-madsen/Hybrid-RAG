@@ -5,7 +5,9 @@ import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   ociImageDigestPattern,
+  feedbackNativeCbmVersion,
   validateMatchingFeedbackHarborJobs,
+  validateFeedbackNativeCbmTreatmentPair,
   type FeedbackHarborJobIdentity,
   type FeedbackHarborPairIdentity,
 } from '../src/domain/feedback-harbor-config.js';
@@ -60,6 +62,8 @@ interface PreflightManifest {
     readonly harborVersion: string;
     readonly imageDigest?: string;
     readonly taskImages?: readonly { readonly reference: string; readonly digest: string }[];
+    readonly nativeCbm?: FeedbackHarborPairIdentity['nativeCbm'];
+    readonly taskRuntime?: FeedbackHarborPairIdentity['taskRuntime'];
     readonly mode: 'cold';
     readonly nConcurrentTrials: 1;
     readonly nAttempts: 1;
@@ -207,23 +211,114 @@ const compiledRuntime = async (): Promise<PreflightCheck> => {
 
 const harborJobIdentity = async (
   nativeJobPath: string | undefined,
-  aceJobPath: string | undefined,
+  cbmJobPath: string | undefined,
 ): Promise<{ readonly check: PreflightCheck; readonly identity?: FeedbackHarborPairIdentity }> => {
-  if (nativeJobPath === undefined || aceJobPath === undefined) {
-    return { check: { status: 'not_ready', reason: 'native and ACE optional Harbor job paths are required' } };
+  if (nativeJobPath === undefined || cbmJobPath === undefined) {
+    return { check: { status: 'not_ready', reason: 'baseline and native CBM Harbor job paths are required' } };
   }
   try {
-    const [nativeBytes, aceBytes] = await Promise.all([readFile(nativeJobPath), readFile(aceJobPath)]);
-    const nativeJob = JSON.parse(nativeBytes.toString('utf8')) as unknown;
-    const aceJob = JSON.parse(aceBytes.toString('utf8')) as unknown;
-    const checked = validateMatchingFeedbackHarborJobs(nativeJob, aceJob);
+    const [nativeBytes, cbmBytes] = await Promise.all([readFile(nativeJobPath), readFile(cbmJobPath)]);
+    const baselineJob = JSON.parse(nativeBytes.toString('utf8')) as unknown;
+    const cbmJob = JSON.parse(cbmBytes.toString('utf8')) as unknown;
+    const checked = validateMatchingFeedbackHarborJobs(baselineJob, cbmJob);
     if (checked._tag === 'Err') return { check: { status: 'not_ready', reason: checked.error.message } };
     return {
-      check: { status: 'not_ready', reason: 'NCBM-A10: the legacy paired jobs do not establish distinct baseline and upstream-native CBM treatments; native-agent evaluation requires a qualified treatment runner', identity: checked.value.model },
+      check: { status: 'ready', reason: 'serial Hermes jobs pin a matched baseline and the upstream-native CBM treatment on the same Bifröst route', identity: checked.value.model },
       identity: checked.value,
     };
   } catch (error) {
     return { check: { status: 'not_ready', reason: error instanceof Error ? error.message : 'Harbor job identity could not be read' } };
+  }
+};
+
+const harborTreatmentDeclaration = async (
+  nativeJobPath: string | undefined,
+  cbmJobPath: string | undefined,
+  treatmentManifestPath: string | undefined,
+): Promise<PreflightCheck> => {
+  if (treatmentManifestPath === undefined) return { status: 'not_required', reason: 'optional treatment declarations were not supplied' };
+  if (nativeJobPath === undefined || cbmJobPath === undefined) return { status: 'not_ready', reason: 'matched job paths are required for treatment declarations' };
+  try {
+    const [baseline, treatment, manifest] = await Promise.all(
+      [nativeJobPath, cbmJobPath, treatmentManifestPath].map(async (path) => JSON.parse(await readFile(path, 'utf8')) as unknown),
+    );
+    if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest) || !('schemaVersion' in manifest) || manifest.schemaVersion !== 1) {
+      return { status: 'not_ready', reason: 'native-CBM treatment declaration manifest has an unsupported schema' };
+    }
+    const root = manifest as Readonly<Record<string, unknown>>;
+    const checked = validateFeedbackNativeCbmTreatmentPair(baseline, treatment, root.baseline, root.originalNativeCbm);
+    return checked._tag === 'Err'
+      ? { status: 'not_ready', reason: checked.error.message }
+      : { status: 'ready', reason: 'optional treatment declarations matched; actual activation remains unverified' };
+  } catch {
+    return { status: 'not_ready', reason: 'native-CBM treatment declaration manifest is unreadable' };
+  }
+};
+
+const cbmDatasetBinding = (
+  identity: FeedbackHarborPairIdentity | undefined,
+  taskManifest: FeedbackTaskManifest | undefined,
+): PreflightCheck => {
+  const cbm = identity?.nativeCbm;
+  if (cbm?.enabled !== true || taskManifest === undefined || taskManifest.tasks.length === 0) {
+    return { status: 'not_ready', reason: 'native CBM treatment requires a frozen source revision for every task' };
+  }
+  const revisions = new Set(taskManifest.tasks.map((task) => task.sourceRevision));
+  if (revisions.size !== 1 || !revisions.has(cbm.sourceCommit)) {
+    return { status: 'not_ready', reason: 'native CBM workspace SHA must match every frozen task source revision' };
+  }
+  return {
+    status: 'ready',
+    reason: 'native CBM workspace source commit matches the frozen task manifest',
+    identity: cbm.sourceCommit,
+  };
+};
+
+const harborRunnerCbmRuntime = async (
+  runtimeManifestPath: string | undefined,
+  identity: FeedbackHarborPairIdentity | undefined,
+  experiment: FeedbackExperimentManifest | undefined,
+  currentSourceCommit: string,
+): Promise<PreflightCheck> => {
+  const cbm = identity?.nativeCbm;
+  if (runtimeManifestPath === undefined || cbm?.enabled !== true) {
+    return { status: 'not_ready', reason: 'pinned Harbor Runner image with the upstream CBM binary and adapter is required' };
+  }
+  try {
+    const [manifestBytes, inputsBytes, adapterBytes, activationBytes, bootstrapBytes] = await Promise.all([
+      readFile(runtimeManifestPath),
+      readFile(resolve('infra/k8s/harbor-sandbox/runner-image-inputs.json')),
+      readFile(resolve('scripts/harbor_hermes_codex_oauth.py')),
+      readFile(resolve('scripts/activate_harbor_native_cbm.py')),
+      readFile(resolve('integrations/hermes/ace-workspace-routing/native_bootstrap.py')),
+    ]);
+    const value = JSON.parse(manifestBytes.toString('utf8')) as Record<string, unknown>;
+    const inputs = JSON.parse(inputsBytes.toString('utf8')) as Record<string, unknown>;
+    const validDigest = (field: unknown): field is string =>
+      typeof field === 'string' && /^[a-f0-9]{64}$/u.test(field);
+    const adapterSha256 = sha256(adapterBytes);
+    if (value.schemaVersion !== 1
+      || value.aceSourceCommit !== currentSourceCommit
+      || value.codebaseMemoryVersion !== feedbackNativeCbmVersion
+      || value.nativeBinarySha256 !== cbm.binarySha256
+      || value.agentAdapterSha256 !== adapterSha256
+      || value.activationHelperSha256 !== sha256(activationBytes)
+      || value.nativeBootstrapSha256 !== sha256(bootstrapBytes)
+      || (experiment !== undefined && value.agentAdapterSha256 !== experiment.agentAdapterSha256)
+      || value.harborRevision !== inputs.harborRevision
+      || typeof value.harborRevision !== 'string' || !/^[a-f0-9]{40}$/u.test(value.harborRevision)
+      || !validDigest(value.manifestDigest)
+      || !validDigest(value.activationHelperSha256)
+      || !validDigest(value.nativeBootstrapSha256)) {
+      return { status: 'not_ready', reason: 'Harbor Runner manifest does not match the pinned ACE, Hermes adapter and CBM binary' };
+    }
+    return {
+      status: 'ready',
+      reason: 'Harbor Runner manifest binds the pinned upstream CBM binary and Hermes adapter to the current ACE source',
+      identity: `${String(value.manifestDigest)}:${String(value.nativeBinarySha256)}:${String(value.agentAdapterSha256)}`,
+    };
+  } catch {
+    return { status: 'not_ready', reason: 'pinned Harbor Runner manifest is unavailable or malformed' };
   }
 };
 
@@ -351,19 +446,23 @@ const parseArgs = (): {
   readonly outputDirectory: string;
   readonly taskManifestPath?: string;
   readonly nativeJobPath?: string;
-  readonly aceJobPath?: string;
+  readonly cbmJobPath?: string;
+  readonly treatmentManifestPath?: string;
+  readonly harborRunnerManifestPath?: string;
   readonly imageDigest?: string;
   readonly experimentManifestPath?: string;
 } => {
   type ArgumentHandler =
     | { readonly kind: 'flag'; readonly apply: () => void }
     | { readonly kind: 'value'; readonly apply: (value: string) => void };
-  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--ace-job path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
+  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--cbm-job path] [--cbm-treatment-manifest path] [--harbor-runner-manifest path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
   let scope: FeedbackPreflightScope = 'local-agent-loop';
   let outputDirectory = process.env.ACE_FEEDBACK_OUTPUT?.trim() || 'artifacts/feedback/preflight';
   let taskManifestPath: string | undefined;
   let nativeJobPath: string | undefined;
-  let aceJobPath: string | undefined;
+  let cbmJobPath: string | undefined;
+  let treatmentManifestPath: string | undefined;
+  let harborRunnerManifestPath: string | undefined;
   let imageDigest: string | undefined;
   let experimentManifestPath: string | undefined;
   const handlers: Readonly<Record<string, ArgumentHandler>> = {
@@ -371,7 +470,9 @@ const parseArgs = (): {
     '--output': { kind: 'value', apply: (value) => { outputDirectory = value; } },
     '--task-manifest': { kind: 'value', apply: (value) => { taskManifestPath = resolve(value); } },
     '--native-job': { kind: 'value', apply: (value) => { nativeJobPath = resolve(value); } },
-    '--ace-job': { kind: 'value', apply: (value) => { aceJobPath = resolve(value); } },
+    '--cbm-job': { kind: 'value', apply: (value) => { cbmJobPath = resolve(value); } },
+    '--cbm-treatment-manifest': { kind: 'value', apply: (value) => { treatmentManifestPath = resolve(value); } },
+    '--harbor-runner-manifest': { kind: 'value', apply: (value) => { harborRunnerManifestPath = resolve(value); } },
     '--image-digest': { kind: 'value', apply: (value) => { imageDigest = value.trim(); } },
     '--experiment-manifest': { kind: 'value', apply: (value) => { experimentManifestPath = resolve(value); } },
   };
@@ -389,7 +490,7 @@ const parseArgs = (): {
     handler.apply(value);
   }
   if (scope === 'local-agent-loop'
-    && [taskManifestPath, nativeJobPath, aceJobPath, imageDigest, experimentManifestPath]
+    && [taskManifestPath, nativeJobPath, cbmJobPath, treatmentManifestPath, harborRunnerManifestPath, imageDigest, experimentManifestPath]
       .some((value) => value !== undefined)) {
     throw new Error('Paired Harbor inputs require --paired-harbor (npm run preflight:paired-harbor).');
   }
@@ -398,7 +499,9 @@ const parseArgs = (): {
     outputDirectory: resolve(outputDirectory),
     ...(taskManifestPath === undefined ? {} : { taskManifestPath }),
     ...(nativeJobPath === undefined ? {} : { nativeJobPath }),
-    ...(aceJobPath === undefined ? {} : { aceJobPath }),
+    ...(cbmJobPath === undefined ? {} : { cbmJobPath }),
+    ...(treatmentManifestPath === undefined ? {} : { treatmentManifestPath }),
+    ...(harborRunnerManifestPath === undefined ? {} : { harborRunnerManifestPath }),
     ...(imageDigest === undefined ? {} : { imageDigest }),
     ...(experimentManifestPath === undefined ? {} : { experimentManifestPath }),
   };
@@ -449,6 +552,8 @@ const main = async (): Promise<void> => {
     runtimeProvenance,
     node: command('node', ['--version']),
     npm: command('npm', ['--version']),
+    // Owner-authorized local R&D uses the existing dedicated Hermes OAuth store.
+    // Readiness here is not a production credential-boundary certificate.
     hermesCodexAuth: await hermesCodexAuth(),
     bifrostEndpoint: endpoint,
     k3sGateway: k3sGateway(),
@@ -459,8 +564,13 @@ const main = async (): Promise<void> => {
     },
   };
   if (paired) {
-    const harborJobs = await harborJobIdentity(args.nativeJobPath, args.aceJobPath);
+    const harborJobs = await harborJobIdentity(args.nativeJobPath, args.cbmJobPath);
     checks.harborJobs = harborJobs.check;
+    checks.harborTreatmentDeclaration = await harborTreatmentDeclaration(args.nativeJobPath, args.cbmJobPath, args.treatmentManifestPath);
+    checks.cbmNativeRuntime = await harborRunnerCbmRuntime(
+      args.harborRunnerManifestPath, harborJobs.identity, experimentManifest, currentSourceCommit,
+    );
+    checks.cbmDatasetBinding = cbmDatasetBinding(harborJobs.identity, taskManifest);
     checks.harborDatasetPinned = harborDatasetPinned(taskManifest, taskManifestSha256, taskManifestCheck, experimentManifest);
     checks.harborImageDigest = harborImageDigest(experimentManifest, args.imageDigest);
     checks.experimentManifest = experimentCheck;
@@ -486,10 +596,10 @@ const main = async (): Promise<void> => {
         ...validateFeedbackImageOverride(args.imageDigest, experimentManifest.imageDigest, experimentManifest.taskImages),
       ];
       checks.experimentBinding = failures.length === 0
-        ? { status: 'ready', reason: 'experiment identity matches source, paired jobs, Bifröst endpoint, OCI image pin and OAuth route' }
+        ? { status: 'ready', reason: 'experiment identity matches source, baseline/CBM jobs, Bifröst endpoint, OCI image pin and OAuth route' }
         : { status: 'not_ready', reason: `experiment identity mismatch: ${[...new Set(failures)].join(', ')}` };
     }
-    const verifierPrerequisites = ['harborJobs', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
+    const verifierPrerequisites = ['hermesCodexAuth', 'harborJobs', 'cbmNativeRuntime', 'cbmDatasetBinding', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
     checks.taskVerifier = harborJobs.identity !== undefined
       && verifierPrerequisites.every((name) => checks[name]?.status === 'ready')
       ? await taskVerifier(harborJobs.identity.taskPaths)
@@ -518,6 +628,8 @@ const main = async (): Promise<void> => {
           harborVersion: experimentManifest.harborVersion,
           ...(experimentManifest.imageDigest === undefined ? {} : { imageDigest: experimentManifest.imageDigest }),
           ...(experimentManifest.taskImages.length === 0 ? {} : { taskImages: experimentManifest.taskImages }),
+          ...(harborJobs.identity?.nativeCbm === undefined ? {} : { nativeCbm: harborJobs.identity.nativeCbm }),
+          ...(harborJobs.identity?.taskRuntime === undefined ? {} : { taskRuntime: harborJobs.identity.taskRuntime }),
           mode: 'cold' as const,
           nConcurrentTrials: 1 as const,
           nAttempts: 1 as const,

@@ -4,9 +4,11 @@ This directory contains the pinned upstream Codebase Memory v0.12.1 TypeScript D
 
 The question wording comes from Codebase Memory v0.12.1's working TypeScript evaluation-plan section. That document is a plan rather than a completed result set. The original published 120x five-query report does not include its original questions or raw artifacts, so these tasks must not be presented as an exact reproduction.
 
-The historical paired observations used ACE internal CLI retrieval. For the native migration, all arms use the same Bifröst admission and final-send policy. A uses unrestricted native Hermes without CBM; B adds the original CBM tools, skill and hook; C is a separate treatment only if the additional factual control is actually enabled. The native treatment runner and live matched evaluation are not yet qualified. Never run the retired automatic projector to simulate B or C.
+The historical paired observations used ACE internal CLI retrieval. For the native migration, all arms use the same Bifröst admission and final-send policy. A uses unrestricted native Hermes without CBM; B adds the original CBM tools, skill and hook; C is a separate treatment only if the additional factual control is actually enabled. The Harbor treatment now installs the original CBM Hermes server, skill and pre-LLM hook into a task-local Hermes profile. Before Hermes starts it requires a fresh pinned-source index, exact stable project name, matching root/SHA status, and a representative source-symbol query. This implementation is not qualified until the pinned runner image and a matched live job pass.
 
 The experiment uses three fresh paired sessions per question, the fixed model/reasoning identity in the question manifest, and source-oracle scoring with the upstream PASS/PARTIAL/FAIL rubric. Provider usage and every Hermes tool invocation are captured directly from session exports. Cached and reasoning counts remain subsets. Observed token ratios stay separate from causal attribution and general route certification.
+
+Report full-session tokens as the primary adopter-cost measure. Count every tool call, including CBM discovery calls, retries, errors and zero-result calls. Keep index/status/representative-query preflight outside the Hermes session and retain its redacted receipt and upstream daemon diagnostics log separately. The upstream 120x figure is query-scoped; compare only matching directly measured windows and never relabel full-session ratios as a reproduction of that figure.
 
 `trpc-05ad118-oracle.json` records verified facts at the pinned source commit, including absent symbols and workspaces, so graders do not assume placeholders in the upstream questions are true.
 
@@ -48,3 +50,15 @@ Run it from the pinned Harbor adapter environment in the Nix harbor-kubernetes s
       --output <external-evidence-directory>
 
 The output path must be new and outside the ACE repository. selection.json, task-identities.jsonl, task-images.json, and frozen/task-manifest.json retain the dataset, selected task, repetition, task, and base-image identities. sourceDigest hashes the exact upstream dataset row; sourceRevision is the row's repository base commit; taskDigest hashes the official Harbor adapter output. The current freeze records the base image digests; the derived runnable task-image digests remain pending until the task image build is frozen. The generator makes no model or provider calls.
+
+### Native project identity
+
+The enabled treatment's `project_name` pins the name returned by the original CBM index operation for the canonical task checkout; it is not an alias or a name override. The activation helper omits the native `name` argument and rejects a different returned project. This preserves the upstream session-project watcher relationship. Do not reproduce the upstream naming/sanitization algorithm in the runner, or create a second index just to obtain a friendly name. A watched index still has a post-edit convergence window; watcher presence is not immediate freshness proof.
+
+### Local R&D credentials (owner decision 2026-12-06)
+
+Both explicit paired arms reuse the existing Hermes subscription OAuth staging, refresh-state synchronization and cleanup lifecycle in owner-controlled local Harbor tasks. Use a dedicated Hermes auth store, serial trials and the configured Bifröst Responses route. The former unconditional NCBM-A10 startup block is removed for this local workflow; the existing actual credential and route checks remain. No production credential-isolation certification is implied. Do not use another agent's active auth store, share it across concurrent runs, or publish credentials in evidence. Production hardening remains separate from functional and economics testing.
+
+### Optional treatment declarations
+
+The optional `--cbm-treatment-manifest` input to paired preflight records the expected baseline/native profile digests, shared runtime digest and native binary, skill, hook and tool identities. The check is informational, not an additional startup gate. It is not proof of actual activation or execution eligibility; collect actual runtime evidence separately.

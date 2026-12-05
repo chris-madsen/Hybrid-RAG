@@ -247,12 +247,21 @@ export const summarizeHermesSessionExport = (rawBytes) => {
   const namedNativeCalls = [...namesByCall].filter(([id, name]) =>
     !ambiguousNames.has(id) && typeof name === 'string' && name.startsWith(nativeNames))
     .map(([id, name]) => ({ callIdSha256: exactDigest(id), nameSha256: exactDigest(name),
-      resultVisible: uniqueToolResults.has(id) }));
+      toolName: name.slice(nativeNames.length), resultVisible: uniqueToolResults.has(id) }));
+  const namesComplete = [...namesByCall].every(([id, name]) => typeof name === 'string' && !ambiguousNames.has(id));
+  const nativeToolCallsByName = {};
+  for (const call of namedNativeCalls) {
+    if (!/^[A-Za-z0-9_]+$/u.test(call.toolName)) continue;
+    nativeToolCallsByName[call.toolName] = (nativeToolCallsByName[call.toolName] ?? 0) + 1;
+  }
+  const nativeToolCountsComplete = namesComplete && namedNativeCalls.every((call) =>
+    /^[A-Za-z0-9_]+$/u.test(call.toolName));
   return {
     schemaVersion: 1,
     evidenceKind: 'hermes-session-export-unattested',
-    nativeVisibility: { sessionIdSha256: exactDigest(sessionId), namedNativeCalls,
-      namesComplete: [...namesByCall].every(([id, name]) => typeof name === 'string' && !ambiguousNames.has(id)) },
+    nativeVisibility: { sessionIdSha256: exactDigest(sessionId), namedNativeCalls, namesComplete,
+      nativeToolCallCount: nativeToolCountsComplete ? namedNativeCalls.length : null,
+      nativeToolCallsByName: nativeToolCountsComplete ? nativeToolCallsByName : null },
     rawTraceSha256: createHash('sha256').update(bytes).digest('hex'),
     rawTraceBytes: bytes.length,
     sessionIdSha256: digestIdentifier(sessionId),
@@ -453,6 +462,10 @@ export const observeNativeToolVisibility = (summary, admission) => {
     nativeExecutionAttribution: 'UNKNOWN', providerDelivery: 'UNKNOWN',
     nativeNamedCalls: hasNames ? calls.length : null,
     nativeNamedCallsWithVisibleResult: hasNames ? calls.filter((call) => call.resultVisible).length : null,
+    // These are client-observed call counts, not proof of successful retrieval.
+    // Retain them even when the tool loop is incomplete so failures stay in the denominator.
+    nativeToolCallCount: view?.nativeToolCallCount ?? null,
+    nativeToolCallsByName: view?.nativeToolCallsByName ?? null,
     matchingGatewayVisibleCalls: hasNames && admission?.status === 'DIAGNOSTIC_ONLY'
       && admission.visibleHistoryPartial === false
       && attempts.some((attempt) => attempt.sessionIdSha256 === view.sessionIdSha256) ? matched.size : null,
