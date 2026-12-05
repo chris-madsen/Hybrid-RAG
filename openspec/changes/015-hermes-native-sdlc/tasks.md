@@ -1,6 +1,6 @@
 # Tasks — Hermes native SDLC
 
-This is the sole proposed phase/AC ledger for change 015. All checkboxes remain open until actual verification and acceptance. The DAG below records integration/acceptance prerequisites; SD01–SD04 offline authoring may overlap on stable common contract. Code dependencies, acceptance and write/resource constraints are distinguished in briefs. Forecasts are not measured LOC. H12 is optional outside this change.
+This is the sole proposed phase/AC ledger for change 015. All checkboxes remain open until actual verification and acceptance. The DAG below records integration/acceptance prerequisites; SD01–SD04 offline authoring may overlap on stable common contract. Code dependencies, acceptance and write/resource constraints are distinguished in briefs. Each writable phase has a separate code milestone and a single canonical acceptance milestone. Pre-plan route cards have no phase AC ownership. The owner directed integration before local E2E; merge of the offline candidate is not phase acceptance or runtime activation. Forecasts are not measured LOC. H12 is optional outside this change.
 
 ## Dependency DAG and LOC budget
 

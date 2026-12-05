@@ -44,7 +44,7 @@ Managed native SDLC SHALL satisfy the following observable behavior within the a
 
 #### Scenario: HSD-005 — Atomic native card projection
 - **WHEN** a canonical OpenSpec phase graph is projected to native Kanban
-- **THEN** each stable phase has one logical card, attempts are separate, all cards and parent edges become visible consistently
+- **THEN** each stable phase has one acceptance milestone owning its ACs and, when writable scope exists, one distinct code milestone; attempts are separate, all cards and parent edges become visible consistently
 - **AND** replay, concurrent publication, changed scope and interrupted publication cannot yield a runnable duplicate or partial graph.
 
 ### Requirement: Typed dependencies and write scope
