@@ -317,7 +317,7 @@ def guard_manifest(prepared, *, expected_binding_digest, board, graph_digest,
 
 
 def check_activation(prepared, assignment, current_inputs, observations, *,
-                     expected_binding_digest, current_authority, budget_exhausted=False):
+                     expected_binding_digest, current_authority):
     """Check policy readiness for the exact prepared card, not native admission."""
     require(type(prepared) is PreparedProjection and type(assignment) is Assignment
             and hex_id(expected_binding_digest)
@@ -333,7 +333,7 @@ def check_activation(prepared, assignment, current_inputs, observations, *,
     require(expected is not None and assignment.route.selected == (expected,)
             and card["stage"] == expected.value, "ASSIGNMENT_ROUTE_SCOPE")
     result = next_stage(assignment.route, current_inputs, observations,
-                        current_authority=current_authority, budget_exhausted=budget_exhausted)
+                        current_authority=current_authority)
     # This bool is only a prerequisite for the protected caller's separate
-    # source/claim, dependency, gate, G02, budget reservation and isolation checks.
+    # source/claim, dependency, gate, G02 and isolation checks.
     return result, result.code is DecisionCode.STAGE_REQUIRED and result.stage is expected

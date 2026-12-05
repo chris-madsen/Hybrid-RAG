@@ -1,4 +1,4 @@
-"""Owner-side composition of policy, native budget and protected control receipts.
+"""Owner-side composition of policy and protected control receipts.
 
 The caller is the protected host, not a model tool. This code consumes verified
 authority and observations; it cannot authenticate their human source itself.
@@ -12,21 +12,17 @@ from .ace_sdlc_binding import (Assignment, PreparedProjection, check_activation,
 from .ace_sdlc_route_stage import prepare_route_stage
 from .ace_sdlc_native import _peer
 from .ace_sdlc_evidence import observe_checkout, require_ancestor, predecessor_heads
-from .ace_sdlc_budget_native import NativeBudget
-from .ace_sdlc_loop_policy import Reservation, LoopCode
 
 
 def authorize_claim(conn, db, source, root, prepared, assignment, current_inputs, observations,
                     *, expected_binding_digest, expected_manifest_digest, native_ids,
-                    current_authority, expected_checkout_sha, executor, attempt_id,
+                    current_authority, expected_checkout_sha, executor,
                     resume_blocked=False):
     """Prepare a protected claim receipt for the exact eligible native card.
 
     Blocked cards need an explicit resume request. Source inputs and all
     observations must already have been independently verified by the owner.
-    The guard rechecks the budget reservation and current native event in the
-    actual claim transaction. An interrupted reservation is retained; reissue
-    the same reservation identity rather than silently resetting its budget.
+    The guard rechecks the current native event in the actual claim transaction.
     """
     require(type(prepared) is PreparedProjection and type(assignment) is Assignment
             and hex_id(expected_binding_digest) and prepared.binding_digest == expected_binding_digest
@@ -67,11 +63,10 @@ def authorize_claim(conn, db, source, root, prepared, assignment, current_inputs
     require(g.is_sealed(conn), "UNSEALED_BOARD")
     m = g.validate_manifest(g.protected_json(g.manifest_path(db)))
     require(hex_id(expected_manifest_digest) and digest(m) == expected_manifest_digest
-            and m.get("budget") is not None and executor in m["executors"], "UNTRUSTED_CONTROL_CONTEXT")
+            and executor in m["executors"], "UNTRUSTED_CONTROL_CONTEXT")
     actual = guard_manifest(prepared, expected_binding_digest=expected_binding_digest,
                             board=m["board"], graph_digest=g.graph_digest(conn),
                             native_ids=native_ids, executors=m["executors"])
-    actual["budget"] = m["budget"]
     require(actual == m, "CONTROL_MANIFEST_CHANGED")
     task = native_ids[node]
     t = kb.get_task(conn, task)
@@ -83,12 +78,7 @@ def authorize_claim(conn, db, source, root, prepared, assignment, current_inputs
     for head in predecessor_heads(conn, task):
         require_ancestor(checkout, head)
 
-    budget = NativeBudget(conn, db, g, expected_manifest_digest=expected_manifest_digest)
-    state = budget.read()
-    require(not state.paused and not state.cancelled and state.settled_tokens is not None
-            and state.settled_cost_micros is not None, "BUDGET_UNAVAILABLE")
-
-    def publish(action, reservation=None):
+    def publish(action):
         task_row = kb.get_task(conn, task)
         snap = dict(schema=g.SCHEMA, manifest=digest(m), board=m["board"], task=task,
                     phase=card["phase"], stage=card["stage"], action=action,
@@ -97,7 +87,7 @@ def authorize_claim(conn, db, source, root, prepared, assignment, current_inputs
                     policy=m["policy"], inputs=m["inputs"], checked_sha=checkout.commit,
                     tree_sha=checkout.tree)
         if action == "claim":
-            snap.update(lane=task_row.status, assignee=task_row.assignee, reservation=reservation)
+            snap.update(lane=task_row.status, assignee=task_row.assignee)
         receipt = dict(snap, snapshot=digest(snap), executor=executor, environment="protected-host-control",
                        timestamp=int(time.time()), artifact=digest({"scope": binding, "control": snap}),
                        verdict="PASS", owner_authorized=True)
@@ -112,8 +102,6 @@ def authorize_claim(conn, db, source, root, prepared, assignment, current_inputs
         require(not resume_blocked, "UNEXPECTED_RESUME")
     current = kb.get_task(conn, task)
     require(current.status in ("ready", "review"), "NATIVE_CARD_NOT_ELIGIBLE")
-    result = budget.reserve(task, Reservation(attempt_id, 1, 0), purpose="dispatch")
-    require(result.code is LoopCode.RESERVATION_REQUIRED, "BUDGET_RESERVATION_DENIED")
-    publish("claim", attempt_id)
+    publish("claim")
     require(g.claim_allowed(conn, task), "PROTECTED_CLAIM_NOT_READY")
     return task

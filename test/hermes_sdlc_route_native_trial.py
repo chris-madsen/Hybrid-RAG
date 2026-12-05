@@ -9,7 +9,6 @@ from pathlib import Path
 import os
 import sys
 import tempfile
-import time
 
 from integrations.hermes.ace_sdlc_binding import Assignment, digest
 from integrations.hermes.ace_sdlc_policy import (Request, Authority, Risk, Mode, Intent,
@@ -18,8 +17,6 @@ from integrations.hermes.ace_sdlc_policy import (Request, Authority, Risk, Mode,
 from integrations.hermes.ace_sdlc_route_stage import prepare_route_stage, BRIEF
 from integrations.hermes.ace_sdlc_native import publish_parked_board
 from integrations.hermes.ace_sdlc_control import authorize_claim
-from integrations.hermes.ace_sdlc_budget_native import NativeBudget, contract
-from integrations.hermes.ace_sdlc_loop_policy import Limits
 from integrations.hermes.ace_sdlc_evidence import observe_checkout, execute_and_publish, run_trusted_offline
 
 
@@ -78,15 +75,13 @@ def qualify_route(source, git, repo_root, risk, mode):
             db = board_dir / "kanban.db"
             with closing(kbc.connect(db)) as conn:
                 ids,m = publish_parked_board(conn,db,source,prepared,
-                    expected_binding_digest=prepared.binding_digest,board=node,executors=["fixture-executor"],
-                    budget=contract(Limits(120_000,20,20,8,2,2,2,2),
-                                    started_at_ms=time.time_ns()//1_000_000))
+                    expected_binding_digest=prepared.binding_digest,board=node,executors=["fixture-executor"])
                 tid=ids[node]
-                def authorize(attempt,resume):
+                def authorize(resume):
                     return authorize_claim(conn,db,source,repo,prepared,a,inputs,observations,
                         expected_binding_digest=prepared.binding_digest,expected_manifest_digest=digest(m),
                         native_ids=ids,current_authority=auth,expected_checkout_sha=sha,
-                        executor="fixture-executor",attempt_id=attempt,resume_blocked=resume)
+                        executor="fixture-executor",resume_blocked=resume)
                 def gate(action,reviews=None):
                     return execute_and_publish(conn,db,g,tid,action,checked,
                         expected_manifest_digest=digest(m),approved_catalog_digest=catalog,
@@ -94,16 +89,14 @@ def qualify_route(source, git, repo_root, risk, mode):
                         environment="offline-route-fixture",runner=run_trusted_offline,
                         independent_reviews=reviews)
                 assert kb.claim_task(conn,tid) is None
-                authorize("impl-"+node,True)
+                authorize(True)
                 claim=kb.claim_task(conn,tid)
                 assert claim is not None
                 gate("review")
                 assert kb.request_review(conn,tid,reviewer="review",summary="fixture",
                                          expected_run_id=claim.current_run_id)
-                budget=NativeBudget(conn,db,g,expected_manifest_digest=digest(m))
-                budget.settle("impl-"+node,actual_tokens=0,actual_cost_micros=0)
                 assert kb.claim_review_task(conn,tid) is None
-                authorize("review-"+node,False)
+                authorize(False)
                 review=kb.claim_review_task(conn,tid)
                 assert review is not None
                 reviews={axis:dict(verdict="PASS",sha=sha,reviewer="independent-fixture",
@@ -111,7 +104,6 @@ def qualify_route(source, git, repo_root, risk, mode):
                          for axis in ("BUILD","ARCH","SEC","PLAN")}
                 receipt=gate("done",reviews)
                 assert kb.complete_task(conn,tid,result="fixture",expected_run_id=review.current_run_id)
-                budget.settle("review-"+node,actual_tokens=0,actual_cost_micros=0)
                 observations=(*observations,Observation(next(i for i in inputs if i.stage is stage),receipt))
                 completed.append(stage.value)
         expected = ["R","S","A","P","X"] if risk is Risk.T2 else [s.value for s in selected.route]

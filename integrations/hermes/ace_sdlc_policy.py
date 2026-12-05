@@ -50,7 +50,6 @@ class DecisionCode(StrEnum):
     DENIED_SCOPE = "DENIED_SCOPE"
     PHASE_REQUIRED = "PHASE_REQUIRED"
     BLOCKED_G02 = "BLOCKED_G02"
-    PAUSED_BUDGET = "PAUSED_BUDGET"
 
 
 def _require(condition, code):
@@ -307,8 +306,7 @@ class Decision:
 
 
 def next_stage(manifest: RouteManifest, current_inputs: tuple[StageInput, ...],
-               observations: tuple[Observation, ...], *, current_authority: Authority,
-               budget_exhausted: bool = False) -> Decision:
+               observations: tuple[Observation, ...], *, current_authority: Authority) -> Decision:
     """Return the earliest missing stage, not permission to execute it.
 
     Caller must reauthenticate current_authority and verify observations before
@@ -317,9 +315,6 @@ def next_stage(manifest: RouteManifest, current_inputs: tuple[StageInput, ...],
     """
     _require(type(manifest) is RouteManifest and type(current_authority) is Authority, "INVALID_MANIFEST")
     _require(manifest == build_manifest(manifest.request, manifest.authority, manifest.inputs), "ALTERED_MANIFEST")
-    _require(type(budget_exhausted) is bool, "INVALID_BUDGET_STATUS")
-    if budget_exhausted:
-        return Decision(DecisionCode.PAUSED_BUDGET)
     if current_authority != manifest.authority:
         return Decision(DecisionCode.STALE_MANIFEST)
     required = tuple(i.stage for i in manifest.inputs)

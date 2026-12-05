@@ -36,7 +36,7 @@ Managed native SDLC SHALL satisfy the following observable behavior within the a
 #### Scenario: HSD-004 — Separate authority and immutable policy identity
 - **WHEN** the adapter receives a protected scope and stage input identities
 - **THEN** its immutable manifest binds request, source, policy, selected stages and allowed phase, and reports next-stage requirements without granting transition or egress
-- **AND** untrusted scope, absent offline implementation rights, new unresolved material decision or exhausted budget cannot authorize affected action; generic G02 review status does not block otherwise authorized offline work.
+- **AND** untrusted scope, absent offline implementation rights or a new unresolved material decision cannot authorize affected action; generic G02 review status does not block otherwise authorized offline work.
 
 ### Requirement: Atomic native card projection
 
@@ -142,9 +142,9 @@ Managed native SDLC SHALL satisfy the following observable behavior within the a
 Managed native SDLC SHALL satisfy the following observable behavior within the authorized scope.
 
 #### Scenario: HSD-016 — Bounded goal and rework
-- **WHEN** goal, retry, verification or reviewer rework runs under protected aggregate budgets
-- **THEN** wall time, tokens/cost, attempt and repeated failure/no-progress limits lead to bounded continuation, pause or stop; failed criteria return to their owning scope
-- **AND** unknown usage is not zero; judge DONE, missing judge or exhausted budget cannot create PASS.
+- **WHEN** goal, retry, verification or reviewer rework runs under native Hermes loop and operator controls
+- **THEN** native stall/retry controls and operator pause or cancel lead to continuation, pause or stop; failed criteria return to their owning scope; existing Hermes token usage is informational only
+- **AND** absent usage telemetry neither blocks work nor implies zero usage; judge DONE or missing judge cannot replace required verification.
 
 ### Requirement: Protected learning and control
 

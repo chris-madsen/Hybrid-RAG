@@ -12,7 +12,7 @@ This is the sole proposed phase/AC ledger for change 015. All checkboxes remain 
 | SD04 — Worker identity and route isolation | none | HSD-011, HSD-012, HSD-013 | 420 / 470 / 160 = 1050 | Exact native owner-run identity and source/route protection. |
 | SD05 — One-slot integrated qualification | SD01, SD02, SD03, SD04 | HSD-014 | 100 / 550 / 150 = 800 | Pinned native offline trial, separate live Skill evidence. |
 | SD06 — Parallel native refill and integration | SD05 | HSD-015 | 200 / 550 / 150 = 900 | Actual overlap and next eligible claim without wave barrier. |
-| SD07 — Bounded loops and rework | SD03, SD05 | HSD-016, HSD-017 | 300 / 450 / 130 = 880 | Bounded run policy, failed checks and learning approval. |
+| SD07 — Bounded loops and rework | SD03, SD05 | HSD-016, HSD-017 | 300 / 450 / 130 = 880 | Native loop/rework controls, failed checks and learning approval; native token reporting only. |
 | SD08 — Independent A/B/C planning | SD05, SD06 | HSD-018 | 150 / 550 / 150 = 850 | Independent planning, same inputs, one canonical synthesis. |
 | SD09 — Final acceptance and Harbor | SD06, SD07, SD08 | HSD-019, HSD-020 | 100 / 600 / 220 = 920 | Combined-head negative and positive matrix; separate real-agent/economics proof. |
 
