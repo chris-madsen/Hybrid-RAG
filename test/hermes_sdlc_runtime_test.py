@@ -84,6 +84,30 @@ def native_trial(source):
     with tempfile.TemporaryDirectory(prefix="ace-runtime-") as tmp:
         root=Path(tmp).resolve()
         os.environ["HERMES_HOME"]=str(root/"home")
+        home=root/"home"
+        home.mkdir(mode=0o700)
+        installer=load_peer("runtime_skill_installer","scripts/install-hermes-worktree-routing.py")
+        installer.install_managed_skills(ROOT,source,home)
+        from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+        from agent.skill_commands import build_preloaded_skills_prompt
+        home_token=set_hermes_home_override(home)
+        try:
+            identifiers=runtime.managed_skill_identifiers(["ace-sdlc","sdlc-review"],"fixture")
+            prompt,loaded,missing=build_preloaded_skills_prompt(identifiers,task_id="fixture")
+            assert prompt and set(loaded)=={"ace-sdlc","sdlc-review"} and not missing
+            skill=home/"skills/ace-managed/ace-sdlc/SKILL.md"
+            original=skill.read_bytes()
+            skill.write_bytes(original+b"\nchanged")
+            try:
+                runtime.managed_skill_identifiers(["ace-sdlc"],"fixture")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Changed protected Skill was admitted")
+            finally:
+                skill.write_bytes(original)
+        finally:
+            reset_hermes_home_override(home_token)
         repo=root/"repo"
         repo.mkdir()
         git(repo,"init","-q")

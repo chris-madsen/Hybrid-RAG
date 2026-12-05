@@ -7,6 +7,7 @@ copy or change provider credentials, upstream source files, or model selection.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -41,6 +42,51 @@ def atomic_write(path, data):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def install_managed_skills(root, source, home):
+    """Populate an owner-controlled native Skill directory from canonical bytes."""
+    root,source,home = map(Path,(root,source,home))
+    skills = root / ".agents/skills"
+    if subprocess.check_output(["git","-C",str(root),"status","--porcelain",
+                                "--untracked-files=all","--",".agents/skills"],timeout=30):
+        raise RuntimeError("Managed Skills require a clean canonical source")
+    parent = home / "skills"
+    destination = parent / "ace-managed"
+    for directory in (parent,destination):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise RuntimeError("Unsafe native Skills directory")
+        directory.mkdir(mode=0o700,exist_ok=True)
+    records = {}
+    files = {}
+    for skill in sorted(skills.iterdir()):
+        if skill.is_symlink():
+            raise RuntimeError("Unexpected linked canonical Skill")
+        if not skill.is_dir():
+            continue
+        if not (skill/"SKILL.md").is_file():
+            raise RuntimeError("Missing canonical Skill entry")
+        for path in sorted(skill.rglob("*")):
+            if path.is_symlink():
+                raise RuntimeError("Unexpected linked Skill file")
+            if path.is_file():
+                files[str(path.relative_to(skills))] = path.read_bytes()
+    review = source / "skills/devops/sdlc-review/SKILL.md"
+    raw = review.read_bytes()
+    if hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest() != "c9d3450361ce7c475fc509aa6672a75a2f5780b8":
+        raise RuntimeError("Pinned native review Skill mismatch")
+    files["sdlc-review/SKILL.md"] = raw
+    for path in destination.rglob("*"):
+        if path.is_symlink() or (path.is_file() and str(path.relative_to(destination))
+                not in {*files,".ace-sdlc-skills.json"}):
+            raise RuntimeError("Unexpected file in managed Skill directory")
+    for relative,raw in files.items():
+        target = destination / relative
+        target.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+        atomic_write(target,raw)
+        records[relative] = hashlib.sha256(raw).hexdigest()
+    atomic_write(destination/".ace-sdlc-skills.json",
+                 json.dumps({"files":records},sort_keys=True).encode())
 
 
 def main():
@@ -190,6 +236,7 @@ def main():
             bootstrap.activate_shared_profile(binary, home, workspace_root)
         else:
             bootstrap.activate_managed_profile(binary, home, Path(managed["workspace"]))
+            install_managed_skills(ROOT, source, home)
             binding["managed"] = managed
         binding["nativeCbmBinary"] = str(binary)
     else:

@@ -269,6 +269,39 @@ def governed_runtime(conn, guard):
     return "runtime" in m
 
 
+def managed_skill_identifiers(names, session):
+    """Resolve the actual native preloader to exact owner-installed Skills."""
+    from tools.skills_tool import _skills_dir, skill_view
+    from hermes_cli import ace_sdlc_guard as guard
+    if not names:
+        return []
+    root = _skills_dir() / "ace-managed"
+    manifest = guard.protected_json(root / ".ace-sdlc-skills.json")
+    files = manifest["files"]
+    require(type(files) is dict and files, "MANAGED_SKILL_MANIFEST_MISSING")
+    for name in names:
+        require(type(name) is str and re.fullmatch(r"[a-z0-9-]+",name),
+                "INVALID_MANDATORY_SKILL")
+        prefix = name+"/"
+        entries = {p:h for p,h in files.items() if p.startswith(prefix)}
+        require(prefix+"SKILL.md" in entries,"MISSING_MANAGED_SKILL")
+        directory = root / name
+        require(directory.resolve(strict=True)==directory,"LINKED_MANAGED_SKILL")
+        actual = set()
+        for path in directory.rglob("*"):
+            require(not path.is_symlink(),"LINKED_MANAGED_SKILL")
+            if path.is_file():
+                relative = str(path.relative_to(root))
+                actual.add(relative)
+                require(relative in entries and hashlib.sha256(path.read_bytes()).hexdigest()==entries[relative],
+                        "MANAGED_SKILL_CHANGED")
+        require(actual==set(entries),"MANAGED_SKILL_CHANGED")
+        resolved = json.loads(skill_view("ace-managed/"+name,task_id=session,preprocess=False))
+        require(resolved.get("success") and resolved.get("name")==name
+                and Path(resolved["skill_dir"]).resolve()==directory,"NATIVE_SKILL_RESOLUTION_CHANGED")
+    return ["ace-managed/"+name for name in names]
+
+
 def worker_turn_context(context, kb, guard, conn):
     """Called before native Skill loading and before the first model turn."""
     if not governed_runtime(conn, guard):

@@ -106,7 +106,7 @@ diff --git a/hermes_cli/kanban_db_dispatch.py b/hermes_cli/kanban_db_dispatch.py
 diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
 --- a/gateway/session_kanban.py
 +++ b/gateway/session_kanban.py
-@@ -351,7 +351,14 @@
+@@ -351,7 +351,15 @@
  def _run_task_turns(agent, frame, history, context):
 -    from agent.skill_commands import build_preloaded_skills_prompt
 -    skills, loaded, missing = build_preloaded_skills_prompt(context['skills'], task_id=agent.session_id)
@@ -116,17 +116,18 @@ diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
 +    from agent.skill_commands import build_preloaded_skills_prompt
 +    from hermes_cli import kanban_db as kb, ace_sdlc_guard as guard
 +    from hermes_cli.kanban_db_connect import connect_closing
-+    from hermes_cli.ace_sdlc_runtime import worker_turn_context
++    from hermes_cli.ace_sdlc_runtime import worker_turn_context, managed_skill_identifiers
 +    with connect_closing(Path(context['db'])) as conn:
 +        managed = worker_turn_context(context, kb, guard, conn)
-+    skills, loaded, missing = build_preloaded_skills_prompt(context['skills'], task_id=agent.session_id)
++    identifiers = managed_skill_identifiers(context['skills'], agent.session_id) if managed is not None else context['skills']
++    skills, loaded, missing = build_preloaded_skills_prompt(identifiers, task_id=agent.session_id)
 +    if managed is not None and (missing or set(loaded) != set(context['skills'])):
 +        raise ValueError('ace_sdlc_mandatory_skills_unavailable')
 +    if missing and not loaded:
 +        raise ValueError('kanban_skills_unavailable')
 +    prompt = '\n\n'.join(p for p in (skills, context['context'], managed, frame['text']) if p)
      result = agent.run_conversation(prompt, conversation_history=history)
-@@ -376,8 +383,8 @@
+@@ -376,8 +384,8 @@
      from hermes_cli.kanban_db_connect import connect_closing
 -    def status():
 -        with connect_closing() as conn:
@@ -141,7 +142,7 @@ diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
 +        with connect_closing(Path(context['db'])) as conn:
 +            kb.block_task(conn, context['task_id'], reason=reason, expected_run_id=context['run_id'])
      def turn(prompt):
-@@ -385,3 +392,7 @@
+@@ -385,3 +393,7 @@
          result = agent.run_conversation(prompt, conversation_history=agent._session_db.get_messages_as_conversation(agent.session_id))
 -        return result.get('final_response', '')
 +        if managed is not None:

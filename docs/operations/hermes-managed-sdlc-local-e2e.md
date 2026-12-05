@@ -90,6 +90,8 @@ Use the existing typed policy/binding APIs to produce the authority, input,
 scope and catalog digests; never calculate approval from an untrusted model
 request and then treat it as owner authorization.
 
+The managed profile installer copies clean canonical ACE Skills and the pinned native review Skill into an owner-controlled native Skill directory. The actual native preloader verifies the installed files and resolves the exact selected copies; missing, changed or disabled required Skills deny the governed stage.
+
 Each assignment has phase, kind, request, authority, inputs, profile,
 workspace, branch, writes, gates (name to argv map), reviewer, reviewers,
 priority, max_runtime_seconds and max_retries. Request/authority/input fields
