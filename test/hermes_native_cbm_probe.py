@@ -274,9 +274,14 @@ def verify_refresh_status_contract():
 def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch):
     """Refresh and query one native project across uncommitted source changes."""
     from model_tools import handle_function_call
+    import psutil
+    import resource
+    import threading
+    import time
     from tools.terminal_tool import clear_session_cwd, record_session_cwd, terminal_tool
 
     fixture = checkout / "fixture.py"
+    binary = Path(binary).resolve(strict=True)
     original = fixture.read_bytes()
     original_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
     renamed = marker + "_renamed"
@@ -289,9 +294,55 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             "label": "Function", "format": "json",
         })
 
-    def refresh():
-        selected = bootstrap.refresh_workspace(binary, checkout, checkout)
-        assert selected == project, (selected, project)
+    def native_process_usage():
+        rss_bytes, cpu_seconds = 0, 0.0
+        for process in psutil.process_iter(("exe", "memory_info", "cpu_times")):
+            try:
+                if Path(process.info["exe"]).resolve() != binary:
+                    continue
+                rss_bytes += process.info["memory_info"].rss
+                cpu = process.info["cpu_times"]
+                cpu_seconds += cpu.user + cpu.system
+            except (OSError, psutil.Error, TypeError):
+                continue
+        return rss_bytes, cpu_seconds
+
+    def refresh(stage="native_refresh"):
+        stop_sampling = threading.Event()
+        sampled_rss = []
+
+        def sample_native_processes():
+            while not stop_sampling.is_set():
+                rss_bytes, _ = native_process_usage()
+                if rss_bytes:
+                    sampled_rss.append(rss_bytes)
+                stop_sampling.wait(0.02)
+
+        rss_before, native_cpu_before = native_process_usage()
+        child_cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        sampler = threading.Thread(target=sample_native_processes, daemon=True)
+        started = time.perf_counter()
+        sampler.start()
+        try:
+            selected = bootstrap.refresh_workspace(binary, checkout, checkout)
+            assert selected == project, (selected, project)
+        finally:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            stop_sampling.set()
+            sampler.join(timeout=1)
+        child_cpu_after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        rss_after, native_cpu_after = native_process_usage()
+        rss_peak = max(sampled_rss + [rss_before, rss_after])
+        child_cpu = ((child_cpu_after.ru_utime + child_cpu_after.ru_stime)
+                     - (child_cpu_before.ru_utime + child_cpu_before.ru_stime))
+        observations.append({
+            "stage": stage,
+            "refresh_elapsed_ms": round(elapsed_ms, 2),
+            "refresh_child_cpu_ms": round(child_cpu * 1000, 2),
+            "native_process_cpu_ms": round(max(0.0, native_cpu_after - native_cpu_before) * 1000, 2),
+            "native_process_peak_rss_bytes": rss_peak or None,
+        })
+        return selected
 
     def exact_source(symbol, expected):
         snippet = dispatch("get_code_snippet", {
@@ -325,13 +376,19 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         watch = status.get("watch")
         assert isinstance(watch, dict) and isinstance(watch.get("watched"), bool), status
         fields = ("watched", "strategy", "poll_interval_ms", "last_scan_at", "reason")
-        return {"stage": stage, "watch": {key: watch[key] for key in fields if key in watch}}
+        index_fields = ("status", "nodes", "edges", "indexed_at")
+        return {
+            "stage": stage,
+            "watch": {key: watch[key] for key in fields if key in watch},
+            "index_summary": {key: status[key] for key in index_fields if key in status},
+        }
 
     observations = [observe("initial")]
     assert contains_symbol(graph(marker), marker)
     assert not contains_symbol(graph(renamed), renamed)
     record_session_cwd(task, str(checkout))
     try:
+        refresh("no_op_before_edit")
         source = original.decode("utf-8")
         old_function = f"def {marker}():\n    return 1\n"
         new_function = f"def {renamed}():\n    return 2\n"
@@ -340,7 +397,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert old_function in source and old_call in source
         patch_source(old_function, new_function)
         patch_source(old_call, new_call)
-        refresh()
+        refresh("patch_rename")
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(renamed), renamed)
         current = callees()
@@ -356,13 +413,13 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert terminal_result.get("error") is None, terminal_result
         assert terminal_result.get("exit_code") == 0, terminal_result
         assert terminal_function in fixture.read_text(encoding="utf-8")
-        refresh()
+        refresh("terminal_generated_edit")
         exact_source(renamed, terminal_function)
         observations.append(observe("terminal_generated_edit"))
 
         patch_source(terminal_function, "")
         patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
-        refresh()
+        refresh("delete_and_update_caller")
         assert not contains_symbol(graph(renamed), renamed)
         assert renamed not in callees()
         exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
@@ -370,7 +427,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
 
         patch_source("def ace_fixture_caller():\n    return 3\n",
                      old_function + old_call)
-        refresh()
+        refresh("edit_then_revert")
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(renamed), renamed)
         assert marker in callees()
@@ -386,7 +443,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         run(["git", "add", "fixture.py"], cwd=checkout)
         run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
              "commit", "-qm", "alternate fixture branch"], cwd=checkout)
-        refresh()
+        refresh("branch_switch_to_alternate")
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(branched), branched)
         current = callees()
@@ -395,7 +452,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         observations.append(observe("branch_switch_to_alternate"))
 
         run(["git", "switch", "--detach", original_head], cwd=checkout)
-        refresh()
+        refresh("branch_switch_back")
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(branched), branched)
         current = callees()
