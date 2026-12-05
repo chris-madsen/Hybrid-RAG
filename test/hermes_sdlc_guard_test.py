@@ -164,6 +164,12 @@ class GuardTest(unittest.TestCase):
         with sqlite3.connect(self.db) as other:
             with self.assertRaises(g.Denied): g.attach(other,self.db)
 
+    def test_unsealed_governed_board_denied(self):
+        db = Path(self.tmp.name) / "unsealed.db"
+        with sqlite3.connect(db) as other:
+            other.executescript("CREATE TABLE tasks(tenant TEXT); INSERT INTO tasks VALUES ('ace-sdlc:test')")
+            with self.assertRaises(g.Denied): g.attach(other, db)
+
     def test_ordinary_board_unchanged(self):
         db=Path(self.tmp.name)/'ordinary.db'
         with sqlite3.connect(db) as other:
