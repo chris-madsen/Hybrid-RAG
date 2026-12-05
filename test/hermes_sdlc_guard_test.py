@@ -1,0 +1,175 @@
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integrations/hermes/ace-sdlc-guard'))
+import ace_sdlc_guard as g
+
+
+class GuardTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / 'kanban.db'
+        self.conn = sqlite3.connect(self.db, isolation_level=None)
+        self.addCleanup(self.conn.close)
+        c = self.conn
+        columns = ','.join(f'{key} ' + ('INTEGER' if key == 'goal_mode' else 'TEXT') for key in g.FROZEN if key != 'id')
+        c.executescript(f'''CREATE TABLE tasks(id TEXT PRIMARY KEY, {columns}, status TEXT,
+            assignee TEXT, current_run_id INTEGER, claim_lock TEXT);
+            CREATE TABLE task_links(parent_id TEXT, child_id TEXT);
+            CREATE TABLE task_runs(id INTEGER PRIMARY KEY, task_id TEXT, status TEXT, claim_lock TEXT, profile TEXT);
+            CREATE TABLE task_events(id INTEGER PRIMARY KEY, task_id TEXT, run_id INTEGER, kind TEXT, payload TEXT, created_at INTEGER);
+            INSERT INTO tasks(id,status,assignee,goal_mode,workspace_kind,workspace_path,branch_name)
+            VALUES ('p','ready','impl',0,'worktree','/test/p','wt/p'),('c','todo','impl',0,'worktree','/test/c','wt/c');
+            INSERT INTO task_links VALUES ('p','c');''')
+        card = dict(phase='phase1', stage='I', implementer='impl', reviewer='review',
+                    reviewers=['independent'], source_sha='a'*40, gates={'unit':['pytest','-q']})
+        self.m = dict(schema=g.SCHEMA, board='unique-board', graph=g.graph_digest(c), policy='b'*64,
+                      inputs='c'*64, executors=['trusted'], cards={'p':card, 'c':dict(card,phase='phase2')})
+        self.write(g.manifest_path(self.db), self.m)
+        g.receipt_path(self.db,'p','done').parent.mkdir(mode=0o700)
+        g.seal_board(c,self.db)
+
+    def write(self,path,value):
+        path.write_text(json.dumps(value)); path.chmod(0o600)
+
+    def status(self,task='p'):
+        return self.conn.execute('SELECT status FROM tasks WHERE id=?',(task,)).fetchone()[0]
+
+    def reject(self,sql,params=()):
+        before=self.conn.execute('SELECT * FROM tasks ORDER BY id').fetchall()
+        with self.assertRaises(sqlite3.DatabaseError): self.conn.execute(sql,params)
+        self.assertEqual(self.conn.execute('SELECT * FROM tasks ORDER BY id').fetchall(),before)
+        self.assertEqual(self.status('c'),'todo')
+
+    def claim(self, role='impl', run=1):
+        self.conn.execute("UPDATE tasks SET status='running',current_run_id=?,claim_lock=? WHERE id='p'",(run,'lock'+str(run)))
+        self.conn.execute("INSERT INTO task_runs VALUES (?,'p','running',?,?)",(run,'lock'+str(run),role))
+
+    def receipt(self, action, attempt=1, **overrides):
+        run=attempt
+        card=self.m['cards']['p']; claim='lock'+str(run)
+        snap=dict(schema=g.SCHEMA, manifest=g.digest(self.m), board=self.m['board'],task='p',phase=card['phase'],
+                  stage=card['stage'],action=action,run=run,claim=g.digest(claim),event=None,source_sha=card['source_sha'],
+                  policy=self.m['policy'],inputs=self.m['inputs'],checked_sha='d'*40,tree_sha='e'*40)
+        r=dict(snap,snapshot=g.digest(snap),executor='trusted',environment='isolated',timestamp=1,artifact='f'*64,
+               verdict='PASS',checks={'unit':{'command':['pytest','-q'],'exit':0,'artifact':'f'*64}},
+               reviews={k:dict(verdict='PASS',sha='d'*40,reviewer='independent',artifact='f'*64)
+                        for k in ('BUILD','ARCH','SEC','PLAN')})
+        r.update(overrides)
+        if action != 'resume':
+            # Invalid verdict/check/reviewer cases must fail even at publication.
+            if not overrides:
+                g.publish_evidence(self.conn,self.db,'p',action,snap,r)
+            else:
+                with self.assertRaises((g.Denied, KeyError)):
+                    g.publish_evidence(self.conn,self.db,'p',action,snap,r)
+                self.write(g.receipt_path(self.db,'p',action+'-snapshot'),snap)
+                self.write(g.receipt_path(self.db,'p',action),r)
+        return snap,r
+
+    def to_review(self):
+        self.claim();self.receipt('review')
+        self.conn.execute("UPDATE tasks SET status='review',assignee='review',claim_lock=NULL,current_run_id=NULL WHERE id='p'")
+        self.claim('review',2)
+
+    def test_graph_and_policy_frozen(self):
+        for sql in ("UPDATE tasks SET status='archived' WHERE id='p'", "DELETE FROM tasks WHERE id='p'",
+                    "DELETE FROM task_links", "UPDATE task_links SET parent_id='c'", "INSERT INTO task_links VALUES ('c','p')",
+                    "UPDATE tasks SET goal_mode=1 WHERE id='p'", "UPDATE tasks SET body='weaken' WHERE id='p'",
+                    "UPDATE tasks SET workspace_path='/other' WHERE id='p'",
+                    "UPDATE tasks SET assignee='admin' WHERE id='p'", "UPDATE tasks SET status='ready' WHERE id='c'"):
+            with self.subTest(sql=sql): self.reject(sql)
+
+    def test_direct_and_missing_evidence(self):
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        self.claim();self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        self.reject("UPDATE tasks SET status='review',assignee='review' WHERE id='p'")
+        self.receipt('done');self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_invalid_receipts(self):
+        self.to_review()
+        for change in (dict(verdict='FAIL'),dict(run=1),dict(board='other'),dict(policy='0'*64),
+                       dict(checked_sha='0'*40),dict(executor='worker'),dict(checks={}),
+                       dict(checks={'unit':dict(command=['pytest','-q'],exit=1,artifact='f'*64)}),
+                       dict(reviews={}),dict(reviews={k:dict(verdict='PASS',sha='d'*40,reviewer='impl',artifact='f'*64)
+                                     for k in ('BUILD','ARCH','SEC','PLAN')})):
+            with self.subTest(change=change):
+                self.receipt('done',2,**change);self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_snapshot_changed_and_manifest_missing(self):
+        self.to_review();snap,_=self.receipt('done',2)
+        self.write(g.receipt_path(self.db,'p','done-snapshot'),dict(snap,checked_sha='9'*40))
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        self.receipt('done',2);g.manifest_path(self.db).unlink()
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_valid_completion_and_successor(self):
+        self.to_review();self.receipt('done',2)
+        self.conn.execute("UPDATE tasks SET status='done',claim_lock=NULL WHERE id='p'")
+        self.assertEqual(self.status(),'done');self.assertEqual(self.status('c'),'todo')
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],2)
+        self.conn.execute("UPDATE tasks SET status='ready' WHERE id='c'")
+        self.assertEqual(self.status('c'),'ready')
+        with self.assertRaises(sqlite3.DatabaseError):self.conn.execute("UPDATE tasks SET status='todo' WHERE id='p'")
+
+    def test_direct_connection_without_udf(self):
+        with sqlite3.connect(self.db) as other:
+            with self.assertRaises(sqlite3.DatabaseError):other.execute("UPDATE tasks SET status='done' WHERE id='p'")
+        self.assertEqual(self.status(),'ready')
+
+    def test_owner_resume_required(self):
+        self.conn.execute("UPDATE tasks SET status='blocked' WHERE id='p'")
+        self.conn.execute("INSERT INTO task_events(id,task_id) VALUES (1,'p')")
+        self.reject("UPDATE tasks SET status='ready' WHERE id='p'")
+        self.reject("UPDATE tasks SET status='todo' WHERE id='p'")
+        snap,r=self.receipt('resume');snap.update(run=None,claim=g.digest(None),event=1)
+        r.update(snap,snapshot=g.digest(snap),owner_authorized=True)
+        g.publish_evidence(self.conn,self.db,'p','resume',snap,r)
+        self.conn.execute("UPDATE tasks SET status='ready' WHERE id='p'")
+        self.conn.execute("UPDATE tasks SET status='blocked' WHERE id='p'")
+        self.conn.execute("INSERT INTO task_events(task_id) VALUES ('p')")
+        self.reject("UPDATE tasks SET status='ready' WHERE id='p'")
+
+    def test_review_rework_rejects_stale_receipt(self):
+        self.to_review();self.receipt('done',2)
+        self.conn.execute("UPDATE tasks SET status='ready',assignee='impl',claim_lock=NULL,current_run_id=NULL WHERE id='p'")
+        self.claim('impl',3);self.receipt('review',3)
+        self.conn.execute("UPDATE tasks SET status='review',assignee='review',claim_lock=NULL,current_run_id=NULL WHERE id='p'")
+        self.claim('review',4);self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_unprotected_receipt(self):
+        self.to_review();self.receipt('done',2)
+        g.receipt_path(self.db,'p','done').chmod(0o644)
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+
+    def test_revocation_and_transaction_rollback(self):
+        self.to_review();snap,r=self.receipt('done',2)
+        g.publish_evidence(self.conn,self.db,'p','done',snap,r)
+        g.revoke_evidence(self.conn,self.db,'p','done')
+        self.reject("UPDATE tasks SET status='done' WHERE id='p'")
+        g.publish_evidence(self.conn,self.db,'p','done',snap,r)
+        self.conn.execute("BEGIN IMMEDIATE")
+        self.conn.execute("UPDATE tasks SET status='done' WHERE id='p'")
+        self.conn.rollback()
+        self.assertEqual(self.status(),'running')
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM task_events WHERE kind='ace_sdlc_admitted'").fetchone()[0],1)
+
+    def test_missing_trigger_fails_reconnect(self):
+        self.conn.execute("DROP TRIGGER ace_sdlc_tasks_delete")
+        with sqlite3.connect(self.db) as other:
+            with self.assertRaises(g.Denied): g.attach(other,self.db)
+
+    def test_ordinary_board_unchanged(self):
+        db=Path(self.tmp.name)/'ordinary.db'
+        with sqlite3.connect(db) as other:
+            g.attach(other,db);self.assertFalse(g.is_sealed(other))
+            other.executescript("CREATE TABLE tasks(id TEXT,status TEXT);INSERT INTO tasks VALUES ('p','ready');UPDATE tasks SET status='done'")
+            self.assertEqual(other.execute('SELECT status FROM tasks').fetchone()[0],'done')
+
+
+if __name__ == '__main__': unittest.main()
