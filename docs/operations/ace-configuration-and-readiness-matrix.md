@@ -1,6 +1,6 @@
 # ACE configuration and readiness matrix
 
-**Source baseline:** `main@68b0ad3539303126555ad122a944bfbea8b5f7dd` after PR #442. The native Hermes/CBM migration is integrated as an implementation candidate. Configuration, local probes and code presence do not certify a production source boundary, provider route or accepted task outcome. See [current architecture](current-architecture.md) and [ADR-021](../references/ADR-021-bifrost-single-gateway-ace-context-service.md).
+**Source baseline:** `main@3866c67889df6b569d9eac490e155d62def61c7a` after the integrated PR #485. The native Hermes/CBM migration is integrated as an implementation candidate. Configuration, local probes and code presence do not certify a production source boundary, provider route or accepted task outcome. See [current architecture](current-architecture.md) and [ADR-021](../references/ADR-021-bifrost-single-gateway-ace-context-service.md).
 
 ## Active capability boundaries
 
@@ -52,7 +52,7 @@ The Harbor Hermes adapter requires `ACE_AGENT_GATEWAY_BASE_URL` to point to the 
 
 A missing provider-native token counter or context-window value is **UNKNOWN telemetry**, not zero usage, a guessed token ceiling, or a successful economics result. The existing feedback collector writes redacted `agent-loop-evidence.json` as diagnostic/candidate evidence; it does not attest native CBM activation, source scope, host execution or independent task acceptance. Historical feedback treatments must be requalified for distinct native-CBM activation before using them for C08.
 
-Real C03–C05 public synthetic subscriber probes are owner-authorized only under the verified per-physical-send guard, exact approved provider/model/destination, source/data policy and `store:false`; ordinary generation and external C06–C08 acceptance are separately gated. At the current native-CBM acceptance baseline, full real C07 Hermes/Harbor trials and C08 release acceptance remain NOT_RUN for the new native-CBM treatment; A10 is BLOCKED until treatment distinction is proven. Earlier live or offline evidence does not establish these gates.
+Owner-authorized local C03–C08 trials use the existing per-physical-send guard, configured provider/model/destination, source/data policy and `store:false`. PR #485 removed the unconditional NCBM-A10 startup block and added actual native treatment activation; the dedicated OAuth lifecycle is reused for serial local trials. Full C07 and C08 live acceptance remains NOT_RUN for the integrated source. Prove actual treatment distinction and quality/usage during evaluation, not as a prerequisite to attempting the first local smoke. Earlier offline evidence does not establish production acceptance.
 
 ## Documents and memory
 
@@ -62,8 +62,8 @@ Graphiti/FalkorDB remains local-first target architecture. The current runtime r
 
 ## G11 status and operational checks
 
-PR #442 integrates native bootstrap, workspace routing, upstream CBM guidance hooks and byte-bound policy admission. The additional CBM-first pre/post tool controller is diagnostic-only; the current installer does not activate it. The integrated review records host CI passes for native lifecycle/admission probes at their tested revisions, plus remaining failures and exact-head follow-up work. Re-read hosted checks at the exact source SHA before citing them. Native profile activation, actual model-selected CBM use, complete workspace/path isolation, final provider-wire behavior, live Hermes outcome, streaming/cancellation and distinct-treatment Harbor economics are not all accepted.
+PR #442 and the integrated follow-ups in #485 provide native bootstrap, workspace routing, upstream CBM guidance hooks, byte-bound policy admission and the paired Harbor runner. The additional CBM-first pre/post tool controller is diagnostic-only; the current installer does not activate it. The integrated review records host CI passes for native lifecycle/admission probes at their tested revisions, plus remaining failures and exact-head follow-up work. Re-read hosted checks at the exact source SHA before citing them. Native profile activation, actual model-selected CBM use, complete workspace/path isolation, final provider-wire behavior, live Hermes outcome, streaming/cancellation and distinct-treatment Harbor economics are not all accepted.
 
-C03-C05 provider/source-policy evidence, C06 streaming, C07 live agent behavior and C08 Harbor quality/economics remain distinct gates. The integrated review marks A10 blocked until Harbor proves distinct baseline/native-CBM treatments. No 5x reduction or production readiness is claimed.
+C03-C05 provider/source-policy evidence, C06 streaming, C07 live agent behavior and C08 Harbor quality/economics remain distinct acceptance criteria. The historical integrated review predates the #485 activation and startup fixes; keep its observations as historical evidence. Do not block owner-authorized local trials on production certification. No 5x reduction or production readiness is claimed.
 
 For exact commands and current task state, use the [G11 acceptance tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md), [native integration review](../reviews/2026-12-04-ncbm-integrated-review.md), and [testing strategy](testing-strategy.md). Historical automatic-projection tests and receipts do not certify the native CBM architecture.
