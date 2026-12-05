@@ -144,7 +144,7 @@ Configure the following baseline in GitHub Settings → Branches (classic rule f
 | `bifrost-connector` | Go connector tests and vet when applicable |
 | `Build pinned Bifröst ACE plugin` | Pinned Go plugin build when applicable |
 
-The architecture audits run on every PR. The other listed jobs belong to workflows that run on every ordinary PR; language-specific jobs use job-level conditions and may legitimately be skipped when the successful scope classifier determines they are irrelevant. A skipped job is not evidence that its tests ran. A failed scope classifier must block merging.
+The architecture audits create a check on every PR. Ordinary prose-only changes audit only their changed documentation; unrelated pre-existing implementation findings do not block them. Mixed changes retain the full implementation audits. The other listed jobs belong to workflows that run on every ordinary PR; language-specific jobs use job-level conditions and may legitimately be skipped when the successful scope classifier determines they are irrelevant. A skipped job is not evidence that its tests ran. A failed scope classifier must block merging.
 
 Do not add a workflow-level path-filtered check as an unconditional required check: a missing status can prevent unrelated PRs from merging. The dedicated native CBM regression, provider E2E, scheduled/manual full and advisory workflows retain their existing scopes. Their applicable failures must be resolved or explicitly reported; they are not part of this initial hosted required-check list. Do not weaken these workflows to obtain a passing merge status.
 

@@ -2,9 +2,9 @@
 // Repo-wide inventory and regression gate for rejected agent-invoked tool protocol.
 // Construct the obsolete token rather than embedding it in the guard source itself.
 import { execFileSync } from 'node:child_process';
-import { isAdvisoryDocumentation, readAuditPathBytes } from './read-audit-path.mjs';
+import { isAdvisoryDocumentation, readAuditPathBytes, selectAuditPaths } from './read-audit-path.mjs';
 const removed = String.fromCharCode(109, 99, 112);
-const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+const paths = selectAuditPaths(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean));
 const results = [];
 const matcher = new RegExp(removed, 'gi');
 // Codebase Memory is a THIRD-PARTY native code-index CLI, not the retired

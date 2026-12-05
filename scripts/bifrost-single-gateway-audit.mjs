@@ -4,8 +4,8 @@
 // This checks maintained implementation and operational guidance. Historical
 // ADRs, dated research and archival OpenSpec plans retain their original record.
 import { execFileSync } from 'node:child_process';
-import { isAdvisoryDocumentation, readAuditPathBytes } from './read-audit-path.mjs';
-const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+import { isAdvisoryDocumentation, readAuditPathBytes, selectAuditPaths } from './read-audit-path.mjs';
+const tracked = selectAuditPaths(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean));
 const active = (path) => [
   'src/', 'test/', 'scripts/', 'typespec/', 'integrations/', 'infra/',
   '.github/workflows/', 'docs/operations/', 'docs/architecture/',

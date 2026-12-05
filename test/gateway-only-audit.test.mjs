@@ -229,3 +229,45 @@ test('prose findings are advisory even in mixed changes; executable and authorit
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('documentation-only PRs do not inherit unrelated implementation audit failures', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-doc-scope-'));
+  const scripts = [script, resolve('scripts/bifrost-single-gateway-audit.mjs'),
+    resolve('scripts/reviewable-pr-policy-audit.mjs')];
+  const body = [retiredToken, retiredGatewayToken, ['dr', 'aft'].join('')].join(' ') + '\n';
+  const git = (...args) => {
+    const result = exec('git', args, root);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (message) => { git('add', '-A'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  try {
+    git('init', '--quiet'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+    for (const dir of ['src', 'docs/operations', '.agents']) mkdirSync(join(root, dir), {recursive: true});
+    writeFileSync(join(root, '.agents/matt-pocock-skills-v1.3.2-manifest.json'), '{"schemaVersion":1,"files":[]}');
+    writeFileSync(join(root, 'src/legacy.txt'), body);
+    const base = commit('unrelated preexisting source finding');
+    writeFileSync(join(root, 'docs/operations/note.md'), body);
+    const docs = commit('prose only');
+    const verify = (head, expected) => {
+      for (const audit of scripts) {
+        const run = spawnSync(process.execPath, [audit], {cwd: root, encoding: 'utf8',
+          env: {...process.env, ACE_AUDIT_PR_BASE_SHA: base, ACE_AUDIT_PR_HEAD_SHA: head}});
+        assert.equal(run.status, expected, run.stderr || run.stdout);
+      }
+    };
+    verify(docs, 0);
+    writeFileSync(join(root, 'src/new.txt'), body);
+    const mixed = commit('mixed source change');
+    verify(mixed, 1);
+    git('reset', '--hard', docs);
+    // A mode change or rename out of a source tree is not documentation-only.
+    chmodSync(join(root, 'docs/operations/note.md'), 0o755);
+    verify(commit('executable mode'), 1);
+    git('reset', '--hard', docs);
+    git('mv', 'src/legacy.txt', 'docs/operations/moved.md');
+    // Keep an independent runtime finding so a full audit is observable.
+    writeFileSync(join(root, 'src/another.txt'), body);
+    verify(commit('rename from source'), 1);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});

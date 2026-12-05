@@ -3,10 +3,10 @@
 // This is a read-only repo audit: no dependency on a hosted GitHub session.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { isAdvisoryDocumentation, readAuditPathBytes } from './read-audit-path.mjs';
+import { isAdvisoryDocumentation, readAuditPathBytes, selectAuditPaths } from './read-audit-path.mjs';
 
-const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
-  .split('\0').filter(Boolean);
+const files = selectAuditPaths(execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
+  .split('\0').filter(Boolean));
 // The pinned upstream Matt Pocock skill files are immutable, verified separately
 // by Git-blob and SHA-256 provenance. Do not rewrite their original vocabulary.
 const manifest = JSON.parse(readFileSync('.agents/matt-pocock-skills-v1.3.2-manifest.json', 'utf8'));
