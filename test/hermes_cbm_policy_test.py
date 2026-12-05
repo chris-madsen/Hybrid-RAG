@@ -60,6 +60,29 @@ class PolicyTest(unittest.TestCase):
         self.finish("reuse")
         self.assertTrue(self.blocked())
 
+    def test_confirmed_foreign_refusal_is_complete_but_not_discovery(self):
+        for tool, status, changed, expected in (
+            (SEARCH, "blocked", False, True),
+            (PREFIX + "index_status", "blocked", False, True),
+            (SEARCH, "ok", False, False),
+            (SEARCH, "cancelled", False, False),
+            (SEARCH, "blocked", True, False),
+            (SEARCH, None, False, False),
+        ):
+            with self.subTest(tool=tool, status=status, changed=changed):
+                events = []
+                policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
+                policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+                args = {**NATIVE, "project": "p-right"}
+                self.assertEqual(policy.before(tool, args, **self.ids("native"))["action"], "block")
+                if status is not None:
+                    policy.after(tool, {**args, "project": "other"} if changed else args,
+                                 '{"error":"bound project"}', status, **self.ids("native"))
+                summary = policy.close_turn("s-left", "t-left", "turn-1")
+                self.assertEqual(summary["observation_complete"], expected)
+                self.assertFalse(summary["native_attempt_observed"])
+                self.assertEqual("foreign_project_blocked" in [event["outcome"] for event in events], expected)
+
     def test_outage_and_unknown_errors(self):
         self.start("error")
         self.finish("error", result='{"error":"unavailable"}', status="error")

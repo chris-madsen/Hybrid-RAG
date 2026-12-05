@@ -278,12 +278,20 @@ class CbmFirstPolicy:
             if tool_name.startswith(_PREFIX) and "project" in args and args["project"] != scope["project"]:
                 self._event(key, tool_call_id, "foreign_project", api_request_id)
                 if self.mode == "control":
+                    # Track a known refusal through the same terminal hook.
+                    # A blocked call must not earn discovery credit, but a
+                    # confirmed refusal is complete evidence.
+                    identity = _identity(args)
+                    if fresh and valid_request and identity is not None:
+                        scope["pending"][tool_call_id] = (tool_name, identity, api_request_id, "foreign_block")
+                    else:
+                        scope["observation_failed"] = True
                     return {"action": "block", "message": "Native discovery must use the bound project."}
                 return None
             if _native_discovery(tool_name, args) and args.get("project") == scope["project"]:
                 identity = _identity(args)
                 if fresh and identity is not None and valid_request:
-                    scope["pending"][tool_call_id] = (tool_name, identity, api_request_id)
+                    scope["pending"][tool_call_id] = (tool_name, identity, api_request_id, "discovery")
                 else:
                     self._event(key, tool_call_id, "ambiguous_native_call", api_request_id)
                 return None
@@ -327,12 +335,21 @@ class CbmFirstPolicy:
                 self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             pending = scope["pending"].pop(tool_call_id, None)
+            if pending is not None and pending[3] == "foreign_block":
+                identity = _identity(args) if isinstance(args, dict) else None
+                if (identity is not None
+                        and pending == (tool_name, identity, api_request_id, "foreign_block")
+                        and status == "blocked"):
+                    self._event(key, tool_call_id, "foreign_project_blocked", api_request_id)
+                else:
+                    self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
+                return
             if not isinstance(tool_name, str) or not isinstance(args, dict) or not _native_discovery(tool_name, args):
                 if pending is not None:
                     self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             identity = _identity(args)
-            if (identity is None or pending != (tool_name, identity, api_request_id)
+            if (identity is None or pending != (tool_name, identity, api_request_id, "discovery")
                     or args.get("project") != scope["project"]):
                 self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
