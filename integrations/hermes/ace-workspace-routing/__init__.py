@@ -453,7 +453,7 @@ def load_native_bootstrap():
     return module
 
 
-def install_execution_binding(root, endpoint, key, *, native_binary=None):
+def install_execution_binding(root, endpoint, key, *, native_binary=None, managed=None):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
     from gateway import session_kanban
@@ -466,8 +466,15 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
     native = load_native_bootstrap() if native_binary else None
     if native is not None:
         native_binary = native.verify_binary(native_binary)
+    if managed is not None:
+        if (native is None or not isinstance(managed, dict)
+                or set(managed) != {"workspace", "branch"}):
+            raise RuntimeError("ACE_HERMES_KANBAN_DEDICATED_PROFILE_REQUIRED")
+        managed = dict(managed)
+        managed_checkout_selector(root, managed["workspace"], managed["branch"])
     binding_id = (str(root), endpoint, hashlib.sha256(key).digest(),
-                  str(native_binary) if native_binary else None)
+                  str(native_binary) if native_binary else None,
+                  None if managed is None else (managed["workspace"], managed["branch"]))
     existing = getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
     if existing is not None:
         if existing == binding_id:
@@ -482,17 +489,18 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
                                      get_task=kanban_db.get_task)
 
     def verify_managed_turn(session, selector, child, backend):
-        managed = _KANBAN_SCOPE.get()
-        if managed is None:
+        frame_binding = _KANBAN_SCOPE.get()
+        if frame_binding is None:
             # Ambient worker markers can deny, but never authorize a turn.
-            if os.environ.get("HERMES_KANBAN_TASK"):
+            if managed is not None or os.environ.get("HERMES_KANBAN_TASK"):
                 raise RuntimeError("ACE_HERMES_KANBAN_FRAME_REQUIRED")
             return
-        expected_session, context = managed
+        expected_session, context = frame_binding
         if session != expected_session or child or backend not in {"local", "docker"}:
             raise RuntimeError("ACE_HERMES_KANBAN_TURN_SCOPE_MISMATCH")
         if live_selector(context) != selector:
             raise RuntimeError("ACE_HERMES_KANBAN_CHECKOUT_MISMATCH")
+        native.managed_profile_environment(native_binary, Path(context["workspace"]))
 
     native_managed_turn = session_kanban._run_task_turns
 
@@ -510,7 +518,11 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
             binding = {name: context[name] for name in fields}
         except KeyError as exc:
             raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID") from exc
+        if (managed is None or managed["workspace"] != binding["workspace"]
+                or managed["branch"] != binding["branch"]):
+            raise RuntimeError("ACE_HERMES_KANBAN_DEDICATED_PROFILE_REQUIRED")
         live_selector(binding)
+        native.managed_profile_environment(native_binary, Path(binding["workspace"]))
         token = _KANBAN_SCOPE.set((session, binding))
         try:
             return native_managed_turn(agent, frame, history, context)
@@ -571,7 +583,11 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None):
         try:
             if native is not None:
                 checkout = bound_checkout({"task_id": task, "session_id": session})
-                native.refresh_workspace(native_binary, root, checkout)
+                if _KANBAN_SCOPE.get() is not None:
+                    environment = native.managed_profile_environment(native_binary, checkout)
+                    native.refresh_workspace(native_binary, checkout, checkout, environment=environment)
+                else:
+                    native.refresh_workspace(native_binary, root, checkout)
             return native_turn(*args, **kwargs)
         finally:
             _SCOPE.reset(token)
@@ -644,4 +660,4 @@ def register(ctx):
     verify_source(source)
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
     install_execution_binding(config["root"], config["endpoint"], workspace_routing_key(read_key(config["keyFile"]), config["workspaceId"], config["root"]),
-                              native_binary=config.get("nativeCbmBinary"))
+                              native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"))
