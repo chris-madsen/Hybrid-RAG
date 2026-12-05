@@ -138,6 +138,56 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("native_attempt", [x["outcome"] for x in self.events])
         self.assertFalse(self.blocked())
 
+    def test_search_graph_selectors_follow_pinned_argument_types(self):
+        for selector in (
+            {"name_pattern": "fixture"}, {"query": "fixture"},
+            {"semantic_query": ["fixture", "caller"]}, {"kind": "Deployment"},
+            {"namespace": "default"}, {"exclude_entry_points": True},
+            {"max_degree": 0}, {"min_degree": 0},
+        ):
+            with self.subTest(selector=selector):
+                self.assertTrue(module._native_discovery(SEARCH, {**selector, "project": "p-left"}))
+        for selector in (
+            {}, {"limit": 1}, {"name_pattern": 12}, {"query": "  "},
+            {"semantic_query": []}, {"semantic_query": "fixture"},
+            {"semantic_query": ["fixture", 7]}, {"semantic_query": [" "]},
+            {"exclude_entry_points": False}, {"exclude_entry_points": "true"},
+            {"max_degree": None}, {"max_degree": False}, {"max_degree": -1},
+            {"min_degree": "0"}, {"min_degree": 1.5},
+        ):
+            with self.subTest(selector=selector):
+                self.assertFalse(module._native_discovery(SEARCH, {**selector, "project": "p-left"}))
+
+    def test_nonqualifying_selector_does_not_earn_fallback_credit(self):
+        for selector in ({"max_degree": None}, {"name_pattern": 12}, {"query": "  "}):
+            with self.subTest(selector=selector):
+                events = []
+                policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
+                policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+                args = {**selector, "project": "p-left"}
+                self.assertIsNone(policy.before(SEARCH, args, **self.ids("native")))
+                policy.after(SEARCH, args, OK, "ok", **self.ids("native"))
+                response = policy.before("search_files", BROAD, **self.ids("broad"))
+                self.assertEqual(response["action"], "block")
+                self.assertFalse(any(event["outcome"] == "native_attempt" for event in events))
+
+    def test_non_entry_point_selector_earns_native_attempt(self):
+        args = {"project": "p-left", "exclude_entry_points": True}
+        self.start(args=args)
+        self.finish(args=args)
+        self.assertFalse(self.blocked())
+        self.assertEqual(self.events[-1]["outcome"], "fallback_native_attempt")
+
+    def test_text_selector_requires_nonblank_string(self):
+        for name, key in (("search_code", "pattern"), ("query_graph", "query"),
+                          ("trace_path", "function_name")):
+            tool = PREFIX + name
+            self.assertTrue(module._native_discovery(tool, {key: "fixture"}))
+            for invalid in ("", " ", True, 12, ["fixture"]):
+                with self.subTest(tool=name, value=invalid):
+                    self.assertFalse(module._native_discovery(tool, {key: invalid}))
+        self.assertTrue(module._native_discovery(PREFIX + "get_architecture", {"project": "p-left"}))
+
     def test_pinned_search_code_result_modes_and_budget_floor(self):
         # CBM v0.12.1 native renderer:14713-14720, 14801-14857,
         # 14927-14935 and 15117-15168. These are minimal header

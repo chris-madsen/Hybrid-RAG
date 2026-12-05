@@ -53,17 +53,30 @@ def _native_discovery(tool, args):
     name = tool[len(_PREFIX):]
     if name not in _DISCOVERY:
         return False
+    # Only an explicit, typed discovery selector earns attempt credit.
+    # This is not a relevance classifier or a replacement for upstream
+    # argument validation. An unfiltered native listing is still allowed.
+    def text_arg(key):
+        value = args.get(key)
+        return isinstance(value, str) and bool(value.strip())
+
     if name == "search_graph":
-        return any(args.get(key) for key in ("query", "name_pattern", "qn_pattern",
-                                              "file_pattern", "semantic_query", "label",
-                                              "kind", "namespace", "relationship")) or any(
-            key in args for key in ("min_degree", "max_degree"))
+        semantic = args.get("semantic_query")
+        semantic_selector = (isinstance(semantic, list) and bool(semantic)
+                             and all(isinstance(item, str) and item.strip() for item in semantic))
+        return (any(text_arg(key) for key in ("query", "name_pattern", "qn_pattern",
+                                              "file_pattern", "label", "kind", "namespace",
+                                              "relationship"))
+                or semantic_selector
+                or args.get("exclude_entry_points") is True
+                or any(type(args.get(key)) is int and args[key] >= 0
+                       for key in ("min_degree", "max_degree")))
     if name == "search_code":
-        return bool(args.get("pattern"))
+        return text_arg("pattern")
     if name == "query_graph":
-        return bool(args.get("query"))
+        return text_arg("query")
     if name == "trace_path":
-        return bool(args.get("function_name"))
+        return text_arg("function_name")
     return True
 
 
