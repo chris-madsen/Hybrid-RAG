@@ -23,7 +23,7 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 
 - Code changes to one image input set do not rebuild or publish the other image. Unknown changed paths fail closed until classified.
 - A main image publish can take several minutes to be reconciled because the digest update must pass through an ordinary required-check PR.
-- The GitHub App ID/private key and GHCR package visibility are repository setup prerequisites. They are never committed. Public pull access is required for the initial local target unless a future target explicitly provisions registry credentials through OpenBao.
+- The GitHub App ID variable, App private-key secret and GHCR package visibility are repository setup prerequisites. The ID is not a credential; the private key is never committed. Public pull access is required for the initial local target unless a future target explicitly provisions registry credentials through OpenBao.
 - Static seal material is protected at rest by the host systemd credential mechanism; root or equivalent host compromise remains inside the accepted trust boundary.
 - Flux and the k3s Helm controller may coexist because they use different API groups. Operations must qualify resources where short names are ambiguous.
 - Declarative manifests and local contract tests do not establish that OpenBao was initialized, Flux adopted the live cluster, data was recovered, or the ACE retrieval/provider path is production-ready.
