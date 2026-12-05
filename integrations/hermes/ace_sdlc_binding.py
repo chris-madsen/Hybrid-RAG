@@ -38,6 +38,10 @@ def token(value):
     return type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value) is not None
 
 
+def gate_id(value):
+    return type(value) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}", value) is not None
+
+
 def token_list(values):
     return (type(values) is list and all(token(v) for v in values)
             and len(set(values)) == len(values))
@@ -231,7 +235,7 @@ def prepare_projection(reports, assignments, *, source_sha, policy_digest,
                 and positive_int(a.max_retries), "INVALID_ATTEMPT_LIMIT")
         workspaces.append(a.workspace)
         branches.add(a.branch)
-        require(type(a.gates) is tuple and all(type(g) is tuple and len(g) == 2 and token(g[0])
+        require(type(a.gates) is tuple and all(type(g) is tuple and len(g) == 2 and gate_id(g[0])
                 and type(g[1]) is tuple and g[1] and all(type(v) is str and v and "\x00" not in v
                 for v in g[1]) for g in a.gates), "INVALID_GATE_COMMANDS")
         gates = {name: list(argv) for name, argv in a.gates}
@@ -287,15 +291,23 @@ def guard_manifest(prepared, *, expected_binding_digest, board, graph_digest,
             "cards": {native_ids[pid]: card for pid, card in binding["cards"].items()}}
 
 
-def check_activation(assignment, current_inputs, observations, *, current_authority,
-                     budget_exhausted=False):
-    """Recheck the scoped policy at activation; never grant a native claim."""
-    require(type(assignment) is Assignment, "INVALID_ASSIGNMENT")
+def check_activation(prepared, assignment, current_inputs, observations, *,
+                     expected_binding_digest, current_authority, budget_exhausted=False):
+    """Check policy readiness for the exact prepared card, not native admission."""
+    require(type(prepared) is PreparedProjection and type(assignment) is Assignment
+            and hex_id(expected_binding_digest)
+            and prepared.binding_digest == expected_binding_digest, "PROJECTION_BINDING_MISMATCH")
+    binding, projection = prepared.binding, prepared.projection
+    require(binding["projection"] == prepared.projection_digest, "ALTERED_PROJECTION")
+    card = binding["cards"].get(assignment.phase)
+    require(card is not None and type(assignment.route) is RouteManifest
+            and card["route_digest"] == assignment.route.digest,
+            "ACTIVATION_ROUTE_MISMATCH")
+    expected = {"code": Stage.I, "verify": Stage.V}.get(assignment.kind)
+    require(expected is not None and assignment.route.selected == (expected,)
+            and card["stage"] == expected.value, "ASSIGNMENT_ROUTE_SCOPE")
     result = next_stage(assignment.route, current_inputs, observations,
                         current_authority=current_authority, budget_exhausted=budget_exhausted)
-    expected = {"code": Stage.I, "verify": Stage.V}.get(assignment.kind)
-    require(expected is not None and assignment.route.selected == (expected,),
-            "ASSIGNMENT_ROUTE_SCOPE")
-    # Only STAGE_REQUIRED for this exact selected stage is eligible for further
-    # protected checks. Reused, blocked and prerequisite states never dispatch.
+    # This bool is only a prerequisite for the protected caller's separate
+    # source/claim, dependency, gate, G02, budget reservation and isolation checks.
     return result, result.code is DecisionCode.STAGE_REQUIRED and result.stage is expected

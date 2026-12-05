@@ -176,19 +176,27 @@ class BindingTests(unittest.TestCase):
         a = self.assignments[0]
         current = a.route.inputs
         auth = a.current_authority
-        result, eligible = check_activation(a, current, (), current_authority=auth)
+        def check(inputs, seen, authority=auth, budget=False, selected=a, prepared=self.prepared):
+            return check_activation(prepared, selected, inputs, seen,
+                expected_binding_digest=self.prepared.binding_digest,
+                current_authority=authority, budget_exhausted=budget)
+
+        result, eligible = check(current, ())
         self.assertEqual(result.code, DecisionCode.PREREQUISITE_REQUIRED)
         self.assertFalse(eligible)
         observed = tuple(Observation(i, "5" * 64) for i in current[:-1])
-        result, eligible = check_activation(a, current, observed, current_authority=auth)
+        result, eligible = check(current, observed)
         self.assertEqual(result.code, DecisionCode.STAGE_REQUIRED)
         self.assertTrue(eligible)
         self.assertFalse(result.grants_transition)
         for authority, budget in ((replace(auth, offline_code=False), False), (auth, True)):
-            self.assertFalse(check_activation(a, current, observed, current_authority=authority,
-                                              budget_exhausted=budget)[1])
-        self.assertFalse(check_activation(a, current, (*observed, Observation(current[-1], "5" * 64)),
-                                          current_authority=auth)[1])
+            self.assertFalse(check(current, observed, authority, budget)[1])
+        self.assertFalse(check(current, (*observed, Observation(current[-1], "5" * 64)))[1])
+
+        with self.assertRaises(PolicyError):
+            check(current, observed, selected=replace(a, route=replace(a.route, selected=(Stage.V,))))
+        with self.assertRaises(PolicyError):
+            check(current, observed, prepared=PreparedProjection(self.prepared.projection_json, "{}"))
 
     @unittest.skipUnless(WITH_PEERS, "Combined B/C source tree required; run --with-peers")
     def test_actual_peer_validators_on_combined_tree(self):
