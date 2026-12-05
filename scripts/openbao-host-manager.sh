@@ -55,8 +55,10 @@ readonly expected_unit="${ACE_OPENBAO_EXPECTED_UNIT:-${ACE_OPENBAO_TEST_BUNDLE:-
 readonly expected_agent_unit="${ACE_OPENBAO_EXPECTED_AGENT_UNIT:-${ACE_OPENBAO_TEST_AGENT_UNIT:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-agent@.service}}"
 readonly expected_workspace_template="${ACE_OPENBAO_EXPECTED_WORKSPACE_TEMPLATE:-${ACE_OPENBAO_TEST_WORKSPACE_TEMPLATE:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-workspace-key.ctmpl}}"
 readonly expected_release_app_template="${ACE_OPENBAO_EXPECTED_RELEASE_APP_TEMPLATE:-${ACE_OPENBAO_TEST_RELEASE_APP_TEMPLATE:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-release-app-key.ctmpl}}"
-readonly workspace_template_link="$(path_for /etc/systemd/system/ace-openbao-workspace-key.ctmpl)"
-readonly release_app_template_link="$(path_for /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
+workspace_template_link="$(path_for /etc/systemd/system/ace-openbao-workspace-key.ctmpl)"
+readonly workspace_template_link
+release_app_template_link="$(path_for /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
+readonly release_app_template_link
 umask 077
 
 manifest_bundle=''
