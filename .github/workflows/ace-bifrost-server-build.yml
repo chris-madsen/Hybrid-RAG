@@ -1,32 +1,8 @@
 name: ACE pinned Bifrost subscriber HTTP build
 
 on:
-  pull_request:
-    paths:
-      - 'flake.nix'
-      - 'flake.lock'
-      - 'nix/local-environment.nix'
-      - 'scripts/bootstrap-local-nix.sh'
-      - 'scripts/build-bifrost-subscriber-server.sh'
-      - 'scripts/build-bifrost-ace-plugin.sh'
-      - 'scripts/bifrost-binary-admission-smoke.py'
-      - 'scripts/g11-local-native-chain.mjs'
-      - 'scripts/real-projection-e2e.mjs'
-      - 'scripts/hermes-task-runtime-probe.py'
-      - 'scripts/network-namespace-evidence.mjs'
-      - 'scripts/real-provider-runtime.mjs'
-      - 'scripts/real-provider-process.mjs'
-      - 'src/domain/retrieval-benchmark.ts'
-      - 'src/adapters/retrieval-benchmark-trace.ts'
-      - 'src/adapters/codebase-memory-*.ts'
-      - 'src/adapters/native-cbm-context-provider.ts'
-      - 'src/bin/ace-context-rpc.ts'
-      - 'src/application/gateway-attempt-authorization-service.ts'
-      - 'src/application/responses-projection-service.ts'
-      - 'src/bin/ace-runtime.ts'
-      - 'integrations/bifrost/ace-connector/**'
-      - 'docs/operations/gateway-subscription-oauth.md'
-      - '.github/workflows/ace-bifrost-server-build.yml'
+  schedule:
+    - cron: "7 2 * * *"
   workflow_dispatch:
 
 permissions:
