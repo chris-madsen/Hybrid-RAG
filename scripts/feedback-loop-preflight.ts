@@ -523,12 +523,9 @@ const main = async (): Promise<void> => {
     runtimeProvenance,
     node: command('node', ['--version']),
     npm: command('npm', ['--version']),
-    // The historical adapter uploads the host OAuth store into the task.
-    // A readable host credential is not proof of a trusted task boundary.
-    // Keep the new paired path blocked without touching the host auth file.
-    hermesCodexAuth: paired
-      ? { status: 'not_ready', reason: 'NCBM-A10: paired task credential boundary is not qualified; host OAuth upload is prohibited' }
-      : await hermesCodexAuth(),
+    // Owner-authorized local R&D uses the existing dedicated Hermes OAuth store.
+    // Readiness here is not a production credential-boundary certificate.
+    hermesCodexAuth: await hermesCodexAuth(),
     bifrostEndpoint: endpoint,
     k3sGateway: k3sGateway(),
     bifrostHealth: await bifrostHealth(args.scope, endpoint),

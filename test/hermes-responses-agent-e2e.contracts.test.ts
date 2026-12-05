@@ -354,7 +354,7 @@ assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
 # Exercise the real run lifecycle, including partial credential upload failure.
-async def exercise_run(failure):
+async def exercise_run(failure, arm=None):
     runner = module.HermesCodexOAuth()
     runner._resume = False
     runner.model_name = "openai-codex/test-model"
@@ -362,7 +362,7 @@ async def exercise_run(failure):
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
         ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
-        cbm_native=None,
+        cbm_native=arm,
     )
     runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
     runner._build_config_yaml = lambda *args: "{}"
@@ -385,6 +385,8 @@ async def exercise_run(failure):
             events.append("config")
             if failure == "config":
                 raise RuntimeError("config failed")
+        elif "/tmp/cbm-cache/logs/cbm-daemon.log" in command:
+            events.append("diagnostics")
         elif command == "rm -f /tmp/hermes/auth.json":
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
@@ -393,6 +395,11 @@ async def exercise_run(failure):
                 raise RuntimeError("run failed")
         else:
             raise AssertionError("unexpected command")
+    async def activate(environment, env):
+        if arm and arm["enabled"]:
+            events.append("activate")
+        return env
+    runner._activate_native_cbm = activate
     runner._stage_hermes_auth = stage
     runner._export_session = export
     runner._sync_hermes_auth = sync
@@ -407,32 +414,26 @@ async def exercise_run(failure):
         "config": ["config"],
         "stage": ["config", "stage", "cleanup"],
     }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
-    assert events == expected, (failure, events)
+    if arm and arm["enabled"] and failure != "config":
+        expected.insert(1, "activate")
+        expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
+    assert events == expected, (failure, arm, events)
 
-for failure in ("config", "stage", "run", "export", "sync", None):
-    asyncio.run(exercise_run(failure))
+for arm in (None, {"enabled": False}, valid_cbm):
+    for failure in ("config", "stage", "run", "export", "sync", None):
+        asyncio.run(exercise_run(failure, arm))
 
-# Both explicit paired arms must stop before any credential upload or model
-# launch, even if a caller bypasses the repository preflight.
-for arm in ({"enabled": False}, valid_cbm):
-    try:
-        module.HermesCodexOAuth.preflight({"cbm_native": arm}, {})
-    except RuntimeError as error:
-        assert "NCBM-A10" in str(error), error
-    else:
-        raise AssertionError("unqualified paired preflight was accepted")
-    runner = module.HermesCodexOAuth()
-    runner.options = types.SimpleNamespace(cbm_native=arm)
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("paired task reached side-effecting operation")
-    runner._stage_hermes_auth = forbidden
-    runner.exec_as_agent = forbidden
-    try:
-        asyncio.run(runner.run("fixture task", None, None))
-    except RuntimeError as error:
-        assert "NCBM-A10" in str(error), error
-    else:
-        raise AssertionError("unqualified paired task ran")
+# The same dedicated OAuth preflight works for both local R&D treatments.
+with tempfile.TemporaryDirectory() as auth_dir:
+    auth_path = str(Path(auth_dir) / "auth.json")
+    Path(auth_path).write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "auth_type": "oauth", "access_token": "fixture-access", "refresh_token": "fixture-refresh"
+    }]}}))
+    for arm in ({"enabled": False}, valid_cbm):
+        module.HermesCodexOAuth.preflight({"cbm_native": arm, "bifrost_endpoint_sha256": pin}, {
+            "ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path,
+        })
+
 `;
   const run = spawnSync('python3', ['-c', script, 'scripts/harbor_hermes_codex_oauth.py'], {
     cwd: resolve('.'),

@@ -487,6 +487,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
         ACE_AGENT_GATEWAY_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
         HERMES_CODEX_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
         HERMES_HOME: temporary,
+        HERMES_AUTH_JSON_PATH: join(temporary, 'auth.json'),
         HOME: temporary,
       },
     });
@@ -629,6 +630,9 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
       }],
       holdout: [],
     }));
+    await writeFile(join(temporary, 'auth.json'), JSON.stringify({ credential_pool: { 'openai-codex': [{
+      auth_type: 'oauth', access_token: 'fixture-access', refresh_token: 'fixture-refresh',
+    }] } }));
     const matchedOutput = join(temporary, 'matched-output');
     const matched = await readResult(invoke('paired-harbor-benchmark', matchedOutput, [
       '--native-job', baselineJobPath,
@@ -639,8 +643,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     assert.equal(matched.manifest.checks.harborJobs?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmNativeRuntime?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmDatasetBinding?.status, 'ready');
-    assert.equal(matched.manifest.checks.hermesCodexAuth?.status, 'not_ready');
-    assert.match(matched.manifest.checks.hermesCodexAuth?.reason ?? '', /NCBM-A10/u);
+    assert.equal(matched.manifest.checks.hermesCodexAuth?.status, 'ready');
     assert.equal(matched.manifest.status, 'BLOCKED');
     assert.equal(matched.manifest.checks.taskVerifier?.status, 'not_ready');
 
