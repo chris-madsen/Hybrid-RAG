@@ -22,7 +22,7 @@ def _peer(name, relative):
 
 
 def publish_parked_board(conn, db, source, prepared, *, expected_binding_digest,
-                         board, executors, expected_native_ids=None):
+                         board, executors, expected_native_ids=None, budget=None):
     """Create or read back one sealed graph; never create replacement identities.
 
     Native transactions own all graph changes. Roots remain blocked and
@@ -66,6 +66,9 @@ def publish_parked_board(conn, db, source, prepared, *, expected_binding_digest,
         ids = projector.project(conn, projection, expected_native_ids=expected_native_ids, **options)
     manifest = guard_manifest(prepared, expected_binding_digest=expected_binding_digest,
         board=board, graph_digest=guard.graph_digest(conn), native_ids=ids, executors=executors)
+    if budget is not None:
+        manifest["budget"] = budget
+        guard.validate_manifest(manifest)
     location = guard.manifest_path(db)
     if sealed or location.exists() or location.is_symlink():
         require(guard.protected_json(location) == manifest, "SEALED_MANIFEST_MISMATCH")

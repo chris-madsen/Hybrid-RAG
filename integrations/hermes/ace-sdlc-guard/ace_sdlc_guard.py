@@ -86,6 +86,16 @@ def validate_manifest(m):
         require(type(m.get(field)) is str and HEX.fullmatch(m[field]), "invalid manifest digest")
     require(type(m.get("executors")) is list and m["executors"] and
             all(type(x) is str and x for x in m["executors"]), "missing trusted executors")
+    budget = m.get("budget")
+    if budget is not None:
+        fields = {"wall_ms", "tokens", "cost_micros", "attempts", "inflight_attempts",
+                  "identical_failures", "no_progress", "verify_nudges"}
+        require(type(budget) is dict and set(budget) == {"limits", "started_at_ms"}
+                and type(budget["started_at_ms"]) is int and budget["started_at_ms"] > 0
+                and type(budget["limits"]) is dict and set(budget["limits"]) == fields
+                and all(type(v) is int and v > 0 for v in budget["limits"].values())
+                and budget["limits"]["inflight_attempts"] <= budget["limits"]["attempts"],
+                "invalid sealed budget")
     require(type(m.get("cards")) is dict and m["cards"], "missing card contracts")
     for card in m["cards"].values():
         require(type(card) is dict and all(type(card.get(k)) is str and card[k]
@@ -176,7 +186,7 @@ def require_review_head(conn, task, card, action, snapshot):
 
 def latest_event(conn, task):
     return conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? "
-                        "AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
+                        "AND (kind IS NULL OR kind NOT IN ('ace_sdlc_evidence','ace_sdlc_budget'))", (task,)).fetchone()[0]
 
 
 def governed(conn):
@@ -199,7 +209,42 @@ def claim_evidence(conn, db, m, card, task, status, run, claim, assignee):
             "stale activation lane")
     if status == "review":
         require_review_head(conn, task, card, "done", snapshot)
+    if m.get("budget") is not None:
+        require_budget_claim(conn, m, task, status, run, claim, assignee, event, snapshot)
     return snapshot, receipt_digest
+
+
+def require_budget_claim(conn, m, task, status, run, claim, assignee, event, snapshot):
+    """Check the current reservation inside the same native claim transaction."""
+    budget = m["budget"]
+    row = conn.execute("SELECT payload FROM task_events WHERE task_id=? AND kind='ace_sdlc_budget' "
+                       "ORDER BY id DESC LIMIT 1", (min(m["cards"]),)).fetchone()
+    require(row is not None, "missing aggregate budget state")
+    record = json.loads(row[0])
+    require(record.get("schema") == "ace.sdlc.native-budget.v1"
+            and record.get("manifest") == digest(m) and record.get("contract") == digest(budget),
+            "foreign aggregate budget")
+    state = record["snapshot"]
+    limits = budget["limits"]
+    now = time.time_ns() // 1_000_000
+    require(now >= budget["started_at_ms"] + state["elapsed_ms"]
+            and now < budget["started_at_ms"] + limits["wall_ms"]
+            and state["paused"] is False and state["cancelled"] is False
+            and type(state["settled_tokens"]) is int and type(state["settled_cost_micros"]) is int,
+            "aggregate budget unavailable")
+    require(state["identical_failures"] < limits["identical_failures"]
+            and state["no_progress"] < limits["no_progress"]
+            and state["verify_nudges"] < limits["verify_nudges"]
+            and len(state["started_attempts"]) <= limits["attempts"]
+            and len(state["active"]) <= limits["inflight_attempts"]
+            and state["settled_tokens"] + sum(v["tokens"] for v in state["active"]) <= limits["tokens"]
+            and state["settled_cost_micros"] + sum(v["cost_micros"] for v in state["active"]) <= limits["cost_micros"],
+            "aggregate budget exceeded")
+    reservation = snapshot.get("reservation")
+    require(type(reservation) is str and any(v["attempt_id"] == reservation for v in state["active"])
+            and record["subjects"].get(reservation) == dict(task=task, purpose="dispatch",
+                run=run, claim=digest(claim), lane=status, assignee=assignee, event=event),
+            "missing or stale dispatch reservation")
 
 
 def parked_review_lane(conn, task):
@@ -271,7 +316,7 @@ def attach(conn, db):
                 return 1
             if new == "review" and old in ("blocked", "scheduled", "triage"):
                 require(reviewer and assignee == next_assignee == reviewer, "invalid review resume")
-                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
+                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind NOT IN ('ace_sdlc_evidence','ace_sdlc_budget'))", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
                 snap, receipt_digest = verify_files(conn, db, m, card, task, "resume", run, claim, event)
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
@@ -300,7 +345,7 @@ def attach(conn, db):
                 return 1
             require(new in ("todo", "ready", "blocked", "scheduled", "triage"), "unknown transition")
             if new in ("todo", "ready") and old in ("blocked", "scheduled", "triage", "review"):
-                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
+                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind NOT IN ('ace_sdlc_evidence','ace_sdlc_budget'))", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
                 snap, receipt_digest = verify_files(conn, db, m, card, task, "resume", run, claim, event)
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
@@ -435,7 +480,7 @@ def publish_evidence(conn, db, task, action, snapshot, receipt):
                         "invalid claim authorization")
                 if status == "review":
                     require_review_head(conn, task, card, "done", snapshot)
-            event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
+            event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind NOT IN ('ace_sdlc_evidence','ace_sdlc_budget'))", (task,)).fetchone()[0]
             require(type(event) is int, "missing blocked event")
         else:
             require(status == "running" and type(run) is int and claim, "no active run")
