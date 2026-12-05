@@ -597,6 +597,10 @@ test('native workspace trust is an explicit fail-closed Helm input', () => {
 test('local Bifröst egress settings default closed and render only explicit allowlists', () => {
   const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
   const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  const sharedPolicy = readFileSync(join(repositoryRoot, 'scripts', 'local-context-policy.sh'), 'utf8');
+  const flux = readFileSync(join(repositoryRoot, 'scripts', 'bootstrap-flux-local.sh'), 'utf8');
+  assert.match(installer, /source .*local-context-policy\.sh[\s\S]*load_local_context_policy/u);
+  assert.match(flux, /source .*local-context-policy\.sh[\s\S]*load_local_context_policy/u);
   const variables = [
     'ACE_CONTEXT_EXTERNAL_LLM_OPT_IN',
     'ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON',
@@ -605,17 +609,19 @@ test('local Bifröst egress settings default closed and render only explicit all
     'ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON',
     'ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON',
   ];
-  assert.ok(installer.includes('ACE_CONTEXT_EXTERNAL_LLM_OPT_IN:-false'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON:-[]'));
-  assert.ok(installer.includes('context_allowed_llm_models_json="${ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON:-}"'));
-  assert.ok(installer.includes("context_allowed_llm_models_json='{}'"));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON:-[]'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON:-[]'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]'));
-  assert.match(installer, /ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON[\s\S]*jq -e/u);
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_EXTERNAL_LLM_OPT_IN:-false'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('context_allowed_llm_models_json="${ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON:-}"'));
+  assert.ok(sharedPolicy.includes("context_allowed_llm_models_json='{}'"));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]'));
+  assert.match(sharedPolicy, /ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON[\s\S]*jq -e/u);
   assert.match(installer, /envsubst[\s\S]*ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON/u);
   const sidecar = values.slice(values.indexOf('extraContainers:'));
   for (const name of variables) {
+    assert.ok(flux.includes('--from-literal="' + name + '='),
+      'Flux target must supply ' + name);
     assert.match(sidecar, new RegExp(`name: ${name}\\n\\s+value: "\\$\\{${name}\\}"`, 'u'),
       `the ACE context sidecar must receive ${name}`);
   }

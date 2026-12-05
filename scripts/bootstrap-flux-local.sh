@@ -86,6 +86,10 @@ workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
 workspace_root="$(realpath -e -- "$workspace_root_input")"
 [[ -O "$workspace_root" && "$(git -C "$workspace_root" rev-parse --show-toplevel 2>/dev/null)" == "$workspace_root" ]] \
   || { printf '%s\n' 'The selected workspace must be an operator-owned Git checkout root.' >&2; exit 2; }
+if [[ "$workspace_root" != "$repository_root" && ( -z "${ACE_LOCAL_WORKSPACE_ID:-}" || "${ACE_LOCAL_WORKSPACE_ID:-}" == ace-local-workspace-v2 ) ]]; then
+  printf '%s\n' 'Set a new stable ACE_LOCAL_WORKSPACE_ID when overriding the workspace root.' >&2
+  exit 2
+fi
 workspace_id="${ACE_LOCAL_WORKSPACE_ID:-ace-local-workspace-v2}"
 [[ "$workspace_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]] \
   || { printf '%s\n' 'ACE_LOCAL_WORKSPACE_ID is invalid.' >&2; exit 2; }
@@ -103,6 +107,22 @@ native_trusted="${ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE:-false}"
 [[ "$native_trusted" == true || "$native_trusted" == false ]] \
   || { printf '%s\n' 'ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE must be true or false.' >&2; exit 2; }
 
+# Use the same validated policy and YAML escaping as imperative Helm.
+# No opt-in is inferred from the previous release or ambient cluster state.
+# shellcheck source=scripts/local-context-policy.sh
+source "$repository_root/scripts/local-context-policy.sh"
+load_local_context_policy
+yaml_scalar_content() {
+  jq -rn --arg value "$1" '$value | @json | .[1:-1]'
+}
+yaml_workspace_root="$(yaml_scalar_content "$workspace_root")"
+yaml_git_common_dir="$(yaml_scalar_content "$git_common_dir")"
+yaml_allowed_llm_providers="$(yaml_scalar_content "$context_allowed_llm_providers_json")"
+yaml_allowed_llm_models="$(yaml_scalar_content "$context_allowed_llm_models_json")"
+yaml_allowed_llm_destinations="$(yaml_scalar_content "$context_allowed_llm_destinations_json")"
+yaml_allowed_llm_data_classes="$(yaml_scalar_content "$context_allowed_llm_data_classes_json")"
+yaml_allowed_llm_streaming_routes="$(yaml_scalar_content "$context_allowed_llm_streaming_routes_json")"
+
 temporary="$(mktemp -d "${TMPDIR:-/tmp}/ace-flux-bootstrap.XXXXXX")"
 trap 'rm -rf -- "$temporary"; rm -f -- "$bao_status_file"' EXIT
 chmod 700 "$temporary"
@@ -115,11 +135,17 @@ kubectl --kubeconfig "$kubeconfig" wait --namespace flux-system --for=condition=
 kubectl --kubeconfig "$kubeconfig" apply -f "$cluster_dir/namespace.yaml"
 kubectl --kubeconfig "$kubeconfig" apply -f "$cluster_dir/deployment-owner.yaml"
 kubectl --kubeconfig "$kubeconfig" --namespace flux-system create configmap ace-local-target \
-  --from-literal="ACE_LOCAL_WORKSPACE_ROOT=$workspace_root" \
+  --from-literal="ACE_LOCAL_WORKSPACE_ROOT=$yaml_workspace_root" \
   --from-literal="ACE_LOCAL_WORKSPACE_ID=$workspace_id" \
   --from-literal="ACE_LOCAL_WORKSPACE_CONTAINER_ROOT=$workspace_container_root" \
-  --from-literal="ACE_LOCAL_GIT_COMMON_DIR=$git_common_dir" \
+  --from-literal="ACE_LOCAL_GIT_COMMON_DIR=$yaml_git_common_dir" \
   --from-literal="ACE_CONTEXT_NATIVE_TRUSTED_WORKSPACE=$native_trusted" \
+  --from-literal="ACE_CONTEXT_EXTERNAL_LLM_OPT_IN=$context_external_llm_opt_in" \
+  --from-literal="ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON=$yaml_allowed_llm_providers" \
+  --from-literal="ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON=$yaml_allowed_llm_models" \
+  --from-literal="ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON=$yaml_allowed_llm_destinations" \
+  --from-literal="ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON=$yaml_allowed_llm_data_classes" \
+  --from-literal="ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON=$yaml_allowed_llm_streaming_routes" \
   --dry-run=client -o yaml \
   | kubectl --kubeconfig "$kubeconfig" apply -f -
 kubectl --kubeconfig "$kubeconfig" apply -k "$cluster_dir/flux-system"
