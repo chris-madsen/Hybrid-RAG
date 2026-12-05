@@ -68,7 +68,7 @@ def main():
         if match is None:
             raise RuntimeError("Cannot establish the Hermes installation directory")
         source = Path(match.group(1))
-    source = plugin.verify_source(source)
+    source = plugin.verify_source(source, require_guard=args.managed_worktree is not None)
     if args.verify_source:
         print("Pinned Hermes execution seams verified")
         return
