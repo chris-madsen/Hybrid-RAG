@@ -126,3 +126,23 @@ test('Flux bootstrap rejects unpublished or placeholder image digests', async ()
     bifrost: 'sha256:' + 'b'.repeat(64),
   });
 });
+
+
+test('pending selection catches up failed builds, preserves separate component sources, and ignores empty diffs', async () => {
+  const { selectPendingImages, selectImageTargets, updateSourceVariable } = await import('../scripts/deployment-plan.mjs');
+  const source = readFileSync('infra/k8s/flux/clusters/local-k3s/apps.yaml', 'utf8');
+  assert.deepEqual(selectPendingImages('local-k3s', source, () => { throw new Error('first publication needs no old source'); }), ['ace', 'bifrost']);
+  const ace = 'a'.repeat(40);
+  const bifrost = 'b'.repeat(40);
+  const promoted = updateSourceVariable(updateSourceVariable(source, 'ACE_IMAGE_SOURCE_SHA', ace), 'BIFROST_IMAGE_SOURCE_SHA', bifrost);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? [] : ['infra/k8s/ace-local/Dockerfile.bifrost']), ['bifrost']);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, () => []), []);
+  assert.deepEqual(selectImageTargets([]), []);
+  assert.throws(() => updateSourceVariable(promoted, 'ACE_IMAGE_SOURCE_SHA', '0'.repeat(40)), /invalid image source SHA/u);
+  assert.throws(() => updateSourceVariable(promoted + promoted, 'ACE_IMAGE_SOURCE_SHA', ace), /missing or duplicate/u);
+});
+
+test('prototype names do not resolve as deployment targets', async () => {
+  const { resolveDeploymentTarget } = await import('../scripts/deployment-plan.mjs');
+  for (const key of ['constructor', '__proto__', 'toString']) assert.throws(() => resolveDeploymentTarget(key), /unknown deployment target/u);
+});

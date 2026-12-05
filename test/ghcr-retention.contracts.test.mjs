@@ -40,3 +40,12 @@ test('malformed package records fail closed', () => {
     now: '2026-12-05T00:00:00Z',
   }), /malformed GHCR version record/u);
 });
+
+
+test('untagged platform manifests and attestations remain protected regardless of age', () => {
+  const versions = [version(1, 1, []), version(2, 1), version(3, 2), version(4, 3), version(5, 4), version(6, 4, [])];
+  const plan = planPackageRetention({ versions, activeDigests: [], now: '2026-12-05T00:00:00Z' });
+  assert.equal(plan.find((entry) => entry.id === '1').eligible, false);
+  assert.equal(plan.find((entry) => entry.id === '6').eligible, false);
+  assert.equal(plan.find((entry) => entry.id === '2').eligible, true);
+});

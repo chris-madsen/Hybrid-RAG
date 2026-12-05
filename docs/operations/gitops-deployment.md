@@ -42,7 +42,7 @@ Initialize OpenBao once and retain the recovery key shares and initial root toke
 
 ```bash
 export BAO_ADDR=http://127.0.0.1:8200
-bao operator init -key-shares=5 -key-threshold=3
+bao operator init -recovery-shares=5 -recovery-threshold=3
 ```
 
 Keep the output private. Do not paste it into chat, shell history, CI, or a ticket. Static seal configuration removes routine unseal prompts; it does not replace recovery shares for data recovery or a lost host credential.
@@ -57,9 +57,9 @@ The bootstrap provisions KV v2 entries for the existing ACE/Bifröst local crede
 
 ## Publish and promote application images
 
-The `ACE GitOps images and digest promotion` workflow uses `infra/release/image-build-inputs.json` to select the affected component. PR runs compile/build but do not log in or push. A push to `main` publishes only selected images, each tagged with the exact source commit and recorded by its GHCR digest. Documentation-only changes publish neither image. Unclassified files stop selection for review.
+The `ACE GitOps images and digest promotion` workflow uses `infra/release/image-build-inputs.json` to select the affected component. PR runs compile/build but do not log in or push. A push to `main` publishes only selected images, each tagged with the exact source commit plus a unique workflow run/attempt suffix and recorded by its GHCR digest. Per-image promoted source markers allow later pushes to catch up a previously failed or superseded build. Documentation-only changes publish neither image when no earlier image changes are pending; a digest-only promotion or rollback does not trigger a new build. Unclassified files stop selection for review.
 
-The workflow updates only the selected digest markers in `infra/k8s/flux/clusters/local-k3s/apps.yaml`, pushes a stable automation branch using the GitHub App token, opens an ordinary PR and waits for required checks. It merges with squash through the normal protected-branch API; it has no bypass or direct push to `main`. Inspect failed or stuck promotion PRs instead of manually editing live workloads.
+The workflow updates only the selected digest and corresponding source markers in `infra/k8s/flux/clusters/local-k3s/apps.yaml` after all selected builds succeed, pushes a unique per-run automation branch using the GitHub App token, opens an ordinary PR and waits for required checks. It refuses to promote if `main` advances after source selection or during checks; it never rebases a stale digest onto newer source. A fresh run catches up outstanding image inputs. It merges the exact checked head with squash through the normal protected-branch API; require up-to-date branches. It has no bypass or direct push to `main`. Inspect failed or stuck promotion PRs instead of manually editing live workloads.
 
 To bootstrap the first GitOps release, dispatch the image workflow from `main` after configuring the App. It publishes both images and promotes both digests. The checked PR must merge before Flux bootstrap can proceed; the bootstrap script refuses zero digests.
 
@@ -82,7 +82,7 @@ kubectl get helmcharts.helm.cattle.io -A
 
 ## Recovery and rollback
 
-- Revert the digest promotion through a normal PR. Flux pulls the prior digest and reconciles it.
+- Revert the digest and matching source markers together through a normal digest-only PR. Flux pulls the prior digest and reconciles it.
 - For an unavailable registry, restore the package or credential access and let Flux retry; do not edit the live release as an undocumented substitute.
 - Back up OpenBao's host-managed Raft data directory and encrypted systemd credential together using an approved protected backup mechanism. The repository does not yet automate or validate that backup. Recovery key shares are required if the seal credential is lost.
 - Do not remove OpenBao data, seal credential or ACE PVCs as part of ordinary uninstall. Use the host manager's documented uninstall and confirm preservation before changing storage.
@@ -90,7 +90,7 @@ kubectl get helmcharts.helm.cattle.io -A
 
 ## Image retention
 
-The retention workflow reports candidate old versions and protects digests referenced by configured deployment targets. Scheduled runs are dry-run. Deletion is a separate manual dispatch with `apply=true`, after reviewing the printed package/version inventory. Retain the newest three versions per image package and every active target digest. Package deletion uses Actions `packages: write`; it does not use or request cluster access.
+The retention workflow reports candidate old tagged versions and protects digests referenced by configured deployment targets, the newest three tagged versions per package, recent versions and all untagged versions (including potential OCI children/attestations). Scheduled and manual inventory runs are read-only. The current GHCR metadata listing cannot prove the OCI reachability closure or live and rollback references; `apply=true` deliberately fails closed until those checks are qualified. No deletion permission is granted to the workflow. The accepted manual deletion policy is not implemented as an unsafe registry-only operation.
 
 ## Acceptance boundary
 

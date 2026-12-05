@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Delete only the versions reported as eligible after reviewing the run output
+        description: Request deletion (blocked until OCI and live rollback retention qualification)
         required: true
         type: boolean
         default: false
@@ -16,12 +16,13 @@ permissions:
 
 jobs:
   retention:
-    name: Audit or apply protected GHCR retention
+    name: Audit protected GHCR retention
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
