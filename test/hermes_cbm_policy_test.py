@@ -139,7 +139,7 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(self.blocked())
 
     def test_pinned_search_code_result_modes_and_budget_floor(self):
-        # CBM v0.12.1 mcp.c:14713-14720, 14801-14857,
+        # CBM v0.12.1 native renderer:14713-14720, 14801-14857,
         # 14927-14935 and 15117-15168. These are minimal header
         # fixtures, not a claim that the native provider ran.
         tool = PREFIX + "search_code"
