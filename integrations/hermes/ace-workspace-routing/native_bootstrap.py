@@ -219,7 +219,8 @@ def managed_profile_environment(binary, checkout):
     from tools.environments.local import build_subprocess_env
     storage = managed_storage(get_hermes_home(), checkout)
     config = load_config_readonly()
-    entry = (config.get("mcp_servers") or {}).get(NATIVE_ID) or {}
+    entries = config.get("mcp_servers")
+    entry = (entries or {}).get(NATIVE_ID) or {}
     if (entry.get("command") != str(binary) or entry.get("url")
             or entry.get("cwd") != str(checkout)
             or any((entry.get("env") or {}).get(name) != value

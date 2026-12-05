@@ -45,6 +45,13 @@ PINNED_BLOBS = {
     "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
     "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
 }
+# Exact peer guard integration, qualified separately from ordinary upstream.
+# Updating the native patch or guard requires refreshing these complete blob pins.
+GUARDED_BLOBS = {
+    "hermes_cli/kanban_db_connect.py": "3e47d3129d869f9df7202ddabeb0b492c094fa9f",
+    "hermes_cli/kanban_db.py": "b082f3c9cac22fbe8302e7fbc1cf42078246a7fb",
+    "hermes_cli/ace_sdlc_guard.py": "c73c11e89c583795a1abc123237a567de8085bc2",
+}
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
            "x-ace-workspace-id", "x-workspace-id", "x-bf-workspace-id"}
@@ -63,8 +70,18 @@ def git(root, *args):
 
 def verify_source(root):
     root = Path(root).resolve(strict=True)
-    for name, expected in PINNED_BLOBS.items():
-        data = (root / name).read_bytes()
+    guard = root / "hermes_cli/ace_sdlc_guard.py"
+    guarded = guard.exists() or guard.is_symlink()
+    pins = dict(PINNED_BLOBS)
+    if guarded:
+        pins.update(GUARDED_BLOBS)
+    else:
+        pins["hermes_cli/kanban_db_connect.py"] = "27fcf568db9c4a67a349dd53f17748b55897cf6c"
+    for name, expected in pins.items():
+        path = root / name
+        if path.is_symlink():
+            raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
+        data = path.read_bytes()
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         if digest != expected:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
@@ -213,6 +230,27 @@ def live_managed_selector(root, context, *, claim_is_live, get_task):
         return selector
     except (KeyError, OSError, ValueError, sqlite3.Error) as exc:
         raise RuntimeError("ACE_HERMES_KANBAN_BINDING_UNAVAILABLE") from exc
+
+
+def require_managed_board(context):
+    """The protected native guard must be installed and the exact board sealed.
+
+    This is a read-only admission prerequisite, not filesystem isolation or a
+    substitute for the existing final-send authorization.
+    """
+    from hermes_cli import ace_sdlc_guard as guard
+    try:
+        db = Path(context["db"]).resolve(strict=True)
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            guard.attach(conn, db)
+            if not guard.is_sealed(conn):
+                raise RuntimeError("ACE_HERMES_KANBAN_SEAL_REQUIRED")
+            manifest = guard.validate_manifest(guard.protected_json(guard.manifest_path(db)))
+            card = manifest["cards"].get(context["task_id"])
+            if card is None or context["profile"] not in (card["implementer"], card.get("reviewer")):
+                raise RuntimeError("ACE_HERMES_KANBAN_GUARD_SCOPE_MISMATCH")
+    except (KeyError, OSError, ValueError, sqlite3.Error) as exc:
+        raise RuntimeError("ACE_HERMES_KANBAN_GUARD_UNAVAILABLE") from exc
 
 
 def configured_auxiliary_endpoint(base, endpoint, model, resolve_native_base):
@@ -488,6 +526,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         raise RuntimeError("ACE_HERMES_EXECUTION_SEAM_CHANGED")
 
     def live_selector(context):
+        require_managed_board(context)
         return live_managed_selector(root, context,
                                      claim_is_live=session_kanban._bound_claim_is_live,
                                      get_task=kanban_db.get_task)
