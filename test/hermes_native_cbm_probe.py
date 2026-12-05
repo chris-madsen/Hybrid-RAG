@@ -649,7 +649,12 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         }).get("error", "")
         own = {"project": project, "name_pattern": marker, "format": "json"}
         assert "error" not in invoke(prefix + "search_graph", own, skip=True)
-        assert "Try a relevant native CBM" in invoke("search_files", broad).get("error", "")
+        # A redirect is bounded to one per turn. The skipped native call is
+        # not credited, but the next broad search is deliberately allowed.
+        unqualified = invoke("search_files", broad)
+        assert "error" not in unqualified and "fixture.py" in json.dumps(unqualified), unqualified
+        assert events[-1]["outcome"] == "fallback_unqualified_after_redirect", events
+        assert "native_attempt" not in {event["outcome"] for event in events}, events
         result = invoke(prefix + "search_graph", own)
         assert contains_symbol(json.loads(result["result"]), marker), result
         allowed = invoke("search_files", broad)
