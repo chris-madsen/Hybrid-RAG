@@ -365,6 +365,7 @@ jobs:
         if: steps.digests.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PROMOTION_VERSION: ${{ steps.digests.outputs.version }}
         run: |
           set -euo pipefail
           branch="automation/deployment-promotion-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -374,12 +375,12 @@ jobs:
           git add infra/k8s/flux/clusters/local-k3s/apps.yaml
           git add infra/deployment/platform-runtime.json
           git add infra/deployment/releases/local-k3s
-          git commit -m "chore(deploy): promote bundle ${{ steps.digests.outputs.version }}"
+          git commit -m "chore(deploy): promote bundle ${PROMOTION_VERSION}"
           head=$(git rev-parse HEAD)
           gh auth setup-git
           git push origin "HEAD:refs/heads/${branch}"
           pr_url=$(gh pr create --base main --head "$branch" \
-            --title "chore(deploy): promote deployment bundle ${{ steps.digests.outputs.version }}" \
+            --title "chore(deploy): promote deployment bundle ${PROMOTION_VERSION}" \
             --body $'Promotes an immutable deployment bundle with exact image, chart, configuration, source and platform identities.\n\nDeployment impact: release-promotion\nMajor version: unchanged\n\nRequires ordinary protected-branch checks on this exact head.')
           printf 'url=%s\nhead=%s\n' "$pr_url" "$head" >> "$GITHUB_OUTPUT"
       - name: Verify the exact promotion and merge through branch protection

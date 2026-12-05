@@ -4,7 +4,7 @@
 
 ## BUILD
 
-- PASS: 41 focused Node contract tests cover image selection, version allocation, immutable bundle validation, exact Flux/Helm/containerd snapshots, GitHub App authentication, PR checks and runtime drift.
+- PASS: 42 focused Node contract tests cover image selection, version allocation, immutable bundle validation, exact Flux/Helm/containerd snapshots, GitHub App authentication, PR checks and runtime drift.
 - PASS: the GHCR credential contracts passed 5/5 under WSL with the pinned Nix-store Node and jq. The OpenBao host-manager lifecycle harness passed in WSL.
 - PASS: `corepack pnpm run lint`, `corepack pnpm run test:arch-rules`, `corepack pnpm run check:arch`, strict OpenSpec validation (14/14), YAML parsing of both changed workflows, and `nix-instantiate --parse` on the changed Nix expressions.
 - NOT PASSED: `corepack pnpm run verify:pr` reaches `test:affected` and fails in the Windows linked-worktree environment. Existing local-environment tests cannot execute Bash paths through this Windows checkout and policy-audit tests require Linux `O_NOFOLLOW`; no failure in the new focused deployment contracts was observed. Hosted Linux PR checks remain required.
