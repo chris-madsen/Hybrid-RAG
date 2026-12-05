@@ -259,6 +259,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         result = dispatch("trace_path", {
             "project": project, "function_name": "ace_fixture_caller",
             "direction": "outbound", "mode": "calls", "depth": 1,
+            "format": "json",
         })
         return name in json.dumps(result.get("callees", []))
 
