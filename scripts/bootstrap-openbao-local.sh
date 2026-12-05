@@ -21,11 +21,14 @@ readonly completion_marker="$config_dir/local-bootstrap.complete"
 readonly operator_config="$operator_home/.config/ace"
 readonly context_token="$operator_config/local-bifrost-context-token"
 readonly workspace_key="$operator_config/local-bifrost-workspace-key"
+readonly agent_ready="$operator_config/.openbao-agent-render-ready"
 readonly temp_root="$(mktemp -d "${TMPDIR:-/tmp}/ace-openbao-bootstrap.XXXXXX")"
 trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN' EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
+  sudo -n grep -Fxq "operator=$operator" "$completion_marker" && systemctl --system is-active --quiet "ace-openbao-agent@$operator.service" \
+    || { printf '%s\n' 'OpenBao bootstrap marker does not establish a healthy agent for this operator.' >&2; exit 2; }
   printf '%s\n' 'OpenBao local auth and host agent are already configured; no token prompt is needed.'
   exit 0
 fi
@@ -164,6 +167,8 @@ role_id_json="$(jq -rn --arg path "$role_id_path" '$path | @json')"
 secret_id_json="$(jq -rn --arg path "$secret_id_path" '$path | @json')"
 template_json="$(jq -rn --arg path "$workspace_template" '$path | @json')"
 destination_json="$(jq -rn --arg path "$workspace_key" '$path | @json')"
+ready_json="$(jq -rn --arg path "$agent_ready" '$path | @json')"
+ready_template_json="$(jq -rn --arg template '{{ with secret "kv/data/ace/local/hermes-routing" }}{{ if index .Data.data "workspace-routing-key" }}ready{{ end }}{{ end }}' '$template | @json')"
 cat >"$agent_config" <<HCL
 vault {
   address = "$bao_addr"
@@ -180,10 +185,6 @@ auto_auth {
   }
 }
 
-cache {
-  use_auto_auth_token = true
-}
-
 template_config {
   static_secret_render_interval = "24h"
 }
@@ -194,13 +195,25 @@ template {
   perms = "0600"
   error_on_missing_key = true
 }
+
+# A new non-secret render proves the agent actually authenticated and read KV,
+# rather than merely observing the local key that existed before startup.
+template {
+  contents = "{{ with secret \"kv/data/ace/local/hermes-routing\" }}{{ if index .Data.data \"workspace-routing-key\" }}ready{{ end }}{{ end }}"
+  destination = $ready_json
+  perms = "0600"
+  error_on_missing_key = true
+}
 HCL
 sudo -n install -o root -g "$operator_gid" -m 640 "$agent_config" "$config_dir/agent-$operator.hcl"
 sudo -n systemctl daemon-reload
-sudo -n systemctl enable --now "ace-openbao-agent@$operator.service"
+rm -f -- "$agent_ready"
+sudo -n systemctl enable "ace-openbao-agent@$operator.service"
+sudo -n systemctl restart "ace-openbao-agent@$operator.service"
 
 for attempt in {1..30}; do
-  if [[ -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" \
+  if [[ -f "$agent_ready" && ! -L "$agent_ready" && -O "$agent_ready" && "$(cat -- "$agent_ready")" == ready \
+    && -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" \
     && "$(stat -c '%a' "$workspace_key")" == 600 \
     && "$(wc -c <"$workspace_key")" -eq 64 ]] \
     && grep -Eq '^[0-9a-f]{64}$' "$workspace_key"; then
@@ -208,8 +221,10 @@ for attempt in {1..30}; do
   fi
   sleep 1
 done
-[[ -f "$workspace_key" && "$(stat -c '%a' "$workspace_key")" == 600 \
-  && "$(wc -c <"$workspace_key")" -eq 64 ]] \
+[[ -f "$agent_ready" && ! -L "$agent_ready" && -O "$agent_ready" && "$(cat -- "$agent_ready")" == ready \
+  && -f "$workspace_key" && ! -L "$workspace_key" && -O "$workspace_key" \
+  && "$(stat -c '%a' "$workspace_key")" == 600 && "$(wc -c <"$workspace_key")" -eq 64 ]] \
+  && grep -Eq '^[0-9a-f]{64}$' "$workspace_key" \
   || { printf '%s\n' 'OpenBao Agent did not render the Hermes workspace key within 30 seconds.' >&2; exit 1; }
 
 sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"

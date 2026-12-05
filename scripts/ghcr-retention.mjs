@@ -63,16 +63,14 @@ const run = async () => {
   const active = activeDigests();
   const token = process.env.GH_TOKEN;
   if (!token) throw new Error('GH_TOKEN is required to inspect GHCR package versions');
-  const plans = new Map();
   for (const packageName of packageNames) {
     const versions = fixtureIndex >= 0
       ? JSON.parse(process.argv[fixtureIndex + 1])
       : gh(['--paginate', '--slurp', `/users/chris-madsen/packages/container/${packageName}/versions?per_page=100`], token).flat();
     const plan = planPackageRetention({ versions, activeDigests: active, now });
-    plans.set(packageName, plan);
-    process.stdout.write(`${packageName}: ${plan.filter((entry) => entry.eligible).length} candidate(s)${apply ? ' to delete' : ' (dry-run)'}\n`);
+    process.stdout.write(`${packageName}: ${plan.filter((entry) => entry.eligible).length} candidate(s) (inventory only)\n`);
     for (const entry of plan) {
-      process.stdout.write(`  ${entry.eligible ? (apply ? 'DELETE' : 'WOULD DELETE') : 'KEEP'} ${entry.digest} tags=${JSON.stringify(entry.tags)} created=${entry.createdAt}${entry.active ? ' active-target' : ''}${entry.newest ? ' recent' : ''}\n`);
+      process.stdout.write(`  ${entry.eligible ? 'CANDIDATE' : 'KEEP'} ${entry.digest} tags=${JSON.stringify(entry.tags)} created=${entry.createdAt}${entry.active ? ' active-target' : ''}${entry.newest ? ' recent' : ''}\n`);
     }
   }
   if (!apply) return;

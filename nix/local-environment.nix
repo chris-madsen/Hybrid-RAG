@@ -147,11 +147,12 @@ let
     [Service]
     Type=notify
     DynamicUser=yes
-    StateDirectory=ace-openbao ace-openbao/data
+    StateDirectory=ace-openbao
     StateDirectoryMode=0700
     RuntimeDirectory=ace-openbao
     RuntimeDirectoryMode=0700
     LoadCredentialEncrypted=seal-key:/etc/ace/openbao/seal-key.cred
+    ExecStartPre=${pkgs.coreutils}/bin/mkdir -p /var/lib/ace-openbao/data
     ExecStart=${openbao}/bin/bao server -config=${openbaoConfig}
     Restart=on-failure
     RestartSec=5s

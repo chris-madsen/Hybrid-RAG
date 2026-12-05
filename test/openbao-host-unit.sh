@@ -21,7 +21,21 @@ grep -Fq 'current_key = "file:///run/credentials/ace-openbao.service/seal-key"' 
 grep -Fq 'address = "127.0.0.1:8200"' "$openbao_config"
 grep -Fq 'cluster_addr = "https://127.0.0.1:8201"' "$openbao_config"
 grep -Fq 'cluster_address = "127.0.0.1:8201"' "$openbao_config"
-grep -Fq 'StateDirectory=ace-openbao ace-openbao/data' "$unit"
+grep -Fxq 'StateDirectory=ace-openbao' "$unit"
+grep -Eq '^ExecStartPre=/nix/store/[^ ]+/bin/mkdir -p /var/lib/ace-openbao/data
+grep -Fq 'tls_disable = true' "$openbao_config"
+grep -Fq 'path = "/var/lib/ace-openbao/data"' "$openbao_config"
+! grep -Fq 'address = "0.0.0.0:8200"' "$openbao_config"
+! grep -Eq 'token_reviewer_jwt|root_token|seal_key\s*=' "$openbao_config"
+grep -Fq 'LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred' "$agent_unit"
+grep -Fq 'LoadCredentialEncrypted=secret-id:/etc/ace/openbao/agent-secret-id.cred' "$agent_unit"
+grep -Fq 'IPAddressDeny=any' "$agent_unit"
+grep -Fq 'IPAddressAllow=localhost' "$agent_unit"
+grep -Fq 'kv/data/ace/local/hermes-routing' "$workspace_template"
+grep -Fq 'index .Data.data "workspace-routing-key"' "$workspace_template"
+
+printf '%s\n' 'OpenBao static-seal unit is loopback-only and reads its key from the systemd credential directory.'
+ "$unit"
 grep -Fq 'tls_disable = true' "$openbao_config"
 grep -Fq 'path = "/var/lib/ace-openbao/data"' "$openbao_config"
 ! grep -Fq 'address = "0.0.0.0:8200"' "$openbao_config"
