@@ -46,14 +46,14 @@ PINNED_BLOBS = {
     "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
     "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
 }
-# Exact guarded integration, including the protected native budget claim check.
+# Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
 # hunks. Updating the guard or its native patch requires refreshing these pins.
 GUARDED_BLOBS = {
     "hermes_cli/kanban_db_connect.py": "3e47d3129d869f9df7202ddabeb0b492c094fa9f",
     "hermes_cli/kanban_db.py": "14d69369fdb160401ca13602e8eb96fc4df03cc2",
     "hermes_cli/kanban_db_dispatch.py": "5543f14522f4eab72bcb99e5cbec32cdc676380c",
-    "hermes_cli/ace_sdlc_guard.py": "846d84af9289b115fc6f9a84026d6db4d4b5aeef",
+    "hermes_cli/ace_sdlc_guard.py": "ecfb196f985d87c3e68f7343946dbedab969bb8f",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
@@ -617,11 +617,6 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         return selector, session
 
     def request_for(request, actual_endpoint):
-        # No production managed send until the protected physical-send budget
-        # and worker isolation are composed at the actual Gateway boundary.
-        # Ordinary Hermes and offline native board qualification are unchanged.
-        if _KANBAN_SCOPE.get() is not None:
-            raise RuntimeError("ACE_HERMES_MANAGED_PHYSICAL_SEND_NOT_QUALIFIED")
         if str(actual_endpoint).rstrip("/") != endpoint:
             raise RuntimeError("ACE_HERMES_DIRECT_PROVIDER_ROUTE_DENIED")
         selector, session = current_scope()

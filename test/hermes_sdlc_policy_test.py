@@ -133,13 +133,6 @@ class PolicyTests(unittest.TestCase):
         m = build_manifest(r, replace(a, blocked_material_stages=()), i)
         self.assertEqual(next_stage(m, i, observations(i[:-2])).stage, Stage.I)
 
-    def test_exhaustion_cannot_be_scope_complete(self):
-        r, a, i = fixture()
-        m = build_manifest(r, a, i)
-        self.assertEqual(next_stage(m, i, observations(i), budget_exhausted=True).code, DecisionCode.PAUSED_BUDGET)
-        with self.assertRaises(PolicyError):
-            next_stage(m, i, (), budget_exhausted="false")
-
     def test_immutable_registry_and_manifest(self):
         r, a, i = fixture()
         m = build_manifest(r, a, i)

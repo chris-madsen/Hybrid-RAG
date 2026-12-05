@@ -191,10 +191,10 @@ class BindingTests(unittest.TestCase):
         a = self.assignments[0]
         current = a.route.inputs
         auth = a.current_authority
-        def check(inputs, seen, authority=auth, budget=False, selected=a, prepared=self.prepared):
+        def check(inputs, seen, authority=auth, selected=a, prepared=self.prepared):
             return check_activation(prepared, selected, inputs, seen,
                 expected_binding_digest=self.prepared.binding_digest,
-                current_authority=authority, budget_exhausted=budget)
+                current_authority=authority)
 
         result, eligible = check(current, ())
         self.assertEqual(result.code, DecisionCode.PREREQUISITE_REQUIRED)
@@ -204,8 +204,7 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(result.code, DecisionCode.STAGE_REQUIRED)
         self.assertTrue(eligible)
         self.assertFalse(result.grants_transition)
-        for authority, budget in ((replace(auth, offline_code=False), False), (auth, True)):
-            self.assertFalse(check(current, observed, authority, budget)[1])
+        self.assertFalse(check(current, observed, replace(auth, offline_code=False))[1])
         self.assertFalse(check(current, (*observed, Observation(current[-1], "5" * 64)))[1])
 
         with self.assertRaises(PolicyError):

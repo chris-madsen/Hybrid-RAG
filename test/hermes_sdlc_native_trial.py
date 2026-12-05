@@ -7,9 +7,6 @@ this is NOT a model session, real Skill execution, sandbox or provider trial.
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from hashlib import sha256
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
-import time
 import json
 import os
 from pathlib import Path
@@ -27,9 +24,7 @@ from integrations.hermes.ace_sdlc_binding import check_activation
 from integrations.hermes.ace_sdlc_native import publish_parked_board
 from integrations.hermes.ace_sdlc_policy import Observation, Stage, Risk, Mode
 from integrations.hermes.ace_sdlc_evidence import observe_checkout, execute_and_publish, run_trusted_offline
-from integrations.hermes.ace_sdlc_budget_native import NativeBudget, contract
 from integrations.hermes.ace_sdlc_control import authorize_claim
-from integrations.hermes.ace_sdlc_loop_policy import Limits, Reservation, LoopCode
 
 
 def git(root, *args):
@@ -46,7 +41,7 @@ def denied(fn):
 
 
 @contextmanager
-def board(source, *, budgeted=False):
+def board(source):
     with tempfile.TemporaryDirectory(prefix="ace-sdlc-integrated-") as tmp:
         root = Path(tmp).resolve()
         os.environ["HERMES_HOME"] = str(root / "home")
@@ -90,21 +85,19 @@ def board(source, *, budgeted=False):
         options = dict(expected_manifest_sha256=prepared.projection_digest,
                        expected_source_sha=fixture.SOURCE, expected_policy_sha256=fixture.POLICY)
         db = root / "kanban.db"
-        budget = contract(Limits(300_000, 20, 100, 30, 4, 3, 3, 3),
-                          started_at_ms=time.time_ns() // 1_000_000) if budgeted else None
         with closing(kbc.connect(db)) as conn:
             denied(lambda: publish_parked_board(conn, db, source, prepared,
                 expected_binding_digest="0"*64, board="integrated-fixture", executors=["trusted-publisher"]))
             assert not kb.list_tasks(conn)
             ids, m = publish_parked_board(conn, db, source, prepared,
                 expected_binding_digest=prepared.binding_digest, board="integrated-fixture",
-                executors=["trusted-publisher"], budget=budget)
+                executors=["trusted-publisher"])
             assert len(ids) == 18
             assert publish_parked_board(conn, db, source, prepared,
                 expected_binding_digest=prepared.binding_digest, board="integrated-fixture",
-                executors=["trusted-publisher"], expected_native_ids=ids, budget=budget) == (ids, m)
+                executors=["trusted-publisher"], expected_native_ids=ids) == (ids, m)
         with closing(kbc.connect(db)) as conn:
-            def publish(node, action, reservation=None):
+            def publish(node, action):
                 tid = ids[node]
                 card = m["cards"][tid]
                 t = kb.get_task(conn, tid)
@@ -126,8 +119,6 @@ def board(source, *, budgeted=False):
                             checked_sha=fixture.SOURCE, tree_sha=tree)
                 if action == "claim":
                     snap.update(lane=t.status, assignee=t.assignee)
-                    if reservation is not None:
-                        snap["reservation"] = reservation
                 receipt = dict(snap, snapshot=g.digest(snap), executor="trusted-publisher",
                                environment="synthetic-native-fixture", timestamp=1, artifact="f"*64,
                                verdict="PASS", owner_authorized=True,
@@ -145,18 +136,10 @@ def board(source, *, budgeted=False):
                     expected_binding_digest=prepared.binding_digest, current_authority=a.current_authority)
                 assert eligible and not decision.grants_transition
                 t = kb.get_task(conn, ids[node])
-                if budgeted:
-                    authorize_claim(conn, db, source, checkout, prepared, a, a.route.inputs, observed,
-                        expected_binding_digest=prepared.binding_digest, expected_manifest_digest=g.digest(m),
-                        native_ids=ids, current_authority=a.current_authority, expected_checkout_sha=fixture.SOURCE,
-                        executor="trusted-publisher", attempt_id="host-"+node,
-                        resume_blocked=t.status == "blocked")
-                    return
-                if t.status == "blocked":
-                    publish(node, "resume")
-                    assert kb.unblock_task(conn, ids[node])
-                assert kb.get_task(conn, ids[node]).status in ("ready", "review")
-                publish(node, "claim")
+                authorize_claim(conn, db, source, checkout, prepared, a, a.route.inputs, observed,
+                    expected_binding_digest=prepared.binding_digest, expected_manifest_digest=g.digest(m),
+                    native_ids=ids, current_authority=a.current_authority, expected_checkout_sha=fixture.SOURCE,
+                    executor="trusted-publisher", resume_blocked=t.status == "blocked")
 
             yield root, checkout, db, kb, g, dispatch, conn, ids, m, prepared, projector, options, routing, publish, activate
 
@@ -199,86 +182,14 @@ def single_slot(source):
         print("Integrated parked graph -> exact guard -> protected native claim/review/release PASS")
 
 
-def atomic_budget(source):
-    with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, publish, _):
-        from hermes_cli import kanban_db_connect as kbc
-        budget = NativeBudget(conn, db, g, expected_manifest_digest=g.digest(m))
-        node = "SD01-code"
-        tid = ids[node]
-        publish(node, "resume")
-        assert kb.unblock_task(conn, tid)
-        publish(node, "claim")
-        assert kb.claim_task(conn, tid) is None
-        assert budget.reserve(tid, Reservation("dispatch-1", 1, 0), purpose="dispatch").code is LoopCode.RESERVATION_REQUIRED
-        publish(node, "claim", "dispatch-1")
-        claim = kb.claim_task(conn, tid)
-        assert claim is not None
-        barrier = Barrier(2, timeout=10)
-        def reserve_send(attempt):
-            with closing(kbc.connect(db)) as other:
-                caller = NativeBudget(other, db, g, expected_manifest_digest=g.digest(m))
-                barrier.wait()
-                return caller.reserve(tid, Reservation(attempt, 12, 60), purpose="physical-send",
-                    expected_run=claim.current_run_id, expected_claim=g.digest(claim.claim_lock)).code
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f1 = pool.submit(reserve_send, "send-1")
-            f2 = pool.submit(reserve_send, "send-2")
-            outcomes = [f1.result(timeout=30), f2.result(timeout=30)]
-        assert outcomes.count(LoopCode.RESERVATION_REQUIRED) == 1
-        assert outcomes.count(LoopCode.PAUSED_BUDGET) == 1
-        with closing(kbc.connect(db)) as reopened:
-            restored = NativeBudget(reopened, db, g, expected_manifest_digest=g.digest(m))
-            active = restored.read().active
-            assert len(active) == 2
-            send = next(v for v in active if v.attempt_id.startswith("send-"))
-            denied(lambda: restored.reserve(tid, Reservation("stale-send", 1, 1),
-                purpose="physical-send", expected_run=claim.current_run_id+1,
-                expected_claim=g.digest(claim.claim_lock)))
-            restored.settle(send.attempt_id, actual_tokens=None, actual_cost_micros=None)
-            denied(lambda: restored.settle(send.attempt_id, actual_tokens=0, actual_cost_micros=0))
-            assert restored.read().settled_tokens is None
-        other = "SD02-code"
-        publish(other, "resume")
-        assert kb.unblock_task(conn, ids[other])
-        assert budget.reserve(ids[other], Reservation("dispatch-2", 1, 0),
-                              purpose="dispatch").code is LoopCode.PAUSED_UNKNOWN_USAGE
-        publish(other, "claim", "dispatch-1")
-        assert kb.claim_task(conn, ids[other]) is None
-        budget.control("cancel")
-        assert budget.read().cancelled
-        assert budget.reserve(ids[other], Reservation("dispatch-3", 1, 0),
-                              purpose="dispatch").code is LoopCode.CANCELLED
-        print("Native atomic board budget: concurrent reservations, restart, unknown usage and cancellation PASS")
-
-
 def host_admission(source):
-    with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, _, activate):
+    with board(source) as (_, _, _, kb, _, dispatch, conn, ids, m, _, _, _, _, _, activate):
+        assert "budget" not in m
         activate("SD01-code")
-        assert [row["id"] for row in dispatch._lane_rows(conn, "ready")] == [ids["SD01-code"]]
-        # Lost receipt acknowledgement retries the same active reservation.
         activate("SD01-code")
-        budget = NativeBudget(conn, db, g, expected_manifest_digest=g.digest(m))
-        assert len(budget.read().started_attempts) == 1
         assert kb.claim_task(conn, ids["SD01-code"]) is not None
         assert not dispatch._lane_rows(conn, "ready")
-        print("Protected host scope -> exact source -> native budget -> claim PASS")
-
-
-def budget_claim_revocation(source):
-    with board(source, budgeted=True) as (_, _, db, kb, g, dispatch, conn, ids, m, _, _, _, _, publish, _):
-        budget = NativeBudget(conn, db, g, expected_manifest_digest=g.digest(m))
-        node = "SD01-code"
-        tid = ids[node]
-        publish(node, "resume")
-        assert kb.unblock_task(conn, tid)
-        assert budget.reserve(tid, Reservation("dispatch-paused", 1, 0),
-                              purpose="dispatch").code is LoopCode.RESERVATION_REQUIRED
-        publish(node, "claim", "dispatch-paused")
-        assert [row["id"] for row in dispatch._lane_rows(conn, "ready")] == [tid]
-        budget.control("pause")
-        assert kb.claim_task(conn, tid) is None
-        assert not dispatch._lane_rows(conn, "ready")
-        print("Native claim rechecks current budget after receipt publication PASS")
+        print("Protected host claim without token or cost accounting PASS")
 
 
 if __name__ == "__main__":
@@ -287,8 +198,6 @@ if __name__ == "__main__":
     from hermes_sdlc_parallel_trial import parallel
     from hermes_sdlc_route_native_trial import qualify_route
     parallel(source, board)
-    atomic_budget(source)
-    budget_claim_revocation(source)
     host_admission(source)
     for risk, mode in ((Risk.T2,Mode.STANDARD),(Risk.T0,Mode.STANDARD),(Risk.T0,Mode.HOTFIX)):
         qualify_route(source, git, ROOT, risk, mode)
