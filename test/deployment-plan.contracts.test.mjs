@@ -37,13 +37,43 @@ test('BifrГ¶st image inputs do not rebuild ACE', () => {
   assert.deepEqual(JSON.parse(result.stdout), { images: ['bifrost'] });
 });
 
-test('ACE source identity changes rebuild both coupled images', () => {
-  const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
-    'src/application/runtime-provenance.ts',
-  ]));
+test('ordinary TypeScript runtime changes rebuild ACE only', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of ['src/application/runtime-provenance.ts', 'src/domain/sensitive-text.ts', 'src/new-runtime.ts']) {
+    assert.deepEqual(selectImageTargets([path]), ['ace'], path);
+  }
+});
 
+test('shared wire contracts and build recipe changes rebuild both images', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of [
+    'src/generated/ace-context/v3/types.gen.ts', 'src/transport/context-rpc-http.ts',
+    'src/domain/gateway-request-binding.ts', 'typespec/context-v3.tsp',
+    'typespec/generated/schema/ProjectionRequest.json', '.github/workflows/ace-gitops-images.yml',
+    'integrations/bifrost/ace-connector/plugin/main.go',
+  ]) assert.deepEqual(selectImageTargets([path]), ['ace', 'bifrost'], path);
+});
+
+test('CI-only scripts do not trigger builds but runtime scripts still do', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  for (const path of [
+    'scripts/deployment-plan.mjs', 'scripts/ghcr-retention.mjs', 'scripts/run-affected-tests.mjs',
+  ]) {
+    assert.deepEqual(selectImageTargets([path]), [], path);
+    assert.deepEqual(selectImageTargets([path + '.new']), ['ace'], path);
+  }
+  assert.deepEqual(selectImageTargets(['scripts/generate-runtime-provenance.mjs']), ['ace']);
+  assert.deepEqual(selectImageTargets(['scripts/build-bifrost-subscriber-server.sh']), ['ace', 'bifrost']);
+  assert.deepEqual(selectImageTargets(['scripts/deployment-plan.mjs', 'src/domain/sensitive-text.ts']), ['ace']);
+  assert.deepEqual(selectImageTargets(['src/domain/sensitive-text.ts', 'infra/k8s/ace-local/Dockerfile.bifrost']), ['ace', 'bifrost']);
+  assert.throws(() => selectImageTargets(['scripts/deployment-plan.mjs', 'unclassified/new']), /unclassified changed path/u);
+});
+
+test('every tracked repository path is classified', async () => {
+  const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
+  const result = spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { images: ['ace', 'bifrost'] });
+  assert.doesNotThrow(() => selectImageTargets(result.stdout.split('\0').filter(Boolean)));
 });
 
 test('the local target resolves through a named strategy', () => {
@@ -149,6 +179,8 @@ test('pending selection catches up failed builds, preserves separate component s
   assert.deepEqual(selectPendingImages('local-k3s', partial, (base) => { assert.equal(base, ace); return []; }), ['bifrost']);
   const promoted = updateSourceVariable(partial, 'BIFROST_IMAGE_SOURCE_SHA', bifrost);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? [] : ['infra/k8s/ace-local/Dockerfile.bifrost']), ['bifrost']);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, (base) => base === ace ? ['src/domain/sensitive-text.ts'] : []), ['ace']);
+  assert.deepEqual(selectPendingImages('local-k3s', promoted, () => ['scripts/ghcr-retention.mjs']), []);
   assert.deepEqual(selectPendingImages('local-k3s', promoted, () => []), []);
   assert.deepEqual(selectImageTargets([]), []);
   assert.throws(() => updateSourceVariable(promoted, 'ACE_IMAGE_SOURCE_SHA', '0'.repeat(40)), /invalid image source SHA/u);
