@@ -138,6 +138,74 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("native_attempt", [x["outcome"] for x in self.events])
         self.assertFalse(self.blocked())
 
+    def test_pinned_search_code_result_modes_and_budget_floor(self):
+        # CBM v0.12.1 mcp.c:14713-14720, 14801-14857,
+        # 14927-14935 and 15117-15168. These are minimal header
+        # fixtures, not a claim that the native provider ran.
+        tool = PREFIX + "search_code"
+        args = {"project": "p-left", "pattern": "fixture"}
+        summary = {"total_results": 2, "raw_match_count": 0,
+                   "result_offset": 0, "results_returned": 1, "has_more": True}
+        for payload in (
+            {**summary, "cols": ["qn"], "rows": [["fixture"]]},
+            {**summary, "files": ["fixture.py"]},
+            "results: 1  (cols: qn)\n  fixture\ntotal_results: 2\n"
+            "raw_match_count: 0\nresult_offset: 0\nresults_returned: 1\nhas_more: true\n",
+            {**summary, "results_returned": 0, "truncated": True,
+             "truncation_reason": "output_budget"},
+            "total_results: 2\nraw_match_count: 0\nresult_offset: 0\n"
+            "results_returned: 0\nhas_more: true\ntruncated: true\n",
+            {**summary, "total_results": 0, "results_returned": 0,
+             "has_more": False, "cols": [], "rows": []},
+        ):
+            with self.subTest(payload=payload):
+                events = []
+                policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
+                policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+                policy.before(tool, args, **self.ids("native"))
+                policy.after(tool, args, json.dumps({"result": payload}), "ok", **self.ids("native"))
+                self.assertIsNone(policy.before("search_files", BROAD, **self.ids("broad")))
+                self.assertEqual(events[-1]["outcome"], "fallback_native_attempt")
+        for payload in (
+            {"results": [], "has_more": "no"},
+            {**summary, "results_returned": False},
+            {**summary, "raw_match_count": -1},
+            "results: 1  (cols: qn)\nhas_more: true\n",
+        ):
+            self.assertFalse(module._successful_payload(tool, {"result": payload}))
+
+    def test_pinned_query_graph_result_headers(self):
+        tool = PREFIX + "query_graph"
+        good = {"columns": ["name"], "rows": [["fixture"]],
+                "returned": 1, "total": 1, "has_more": False}
+        for payload in (
+            good,
+            "rows: 1  (cols: name)\n  fixture\nreturned: 1\ntotal: 1\nhas_more: false\n",
+            "rows: 0\ncolumns_omitted: true\nreturned: 0\ntotal: 1\nhas_more: true\n",
+            {"columns": [], "rows": [], "columns_omitted": True,
+             "returned": 0, "total": 1, "has_more": True},
+        ):
+            self.assertTrue(module._successful_payload(tool, {"result": payload}))
+        for payload in (
+            {"rows": None, "total": 1},
+            {**good, "rows": None},
+            {**good, "returned": False},
+            "rows: garbage\ntotal: 1\nhas_more: false\n",
+        ):
+            self.assertFalse(module._successful_payload(tool, {"result": payload}))
+
+    def test_ambiguous_broad_identity_never_claims_complete_observation(self):
+        self.assertIsNone(self.policy.before("search_files", BROAD, **self.ids("no-api", api="")))
+        summary = self.policy.close_turn("s-left", "t-left", "turn-1")
+        self.assertFalse(summary["observation_complete"])
+        self.assertFalse(summary["redirected"])
+
+    def test_repeated_non_native_call_marks_observation_incomplete(self):
+        self.policy.before("read_file", {"path": "fixture.py"}, **self.ids("reuse"))
+        self.policy.before("read_file", {"path": "fixture.py"}, **self.ids("reuse"))
+        summary = self.policy.close_turn("s-left", "t-left", "turn-1")
+        self.assertFalse(summary["observation_complete"])
+
     def test_outage_observer_error_is_not_credit(self):
         def broken(*_):
             raise RuntimeError("private diagnostic")
