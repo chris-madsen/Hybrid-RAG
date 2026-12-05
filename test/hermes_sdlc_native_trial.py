@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "test"))
 import hermes_sdlc_binding_test as fixture
 from integrations.hermes.ace_sdlc_binding import check_activation
+from integrations.hermes.ace_sdlc_native import publish_parked_board
 from integrations.hermes.ace_sdlc_policy import Observation, Stage
 
 
@@ -76,15 +77,16 @@ def board(source):
                        expected_source_sha=fixture.SOURCE, expected_policy_sha256=fixture.POLICY)
         db = root / "kanban.db"
         with closing(kbc.connect(db)) as conn:
-            ids = projector.project(conn, prepared.projection, **options)
+            denied(lambda: publish_parked_board(conn, db, source, prepared,
+                expected_binding_digest="0"*64, board="integrated-fixture", executors=["trusted-publisher"]))
+            assert not kb.list_tasks(conn)
+            ids, m = publish_parked_board(conn, db, source, prepared,
+                expected_binding_digest=prepared.binding_digest, board="integrated-fixture",
+                executors=["trusted-publisher"])
             assert len(ids) == 18
-            assert projector.project(conn, prepared.projection, expected_native_ids=ids, **options) == ids
-            m = fixture.seal_input(prepared, board="integrated-fixture", graph_digest=g.graph_digest(conn),
-                                   native_ids=ids, executors=["trusted-publisher"])
-            g.manifest_path(db).write_text(json.dumps(m))
-            g.manifest_path(db).chmod(0o600)
-            g.receipt_path(db, next(iter(ids.values())), "claim").parent.mkdir(mode=0o700)
-            g.seal_board(conn, db)
+            assert publish_parked_board(conn, db, source, prepared,
+                expected_binding_digest=prepared.binding_digest, board="integrated-fixture",
+                executors=["trusted-publisher"], expected_native_ids=ids) == (ids, m)
         with closing(kbc.connect(db)) as conn:
             def publish(node, action):
                 tid = ids[node]
