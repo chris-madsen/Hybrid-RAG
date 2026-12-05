@@ -142,4 +142,4 @@ successfully built the UI and pinned Bifröst HTTP server at
 build evidence only, not subscriber/provider-wire acceptance. C03–C05 physical
 send, C06–C08, Harbor task quality, and token/cost economics remain not run.
 
-Current ACE-facing configuration uses `ACE_AGENT_GATEWAY_BASE_URL`; the pinned Hermes adapter maps it to Hermes's internal Codex endpoint override.
+Current ACE-facing configuration uses `ACE_AGENT_GATEWAY_BASE_URL`; the pinned Hermes adapter writes the validated endpoint to Hermes's native `model.provider` and `model.base_url` settings. The standalone runtime probe verifies that same resolver path. A stale provider-specific endpoint environment value is rejected, removed from the host Hermes environment file during routing setup, and stripped before task-shell execution.

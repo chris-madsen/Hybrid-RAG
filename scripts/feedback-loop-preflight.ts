@@ -235,9 +235,8 @@ const hermesBifrostEndpoint = (
   const normalized = endpoint?.replace(/\/+$/u, '');
   const endpointSha256 = normalized === undefined || normalized.length === 0 ? undefined : sha256(normalized);
   const providerOverride = process.env.HERMES_CODEX_BASE_URL;
-  if (providerOverride !== undefined
-    && (providerOverride.trim().length === 0 || providerOverride.trim().replace(/\/+$/u, '') !== normalized)) {
-    return { status: 'not_ready', reason: 'Hermes provider URL override must exactly match the validated ACE Bifröst endpoint' };
+  if (providerOverride !== undefined) {
+    return { status: 'not_ready', reason: 'Remove the legacy Hermes provider URL override; configure the agent-neutral Gateway endpoint' };
   }
   const allowedHosts = (process.env.ACE_AGENT_GATEWAY_ALLOWED_HOSTS ?? '')
     .split(',').map((host) => host.trim()).filter((host) => host.length > 0);
