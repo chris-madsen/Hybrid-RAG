@@ -1,6 +1,6 @@
 # ACE Architecture Description
 
-**AD identifier:** ACE-AD-001 · **Edition:** 1.7 · **Baseline:** native Hermes/CBM integration plus target-keyed local-k3s Flux, private GHCR pull credentials through host OpenBao and External Secrets; live host and cluster acceptance remain separate.
+**AD identifier:** ACE-AD-001 · **Edition:** 1.8 · **Baseline:** native Hermes/CBM integration plus target-keyed local-k3s Flux, private GHCR pulls, immutable deployment bundles and exact-artifact local E2E; live host and cluster acceptance remain separate.
 
 This architecture description is organized using the concepts of [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html), Software, systems and enterprise — Architecture description. It describes the software system and its environment, rather than prescribing a different development methodology. The [clause-by-clause assessment](conformance.md) records the internal evaluation, including unresolved architecture evidence. It is not third-party certification.
 

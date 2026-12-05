@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.6; ACE-AD-001 v1.7; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.7; ACE-AD-001 v1.8; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -10,7 +10,8 @@
 flowchart TD
     subgraph Host["Ubuntu Linux host: Nix and systemd"]
         Bao["OpenBao: host service with static seal credential"]
-        BaoAgent["OpenBao Agent: AppRole and workspace key refresh"]
+        BaoAgent["OpenBao Agent: AppRole and workspace/release App keys"]
+        ReleaseE2E["Exact-version local GitOps E2E and rollback PR client"]
         Graphiti["Graphiti Core 0.31.2 host Python environment"]
         subgraph Cluster["ACE-managed local k3s; bundled containerd"]
             Flux["Flux pull reconciler"]
@@ -38,6 +39,8 @@ flowchart TD
         ESO -->|"registry pull Secret in ace-local"| PullSecret
         PullSecret -->|"imagePullSecrets"| B
         BaoAgent -->|"KV v2 over loopback"| Bao
+        Bao -->|"host-only release App key"| BaoAgent
+        BaoAgent -->|"mode-0600 /run credential"| ReleaseE2E
         B -. "preloaded experimental runner" .-> Harbor
         Service --> B
         B <-->|"authenticated loopback RPC"| A
@@ -47,6 +50,7 @@ flowchart TD
     end
     Hermes["Hermes or local client"] -->|"kubectl port-forward"| Service
     A --> CBM["Local Codebase Memory provider"]
+    ReleaseE2E -->|"short-lived repository-scoped token"| GitHub["GitHub App API"]
 ~~~
 
 The diagram describes the selected Linux deployment target. It is not evidence
@@ -88,6 +92,18 @@ the Bifröst pod. GitHub App secrets still require repository configuration for 
 unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies.
 Manual dry-run remains available.
 
+Each protected promotion records an immutable `major.infra.logic` deployment
+bundle containing component image digests/source SHAs, chart revisions, target
+configuration hashes, the Nix lock identity, and the pinned k3s/OpenBao/Flux
+versions. Local E2E requires that exact active bundle and verifies its live
+Flux source, Helm resources, pod references, and containerd repo digests before
+and after a provider-free smoke test. PASS advances the stable pointer through
+a protected PR. Failure records rejected component source SHAs and requests a
+protected rollback to the last stable configuration. The host OpenBao agent
+renders the local rollback App key to an owner-only runtime file; ESO and
+Kubernetes do not receive that credential. A first candidate failure without
+a stable bundle stops without manufacturing a rollback target.
+
 ## Owner-directed migration candidate (#408)
 
 The local installer builds and imports ACE, Bifröst and the experimental Harbor
@@ -100,7 +116,7 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
-| Flux GitOps target | Target-key strategy registry, pinned Flux resources, private GHCR ExternalSecret and pod pull-secret reference, image input selector and digest promotion workflow | GitHub App configuration, OpenBao initialization and PAT provisioning, authenticated live pull, safe live adoption, first reconcile and PVC preservation |
+| Flux GitOps target | Target-key dispatch, private GHCR pull wiring, immutable deployment bundle promotion, protected stable/rollback PR helpers and exact-artifact local E2E checks | Hosted checks, OpenBao initialization and credential provisioning, authenticated live pull, safe adoption, passing live E2E, PVC preservation and recovery |
 | Nix and host OpenBao | Locked flake, OpenBao systemd unit, host-encrypted static credential and AppRole agent unit | Clean-host installation, one-time init, recovery-key custody, backup/restore and interrupted recovery |
 | Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s unit and native profile, Helm, BuildKit and the Python extension C++ runtime | Exact combined-head clean-host lifecycle and interrupted recovery |
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |

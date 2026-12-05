@@ -41,6 +41,8 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
@@ -57,6 +59,9 @@ jobs:
             exit 1
           fi
           git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
+          body_file="${RUNNER_TEMP}/ace-pr-body.md"
+          printf '%s' "${PR_BODY}" >"${body_file}"
+          ACE_PR_HEAD_REF="${PR_HEAD_REF}" node infra/deployment/deployment-release.mjs validate-pr "${PR_BASE_SHA}" "${PR_HEAD_SHA}" "${body_file}"
           changed="${RUNNER_TEMP}/ace-changed-pr-paths.nul"
           git diff --no-renames --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
           node=false
@@ -64,9 +69,9 @@ jobs:
           root_deps=false
           provider_deps=false
           local_environment=false
-          cbm_policy=false
           count=0
           lsp_changed=false
+          cbm_policy=false
           while IFS= read -r -d '' path; do
             count=$((count + 1))
             echo "[scope] changed path: ${path}"
@@ -218,10 +223,10 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --offline --no-audit --no-fund
           git diff --exit-code -- package.json package-lock.json
-      - name: Verify bounded deployment and retention contracts
+      - name: Verify bounded deployment, release, and retention contracts
         if: needs.scope.outputs.local_environment == 'true'
         run: |
-          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs test/ghcr-pull-credential.contracts.test.mjs
+          node --test test/deployment-plan.contracts.test.mjs test/deployment-release.contracts.test.mjs test/github-app-auth.contracts.test.mjs test/e2e-gitops-local.contracts.test.mjs test/protected-pr-contract.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs test/ghcr-pull-credential.contracts.test.mjs
           bash test/openbao-host-manager.sh
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh

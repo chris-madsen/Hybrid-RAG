@@ -523,9 +523,10 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
 
 test('Nix pins a musl C compiler for local Alpine Bifrost images', () => {
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
-  const shellHook = nixSource.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
-  assert.match(nixSource, /pkgs\.pkgsMusl\.stdenv\.cc/u);
-  assert.match(nixSource, /inherit bifrostMuslCompiler/u);
+  const bifrostBuild = readFileSync(join(repositoryRoot, 'nix', 'bifrost-build.nix'), 'utf8');
+  const shellHook = bifrostBuild.match(/shellHook = ''([\s\S]*?)'';/u)?.[1];
+  assert.match(bifrostBuild, /muslCompiler = pkgs\.pkgsMusl\.stdenv\.cc/u);
+  assert.match(nixSource, /bifrostMuslCompiler = bifrostBuild\.muslCompiler/u);
   assert.match(shellHook ?? '', /ACE_BIFROST_CGO_CC=/u);
 });
 
