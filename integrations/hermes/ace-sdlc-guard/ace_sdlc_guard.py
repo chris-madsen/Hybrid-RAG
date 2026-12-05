@@ -171,9 +171,14 @@ def attach(conn, db):
     db = Path(db).resolve()
     # Detect accidental loss of the seal on restart (e.g. restored old DB).
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'ace_sdlc_*'")}
-    if names or manifest_path(db).exists():
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    governed = "tenant" in columns and conn.execute(
+        "SELECT 1 FROM tasks WHERE tenant LIKE 'ace-sdlc:%' LIMIT 1").fetchone() is not None
+    if names or manifest_path(db).exists() or governed:
         require(names == TRIGGERS, "incomplete board seal")
-        validate_manifest(protected_json(manifest_path(db)))
+        m = validate_manifest(protected_json(manifest_path(db)))
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='ace_sdlc_transition'").fetchone()[0]
+        require(digest(m) in sql and graph_digest(conn) == m["graph"], "sealed board drift")
 
     def admit(seal, task, old, new, run, claim, assignee, next_assignee):
         try:
