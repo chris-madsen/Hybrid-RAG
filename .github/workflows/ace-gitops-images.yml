@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ace-gitops-images-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  # A newer push must not silently cancel a queued independent image build.
+  group: ace-gitops-images-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   select:
@@ -25,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Select image inputs from exact source commits
@@ -47,10 +49,24 @@ jobs:
           else
             if [[ "$EVENT_NAME" == pull_request ]]; then base="$PR_BASE"; head="$PR_HEAD"; else base="$PUSH_BASE"; head="$PUSH_HEAD"; fi
             [[ "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ ]]
-            if [[ "$EVENT_NAME" == push && "$base" =~ ^0{40}$ ]]; then
-              images='["ace","bifrost"]'
+            test "$(git rev-parse HEAD)" = "$head"
+            if [[ "$EVENT_NAME" == push ]]; then
+              # A digest-only promotion or deliberate rollback must not trigger
+              # publication again. Otherwise catch up from each promoted source,
+              # not just the preceding push (which might have failed).
+              if [[ ! "$base" =~ ^0{40}$ ]]; then
+                git fetch --no-tags origin "$base" "$head"
+                changed=$(git diff --no-renames --name-only "$base" "$head")
+                if [[ "$changed" == infra/k8s/flux/clusters/local-k3s/apps.yaml ]]; then
+                  images='[]'
+                else
+                  images=$(node scripts/deployment-plan.mjs select-pending-images "$head" | jq -c '.images')
+                fi
+              else
+                images='["ace","bifrost"]'
+              fi
             else
-              git fetch --no-tags --depth=1 origin "$base" "$head"
+              git fetch --no-tags origin "$base" "$head"
               images=$(node scripts/deployment-plan.mjs select-images --base "$base" --head "$head" | jq -c '.images')
             fi
           fi
@@ -64,7 +80,7 @@ jobs:
   ace-image:
     name: Publish ACE OCI image
     needs: select
-    if: github.event_name != 'pull_request' && needs.select.outputs.ace == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.select.outputs.ace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -105,7 +121,7 @@ jobs:
           file: Dockerfile.ace
           platforms: linux/amd64
           build-args: ACE_NODE_IMAGE=${{ steps.base.outputs.image }}
-          tags: ghcr.io/chris-madsen/hybrid-rag-ace:${{ needs.select.outputs.head }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-ace:${{ needs.select.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
           push: ${{ github.event_name != 'pull_request' }}
           provenance: mode=max
           sbom: true
@@ -149,7 +165,7 @@ jobs:
   bifrost-image:
     name: Publish Bifröst OCI image
     needs: select
-    if: github.event_name != 'pull_request' && needs.select.outputs.bifrost == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.select.outputs.bifrost == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -194,7 +210,7 @@ jobs:
           context: ${{ runner.temp }}/bifrost-context
           file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
           platforms: linux/amd64
-          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:${{ needs.select.outputs.head }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:${{ needs.select.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
           push: ${{ github.event_name != 'pull_request' }}
           provenance: mode=max
           sbom: true
@@ -242,15 +258,21 @@ jobs:
   promote-digests:
     name: Promote published image digests through a checked PR
     needs: [select, ace-image, bifrost-image]
-    if: always() && github.event_name != 'pull_request' && (needs.ace-image.result == 'success' || needs.bifrost-image.result == 'success')
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      && needs.select.result == 'success'
+      && (needs.select.outputs.ace == 'true' || needs.select.outputs.bifrost == 'true')
+      && (needs.select.outputs.ace != 'true' || needs.ace-image.result == 'success')
+      && (needs.select.outputs.bifrost != 'true' || needs.bifrost-image.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.select.outputs.head }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Create repository-scoped GitHub App token
         id: app-token
@@ -261,7 +283,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-checks: read
-      - name: Update only selected target digest markers
+      - name: Bind promotion to the current source and protected base
         id: digests
         env:
           ACE_DIGEST: ${{ needs.ace-image.outputs.digest }}
@@ -273,84 +295,65 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin main
           current_main=$(git rev-parse origin/main)
-          if [[ "$SOURCE_HEAD" == "$current_main" ]]; then
-            newer_changes='[]'
-          else
-            newer_changes=$(node scripts/deployment-plan.mjs select-images --base "$SOURCE_HEAD" --head "$current_main" | jq -c '.images')
-          fi
-          if [[ "$ACE_SELECTED" == true ]] && jq -e 'index("ace") != null' <<<"$newer_changes" >/dev/null; then
-            echo 'ACE inputs changed again after this image was built; refusing to promote a stale digest.' >&2
-            exit 1
-          fi
-          if [[ "$BIFROST_SELECTED" == true ]] && jq -e 'index("bifrost") != null' <<<"$newer_changes" >/dev/null; then
-            echo 'Bifröst inputs changed again after this image was built; refusing to promote a stale digest.' >&2
+          git merge-base --is-ancestor "$SOURCE_HEAD" "$current_main"
+          # Refuse stale builds and concurrent digest updates. A fresh run can
+          # select any outstanding components from their promoted source markers.
+          if [[ "$SOURCE_HEAD" != "$current_main" ]]; then
+            echo 'main advanced after source selection; refusing stale promotion. Dispatch from current main if needed.' >&2
             exit 1
           fi
           git checkout --detach "$current_main"
           if [[ "$ACE_SELECTED" == true ]]; then
             [[ "$ACE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image ace --digest "$ACE_DIGEST"
+            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image ace --digest "$ACE_DIGEST" --source "$SOURCE_HEAD"
           fi
           if [[ "$BIFROST_SELECTED" == true ]]; then
             [[ "$BIFROST_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image bifrost --digest "$BIFROST_DIGEST"
+            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image bifrost --digest "$BIFROST_DIGEST" --source "$SOURCE_HEAD"
           fi
           git diff --check
+          printf 'base=%s\n' "$current_main" >> "$GITHUB_OUTPUT"
           if git diff --quiet; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
-            echo 'No digest changes to promote'
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Push digest branch and open an ordinary PR
+      - name: Push unique digest branch and open an ordinary PR
         id: pr
         if: steps.digests.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          branch=automation/image-digests
+          branch="automation/image-digests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git config user.name 'ace-cicd[bot]'
           git config user.email 'ace-cicd[bot]@users.noreply.github.com'
-          git switch -c "$branch" origin/main
+          git switch -c "$branch"
           git add infra/k8s/flux/clusters/local-k3s/apps.yaml
           git commit -m 'chore(deploy): promote published image digests'
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
-          git push --force origin "HEAD:refs/heads/${branch}"
-          pr_number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
-          if [[ -z "$pr_number" ]]; then
-            gh pr create --base main --head "$branch" \
-              --title 'chore(deploy): promote published image digests' \
-              --body 'Promotes immutable GHCR image digests selected by the deployment input map. Required checks run on this ordinary pull request; this workflow merges it only after GitHub reports all required checks successful.'
-            pr_number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')
-          fi
-          echo "number=$pr_number" >> "$GITHUB_OUTPUT"
-      - name: Wait for required checks and merge through branch protection
+          head=$(git rev-parse HEAD)
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/${branch}"
+          pr_url=$(gh pr create --base main --head "$branch" \
+            --title 'chore(deploy): promote published image digests' \
+            --body 'Promotes immutable GHCR image digests and their exact source commits. Requires ordinary protected-branch checks on this exact head.')
+          printf 'url=%s\nhead=%s\n' "$pr_url" "$head" >> "$GITHUB_OUTPUT"
+      - name: Verify the exact promotion and merge through branch protection
         if: steps.digests.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+          PROMOTION_HEAD: ${{ steps.pr.outputs.head }}
+          PROMOTION_BASE: ${{ steps.digests.outputs.base }}
         run: |
           set -euo pipefail
-          branch=automation/image-digests
-          git config user.name 'ace-cicd[bot]'
-          git config user.email 'ace-cicd[bot]@users.noreply.github.com'
-          for attempt in 1 2 3 4 5; do
-            gh pr checks "$PR_NUMBER" --required --watch
-            git fetch --no-tags origin main "refs/heads/${branch}:refs/remotes/origin/${branch}"
-            latest_main=$(git rev-parse origin/main)
-            pr_base=$(gh pr view "$PR_NUMBER" --json baseRefOid --jq '.baseRefOid')
-            if [[ "$latest_main" == "$pr_base" ]]; then
-              gh pr merge "$PR_NUMBER" --squash --delete-branch
-              exit 0
-            fi
-            echo "Base advanced during review; rebasing the digest-only PR (attempt ${attempt}/5)."
-            git switch "$branch"
-            git reset --hard "origin/${branch}"
-            git rebase origin/main
-            git push --force-with-lease origin "HEAD:refs/heads/${branch}"
-          done
-          echo 'main kept advancing or the promotion branch could not catch up; leaving the checked PR open.' >&2
-          exit 1
+          # Never rebase a previously built digest onto unverified new source.
+          # The repository must require up-to-date branches; no bypass.
+          gh pr checks "$PR_URL" --required --watch
+          git fetch --no-tags origin main
+          test "$(git rev-parse origin/main)" = "$PROMOTION_BASE" || {
+            echo 'main advanced during checks; leaving the promotion open without rebasing. Build current main again.' >&2
+            exit 1
+          }
+          test "$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')" = "$PROMOTION_HEAD"
+          gh pr merge "$PR_URL" --squash --delete-branch --match-head-commit "$PROMOTION_HEAD"
