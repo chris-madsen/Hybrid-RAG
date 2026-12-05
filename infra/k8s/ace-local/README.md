@@ -155,3 +155,28 @@ This approval is not independent path isolation or source-history proof.
 Provider, model, destination, data-class and streaming-route allowlists and
 external-LLM opt-in must still be configured separately on the ACE sidecar.
 Trust alone never permits outbound delivery. Health is not provider acceptance.
+
+### Local Responses egress opt-in
+
+The ACE sidecar receives an explicit provider policy from the local Helm
+installer. Defaults keep `ACE_CONTEXT_EXTERNAL_LLM_OPT_IN=false` and all
+provider, model, destination, data-class, and streaming allowlists empty. A
+non-empty allowlist alone does not enable sends. The installer validates the
+JSON and requires every streaming route to be contained in the matching
+provider, model, and destination allowlists before it changes the deployment.
+
+For an explicitly authorized local trial, set the exact required values before
+`make install-local`:
+
+~~~sh
+export ACE_CONTEXT_EXTERNAL_LLM_OPT_IN=true
+export ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON='["openai"]'
+export ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON='{"openai":["<approved-model>"]}'
+export ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON='["https://chatgpt.com/backend-api/codex/responses"]'
+export ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON='["private_source","private_conversation"]'
+export ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON='[{"provider":"openai","model":"<approved-model>","destination":"https://chatgpt.com/backend-api/codex/responses"}]'
+~~~
+
+The subscription bearer stays in the host Hermes profile. The chart does not
+copy OAuth credentials into Kubernetes; Bifröst forwards the configured
+subscription request and ACE applies the allowlist on each physical send.

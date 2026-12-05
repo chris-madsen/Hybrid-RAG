@@ -21,6 +21,13 @@ const requiredIds = ['K3S-01', 'K3S-02', 'K3S-03', 'K3S-04', 'K3S-05', 'K3S-06',
 const [rawArg = 'artifacts/k3s-worktree/raw-run.json'] = process.argv.slice(2);
 const rawPath = resolve(rawArg);
 const artifactDir = resolve(repoRoot, 'artifacts/k3s-worktree');
+const namespace = process.env.ACE_LOCAL_KUBERNETES_NAMESPACE ?? 'ace-local';
+if (!/^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/u.test(namespace)) {
+  throw new Error('ACE_LOCAL_KUBERNETES_NAMESPACE must be a DNS label');
+}
+if (namespace === 'default') {
+  throw new Error('K3S-10 requires the ACE namespace to differ from the unrelated default namespace');
+}
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const fileDigest = async (path) => digest(await readFile(path));
@@ -133,7 +140,7 @@ const createClientPod = async ({ pod, secret, yamlPath }) => {
 kind: Pod
 metadata:
   name: ${pod}
-  namespace: ace
+  namespace: ${namespace}
 spec:
   restartPolicy: Never
   containers:
@@ -151,12 +158,12 @@ spec:
 `;
   await writeFile(yamlPath, yaml, 'utf8');
   await kubectlMust(['apply', '-f', yamlPath]);
-  await kubectlMust(['-n', 'ace', 'wait', '--for=condition=Ready', `pod/${pod}`, '--timeout=120s']);
+  await kubectlMust(['-n', namespace, 'wait', '--for=condition=Ready', `pod/${pod}`, '--timeout=120s']);
 };
 
 const deletePod = async (pod) => {
   if (pod === undefined) return;
-  await kubectl(['-n', 'ace', 'delete', 'pod', pod, '--ignore-not-found', '--wait=true']);
+  await kubectl(['-n', namespace, 'delete', 'pod', pod, '--ignore-not-found', '--wait=true']);
 };
 
 const invokeFromPod = async ({ pod, nodeIp, port, workspaceId, operation, repoPath, observedAtMs }) => {
@@ -167,7 +174,7 @@ const invokeFromPod = async ({ pod, nodeIp, port, workspaceId, operation, repoPa
     ...(observedAtMs === undefined ? {} : { observedAtMs }),
   });
   return command('kubectl', [
-    '-n', 'ace', 'exec', pod, '--', 'curl', '--silent', '--show-error',
+    '-n', namespace, 'exec', pod, '--', 'curl', '--silent', '--show-error',
     '--cacert', '/tls/ca.crt', '--cert', '/tls/client.crt', '--key', '/tls/client.key',
     '--connect-timeout', '5', '--max-time', '30', '--header', 'content-type: application/json',
     '--data', payload, `https://${nodeIp}:${port}/v1/worktree`,
@@ -175,7 +182,7 @@ const invokeFromPod = async ({ pod, nodeIp, port, workspaceId, operation, repoPa
 };
 
 const invokeWithoutClientCertificate = async ({ pod, nodeIp, port, workspaceId }) => command('kubectl', [
-  '-n', 'ace', 'exec', pod, '--', 'curl', '--silent', '--show-error', '--cacert', '/tls/ca.crt',
+  '-n', namespace, 'exec', pod, '--', 'curl', '--silent', '--show-error', '--cacert', '/tls/ca.crt',
   '--connect-timeout', '5', '--max-time', '10', '--header', 'content-type: application/json',
   '--data', JSON.stringify({ operation: 'canonicalize', workspaceId }),
   `https://${nodeIp}:${port}/v1/worktree`,
@@ -261,7 +268,7 @@ const main = async () => {
     await must('openssl', ['x509', '-req', '-in', resolve(tlsDir, 'client.csr'), '-CA', resolve(tlsDir, 'ca.crt'), '-CAkey', resolve(tlsDir, 'ca.key'), '-CAcreateserial', '-out', resolve(tlsDir, 'client.crt'), '-days', '1', '-sha256', '-extfile', resolve(tlsDir, 'client.ext')]);
 
     const beforeManifest = await workspaceManifest(workspace);
-    await kubectlMust(['-n', 'ace', 'create', 'secret', 'generic', secret, '--from-file=ca.crt=' + resolve(tlsDir, 'ca.crt'), '--from-file=client.crt=' + resolve(tlsDir, 'client.crt'), '--from-file=client.key=' + resolve(tlsDir, 'client.key')]);
+    await kubectlMust(['-n', namespace, 'create', 'secret', 'generic', secret, '--from-file=ca.crt=' + resolve(tlsDir, 'ca.crt'), '--from-file=client.crt=' + resolve(tlsDir, 'client.crt'), '--from-file=client.key=' + resolve(tlsDir, 'client.key')]);
     currentPod = pod;
     await createClientPod({ pod, secret, yamlPath: resolve(tempRoot, 'client-pod.yaml') });
     helper = await startHelper({ workspaceId, workspace, tlsDir, port });
@@ -334,7 +341,7 @@ const main = async () => {
     await stopHelper(helper);
     await deletePod(currentPod);
     if (unrelatedReady) await kubectl(['-n', 'default', 'delete', 'pod', unrelatedPod, '--ignore-not-found', '--wait=false']);
-    await kubectl(['-n', 'ace', 'delete', 'secret', secret, '--ignore-not-found']);
+    await kubectl(['-n', namespace, 'delete', 'secret', secret, '--ignore-not-found']);
     await rm(tempRoot, { recursive: true, force: true });
   }
 

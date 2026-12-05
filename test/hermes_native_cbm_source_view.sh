@@ -7,6 +7,13 @@ uid="$7"; gid="$8"; side="$9"; shift 9
 [[ "$(id -u)" == 0 && "$uid" != 0 && "$side" =~ ^(left|right)$ ]]
 [[ "$jail" == /tmp/ace-cbm-view.*/jail-* && -d "$jail" && ! -L "$jail" ]]
 [[ "$state" == /tmp/ace-cbm-view.*/state-* && -d "$state" && ! -L "$state" ]]
+nix_store_closure=""
+if [[ "${1:-}" == "--nix-store-closure" ]]; then
+  [[ "$#" -ge 2 ]] || { echo "missing Nix runtime closure manifest" >&2; exit 2; }
+  nix_store_closure="$2"; shift 2
+  [[ "$nix_store_closure" == /tmp/ace-cbm-view.*/nix-store-closure.txt \
+    && -f "$nix_store_closure" && ! -L "$nix_store_closure" ]]
+fi
 mount --make-rprivate /
 mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$jail"
 bind_ro() {
@@ -20,9 +27,20 @@ for name in bin sbin lib lib64; do
   if [[ -L "/$name" ]]; then ln -s "$(readlink "/$name")" "$jail/$name"
   elif [[ -d "/$name" ]]; then bind_ro "/$name" "/$name"; fi
 done
-# Only public pinned runtime code and its interpreter are visible. Do not mount
-# the runner's checkout, home, shared Git object store or credentials.
-bind_ro /opt/hostedtoolcache/Python /opt/hostedtoolcache/Python
+# Only public pinned runtime code and its interpreter are visible. Hosted CI
+# provides Python under /opt; Nix hosts pass only the interpreter/binary closure
+# below. Do not mount the runner's checkout, home, Git store or credentials.
+if [[ -d /opt/hostedtoolcache/Python ]]; then
+  bind_ro /opt/hostedtoolcache/Python /opt/hostedtoolcache/Python
+fi
+if [[ -n "$nix_store_closure" ]]; then
+  while IFS= read -r store_path; do
+    [[ -n "$store_path" ]] || continue
+    [[ "$store_path" =~ ^/nix/store/[0-9a-z]{32}-[^/]+$ && -e "$store_path" && ! -L "$store_path" ]] \
+      || { echo "invalid Nix runtime closure path" >&2; exit 2; }
+    bind_ro "$store_path" "$store_path"
+  done < "$nix_store_closure"
+fi
 bind_ro "$upstream" "$upstream"
 bind_ro "$native" /native/codebase-memory-mcp
 bind_ro "$tests/hermes_native_cbm_source_view.py" /ace-test/hermes_native_cbm_source_view.py

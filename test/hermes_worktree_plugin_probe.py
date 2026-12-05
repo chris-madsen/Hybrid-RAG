@@ -39,6 +39,7 @@ sys.path.insert(0, sys.argv[1])
 from agent import conversation_loop, turn_api_call, auxiliary_client
 from hermes_cli.plugins import discover_plugins
 from hermes_cli.config import load_config_readonly
+from hermes_cli.runtime_provider import _pool_entry_mode_and_url
 from tools.terminal_tool import get_session_cwd, record_session_cwd, clear_session_cwd
 
 relay_calls = {}
@@ -56,6 +57,15 @@ assert cfg["delegation"]["worktree_isolation"] is True
 assert "ace-workspace-routing" in cfg["plugins"]["enabled"]
 assert cfg["model"]["default"] == "openai-codex/gpt-6-luna", "routing install must preserve the selected model"
 assert cfg["model"]["base_url"] == "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+api_mode, effective_url = _pool_entry_mode_and_url(
+    "openai-codex", None, cfg["model"], "gpt-6-luna",
+    "https://chatgpt.com/backend-api/codex",
+)
+assert api_mode == "codex_responses"
+assert effective_url == cfg["model"]["base_url"], (
+    "Codex subscription resolver must route only to the configured Bifrost endpoint; "
+    f"resolved={effective_url}"
+)
 assert cfg["agent"]["reasoning_effort"] == "xhigh", "routing install must preserve reasoning effort"
 discover_plugins()
 assert getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None), "native plugin registration failed"
@@ -141,7 +151,7 @@ with tempfile.TemporaryDirectory() as temporary:
     stale_environment.write_text("HERMES_CODEX_BASE_URL=https://legacy.invalid/codex\n", encoding="utf-8")
     stale_environment.chmod(0o600)
     (hermes_home / "config.yaml").write_text(
-        "terminal:\n  backend: k3s-task-shell\n",
+        "terminal:\n  backend: local\n",
         encoding="utf-8",
     )
     endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
@@ -179,6 +189,8 @@ with tempfile.TemporaryDirectory() as temporary:
             "--source",
             str(UPSTREAM),
             "--runtime",
+            "--terminal-backend",
+            "k3s-task-shell",
             "--endpoint",
             endpoint,
         ],
@@ -192,6 +204,29 @@ with tempfile.TemporaryDirectory() as temporary:
         "The routing installer must accept the read-only K3s task-shell backend: "
         + install.stderr
     )
+    native_install = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(ROOT / "scripts/install-hermes-worktree-routing.py"),
+            "--source",
+            str(UPSTREAM),
+            "--runtime",
+            "--native-cbm",
+            str(UPSTREAM / ".venv/bin/python"),
+            "--terminal-backend",
+            "k3s-task-shell",
+            "--endpoint",
+            endpoint,
+        ],
+        env=env,
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert native_install.returncode != 0
+    assert "Native CBM executable digest mismatch" in native_install.stderr, native_install.stderr
     config_read = subprocess.run(
         [
             sys.executable,
@@ -214,6 +249,7 @@ with tempfile.TemporaryDirectory() as temporary:
     assert binding["workspaceId"] == "ace-probe-external-workspace"
     assert installed["terminal"]["backend"] == "k3s-task-shell"
     assert installed["model"]["base_url"] == endpoint
+    assert installed["model"]["provider"] == "openai-codex"
     assert "ace-workspace-routing" in installed["plugins"]["enabled"]
     environment = (hermes_home / ".env").read_text(encoding="utf-8")
     assert "ACE_AGENT_GATEWAY_BASE_URL" in environment

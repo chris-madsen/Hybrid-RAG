@@ -93,9 +93,10 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   const readiness = await readFile('docs/operations/ace-configuration-and-readiness-matrix.md', 'utf8');
   assert.match(adapter, /ACE_AGENT_GATEWAY_BASE_URL/u);
   assert.match(adapter, /ACE_AGENT_GATEWAY_ALLOWED_HOSTS/u);
-  assert.match(adapter, /_hermes_provider_environment/u);
-  assert.match(adapter, /"HERMES_CODEX_BASE_URL": gateway_endpoint/u);
-  assert.doesNotMatch(adapter, /\(env or \{\}\)\.get\("HERMES_CODEX_BASE_URL"\)/u);
+  assert.match(adapter, /_agent_gateway_environment/u);
+  assert.match(adapter, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
+  assert.match(adapter, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
+  assert.doesNotMatch(adapter, /HERMES_CODEX_BASE_URL/u);
   assert.match(adapter, /bifrost_endpoint_sha256/u);
   assert.match(adapter, /_validate_bifrost_endpoint/u);
   assert.match(preflight, /bifrostEndpoint/u);
@@ -185,17 +186,25 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 configure = module.HermesCodexOAuth._provider_config
+gateway_environment = module.HermesCodexOAuth._agent_gateway_environment
+endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
-    result = json.loads(configure(json.dumps({"delegation": delegation}), "high", False))
+    base_config = {"delegation": delegation, "model": {
+        "default": "openai-codex/gpt-6-luna", "context_length": 196000
+    }}
+    result = json.loads(configure(json.dumps(base_config), "high", False, endpoint))
     assert result["delegation"] == delegation
+    assert result["model"]["provider"] == "openai-codex"
+    assert result["model"]["base_url"] == endpoint
+    assert result["model"]["context_length"] == 196000
+assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
-        configure(json.dumps({"delegation": delegation}), "high", False)
+        configure(json.dumps({"delegation": delegation, "model": {"default": "openai-codex/gpt-6-luna"}}), "high", False, endpoint)
     except ValueError:
         pass
     else:
         raise AssertionError("unsupported delegation workspace configuration was accepted")
-endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 pin = hashlib.sha256(endpoint.encode()).hexdigest()
 assert validate(endpoint, pin) == endpoint
 with tempfile.TemporaryDirectory() as auth_dir:
@@ -210,16 +219,11 @@ with tempfile.TemporaryDirectory() as auth_dir:
         "HERMES_AUTH_JSON_PATH": auth_path,
     }
     module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, env)
-    assert module.HermesCodexOAuth._hermes_provider_environment(endpoint) == {
-        "HERMES_CODEX_BASE_URL": endpoint
+    assert module.HermesCodexOAuth._agent_gateway_environment(endpoint) == {
+        "ACE_AGENT_GATEWAY_BASE_URL": endpoint
     }
-    legacy_env = {"HERMES_CODEX_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path}
-    try:
-        module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, legacy_env)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("provider-specific Hermes env was accepted as the ACE gateway input")
+    gateway_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path}
+    module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, gateway_env)
 for bad_endpoint, bad_pin in (
     ("https://chatgpt.com/chatgpt_passthrough/backend-api/codex", hashlib.sha256(b"https://chatgpt.com/chatgpt_passthrough/backend-api/codex").hexdigest()),
     ("https://api.anthropic.com/v1", hashlib.sha256(b"https://api.anthropic.com/v1").hexdigest()),
