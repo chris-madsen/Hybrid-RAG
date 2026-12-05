@@ -349,7 +349,7 @@ assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
 # Exercise the real run lifecycle, including partial credential upload failure.
-async def exercise_run(failure, cbm_enabled=False):
+async def exercise_run(failure):
     runner = module.HermesCodexOAuth()
     runner._resume = False
     runner.model_name = "openai-codex/test-model"
@@ -357,30 +357,12 @@ async def exercise_run(failure, cbm_enabled=False):
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
         ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
-        cbm_native=({"enabled": False} if not cbm_enabled else {
-            "enabled": True,
-            "version": "0.12.1",
-            "binary_sha256": "f" * 64,
-            "project_name": "workspace-trpc",
-            "workspace_root": "/workspace/trpc",
-            "source_commit": "a" * 40,
-            "representative_symbol": "initTRPC",
-        }),
+        cbm_native=None,
     )
     runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
     runner._build_config_yaml = lambda *args: "{}"
     runner._build_register_skills_command = lambda: ""
     events = []
-    async def activate_cbm(environment, agent_environment):
-        if cbm_enabled:
-            events.append("cbm")
-            return {**agent_environment, "CBM_ALLOWED_ROOT": "/workspace/trpc", "CBM_DIAGNOSTICS": "1"}
-        return agent_environment
-    runner._activate_native_cbm = activate_cbm
-    async def archive_cbm_diagnostics(environment, agent_environment):
-        if cbm_enabled:
-            events.append("cbm-diagnostics")
-    runner._archive_native_cbm_diagnostics = archive_cbm_diagnostics
     async def stage(environment):
         events.append("stage")
         if failure == "stage":
@@ -402,9 +384,6 @@ async def exercise_run(failure, cbm_enabled=False):
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
             events.append("run")
-            if cbm_enabled:
-                assert kwargs.get("env", {}).get("CBM_ALLOWED_ROOT") == "/workspace/trpc"
-                assert kwargs.get("env", {}).get("CBM_DIAGNOSTICS") == "1"
             if failure == "run":
                 raise RuntimeError("run failed")
         else:
@@ -423,13 +402,32 @@ async def exercise_run(failure, cbm_enabled=False):
         "config": ["config"],
         "stage": ["config", "stage", "cleanup"],
     }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
-    if cbm_enabled and failure is None:
-        expected = ["config", "cbm", "stage", "run", "cbm-diagnostics", "export", "sync", "cleanup"]
-    assert events == expected, (failure, cbm_enabled, events)
+    assert events == expected, (failure, events)
 
 for failure in ("config", "stage", "run", "export", "sync", None):
     asyncio.run(exercise_run(failure))
-asyncio.run(exercise_run(None, cbm_enabled=True))
+
+# Both explicit paired arms must stop before any credential upload or model
+# launch, even if a caller bypasses the repository preflight.
+for arm in ({"enabled": False}, valid_cbm):
+    try:
+        module.HermesCodexOAuth.preflight({"cbm_native": arm}, {})
+    except RuntimeError as error:
+        assert "NCBM-A10" in str(error), error
+    else:
+        raise AssertionError("unqualified paired preflight was accepted")
+    runner = module.HermesCodexOAuth()
+    runner.options = types.SimpleNamespace(cbm_native=arm)
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("paired task reached side-effecting operation")
+    runner._stage_hermes_auth = forbidden
+    runner.exec_as_agent = forbidden
+    try:
+        asyncio.run(runner.run("fixture task", None, None))
+    except RuntimeError as error:
+        assert "NCBM-A10" in str(error), error
+    else:
+        raise AssertionError("unqualified paired task ran")
 `;
   const run = spawnSync('python3', ['-c', script, 'scripts/harbor_hermes_codex_oauth.py'], {
     cwd: resolve('.'),

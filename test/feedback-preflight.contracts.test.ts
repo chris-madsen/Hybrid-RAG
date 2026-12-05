@@ -639,6 +639,9 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     assert.equal(matched.manifest.checks.harborJobs?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmNativeRuntime?.status, 'ready');
     assert.equal(matched.manifest.checks.cbmDatasetBinding?.status, 'ready');
+    assert.equal(matched.manifest.checks.hermesCodexAuth?.status, 'not_ready');
+    assert.match(matched.manifest.checks.hermesCodexAuth?.reason ?? '', /NCBM-A10/u);
+    assert.equal(matched.manifest.status, 'BLOCKED');
     assert.equal(matched.manifest.checks.taskVerifier?.status, 'not_ready');
 
     const wrongScope = invoke('local-agent-loop', join(temporary, 'wrong-scope-output'),

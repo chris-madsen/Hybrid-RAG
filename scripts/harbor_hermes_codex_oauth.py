@@ -3,9 +3,12 @@
 Harbor 0.27.0's built-in Hermes adapter is incompatible with the mandated
 subscription-only Gateway route. This custom class must be selected by\nimport_path; it never uses the built-in provider fallback. It preserves Harbor's Hermes runtime and
 session/ATIF behavior while selecting Hermes's native openai-codex provider and
-staging a dedicated host Hermes auth store into the ephemeral task container.
-Hermes owns the refresh-token chain; Codex CLI / VS Code credentials are never
-borrowed. Credential bytes are never written to Harbor logs or artifacts.
+staging a dedicated host Hermes auth store into the ephemeral task container
+on the historical non-paired route. The new native-CBM paired route is blocked
+until the trusted task credential boundary is qualified. Offline native
+activation is separate. Hermes owns the refresh-token chain; Codex CLI / VS
+Code credentials are never borrowed. Credential bytes are never written to
+Harbor logs or artifacts.
 """
 
 from __future__ import annotations
@@ -62,7 +65,9 @@ class HermesCodexOAuthOptions(HermesOptions):
     ace_evidence_source_manifest_sha256: str = ""
     ace_context_bridge_sha256: str = ""
     context_plugin_sha256: str = ""
-    cbm_native: NativeCbmOptions = Field(default_factory=NativeCbmOptions)
+    # Omitted is the historical route. Explicit disabled/enabled are the two
+    # new paired treatment arms and must share the same credential gate.
+    cbm_native: NativeCbmOptions | None = None
 
 
 class HermesCodexOAuth(Hermes):
@@ -158,9 +163,17 @@ class HermesCodexOAuth(Hermes):
         hermes_home = os.environ.get("HERMES_HOME")
         return (Path(hermes_home).expanduser() if hermes_home else Path.home() / ".hermes") / "auth.json"
 
+    @staticmethod
+    def _require_qualified_task_credentials(cbm_native: Any) -> None:
+        if cbm_native is not None:
+            raise RuntimeError(
+                "NCBM-A10: paired task credential boundary is not qualified; host OAuth upload is prohibited"
+            )
+
     @classmethod
     @override
     def preflight(cls, kwargs: dict[str, Any] | None = None, env: Mapping[str, str] | None = None) -> None:
+        cls._require_qualified_task_credentials((kwargs or {}).get("cbm_native"))
         super().preflight(kwargs, env)
         options = kwargs or {}
         bifrost_endpoint = (env or {}).get("ACE_AGENT_GATEWAY_BASE_URL") or os.environ.get("ACE_AGENT_GATEWAY_BASE_URL")
@@ -172,9 +185,6 @@ class HermesCodexOAuth(Hermes):
         )
         configured = (env or {}).get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
         auth_path = Path(configured).expanduser() if configured else cls._default_auth_path()
-        native_cbm = cls._native_cbm_config(options.get("cbm_native"))
-        if native_cbm is not None:
-            cls._verify_native_cbm_runtime(native_cbm)
         if not auth_path.is_file():
             raise ValueError(
                 f"Hermes openai-codex requires a dedicated Hermes OAuth store: {auth_path}. "
@@ -471,6 +481,8 @@ class HermesCodexOAuth(Hermes):
     @with_prompt_template
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        # Direct Harbor invocation must not bypass the offline paired gate.
+        self._require_qualified_task_credentials(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")

@@ -523,7 +523,12 @@ const main = async (): Promise<void> => {
     runtimeProvenance,
     node: command('node', ['--version']),
     npm: command('npm', ['--version']),
-    hermesCodexAuth: await hermesCodexAuth(),
+    // The historical adapter uploads the host OAuth store into the task.
+    // A readable host credential is not proof of a trusted task boundary.
+    // Keep the new paired path blocked without touching the host auth file.
+    hermesCodexAuth: paired
+      ? { status: 'not_ready', reason: 'NCBM-A10: paired task credential boundary is not qualified; host OAuth upload is prohibited' }
+      : await hermesCodexAuth(),
     bifrostEndpoint: endpoint,
     k3sGateway: k3sGateway(),
     bifrostHealth: await bifrostHealth(args.scope, endpoint),
@@ -567,7 +572,7 @@ const main = async (): Promise<void> => {
         ? { status: 'ready', reason: 'experiment identity matches source, baseline/CBM jobs, Bifröst endpoint, OCI image pin and OAuth route' }
         : { status: 'not_ready', reason: `experiment identity mismatch: ${[...new Set(failures)].join(', ')}` };
     }
-    const verifierPrerequisites = ['harborJobs', 'cbmNativeRuntime', 'cbmDatasetBinding', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
+    const verifierPrerequisites = ['hermesCodexAuth', 'harborJobs', 'cbmNativeRuntime', 'cbmDatasetBinding', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
     checks.taskVerifier = harborJobs.identity !== undefined
       && verifierPrerequisites.every((name) => checks[name]?.status === 'ready')
       ? await taskVerifier(harborJobs.identity.taskPaths)

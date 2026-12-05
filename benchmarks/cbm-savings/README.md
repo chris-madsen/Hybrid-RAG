@@ -54,3 +54,7 @@ The output path must be new and outside the ACE repository. selection.json, task
 ### Native project identity
 
 The enabled treatment's `project_name` pins the name returned by the original CBM index operation for the canonical task checkout; it is not an alias or a name override. The activation helper omits the native `name` argument and rejects a different returned project. This preserves the upstream session-project watcher relationship. Do not reproduce the upstream naming/sanitization algorithm in the runner, or create a second index just to obtain a friendly name. A watched index still has a post-edit convergence window; watcher presence is not immediate freshness proof.
+
+### Credential boundary remains blocked
+
+The existing host OAuth file transfer is a historical non-paired route, not an accepted native-CBM task credential boundary. Both explicitly declared paired arms are blocked at the repository preflight and the adapter entrypoints (`NCBM-A10`) before uploading credentials or invoking Hermes. Offline job identity checks and native activation probes remain available. No environment override waives the gate. A trusted owner-approved credential provisioning design must be qualified before reopening paid paired execution; do not copy host refresh-token state into the task to bypass it.

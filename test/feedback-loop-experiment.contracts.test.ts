@@ -620,6 +620,30 @@ test('feedback Harbor identity accepts matched baseline and native CBM treatment
   assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), harborJob(true))._tag, 'Err');
 });
 
+test('paired CBM jobs reject different or malformed prompt additions', () => {
+  const withPrompt = (enabled: boolean, extra_instructions: unknown) =>
+    nativeCbmHarborJob(enabled, { extra_instructions });
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    nativeCbmHarborJob(false), withPrompt(true, []),
+  )._tag, 'Ok');
+  assert.equal(validateMatchingFeedbackHarborJobs(
+    withPrompt(false, ['Verify tests.']), withPrompt(true, ['Verify tests.']),
+  )._tag, 'Ok');
+  for (const [left, right] of [
+    [[], ['Use the index first.']],
+    [['Verify tests.'], ['Verify tests. ']],
+    [['First.', 'Second.'], ['Second.', 'First.']],
+    [[], 'not an array'],
+    [[42], [42]],
+  ]) {
+    const checked = validateMatchingFeedbackHarborJobs(
+      withPrompt(false, left), withPrompt(true, right),
+    );
+    assert.equal(checked._tag, 'Err');
+    if (checked._tag === 'Err') assert.match(checked.error.message, /identical explicit prompt additions/u);
+  }
+});
+
 test('paired C08 jobs reject identical baseline treatments', () => {
   const agent = hermesAgent(false);
   const baseline = harborJob(false, {

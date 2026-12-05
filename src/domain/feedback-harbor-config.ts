@@ -223,6 +223,14 @@ export const validateFeedbackHarborJob = (
   });
 };
 
+const declaredExtraInstructions = (job: unknown): readonly string[] | undefined => {
+  const value = object(job)?.extra_instructions;
+  if (value === undefined) return [];
+  return Array.isArray(value) && value.every((part: unknown) => typeof part === 'string')
+    ? value as readonly string[]
+    : undefined;
+};
+
 export const validateMatchingFeedbackHarborJobs = (
   baselineJob: unknown,
   cbmTreatmentJob: unknown,
@@ -231,6 +239,15 @@ export const validateMatchingFeedbackHarborJobs = (
   if (baseline._tag === 'Err') return baseline;
   const cbm = validateFeedbackHarborJob(cbmTreatmentJob, 'cbm_job');
   if (cbm._tag === 'Err') return cbm;
+  // Preserve the declaration-only comparator from Agent B in the shared
+  // pair contract; a matching runtime digest cannot hide prompt differences.
+  const baselineInstructions = declaredExtraInstructions(baselineJob);
+  const nativeInstructions = declaredExtraInstructions(cbmTreatmentJob);
+  if (baselineInstructions === undefined || nativeInstructions === undefined
+    || baselineInstructions.length !== nativeInstructions.length
+    || baselineInstructions.some((part, index) => part !== nativeInstructions[index])) {
+    return invalid('harbor_jobs.extra_instructions', 'native-CBM treatment declarations must have identical explicit prompt additions');
+  }
   const baselineRuntime = validateKubernetesJobRuntime(baselineJob, 'baseline_job.environment');
   if (baselineRuntime._tag === 'Err') return baselineRuntime;
   const cbmRuntime = validateKubernetesJobRuntime(cbmTreatmentJob, 'cbm_job.environment');
