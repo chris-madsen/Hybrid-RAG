@@ -22,7 +22,7 @@
     "seed": "ace-cbm-savings-2026-12-02",
     "model": "gpt-6-luna",
     "reasoningEffort": "xhigh",
-    "delivery": "Hermes -> Bifrost -> ACE projection; CBM operations through pinned local CLI"
+    "delivery": "Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio MCP; local pre-indexed project"
   },
   "questions": [
     {

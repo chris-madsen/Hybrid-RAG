@@ -58,6 +58,19 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(nativeCliAllowed.status, 0, nativeCliAllowed.stdout);
     assert.equal(JSON.parse(nativeCliAllowed.stdout).matchingFiles, 0);
 
+    mkdirSync(join(root, 'benchmarks', 'cbm-savings'), { recursive: true });
+    const cbmEvaluation = join(root, 'benchmarks', 'cbm-savings', 'typescript-d1-d5.json');
+    const nativeHermesDelivery = '  "delivery": "Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio '
+      + String.fromCharCode(77, 67, 80) + '; local pre-indexed project"\n';
+    writeFileSync(cbmEvaluation, nativeHermesDelivery);
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+    const approvedNativeCbmReference = exec(process.execPath, [script], root);
+    assert.equal(approvedNativeCbmReference.status, 0, approvedNativeCbmReference.stdout);
+    writeFileSync(cbmEvaluation, 'delivery: model-invoked ' + retiredToken + '\n');
+    const modelInvokedCbmToolsRejected = exec(process.execPath, [script], root);
+    assert.equal(modelInvokedCbmToolsRejected.status, 1, modelInvokedCbmToolsRejected.stdout);
+
+    writeFileSync(cbmEvaluation, nativeHermesDelivery);
     const releaseAssetPath = join(root, 'src', 'cbm-runtime.nix');
     writeFileSync(releaseAssetPath,
       "asset = 'https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz';\n");

@@ -125,6 +125,8 @@ yaml.safe_load = json.loads
 yaml.dump = lambda value, **kwargs: json.dumps(value)
 sys.modules["yaml"] = yaml
 pydantic = types.ModuleType("pydantic")
+pydantic.BaseModel = type("BaseModel", (), {})
+pydantic.ConfigDict = lambda **kwargs: kwargs
 pydantic.Field = lambda default=None, **kwargs: default
 sys.modules["pydantic"] = pydantic
 
@@ -151,7 +153,7 @@ class Hermes:
     async def install(self, environment):
         install_state["upstream_install"] += 1
         install_state["installed"] = True
-        # Harbor 0.24.0 has installed the CLI, but its final
+        # Harbor 0.27.0 has installed the CLI, but its final
         # invalid Hermes version subcommand fails despite a valid --version.
         raise base.NonZeroAgentExitCodeError("unsupported version subcommand")
 
@@ -187,6 +189,57 @@ spec.loader.exec_module(module)
 validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 configure = module.HermesCodexOAuth._provider_config
 gateway_environment = module.HermesCodexOAuth._agent_gateway_environment
+cbm_config = module.HermesCodexOAuth._native_cbm_config
+assert cbm_config({"enabled": False}) is None
+valid_cbm = {
+    "enabled": True,
+    "version": "0.12.1",
+    "binary_sha256": "f" * 64,
+    "project_name": "trpc-05ad118",
+    "workspace_root": "/workspace/trpc",
+    "source_commit": "a" * 40,
+    "representative_symbol": "initTRPC",
+}
+assert cbm_config(valid_cbm)["representative_symbol"] == "initTRPC"
+for invalid_cbm in (
+    {**valid_cbm, "representative_symbol": ""},
+    {**valid_cbm, "workspace_root": "../workspace"},
+    {**valid_cbm, "unexpected": True},
+    {"enabled": False, "version": "0.12.1"},
+):
+    try:
+        cbm_config(invalid_cbm)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid native CBM treatment was accepted")
+
+activation_spec = importlib.util.spec_from_file_location(
+    "ace_harbor_native_cbm_activation", "scripts/activate_harbor_native_cbm.py")
+activation_module = importlib.util.module_from_spec(activation_spec)
+activation_spec.loader.exec_module(activation_module)
+grouped = {
+    "cols": ["name", "label", "lines"],
+    "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],
+}
+assert activation_module._contains_symbol(grouped, "initTRPC")
+assert not activation_module._contains_symbol(grouped, "TRPCError")
+assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
+status = activation_module._parse_status_envelope(json.dumps({
+    "isError": False,
+    "content": [{"type": "text", "text": chr(10).join([
+        "project: trpc-05ad118",
+        "status: ready",
+        "root_path: /workspace/trpc",
+        "git:",
+        "  head_sha: " + "a" * 40,
+        "",
+    ])}],
+}))
+assert status["project"] == "trpc-05ad118"
+assert status["status"] == "ready"
+assert status["root_path"] == "/workspace/trpc"
+assert status["git.head_sha"] == "a" * 40
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     base_config = {"delegation": delegation, "model": {
@@ -259,7 +312,7 @@ assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
 # Exercise the real run lifecycle, including partial credential upload failure.
-async def exercise_run(failure):
+async def exercise_run(failure, cbm_enabled=False):
     runner = module.HermesCodexOAuth()
     runner._resume = False
     runner.model_name = "openai-codex/test-model"
@@ -267,11 +320,30 @@ async def exercise_run(failure):
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
         ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
+        cbm_native=({"enabled": False} if not cbm_enabled else {
+            "enabled": True,
+            "version": "0.12.1",
+            "binary_sha256": "f" * 64,
+            "project_name": "trpc-05ad118",
+            "workspace_root": "/workspace/trpc",
+            "source_commit": "a" * 40,
+            "representative_symbol": "initTRPC",
+        }),
     )
     runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
     runner._build_config_yaml = lambda *args: "{}"
     runner._build_register_skills_command = lambda: ""
     events = []
+    async def activate_cbm(environment, agent_environment):
+        if cbm_enabled:
+            events.append("cbm")
+            return {**agent_environment, "CBM_ALLOWED_ROOT": "/workspace/trpc", "CBM_DIAGNOSTICS": "1"}
+        return agent_environment
+    runner._activate_native_cbm = activate_cbm
+    async def archive_cbm_diagnostics(environment, agent_environment):
+        if cbm_enabled:
+            events.append("cbm-diagnostics")
+    runner._archive_native_cbm_diagnostics = archive_cbm_diagnostics
     async def stage(environment):
         events.append("stage")
         if failure == "stage":
@@ -293,6 +365,9 @@ async def exercise_run(failure):
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
             events.append("run")
+            if cbm_enabled:
+                assert kwargs.get("env", {}).get("CBM_ALLOWED_ROOT") == "/workspace/trpc"
+                assert kwargs.get("env", {}).get("CBM_DIAGNOSTICS") == "1"
             if failure == "run":
                 raise RuntimeError("run failed")
         else:
@@ -311,10 +386,13 @@ async def exercise_run(failure):
         "config": ["config"],
         "stage": ["config", "stage", "cleanup"],
     }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
-    assert events == expected, (failure, events)
+    if cbm_enabled and failure is None:
+        expected = ["config", "cbm", "stage", "run", "cbm-diagnostics", "export", "sync", "cleanup"]
+    assert events == expected, (failure, cbm_enabled, events)
 
 for failure in ("config", "stage", "run", "export", "sync", None):
     asyncio.run(exercise_run(failure))
+asyncio.run(exercise_run(None, cbm_enabled=True))
 `;
   const run = spawnSync('python3', ['-c', script, 'scripts/harbor_hermes_codex_oauth.py'], {
     cwd: resolve('.'),

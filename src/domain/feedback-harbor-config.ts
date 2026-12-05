@@ -6,6 +6,17 @@ export type FeedbackReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 export const feedbackHermesAgentImportPath = 'scripts.harbor_hermes_codex_oauth:HermesCodexOAuth' as const;
 export const feedbackHermesVersion = 'v0.22.3' as const;
 export const feedbackHermesProviderPrefix = 'openai-codex/' as const;
+export const feedbackNativeCbmVersion = '0.12.1' as const;
+
+export interface FeedbackNativeCbmIdentity {
+  readonly enabled: boolean;
+  readonly version?: typeof feedbackNativeCbmVersion;
+  readonly binarySha256?: string;
+  readonly projectName?: string;
+  readonly workspaceRoot?: string;
+  readonly sourceCommit?: string;
+  readonly representativeSymbol?: string;
+}
 
 export interface FeedbackHarborJobIdentity {
   readonly agent: 'hermes';
@@ -17,9 +28,22 @@ export interface FeedbackHarborJobIdentity {
   readonly nAttempts: 1;
   readonly taskPaths: readonly string[];
   readonly hasAceContextEngine: boolean;
+  readonly nativeCbm?: FeedbackNativeCbmIdentity;
 }
 
 export interface FeedbackHarborPairIdentity extends FeedbackHarborJobIdentity {
+  readonly baselineNativeCbm: FeedbackNativeCbmIdentity;
+  readonly nativeCbm: FeedbackNativeCbmIdentity;
+  readonly taskRuntime: {
+    readonly type: 'kubernetes';
+    readonly namespace: string;
+    readonly imageMode: 'prebuilt';
+    readonly imageBuilder: 'none';
+    readonly imagePullPolicy: 'Never';
+    readonly composeStrategy: 'pods';
+    readonly serviceAccount: string;
+    readonly automountServiceAccountToken: false;
+  };
   readonly gatewayDelivery: 'bifrost-provider-endpoint';
 }
 
@@ -35,6 +59,91 @@ export const isFeedbackReasoningEffort = (value: unknown): value is FeedbackReas
   value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh';
 
 export const ociImageDigestPattern = /^sha256:[a-f0-9]{64}$/u;
+const sha256HexPattern = /^[a-f0-9]{64}$/u;
+
+const validateNativeCbm = (
+  kwargs: JsonObject,
+  path: string,
+): Result<FeedbackNativeCbmIdentity | undefined, DomainError> => {
+  const raw = kwargs.cbm_native;
+  if (raw === undefined) return ok(undefined);
+  const cbm = object(raw);
+  if (cbm === undefined || typeof cbm.enabled !== 'boolean') {
+    return invalid(path, 'native CBM treatment must declare an enabled boolean');
+  }
+  if (cbm.enabled === false) {
+    return Object.keys(cbm).some((key) => key !== 'enabled')
+      ? invalid(path, 'disabled native CBM treatment must not carry an active server, skill or hook identity')
+      : ok({ enabled: false });
+  }
+  const expectedFields = new Set(['enabled', 'version', 'binary_sha256', 'project_name', 'workspace_root', 'source_commit', 'representative_symbol']);
+  if (Object.keys(cbm).some((key) => !expectedFields.has(key)) || expectedFields.size !== Object.keys(cbm).length) {
+    return invalid(path, 'native CBM treatment must declare only its pinned runtime and workspace identity');
+  }
+  if (cbm.version !== feedbackNativeCbmVersion) {
+    return invalid(path + '.version', 'native CBM version must be pinned to ' + feedbackNativeCbmVersion);
+  }
+  if (typeof cbm.binary_sha256 !== 'string' || !sha256HexPattern.test(cbm.binary_sha256)) {
+    return invalid(path + '.binary_sha256', 'native CBM binary must be bound to a SHA-256 digest');
+  }
+  if (typeof cbm.project_name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u.test(cbm.project_name)) {
+    return invalid(path + '.project_name', 'native CBM project name must be a short stable identifier');
+  }
+  const workspaceRoot = cbm.workspace_root;
+  if (typeof workspaceRoot !== 'string' || !workspaceRoot.startsWith('/')
+    || workspaceRoot === '/' || workspaceRoot.endsWith('/') || workspaceRoot.includes('//')
+    || workspaceRoot.split('/').some((segment) => segment === '..' || segment === '.')) {
+    return invalid(path + '.workspace_root', 'native CBM workspace must be an absolute normalized path');
+  }
+  if (typeof cbm.source_commit !== 'string' || !/^[a-f0-9]{40,64}$/u.test(cbm.source_commit)) {
+    return invalid(path + '.source_commit', 'native CBM task source commit must be pinned');
+  }
+  if (typeof cbm.representative_symbol !== 'string'
+    || !/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/u.test(cbm.representative_symbol)) {
+    return invalid(path + '.representative_symbol', 'native CBM representative symbol must be explicit and exact');
+  }
+  return ok({
+    enabled: true,
+    version: feedbackNativeCbmVersion,
+    binarySha256: cbm.binary_sha256,
+    projectName: cbm.project_name,
+    workspaceRoot,
+    sourceCommit: cbm.source_commit,
+    representativeSymbol: cbm.representative_symbol,
+  });
+};
+
+const validateKubernetesJobRuntime = (
+  value: unknown,
+  path: string,
+): Result<FeedbackHarborPairIdentity['taskRuntime'], DomainError> => {
+  const root = object(value);
+  const environment = object(root?.environment);
+  const kwargs = object(environment?.kwargs);
+  if (environment?.type !== 'kubernetes') {
+    return invalid(path + '.type', 'paired CBM jobs must run through Harbor KubernetesEnvironment');
+  }
+  if (environment.force_build !== false || environment.delete !== true) {
+    return invalid(path, 'paired Kubernetes environments must use a pinned prebuilt image and delete each task environment');
+  }
+  if (kwargs?.image_mode !== 'prebuilt' || kwargs.image_builder !== 'none'
+    || kwargs.image_pull_policy !== 'Never' || kwargs.compose_strategy !== 'pods'
+    || kwargs.automount_service_account_token !== false
+    || !nonEmpty(kwargs.namespace) || !nonEmpty(kwargs.service_account)) {
+    return invalid(path + '.kwargs',
+      'paired Kubernetes runtime requires a preloaded digest-pinned image, pod composition, explicit namespace and no task service-account token');
+  }
+  return ok({
+    type: 'kubernetes',
+    namespace: kwargs.namespace,
+    imageMode: 'prebuilt',
+    imageBuilder: 'none',
+    imagePullPolicy: 'Never',
+    composeStrategy: 'pods',
+    serviceAccount: kwargs.service_account,
+    automountServiceAccountToken: false,
+  });
+};
 
 const validateContextEngine = (kwargs: JsonObject, path: string): Result<boolean, DomainError> => {
   const enabled = kwargs.ace_context_enabled;
@@ -62,7 +171,7 @@ export const validateFeedbackHarborJob = (
     taskPaths.push(taskPath);
   }
   const agent = object(agents[0]);
-  // Harbor 0.24.0's AgentFactory prefers a known `name` over `import_path`.
+  // Harbor 0.27.0's AgentFactory prefers a known `name` over `import_path`.
   // A job with both name='hermes' and our custom import silently runs its
   // built-in Hermes implementation, whose provider fallback is prohibited.
   if (agent?.name !== undefined && agent.name !== null) {
@@ -91,6 +200,8 @@ export const validateFeedbackHarborJob = (
     && (typeof bifrostEndpointSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(bifrostEndpointSha256))) {
     return invalid(`${path}.agents[0].kwargs.bifrost_endpoint_sha256`, 'Bifröst endpoint identity must be a SHA-256 digest');
   }
+  const nativeCbm = validateNativeCbm(kwargs ?? {}, path + '.agents[0].kwargs.cbm_native');
+  if (nativeCbm._tag === 'Err') return nativeCbm;
   if (Object.keys(agent ?? {}).some((key) => key.endsWith('_servers'))) {
     return invalid(`${path}.agents[0]`, 'model-invoked server registry is not permitted in Gateway-only feedback jobs');
   }
@@ -108,31 +219,55 @@ export const validateFeedbackHarborJob = (
     nAttempts: 1,
     taskPaths,
     hasAceContextEngine: contextEngine.value,
+    ...(nativeCbm.value === undefined ? {} : { nativeCbm: nativeCbm.value }),
   });
 };
 
 export const validateMatchingFeedbackHarborJobs = (
-  native: unknown,
-  aceGateway: unknown,
+  baselineJob: unknown,
+  cbmTreatmentJob: unknown,
 ): Result<FeedbackHarborPairIdentity, DomainError> => {
-  const nativeIdentity = validateFeedbackHarborJob(native, 'native_job');
-  if (nativeIdentity._tag === 'Err') return nativeIdentity;
-  const aceIdentity = validateFeedbackHarborJob(aceGateway, 'ace_gateway_job');
-  if (aceIdentity._tag === 'Err') return aceIdentity;
-  if (nativeIdentity.value.model !== aceIdentity.value.model
-    || nativeIdentity.value.agentVersion !== aceIdentity.value.agentVersion
-    || nativeIdentity.value.reasoningEffort !== aceIdentity.value.reasoningEffort) {
-    return invalid('harbor_jobs', 'native and Gateway-routed jobs must pin the same Hermes/model/reasoning identity');
+  const baseline = validateFeedbackHarborJob(baselineJob, 'baseline_job');
+  if (baseline._tag === 'Err') return baseline;
+  const cbm = validateFeedbackHarborJob(cbmTreatmentJob, 'cbm_job');
+  if (cbm._tag === 'Err') return cbm;
+  const baselineRuntime = validateKubernetesJobRuntime(baselineJob, 'baseline_job.environment');
+  if (baselineRuntime._tag === 'Err') return baselineRuntime;
+  const cbmRuntime = validateKubernetesJobRuntime(cbmTreatmentJob, 'cbm_job.environment');
+  if (cbmRuntime._tag === 'Err') return cbmRuntime;
+  if (JSON.stringify(baselineRuntime.value) !== JSON.stringify(cbmRuntime.value)) {
+    return invalid('harbor_jobs.environment', 'baseline and CBM treatment must use identical Kubernetes runtime settings');
   }
-  if (nativeIdentity.value.bifrostEndpointSha256 === undefined
-    || nativeIdentity.value.bifrostEndpointSha256 !== aceIdentity.value.bifrostEndpointSha256) {
-    return invalid('harbor_jobs.bifrostEndpointSha256', 'both Hermes arms must pin the same Bifröst endpoint identity');
+  const baselineNativeCbm = baseline.value.nativeCbm;
+  const nativeCbm = cbm.value.nativeCbm;
+  if (baselineNativeCbm?.enabled !== false) {
+    return invalid('baseline_job.agents[0].kwargs.cbm_native',
+      'baseline must explicitly disable native CBM');
   }
-  if (JSON.stringify(nativeIdentity.value.taskPaths) !== JSON.stringify(aceIdentity.value.taskPaths)) {
-    return invalid('harbor_jobs.tasks', 'native and Gateway-routed jobs must pin the same frozen task paths in the same order');
+  if (nativeCbm?.enabled !== true) {
+    return invalid('cbm_job.agents[0].kwargs.cbm_native',
+      'treatment must explicitly enable the pinned upstream native CBM integration');
   }
-  if (nativeIdentity.value.hasAceContextEngine || aceIdentity.value.hasAceContextEngine) {
+  if (baseline.value.model !== cbm.value.model
+    || baseline.value.agentVersion !== cbm.value.agentVersion
+    || baseline.value.reasoningEffort !== cbm.value.reasoningEffort) {
+    return invalid('harbor_jobs', 'baseline and CBM treatment must pin the same Hermes/model/reasoning identity');
+  }
+  if (baseline.value.bifrostEndpointSha256 === undefined
+    || baseline.value.bifrostEndpointSha256 !== cbm.value.bifrostEndpointSha256) {
+    return invalid('harbor_jobs.bifrostEndpointSha256', 'both Hermes arms must pin the same Bifrost endpoint identity');
+  }
+  if (JSON.stringify(baseline.value.taskPaths) !== JSON.stringify(cbm.value.taskPaths)) {
+    return invalid('harbor_jobs.tasks', 'baseline and CBM treatment must pin the same frozen task paths in the same order');
+  }
+  if (baseline.value.hasAceContextEngine || cbm.value.hasAceContextEngine) {
     return invalid('harbor_jobs', 'Gateway-only feedback jobs must not enable a direct ACE ContextEngine');
   }
-  return ok({ ...nativeIdentity.value, gatewayDelivery: 'bifrost-provider-endpoint' });
+  return ok({
+    ...baseline.value,
+    baselineNativeCbm,
+    nativeCbm,
+    taskRuntime: baselineRuntime.value,
+    gatewayDelivery: 'bifrost-provider-endpoint',
+  });
 };

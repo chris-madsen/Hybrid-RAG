@@ -15,7 +15,7 @@ export const feedbackPreflightRequiredChecks = (scope: FeedbackPreflightScope): 
     ]
     : [
       'sourceCheckout', 'runtimeProvenance', 'node', 'npm',
-      'hermesCodexAuth', 'bifrostEndpoint', 'k3sGateway', 'harborJobs', 'harborDatasetPinned',
+      'hermesCodexAuth', 'bifrostEndpoint', 'k3sGateway', 'harborJobs', 'cbmNativeRuntime', 'cbmDatasetBinding', 'harborDatasetPinned',
       'harborImageDigest', 'experimentBinding', 'taskVerifier',
     ];
 

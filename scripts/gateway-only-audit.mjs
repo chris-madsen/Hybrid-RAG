@@ -62,6 +62,9 @@ const nativeHermesReferences = {
     "prefix = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "assert prefix + \"search_graph\" in discover_\u006dcp_tools([NATIVE_ID])",
     "shutdown_\u006dcp_servers(names={NATIVE_ID})"
+  ],
+  'benchmarks/cbm-savings/typescript-d1-d5.json': [
+    "\"delivery\": \"Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio \u004d\u0043\u0050; local pre-indexed project\""
   ]
 };
 const lockfiles = new Set(['package-lock.json', 'typespec/package-lock.json', 'pnpm-lock.yaml']);

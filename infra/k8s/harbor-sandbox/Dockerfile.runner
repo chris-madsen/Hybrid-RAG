@@ -1,5 +1,5 @@
-# Only the trusted, exact upstream source and its lock are the build context.
-# Both base-image arguments must be immutable registry digests.
+# Only the trusted, exact upstream source and the pinned ACE adapter overlay
+# enter this build. All base-image arguments are immutable registry digests.
 ARG PYTHON_IMAGE
 ARG UV_IMAGE
 FROM ${UV_IMAGE} AS uv
@@ -14,7 +14,10 @@ FROM ${PYTHON_IMAGE}
 ARG HARBOR_REVISION
 LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" org.opencontainers.image.revision="${HARBOR_REVISION}"
 COPY --from=build /opt/harbor /opt/harbor
-ENV PATH="/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY ace /opt/ace
+ENV PATH="/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="/opt/ace"
 WORKDIR /work
+RUN /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
+    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"'
 USER 10001:10001
 ENTRYPOINT ["/opt/harbor/bin/harbor"]
