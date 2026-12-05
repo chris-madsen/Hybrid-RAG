@@ -40,5 +40,8 @@ grep -Fq 'GitHub classic PAT with read:packages' "$bootstrap_script"
 grep -Fq 'path "kv/data/ace/local/ghcr-pull"' "$bootstrap_script"
 grep -Fq 'bao kv put -cas=0 -mount=kv ace/local/ghcr-pull' "$bootstrap_script"
 grep -Fq 'ghcrPullCredential=kv/ace/local/ghcr-pull' "$bootstrap_script"
+grep -Fq 'set +x +v' "$bootstrap_script"
+grep -Fq 'token=-' "$bootstrap_script"
+! grep -Fq 'ghcr-read-packages-token' "$bootstrap_script"
 
 printf '%s\n' 'OpenBao static-seal unit and local GHCR credential bootstrap contracts are present.'

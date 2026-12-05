@@ -84,7 +84,7 @@ main publishes the selected image and opens a digest-update PR using the
 repository-scoped GitHub App. Required checks run on the ordinary PR and the
 publisher merges through normal branch protection. The local target authenticates private GHCR pulls with a
 classic account PAT held in OpenBao; External Secrets renders the namespace-scoped Docker config Secret consumed by
-the BifrГ¶st pod. GitHub App secrets still require repository configuration for promotion. Weekly retention removes old
+the Bifröst pod. GitHub App secrets still require repository configuration for promotion. Weekly retention removes old
 unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies.
 Manual dry-run remains available.
 

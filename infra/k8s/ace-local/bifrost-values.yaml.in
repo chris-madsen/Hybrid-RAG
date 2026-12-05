@@ -3,8 +3,6 @@ image:
   repository: "${ACE_BIFROST_IMAGE_REPOSITORY}"
   tag: "${ACE_LOCAL_IMAGE_TAG}"
   pullPolicy: "${ACE_IMAGE_PULL_POLICY}"
-imagePullSecrets:
-  - name: ace-ghcr-pull
 service:
   type: ClusterIP
   port: 8080

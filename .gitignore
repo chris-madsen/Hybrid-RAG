@@ -11,3 +11,16 @@ docs/conversations/
 .superpowers/
 __pycache__/
 *.py[cod]
+
+# Local secrets must never be staged accidentally.
+.env
+.env.*
+!.env.example
+!*.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.cred
+*.kubeconfig
+secrets/

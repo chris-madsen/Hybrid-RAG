@@ -39,6 +39,8 @@ api_server="$(kubectl --kubeconfig "$kubeconfig" config view --minify -o json | 
 
 [[ -f /etc/ace/openbao/local-bootstrap.complete && ! -L /etc/ace/openbao/local-bootstrap.complete ]] \
   || { printf '%s\n' 'Run make bootstrap-openbao-local and complete its one-time auth setup first.' >&2; exit 2; }
+sudo -n grep -Fxq 'ghcrPullCredential=kv/ace/local/ghcr-pull' /etc/ace/openbao/local-bootstrap.complete \
+  || { printf '%s\n' 'Provision the private GHCR pull credential before Flux adoption.' >&2; exit 2; }
 bao_status_file="$(mktemp "${TMPDIR:-/tmp}/ace-openbao-status.XXXXXX")"
 trap 'rm -f -- "$bao_status_file"' EXIT
 BAO_ADDR=http://127.0.0.1:8200 bao status -format=json >"$bao_status_file"
@@ -79,6 +81,11 @@ verify_safe_adoption() {
   fi
 }
 verify_safe_adoption
+# Do not let ESO overwrite an unrelated same-name registry credential.
+pull_owner="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get secret ace-ghcr-pull \
+  --ignore-not-found -o jsonpath='{.metadata.name}{"/"}{.metadata.labels.ace\.local/managed-by}')"
+[[ -z "$pull_owner" || "$pull_owner" == ace-ghcr-pull/flux-gitops ]] \
+  || { printf '%s\n' 'Refusing to overwrite an unowned GHCR pull Secret.' >&2; exit 2; }
 
 workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
 [[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \
