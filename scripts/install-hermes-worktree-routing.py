@@ -7,6 +7,7 @@ copy or change provider credentials, upstream source files, or model selection.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -43,6 +44,51 @@ def atomic_write(path, data):
             os.unlink(temporary)
 
 
+def install_managed_skills(root, source, home):
+    """Populate an owner-controlled native Skill directory from canonical bytes."""
+    root,source,home = map(Path,(root,source,home))
+    skills = root / ".agents/skills"
+    if subprocess.check_output(["git","-C",str(root),"status","--porcelain",
+                                "--untracked-files=all","--",".agents/skills"],timeout=30):
+        raise RuntimeError("Managed Skills require a clean canonical source")
+    parent = home / "skills"
+    destination = parent / "ace-managed"
+    for directory in (parent,destination):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise RuntimeError("Unsafe native Skills directory")
+        directory.mkdir(mode=0o700,exist_ok=True)
+    records = {}
+    files = {}
+    for skill in sorted(skills.iterdir()):
+        if skill.is_symlink():
+            raise RuntimeError("Unexpected linked canonical Skill")
+        if not skill.is_dir():
+            continue
+        if not (skill/"SKILL.md").is_file():
+            raise RuntimeError("Missing canonical Skill entry")
+        for path in sorted(skill.rglob("*")):
+            if path.is_symlink():
+                raise RuntimeError("Unexpected linked Skill file")
+            if path.is_file():
+                files[str(path.relative_to(skills))] = path.read_bytes()
+    review = source / "skills/devops/sdlc-review/SKILL.md"
+    raw = review.read_bytes()
+    if hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest() != "c9d3450361ce7c475fc509aa6672a75a2f5780b8":
+        raise RuntimeError("Pinned native review Skill mismatch")
+    files["sdlc-review/SKILL.md"] = raw
+    for path in destination.rglob("*"):
+        if path.is_symlink() or (path.is_file() and str(path.relative_to(destination))
+                not in {*files,".ace-sdlc-skills.json"}):
+            raise RuntimeError("Unexpected file in managed Skill directory")
+    for relative,raw in files.items():
+        target = destination / relative
+        target.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+        atomic_write(target,raw)
+        records[relative] = hashlib.sha256(raw).hexdigest()
+    atomic_write(destination/".ace-sdlc-skills.json",
+                 json.dumps({"files":records},sort_keys=True).encode())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, help="Pinned Hermes install directory")
@@ -50,6 +96,8 @@ def main():
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
     parser.add_argument("--managed-worktree", type=Path,
                         help="Bind an existing dedicated native CBM profile to one registered phase checkout")
+    parser.add_argument("--planning-role", choices=("A", "B", "C"),
+                        help="Use a dedicated private Docker planning profile without shared package mounts")
     parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
     parser.add_argument("--terminal-backend", choices=("docker", "local", "k3s-task-shell"),
                         help="Native terminal execution; inherits the configured backend, otherwise defaults to docker for --native-cbm")
@@ -87,6 +135,8 @@ def main():
             arguments += ["--pnpm-archive", str(args.pnpm_archive.resolve(strict=True))]
         if args.managed_worktree:
             arguments += ["--managed-worktree", str(args.managed_worktree)]
+        if args.planning_role:
+            arguments += ["--planning-role", args.planning_role]
         os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
@@ -163,6 +213,10 @@ def main():
     terminal_update = (plugin.docker_worktree_settings(workspace_root, terminal)
                        if terminal_backend == "docker" else
                        {"backend": terminal_backend})
+    if args.planning_role:
+        if managed is None or terminal_backend != "docker":
+            raise RuntimeError("Planning roles require a dedicated managed Docker checkout")
+        plugin.check_private_planning_mounts(workspace_root, terminal_update)
     key_file = Path.home() / ".config" / "ace" / "local-bifrost-workspace-key"
     plugin.workspace_routing_key(plugin.read_key(key_file), workspace_id, workspace_root)
     # Reject an invalid native executable before changing profile files.
@@ -190,6 +244,7 @@ def main():
             bootstrap.activate_shared_profile(binary, home, workspace_root)
         else:
             bootstrap.activate_managed_profile(binary, home, Path(managed["workspace"]))
+            install_managed_skills(ROOT, source, home)
             binding["managed"] = managed
         binding["nativeCbmBinary"] = str(binary)
     else:
@@ -200,7 +255,7 @@ def main():
                 binding["nativeCbmBinary"] = previous["nativeCbmBinary"]
     if binding.get("nativeCbmBinary") and terminal_backend not in {"local", "docker", "k3s-task-shell"}:
         raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
-    if binding.get("nativeCbmBinary") and terminal_backend in {"local", "docker"}:
+    if binding.get("nativeCbmBinary") and terminal_backend in {"local", "docker"} and not args.planning_role:
         # The K3s task-shell backend is read-only and has its own pinned tools;
         # it must not gain host PNPM store/cache mounts for retrieval trials.
         spec = importlib.util.spec_from_file_location("ace_pnpm_runtime", PLUGIN / "pnpm_runtime.py")
@@ -260,6 +315,8 @@ def main():
         raise RuntimeError("Hermes configuration did not retain the workspace activation")
     if terminal_backend == "docker":
         plugin.check_docker_worktrees(workspace_root, current.get("terminal") or {})
+        if args.planning_role:
+            plugin.check_private_planning_mounts(workspace_root, current.get("terminal") or {})
     if terminal_backend == "k3s-task-shell":
         from agent.terminal_env_registry import get_provider
         from hermes_cli.plugins import discover_plugins

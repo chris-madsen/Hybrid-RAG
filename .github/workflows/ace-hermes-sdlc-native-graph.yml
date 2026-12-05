@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'integrations/hermes/ace-sdlc-kanban/**'
+      - 'integrations/hermes/ace-sdlc-guard/**'
+      - 'integrations/hermes/ace-workspace-routing/**'
+      - 'integrations/hermes/ace_sdlc_*.py'
+      - 'test/hermes_sdlc_runtime_test.py'
+      - 'scripts/hermes-sdlc.py'
+      - 'scripts/install-hermes-worktree-routing.py'
+      - '.agents/skills/**'
       - 'test/hermes_sdlc_kanban_test.py'
       - '.github/workflows/ace-hermes-sdlc-native-graph.yml'
   workflow_dispatch:
@@ -38,3 +45,14 @@ jobs:
             PATH="$PWD/.cache/hermes-sdlc-graph/.venv/bin:$PATH" \
             PYTHONPATH="$PWD/.cache/hermes-sdlc-graph" ACE_HERMES_KANBAN_NATIVE_TEST=1 \
             "$PWD/.cache/hermes-sdlc-graph/.venv/bin/python" -B "$PWD/test/hermes_sdlc_kanban_test.py"
+      - name: Install exact native SDLC lifecycle patch
+        run: |
+          set -eu
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-graph --check
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-graph
+      - name: Run protected native entry and handoff regression
+        run: |
+          set -eu
+          python -B test/hermes_sdlc_runtime_test.py
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PWD/.cache/hermes-sdlc-graph/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-sdlc-graph/.venv/bin/python" -B "$PWD/test/hermes_sdlc_runtime_test.py" "$PWD/.cache/hermes-sdlc-graph"

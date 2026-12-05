@@ -18,6 +18,15 @@ import time
 
 from .ace_sdlc_binding import digest, hex_id, require, path_ok
 
+from .ace_sdlc_policy import PolicyError
+
+
+class GateFailed(PolicyError):
+    def __init__(self, gate, exit_code):
+        super().__init__("GATE_FAILED_OR_UNVERIFIED")
+        self.gate, self.exit = gate, exit_code
+
+
 AXES = frozenset(("BUILD", "ARCH", "SEC", "PLAN"))
 
 
@@ -154,11 +163,13 @@ def execute_checks(checkout, gates, *, approved_catalog_digest, protected_files,
         require(observe_checkout(checkout.path, checkout.commit) == checkout, "GATE_SOURCE_CHANGED")
         result = runner(checkout, tuple(argv))
         require(type(result) is CheckResult and result.command == tuple(argv)
-                and type(result.exit) is int and result.exit == 0
+                and type(result.exit) is int
                 and hex_id(result.output_digest) and type(result.elapsed_ms) is int
                 and result.elapsed_ms >= 0, "GATE_FAILED_OR_UNVERIFIED")
         require(observe_checkout(checkout.path, checkout.commit) == checkout, "GATE_SOURCE_CHANGED")
         check_protected_files(checkout, protected_files)
+        if result.exit != 0:
+            raise GateFailed(name, result.exit)
         checks[name] = result.evidence()
     return checks
 
@@ -180,7 +191,7 @@ def predecessor_heads(conn, task):
 
 def execute_and_publish(conn, db, guard, task, action, checkout, *, expected_manifest_digest,
                         approved_catalog_digest, protected_files, executor, environment,
-                        runner, independent_reviews=None):
+                        runner, independent_reviews=None, verified_planning_heads=None):
     """Protected host only. Execute actual gates before native publication.
 
     The independent review records must be verified by the protected host from
@@ -209,8 +220,14 @@ def execute_and_publish(conn, db, guard, task, action, checkout, *, expected_man
             "WRONG_COMPLETION_ROLE")
     require(observe_checkout(checkout.path, checkout.commit) == checkout, "STALE_VERIFIER_CHECKOUT")
     require_ancestor(checkout, card["source_sha"])
-    for head in predecessor_heads(conn, task):
-        require_ancestor(checkout, head)
+    heads = predecessor_heads(conn, task)
+    if verified_planning_heads is None:
+        for head in heads:
+            require_ancestor(checkout, head)
+    else:
+        require(card.get("planning", {}).get("role") == "C"
+                and type(verified_planning_heads) is tuple
+                and verified_planning_heads == heads, "UNVERIFIED_PLANNING_HANDOFF")
     reviews = independent_reviews
     if action == "done" and card.get("reviewer"):
         require(type(reviews) is dict and set(reviews) == AXES, "INDEPENDENT_REVIEW_REQUIRED")
