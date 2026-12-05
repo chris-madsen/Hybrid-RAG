@@ -28,6 +28,7 @@
     {
       devShells.${system} = {
         default = localEnvironment.devShell;
+        bifrost-build = localEnvironment.bifrostBuild.devShell;
         # Isolated acceptance candidate: does not replace the supported local Python environment.
         harbor-kubernetes = pkgs.mkShell {
           packages = [ pkgs.nodejs_22 pkgs.python313 pkgs.uv pkgs.git pkgs.kubectl pkgs.kubernetes-helm pkgs.jq pkgs.coreutils pkgs.curl pkgs.buildkit pkgs.runc pkgs.skopeo ];

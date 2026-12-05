@@ -54,6 +54,9 @@ readonly expected_bundle="${ACE_OPENBAO_EXPECTED_BUNDLE:-${ACE_OPENBAO_TEST_BUND
 readonly expected_unit="${ACE_OPENBAO_EXPECTED_UNIT:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao.service}"
 readonly expected_agent_unit="${ACE_OPENBAO_EXPECTED_AGENT_UNIT:-${ACE_OPENBAO_TEST_AGENT_UNIT:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-agent@.service}}"
 readonly expected_workspace_template="${ACE_OPENBAO_EXPECTED_WORKSPACE_TEMPLATE:-${ACE_OPENBAO_TEST_WORKSPACE_TEMPLATE:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-workspace-key.ctmpl}}"
+readonly expected_release_app_template="${ACE_OPENBAO_EXPECTED_RELEASE_APP_TEMPLATE:-${ACE_OPENBAO_TEST_RELEASE_APP_TEMPLATE:-${ACE_OPENBAO_TEST_BUNDLE:-}/ace-openbao-release-app-key.ctmpl}}"
+readonly workspace_template_link="$(path_for /etc/systemd/system/ace-openbao-workspace-key.ctmpl)"
+readonly release_app_template_link="$(path_for /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
 umask 077
 
 manifest_bundle=''
@@ -79,7 +82,10 @@ verify_bundle() {
   [[ -f "$expected_bundle/ace-openbao-workspace-key.ctmpl" \
     && "$(realpath -e -- "$expected_bundle/ace-openbao-workspace-key.ctmpl")" == "$(realpath -e -- "$expected_workspace_template")" ]] \
     || fail 'the Nix service bundle does not contain its admitted workspace template'
-  [[ "$(find "$expected_bundle" -mindepth 1 -maxdepth 1 | wc -l)" == 3 ]] \
+  [[ -f "$expected_bundle/ace-openbao-release-app-key.ctmpl" \
+    && "$(realpath -e -- "$expected_bundle/ace-openbao-release-app-key.ctmpl")" == "$(realpath -e -- "$expected_release_app_template")" ]] \
+    || fail 'the Nix service bundle does not contain its admitted release App-key template'
+  [[ "$(find "$expected_bundle" -mindepth 1 -maxdepth 1 | wc -l)" == 4 ]] \
     || fail 'the Nix service bundle contains unexpected entries'
   if [[ "$test_mode" == 0 ]]; then nix-store --verify-path "$expected_bundle" >/dev/null || fail 'Nix service bundle integrity check failed'; fi
 }
@@ -154,6 +160,20 @@ verify_current_resources() {
   elif [[ "$manifest_active" == true ]]; then
     fail 'the installed OpenBao agent template link is missing'
   fi
+  local template_link template_name template_target
+  for template_name in ace-openbao-workspace-key.ctmpl ace-openbao-release-app-key.ctmpl; do
+    if [[ "$template_name" == ace-openbao-workspace-key.ctmpl ]]; then template_link="$workspace_template_link"; else template_link="$release_app_template_link"; fi
+    if [[ -e "$template_link" || -L "$template_link" ]]; then
+      template_target="$(realpath -e -- "$template_link")"
+      [[ -L "$template_link" && -n "$manifest_bundle" ]] || fail "an unowned or modified OpenBao template already exists: $template_name"
+      if [[ "$template_target" != "$(realpath -e -- "$manifest_bundle/$template_name")" \
+        && ( -z "$manifest_previous_bundle" || "$template_target" != "$(realpath -e -- "$manifest_previous_bundle/$template_name")" ) ]]; then
+        fail "an unowned or modified OpenBao template already exists: $template_name"
+      fi
+    elif [[ "$manifest_active" == true ]]; then
+      fail "the installed OpenBao template is missing: $template_name"
+    fi
+  done
   if [[ -e "$service_profile" || -L "$service_profile" ]]; then
     local profile_target
     profile_target="$(realpath -e -- "$service_profile")"
@@ -202,14 +222,20 @@ create_seal_credential() {
 }
 
 activate_unit() {
-  local temporary agent_temporary
+  local temporary agent_temporary workspace_temporary release_app_temporary
   temporary="${unit_link}.ace-tmp.$$"
   agent_temporary="${agent_template_link}.ace-tmp.$$"
+  workspace_temporary="${workspace_template_link}.ace-tmp.$$"
+  release_app_temporary="${release_app_template_link}.ace-tmp.$$"
   install -d -m 755 -- "$(dirname -- "$unit_link")"
   ln -s -- "$expected_bundle/ace-openbao.service" "$temporary"
   mv -Tf -- "$temporary" "$unit_link"
   ln -s -- "$expected_bundle/$agent_template" "$agent_temporary"
   mv -Tf -- "$agent_temporary" "$agent_template_link"
+  ln -s -- "$expected_bundle/ace-openbao-workspace-key.ctmpl" "$workspace_temporary"
+  mv -Tf -- "$workspace_temporary" "$workspace_template_link"
+  ln -s -- "$expected_bundle/ace-openbao-release-app-key.ctmpl" "$release_app_temporary"
+  mv -Tf -- "$release_app_temporary" "$release_app_template_link"
   systemctl_run daemon-reload
   if systemctl_run is-active --quiet "$service"; then systemctl_run restart "$service"; else systemctl_run enable --now "$service"; fi
   systemctl_run is-active --quiet "$service" || fail 'OpenBao did not become active; its Nix generation and data were preserved for retry'
@@ -239,7 +265,9 @@ install_openbao() {
     manifest_previous_bundle=''
     manifest_active=''
     manifest_operator="$operator"
-    if [[ -e "$unit_link" || -L "$unit_link" || -e "$agent_template_link" || -L "$agent_template_link" || -e "$service_profile" || -L "$service_profile" ]]; then
+    if [[ -e "$unit_link" || -L "$unit_link" || -e "$agent_template_link" || -L "$agent_template_link" \
+      || -e "$workspace_template_link" || -L "$workspace_template_link" || -e "$release_app_template_link" || -L "$release_app_template_link" \
+      || -e "$service_profile" || -L "$service_profile" ]]; then
       fail 'an OpenBao unit or profile exists without an ownership manifest; preserving it'
     fi
     if [[ -e "$credential" || -L "$credential" ]]; then fail 'an OpenBao seal credential exists without an ownership manifest'; fi
@@ -297,6 +325,7 @@ uninstall_openbao() {
     systemctl_run disable --now "$service" || fail 'OpenBao could not be stopped; preserving unit, profile, credentials, and data'
     rm -- "$unit_link"
     rm -- "$agent_template_link"
+    rm -- "$workspace_template_link" "$release_app_template_link"
     systemctl_run daemon-reload
   fi
   if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then

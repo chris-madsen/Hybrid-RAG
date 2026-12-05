@@ -4,7 +4,7 @@ ACE_IMAGE_TAG ?= ace:local
 ACE_NODE_IMAGE ?= $(shell cat infra/release/ace-node-image.ref)
 NIX ?= $(shell command -v nix 2>/dev/null || printf '/nix/var/nix/profiles/default/bin/nix')
 
-.PHONY: help install install-local uninstall-local install-openbao-host uninstall-openbao-host bootstrap-openbao-local install-gitops-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight paired-harbor-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
+.PHONY: help install install-local uninstall-local install-openbao-host uninstall-openbao-host bootstrap-openbao-local install-gitops-local e2e-gitops-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight paired-harbor-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -30,6 +30,10 @@ bootstrap-openbao-local: ## Configure local OpenBao KV, Kubernetes auth, and the
 
 install-gitops-local: ## Bootstrap Flux for the selected local-k3s deployment strategy after image digests are promoted
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install-gitops-local
+
+e2e-gitops-local: ## Run local GitOps E2E against one exact promoted bundle (set ACE_DEPLOYMENT_VERSION)
+	@test -n "$(ACE_DEPLOYMENT_VERSION)" || { printf '%s\n' 'Set ACE_DEPLOYMENT_VERSION=<major.infra.logic>.' >&2; exit 2; }
+	node infra/deployment/e2e-gitops-local.mjs --version "$(ACE_DEPLOYMENT_VERSION)"
 
 .PHONY: enable-hermes-workspaces
 enable-hermes-workspaces: ## Enable native Hermes worktree routing in the installed pinned Hermes profile
