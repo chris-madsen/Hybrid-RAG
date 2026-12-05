@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planPackageRetention } from '../scripts/ghcr-retention.mjs';
+import { deletionOrder, planPackageRetention } from '../scripts/ghcr-retention.mjs';
 
 const version = (id, day, tags = [`commit-${id}`]) => ({
   id,
@@ -48,4 +48,26 @@ test('untagged platform manifests and attestations remain protected regardless o
   assert.equal(plan.find((entry) => entry.id === '1').eligible, false);
   assert.equal(plan.find((entry) => entry.id === '6').eligible, false);
   assert.equal(plan.find((entry) => entry.id === '2').eligible, true);
+});
+
+test('verified graph retains active and recent OCI descendants but collects orphan manifests', () => {
+  const versions = [version(1, 1, []), version(2, 1), version(3, 1, []), version(4, 2),
+    version(5, 3), version(6, 4), version(7, 1, [])];
+  const [child, old, orphan, recentA, recentB, recentC, attestation] = versions.map((item) => item.name);
+  const graph = new Map(versions.map((item) => [item.name, { children: [] }]));
+  graph.set(recentA, { children: [child] });
+  graph.set(old, { children: [orphan] });
+  graph.set(attestation, { children: [], subject: recentA });
+  const plan = planPackageRetention({ versions, activeDigests: [], now: '2026-12-05T00:00:00Z', manifestGraph: graph });
+  assert.equal(plan.find((entry) => entry.digest === child).eligible, false);
+  assert.equal(plan.find((entry) => entry.digest === attestation).eligible, false);
+  assert.deepEqual(deletionOrder(plan, graph).map((entry) => entry.digest), [old, orphan]);
+  graph.delete(child);
+  assert.throws(() => planPackageRetention({ versions, activeDigests: [], now: '2026-12-05T00:00:00Z', manifestGraph: graph }), /incomplete OCI graph/u);
+});
+
+test('recently updated old image versions remain protected', () => {
+  const old = { ...version(1, 1), updated_at: '2026-12-04T20:00:00Z' };
+  const plan = planPackageRetention({ versions: [old, version(2, 2), version(3, 3), version(4, 4)], activeDigests: [], now: '2026-12-05T00:00:00Z' });
+  assert.equal(plan.find((entry) => entry.id === '1').eligible, false);
 });

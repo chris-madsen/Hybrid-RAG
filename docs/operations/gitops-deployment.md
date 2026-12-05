@@ -90,7 +90,7 @@ kubectl get helmcharts.helm.cattle.io -A
 
 ## Image retention
 
-The retention workflow reports candidate old tagged versions and protects digests referenced by configured deployment targets, the newest three tagged versions per package, recent versions and all untagged versions (including potential OCI children/attestations). Scheduled and manual inventory runs are read-only. The current GHCR metadata listing cannot prove the OCI reachability closure or live and rollback references; `apply=true` deliberately fails closed until those checks are qualified. No deletion permission is granted to the workflow. The accepted manual deletion policy is not implemented as an unsafe registry-only operation.
+The weekly GHCR retention workflow automatically deletes expired versions of the two dedicated application packages. Keep the newest three tagged versions per package, all versions created or updated within 24 hours, current GitOps digests, pending digest-promotion references, and their reachable OCI children and attestations. Old unreferenced tagged or untagged versions are deleted in parent-before-child order. Manual dispatch defaults to inventory only; set `apply=true` to apply immediately. The workflow uses package write access only for these two packages and aborts on incomplete manifests, inventory changes or advancing deployment references. No cluster credentials are used. The policy protects declared deployment state and the recent rollback window; deployments outside the registered targets or long-disconnected clusters are not certified by registry retention.
 
 ## Acceptance boundary
 

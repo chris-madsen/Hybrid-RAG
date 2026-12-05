@@ -80,7 +80,7 @@ Changed image inputs select only ACE or Bifröst. PR builds do not publish;
 main publishes the selected image and opens a digest-update PR using the
 repository-scoped GitHub App. Required checks run on the ordinary PR and the
 publisher merges through normal branch protection. GHCR visibility and App
-secrets require repository configuration. Retention inventories only; deletion is blocked until OCI reachability and live/rollback references are qualified.
+secrets require repository configuration. Weekly retention removes old unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies. Manual dry-run remains available.
 
 ## Owner-directed migration candidate (#408)
 

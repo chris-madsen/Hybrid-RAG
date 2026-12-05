@@ -16,7 +16,7 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 3. Flux pulls the protected `main` branch and reconciles the ordered infrastructure, secrets and workload Kustomizations. Flux, rather than the imperative local Helm installer, owns releases after explicit bootstrap adoption. Existing PVCs and release identities must be preserved.
 4. CI selects ACE and Bifröst images from a committed input map. PRs build without publishing. Main builds publish only selected components to GHCR using immutable source-commit/run-attempt tags and image digests. Flux manifests pin those digests; floating tags are not deployment references.
 5. A repository-scoped GitHub App installation token creates the digest PR so normal PR checks start. The trusted publisher waits for required checks and merges through the ordinary protected-branch API. The App has only repository Contents and Pull Requests write and Checks read. It has no bypass permission. CI receives no kubeconfig, OpenBao credential or application secret.
-6. Image retention protects every digest referenced by deployment targets and keeps recent images. Initial scheduled runs are dry-run. Deletion remains an explicit manual operation after reviewing the package inventory and verifying OCI reachability and live/rollback references. Until those checks are implemented and qualified, the implementation refuses deletion.
+6. Image retention protects every digest referenced by deployment targets and keeps recent images. The owner requested active retention: scheduled weekly cleanup keeps the latest three tagged versions, versions younger than 24 hours, declared active and pending promotion digests and their OCI dependency closure; manual dispatch supports inventory and apply. Missing manifest evidence or changing references prevents deletion.
 7. Local host bootstrap and cluster adoption remain explicit operator steps. Application CD after adoption is pull-based; host Nix updates are outside application CD.
 
 ## Consequences
@@ -38,7 +38,7 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 
 ## Reconsideration
 
-Revisit this ADR before adding a deployment strategy, changing the trust boundary, enabling automatic image deletion, moving OpenBao into Kubernetes, granting CI cluster access, or changing the protected-branch merge path.
+Revisit this ADR before adding a deployment strategy, changing the trust boundary, changing retention bounds or protected references, moving OpenBao into Kubernetes, granting CI cluster access, or changing the protected-branch merge path.
 
 ## Implementation and evidence
 
