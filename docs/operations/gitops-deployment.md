@@ -20,7 +20,7 @@ Create an installation of a dedicated GitHub App restricted to this repository. 
 | Pull requests | Read and write |
 | Checks | Read |
 
-Create repository Actions secrets named `ACE_CICD_APP_ID` and `ACE_CICD_APP_PRIVATE_KEY`. Do not put the private key in a repository variable, workflow file, Nix store, or committed secret file. The App must not bypass branch protection. The workflow token is short-lived and scoped to this repository.
+Create a repository Actions variable named `ACE_CICD_APP_ID` with the numeric ID of the GitHub App, and a repository Actions secret named `ACE_CICD_APP_PRIVATE_KEY` with its PEM private key. The App ID is an identifier, not a credential. The workflow checks both settings before minting the token. Do not put the private key in a repository variable, workflow file, Nix store, or committed secret file. The App must not bypass branch protection. The workflow token is short-lived and scoped to this repository.
 
 After the first successful publication, make `hybrid-rag-ace` and `hybrid-rag-bifrost` GHCR packages publicly pullable for the unauthenticated local target, or design a separately reviewed target-specific registry credential in OpenBao before using private packages. The current Flux target has no registry pull secret. Do not copy a GitHub App token into the cluster.
 

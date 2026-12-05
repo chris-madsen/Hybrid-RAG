@@ -276,11 +276,21 @@ jobs:
           ref: ${{ needs.select.outputs.head }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate GitHub App configuration
+        env:
+          ACE_CICD_APP_ID: ${{ vars.ACE_CICD_APP_ID }}
+          ACE_CICD_APP_PRIVATE_KEY: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ACE_CICD_APP_ID" || -z "$ACE_CICD_APP_PRIVATE_KEY" ]]; then
+            echo 'Configure the ACE_CICD_APP_ID repository Actions variable and ACE_CICD_APP_PRIVATE_KEY repository Actions secret.' >&2
+            exit 1
+          fi
       - name: Create repository-scoped GitHub App token
         id: app-token
         uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
         with:
-          app-id: ${{ secrets.ACE_CICD_APP_ID }}
+          app-id: ${{ vars.ACE_CICD_APP_ID }}
           private-key: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
