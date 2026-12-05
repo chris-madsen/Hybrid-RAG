@@ -87,6 +87,7 @@ def validate_manifest(m):
     require(type(m.get("executors")) is list and m["executors"] and
             all(type(x) is str and x for x in m["executors"]), "missing trusted executors")
     require(type(m.get("cards")) is dict and m["cards"], "missing card contracts")
+    require("runtime" not in m or (type(m["runtime"]) is str and HEX.fullmatch(m["runtime"])), "invalid runtime binding")
     for card in m["cards"].values():
         require(type(card) is dict and all(type(card.get(k)) is str and card[k]
                 for k in ("phase", "stage", "implementer", "source_sha")), "invalid card contract")
@@ -94,6 +95,8 @@ def validate_manifest(m):
         require(card["stage"] in ("R", "S", "A", "P", "X", "I", "V"), "invalid stage")
         for field in ("route_digest", "requirement_digest", "stage_input_digest"):
             require(type(card.get(field)) is str and HEX.fullmatch(card[field]), "missing exact stage binding")
+        require(type(card.get("goal_mode",False)) is bool
+                and (not card.get("goal_mode") or "runtime" in m), "unbound native goal")
         reviewer = card.get("reviewer")
         require(reviewer is None or (type(reviewer) is str and reviewer and reviewer != card["implementer"]),
                 "reviewer must be distinct")
@@ -185,7 +188,19 @@ def governed(conn):
         "SELECT 1 FROM tasks WHERE tenant LIKE 'ace-sdlc:%' LIMIT 1").fetchone() is not None
 
 
+def runtime_scope(conn, db, m, task):
+    if "runtime" not in m:
+        return
+    settings = protected_json(db.with_name(db.name + ".ace-runtime.json"))
+    require(digest(settings) == m["runtime"], "runtime configuration changed")
+    row = conn.execute("SELECT body FROM tasks WHERE id=?", (task,)).fetchone()
+    require(row is not None, "unknown runtime card")
+    node = json.loads(row[0].split("\n",1)[1])["phase"]["id"]
+    require(node in settings["approved"], "runtime card not authorized")
+
+
 def claim_evidence(conn, db, m, card, task, status, run, claim, assignee):
+    runtime_scope(conn, db, m, task)
     require(status in ("ready", "review") and run is None and claim is None
             and assignee == (card["reviewer"] if status == "review" else card["implementer"]),
             "not claimable")
@@ -270,6 +285,7 @@ def attach(conn, db):
                 # Native reviewer recovery returns to its already admitted lane.
                 return 1
             if new == "review" and old in ("blocked", "scheduled", "triage"):
+                runtime_scope(conn, db, m, task)
                 require(reviewer and assignee == next_assignee == reviewer, "invalid review resume")
                 event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
@@ -277,6 +293,7 @@ def attach(conn, db):
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
                 return 1
             if new in ("done", "review"):
+                runtime_scope(conn, db, m, task)
                 require(old == "running" and type(run) is int and run > 0 and claim, "active claim required")
                 active = conn.execute("SELECT 1 FROM task_runs WHERE id=? AND task_id=? AND status='running' "
                                       "AND claim_lock=? AND profile=?", (run, task, claim, assignee)).fetchone()
@@ -300,6 +317,7 @@ def attach(conn, db):
                 return 1
             require(new in ("todo", "ready", "blocked", "scheduled", "triage"), "unknown transition")
             if new in ("todo", "ready") and old in ("blocked", "scheduled", "triage", "review"):
+                runtime_scope(conn, db, m, task)
                 event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
                 snap, receipt_digest = verify_files(conn, db, m, card, task, "resume", run, claim, event)
@@ -355,7 +373,7 @@ def seal_board(conn, db):
         for task, status, assignee, goal, run, claim in rows:
             parent = conn.execute("SELECT 1 FROM task_links WHERE child_id=? LIMIT 1", (task,)).fetchone()
             require(status == ("todo" if parent else "blocked") and assignee == m["cards"][task]["implementer"]
-                    and not goal and run is None and claim is None, "board must be new and quiescent")
+                    and bool(goal) == m["cards"][task].get("goal_mode",False) and run is None and claim is None, "board must be new and quiescent")
         require(not conn.execute("SELECT 1 FROM task_links l LEFT JOIN tasks p ON p.id=l.parent_id "
                                  "LEFT JOIN tasks c ON c.id=l.child_id WHERE p.id IS NULL OR c.id IS NULL "
                                  "OR c.status='ready' LIMIT 1").fetchone(), "invalid initial dependency state")

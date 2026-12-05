@@ -61,7 +61,7 @@ def publish_parked_board(conn, db, source, prepared, *, expected_binding_digest,
         require(expected_native_ids is not None, "RECONCILIATION_NEEDS_NATIVE_IDS")
         guard.attach(conn, db)
         ids = projector.reconcile(conn, projection, expected_native_ids=expected_native_ids,
-            reviewers={pid: card["reviewer"] for pid, card in binding["cards"].items()}, **options)
+            reviewers={pid: card["reviewer"] for pid, card in binding["cards"].items() if card.get("reviewer")}, **options)
     else:
         ids = projector.project(conn, projection, expected_native_ids=expected_native_ids, **options)
     manifest = guard_manifest(prepared, expected_binding_digest=expected_binding_digest,

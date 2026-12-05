@@ -52,8 +52,14 @@ PINNED_BLOBS = {
 GUARDED_BLOBS = {
     "hermes_cli/kanban_db_connect.py": "3e47d3129d869f9df7202ddabeb0b492c094fa9f",
     "hermes_cli/kanban_db.py": "14d69369fdb160401ca13602e8eb96fc4df03cc2",
-    "hermes_cli/kanban_db_dispatch.py": "5543f14522f4eab72bcb99e5cbec32cdc676380c",
-    "hermes_cli/ace_sdlc_guard.py": "ecfb196f985d87c3e68f7343946dbedab969bb8f",
+    "hermes_cli/kanban_db_dispatch.py": "734e4514be4af34c7d0652e74d0d59eab04200ba",
+    "gateway/session_kanban.py": "23b925c9986d8d61580f32e47d5056903b431c7b",
+    "tools/kanban_tools.py": "ec16715b2c0b92d3c69305c9977be8f2b42da1c6",
+    "hermes_cli/ace_sdlc_runtime/__init__.py": "1cec019c06998306228579ec0e73acf5e3e2d1fe",
+    "hermes_cli/ace_sdlc_runtime/ace_sdlc_binding.py": "fccfbc3c755df9d6587a9ec9fc57472e246218ae",
+    "hermes_cli/ace_sdlc_runtime/ace_sdlc_policy.py": "620521d92bd0bcb47c0e2750059f186693fd6885",
+    "hermes_cli/ace_sdlc_runtime/ace_sdlc_evidence.py": "ffd7370cb2068f746b5367d188869b77857687cd",
+    "hermes_cli/ace_sdlc_guard.py": "ce0db40474074d335838b434fe1ff9af56e6fba5",
 }
 SELECTOR = re.compile(r"(?:\.worktrees/subagent-[A-Za-z0-9_-]+)(?:/\.worktrees/subagent-[A-Za-z0-9_-]+)*\Z")
 HEADERS = {"x-bf-ace-workspace", "x-bf-ace-workspace-proof", "x-bf-session-id",
@@ -227,7 +233,8 @@ def live_managed_selector(root, context, *, claim_is_live, get_task):
                 or card.assignee != context["profile"]
                 or card.workspace_kind != "worktree"
                 or card.workspace_path != context["workspace"]
-                or card.branch_name != context["branch"]):
+                or card.branch_name != context["branch"]
+                or bool(getattr(card, "goal_mode", False)) != context.get("goal_mode", False)):
             raise RuntimeError("ACE_HERMES_KANBAN_CARD_BINDING_CHANGED")
         selector = managed_checkout_selector(root, context["workspace"], context["branch"])
         if not claim_is_live(context):
@@ -257,6 +264,8 @@ def require_managed_board(context):
             if (manifest["board"] != context["board"] or card is None
                     or context["profile"] not in (card["implementer"], card.get("reviewer"))):
                 raise RuntimeError("ACE_HERMES_KANBAN_GUARD_SCOPE_MISMATCH")
+            if context.get("goal_mode", False) != card.get("goal_mode", False):
+                raise RuntimeError("ACE_HERMES_KANBAN_GOAL_MISMATCH")
             source_sha = card["source_sha"]
         # The protected assignment's source must be in the actual worktree
         # history. HEAD may advance during implementation; exact review-head
@@ -267,6 +276,7 @@ def require_managed_board(context):
             git(context["workspace"], "merge-base", "--is-ancestor", source_sha, "HEAD")
         except subprocess.CalledProcessError as exc:
             raise RuntimeError("ACE_HERMES_KANBAN_SOURCE_MISMATCH") from exc
+        return card
     except (ImportError, KeyError, OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("ACE_HERMES_KANBAN_GUARD_UNAVAILABLE") from exc
 
@@ -559,6 +569,9 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         expected_session, context = frame_binding
         if session != expected_session or child or backend not in {"local", "docker"}:
             raise RuntimeError("ACE_HERMES_KANBAN_TURN_SCOPE_MISMATCH")
+        card = require_managed_board(context)
+        if card.get("planning") and backend != "docker":
+            raise RuntimeError("ACE_HERMES_PLANNING_DOCKER_REQUIRED")
         if live_selector(context) != selector:
             raise RuntimeError("ACE_HERMES_KANBAN_CHECKOUT_MISMATCH")
         native.managed_profile_environment(native_binary, Path(context["workspace"]))
@@ -577,13 +590,14 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         fields = ("db", "board", "task_id", "run_id", "claim_lock", "profile", "workspace", "branch")
         try:
             # Reuse the owner's frozen frame, not worker-controlled ambient
-            # identity. Until H09 is enforced, no native goal-loop promotion.
+            # identity, including the native Goal mode.
             frozen = json.loads(frame["policy"]["kanban_json"])
             if (not isinstance(frozen, dict) or any(frozen.get(name) != context[name] for name in fields)
-                    or frozen.get("goal_mode") not in (False, None)
-                    or context.get("goal_mode") not in (False, None)):
+                    or type(context.get("goal_mode", False)) is not bool
+                    or frozen.get("goal_mode", False) != context.get("goal_mode", False)):
                 raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID")
             binding = {name: context[name] for name in fields}
+            binding["goal_mode"] = context.get("goal_mode", False)
         except (KeyError, ValueError, TypeError) as exc:
             raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID") from exc
         if (managed is None or managed["workspace"] != binding["workspace"]
@@ -688,13 +702,19 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
             _codex_pool_route_base_url)
 
     def auxiliary_request(client, kwargs):
-        request = request_for(kwargs, client.base_url)
         if not isinstance(client, (auxiliary_client.CodexAuxiliaryClient,
                                    auxiliary_client.AsyncCodexAuxiliaryClient)):
             raise RuntimeError("ACE_HERMES_AUX_NATIVE_RESPONSES_REQUIRED")
         if str(client._real_client.base_url).rstrip("/") != endpoint:
             raise RuntimeError("ACE_HERMES_AUX_ROUTE_DENIED")
-        return request
+        if _SCOPE.get() is None and _KANBAN_SCOPE.get() is not None:
+            session, context = _KANBAN_SCOPE.get()
+            if not context["goal_mode"] or str(client.base_url).rstrip("/") != endpoint:
+                raise RuntimeError("ACE_HERMES_GOAL_AUX_SCOPE_REQUIRED")
+            selector = live_selector(context)
+            native.managed_profile_environment(native_binary, Path(context["workspace"]))
+            return bind_headers(kwargs, key, selector, session)
+        return request_for(kwargs, client.base_url)
 
     def sync_wrapper(native):
         @functools.wraps(native)

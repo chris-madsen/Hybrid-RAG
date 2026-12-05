@@ -5,6 +5,7 @@ No profile, gateway, board, worker or provider is activated by this command.
 """
 import argparse
 import subprocess
+import shutil
 from pathlib import Path
 
 
@@ -13,6 +14,8 @@ SOURCE_BLOBS = {
     "hermes_cli/kanban_db_connect.py": "27fcf568db9c4a67a349dd53f17748b55897cf6c",
     "hermes_cli/kanban_db.py": "4279503ff55521f2d7b17579c982f6c5b6b12ab2",
     "hermes_cli/kanban_db_dispatch.py": "e25346e58dd39fd567ad764534a64ad157e46786",
+    "gateway/session_kanban.py": "6b89dfa3737d29f613b2fa5320bd5ca444e2b005",
+    "tools/kanban_tools.py": "c8b64c095c30a5d8f599869cace132d47d05654e",
 }
 HERE = Path(__file__).resolve().parent
 
@@ -34,7 +37,8 @@ def main():
         if target.is_symlink() or git(root, "hash-object", "--no-filters", path) != sha:
             raise SystemExit("Native source drift: " + path)
     destination = root / "hermes_cli/ace_sdlc_guard.py"
-    if destination.exists() or destination.is_symlink():
+    package = root / "hermes_cli/ace_sdlc_runtime"
+    if destination.exists() or destination.is_symlink() or package.exists() or package.is_symlink():
         raise SystemExit("Refusing to overwrite an existing guard")
     patch = HERE / "native.patch"
     git(root, "apply", "--check", str(patch))
@@ -44,10 +48,18 @@ def main():
     # Exclusive creation; if the patch is rejected, remove only our new file.
     with destination.open("xb") as stream:
         stream.write((HERE / "ace_sdlc_guard.py").read_bytes())
+    created = False
     try:
+        package.mkdir()
+        created = True
+        for name in ("ace_sdlc_runtime", "ace_sdlc_binding", "ace_sdlc_policy", "ace_sdlc_evidence"):
+            target = package / ("__init__.py" if name == "ace_sdlc_runtime" else name + ".py")
+            target.write_bytes((HERE.parent / (name + ".py")).read_bytes())
         git(root, "apply", str(patch))
     except BaseException:
         destination.unlink()
+        if created:
+            shutil.rmtree(package)
         raise
     print("Experimental source integration installed; no board sealed or profile activated")
 

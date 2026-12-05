@@ -310,10 +310,14 @@ def guard_manifest(prepared, *, expected_binding_digest, board, graph_digest,
     require(type(native_ids) is dict and set(native_ids) == set(binding["cards"])
             and all(token(v) for v in native_ids.values())
             and len(set(native_ids.values())) == len(native_ids), "NATIVE_ID_MISMATCH")
-    return {"schema": "ace.hermes.sdlc.v1", "board": board, "graph": graph_digest,
+    manifest = {"schema": "ace.hermes.sdlc.v1", "board": board, "graph": graph_digest,
             "policy": binding["policy"], "inputs": expected_binding_digest,
             "executors": list(executors),
             "cards": {native_ids[pid]: card for pid, card in binding["cards"].items()}}
+    if "runtime" in binding:
+        require(hex_id(binding["runtime"]), "INVALID_RUNTIME_BINDING")
+        manifest["runtime"] = binding["runtime"]
+    return manifest
 
 
 def check_activation(prepared, assignment, current_inputs, observations, *,
