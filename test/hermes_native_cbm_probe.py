@@ -703,15 +703,59 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
     record_session_cwd(task, str(checkout))
     broad = {"target": "files", "pattern": "*.py", "path": str(checkout)}
     counter = 0
+    last_wire_bytes = 0
 
     def invoke(tool, args, *, active_turn=turn, skip=False):
-        nonlocal counter
+        nonlocal counter, last_wire_bytes
         counter += 1
         raw = handle_function_call(tool, args, task_id=task, session_id=session,
                                    turn_id=active_turn, tool_call_id=f"fixture-{counter}",
                                    api_request_id=f"{active_turn}:api:fixture",
                                    skip_pre_tool_call_hook=skip)
+        last_wire_bytes = len(raw.encode("utf-8"))
         return json.loads(raw)
+
+    def verify_format_pairs():
+        # Actual Hermes result envelopes, no custom conversion or token estimates.
+        cases = [
+            ("structural", "search_graph", {"name_pattern": "^" + marker + "$", "label": "Function"}, marker),
+            ("bm25", "search_graph", {"query": marker, "label": "Function"}, marker),
+            ("semantic", "search_graph", {"semantic_query": [marker]}, marker),
+            ("code", "search_code", {"pattern": marker, "mode": "full"}, marker),
+            ("calls", "trace_path", {"function_name": "ace_fixture_caller", "direction": "outbound", "mode": "calls", "depth": 1}, marker),
+            ("data_flow", "trace_path", {"function_name": "ace_fixture_caller", "direction": "outbound", "mode": "data_flow", "depth": 1}, marker),
+            ("cypher", "query_graph", {"query": "MATCH (f:Function) WHERE f.name = '" + marker + "' RETURN f.name"}, marker),
+            ("architecture", "get_architecture", {"aspects": ["languages"]}, project),
+        ]
+        rows = []
+        for label, tool, selector, sentinel in cases:
+            row = {"case": label, "tool": tool}
+            for fmt in ("default", "json"):
+                active_turn = f"fixture-format-{label}-{fmt}"
+                policy.open_turn(session, task, active_turn, project, str(checkout))
+                try:
+                    args = {"project": project, **selector}
+                    if fmt == "json":
+                        args["format"] = "json"
+                    envelope = invoke(prefix + tool, args, active_turn=active_turn)
+                    assert "error" not in envelope, (label, fmt, envelope)
+                    payload = envelope["result"]
+                    assert isinstance(payload, str) and sentinel in payload, (label, fmt, envelope)
+                    if fmt == "json":
+                        parsed = json.loads(payload)
+                        assert isinstance(parsed, dict) and "error" not in parsed, (label, parsed)
+                    row[fmt] = {"native_utf8_bytes": len(payload.encode("utf-8")),
+                                "hermes_envelope_utf8_bytes": last_wire_bytes,
+                                "native_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest()}
+                finally:
+                    summary = policy.close_turn(session, task, active_turn)
+                row[fmt]["native_attempt_observed"] = summary["native_attempt_observed"]
+                row[fmt]["observation_complete"] = summary["observation_complete"]
+            rows.append(row)
+        print(json.dumps({"native_format_pairs": "OBSERVATION_ONLY",
+                          "known_fixture_sentinel_in_both": True, "measurements": rows,
+                          "token_usage": "NOT_MEASURED",
+                          "full_agent_compaction_final_wire": "NOT_RUN"}, sort_keys=True), flush=True)
 
     try:
         blocked = invoke("search_files", broad)
@@ -756,6 +800,7 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         print(json.dumps({"native_dispatcher_cbm_first": "PASS",
                           "policy_outcomes": sorted(outcomes),
                           "security_boundary": "NOT_CERTIFIED"}, sort_keys=True), flush=True)
+        verify_format_pairs()
     finally:
         policy.close_turn(session, task, turn)
         clear_session_cwd(task)
