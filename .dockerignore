@@ -8,3 +8,8 @@ benchmarks/reports
 .env
 .env.*
 secrets
+
+# Host/CI-only scripts; keep aligned with image-build-inputs and runtime provenance.
+scripts/deployment-plan.mjs
+scripts/ghcr-retention.mjs
+scripts/run-affected-tests.mjs

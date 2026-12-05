@@ -19,10 +19,12 @@ export const selectImageTargets = (changedPaths) => {
   if (!Array.isArray(changedPaths) || changedPaths.some((path) => typeof path !== 'string')) {
     throw new TypeError('changed paths must be an array of strings');
   }
-  const selected = componentOrder.filter((component) => imageInputs[component]
-    .some((input) => changedPaths.some((path) => matchesInput(path, input))));
-  const unclassified = changedPaths.filter((path) => !selected.some((component) =>
-    imageInputs[component].some((input) => matchesInput(path, input)))
+  // Component exclusions are exact, reviewed host/CI-only files. Never use
+  // a broad negative glob to hide an unclassified input or a shared dependency.
+  const affects = (component, path) => imageInputs[component].some((input) => matchesInput(path, input))
+    && !imageBuildInputs.imageExclusions[component].includes(path);
+  const selected = componentOrder.filter((component) => changedPaths.some((path) => affects(component, path)));
+  const unclassified = changedPaths.filter((path) => !componentOrder.some((component) => affects(component, path))
     && !imageBuildInputs.nonImageInputs.some((input) => matchesInput(path, input)));
   if (unclassified.length > 0) {
     throw new Error(`unclassified changed path(s): ${unclassified.join(', ')}`);
