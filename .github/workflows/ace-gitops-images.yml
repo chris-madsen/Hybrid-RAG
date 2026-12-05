@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '53 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -41,7 +43,7 @@ jobs:
           EVENT_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$EVENT_NAME" == workflow_dispatch || "$EVENT_NAME" == schedule ]]; then
             [[ "$EVENT_REF" == refs/heads/main ]] || { echo 'Manual publication is allowed only from main.' >&2; exit 2; }
             base=$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)
             head=$(git rev-parse HEAD)
@@ -80,7 +82,7 @@ jobs:
   ace-image:
     name: Publish ACE OCI image
     needs: select
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.select.outputs.ace == 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.select.outputs.ace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -127,9 +129,9 @@ jobs:
           sbom: true
 
   ace-pr-build:
-    name: Build ACE OCI image without publishing
+    name: Nightly ACE OCI build without publishing
     needs: select
-    if: github.event_name == 'pull_request' && needs.select.outputs.ace == 'true'
+    if: github.event_name == 'schedule' && needs.select.outputs.ace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -159,13 +161,13 @@ jobs:
           file: Dockerfile.ace
           platforms: linux/amd64
           build-args: ACE_NODE_IMAGE=${{ steps.base.outputs.image }}
-          tags: ghcr.io/chris-madsen/hybrid-rag-ace:pr-${{ github.event.pull_request.number }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-ace:nightly-${{ github.run_id }}
           push: false
 
   bifrost-image:
     name: Publish Bifröst OCI image
     needs: select
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.select.outputs.bifrost == 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.select.outputs.bifrost == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -216,9 +218,9 @@ jobs:
           sbom: true
 
   bifrost-pr-build:
-    name: Build Bifröst OCI image without publishing
+    name: Nightly Bifröst OCI build without publishing
     needs: select
-    if: github.event_name == 'pull_request' && needs.select.outputs.bifrost == 'true'
+    if: github.event_name == 'schedule' && needs.select.outputs.bifrost == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -252,14 +254,14 @@ jobs:
           context: ${{ runner.temp }}/bifrost-context
           file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
           platforms: linux/amd64
-          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:pr-${{ github.event.pull_request.number }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:nightly-${{ github.run_id }}
           push: false
 
   promote-digests:
     name: Promote published image digests through a checked PR
     needs: [select, ace-image, bifrost-image]
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
       && needs.select.result == 'success'
       && (needs.select.outputs.ace == 'true' || needs.select.outputs.bifrost == 'true')
       && (needs.select.outputs.ace != 'true' || needs.ace-image.result == 'success')

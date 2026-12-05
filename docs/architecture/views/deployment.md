@@ -76,7 +76,7 @@ host-encrypted credential; ordinary start requires no password. OpenBao data
 and credential backups/recovery remain host operations. This is a local host
 trust decision, not a claim against privileged host compromise.
 
-Changed image inputs select only ACE or Bifröst. PR builds do not publish;
+Changed image inputs select only ACE or Bifröst. PR selection and contracts do not publish; full OCI validation is nightly;
 main publishes the selected image and opens a digest-update PR using the
 repository-scoped GitHub App. Required checks run on the ordinary PR and the
 publisher merges through normal branch protection. GHCR visibility and App
