@@ -393,7 +393,7 @@ jobs:
             --no-progress
             --root-dir "${{ github.workspace }}"
             --files-from "$RUNNER_TEMP/lychee-changed-markdown.txt"
-          fail: true
+          fail: false
           failIfEmpty: false
           output: lychee/changed-markdown.md
 

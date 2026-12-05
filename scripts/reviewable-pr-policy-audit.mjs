@@ -3,6 +3,7 @@
 // This is a read-only repo audit: no dependency on a hosted GitHub session.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { isAdvisoryDocumentation, readAuditPathBytes } from './read-audit-path.mjs';
 
 const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
   .split('\0').filter(Boolean);
@@ -16,18 +17,23 @@ const documentation = trackedDocumentation.filter((file) => !vendored.has(file))
 const forbidden = /\bdraft(?:s|ed|ing)?\b|чернов/iu;
 const violations = [];
 for (const path of documentation) {
-  const bytes = readFileSync(path);
-  if (bytes.includes(0)) continue; // Do not parse binary Git fixtures as prose.
+  const bytes = readAuditPathBytes(path);
+  if (bytes === null || bytes.includes(0)) continue; // Do not parse binary Git fixtures as prose.
   const lines = bytes.toString('utf8').split('\n');
   for (let i = 0; i < lines.length; i++) {
-    if (forbidden.test(lines[i])) violations.push({ path, line: i + 1 });
+    if (forbidden.test(lines[i])) violations.push({ path, line: i + 1, advisory: isAdvisoryDocumentation(path) });
   }
 }
+const blocking = violations.filter((entry) => !entry.advisory);
+const advisory = violations.filter((entry) => entry.advisory);
 process.stdout.write(JSON.stringify({
   schemaVersion: 'ace.reviewable-pr-docs-audit.v1',
   checkedFiles: documentation.length,
   provenancePinnedExclusions: trackedDocumentation.length - documentation.length,
   violations,
-  verdict: violations.length === 0 ? 'PASS' : 'FAIL',
+  blockingFindings: blocking.length,
+  advisoryFindings: advisory.length,
+  verdict: blocking.length ? 'FAIL' : advisory.length ? 'WARN' : 'PASS',
 }) + '\n');
-if (violations.length) process.exitCode = 1;
+if (advisory.length) console.warn('[reviewable-pr] Advisory documentation findings: ' + advisory.length);
+if (blocking.length) process.exitCode = 1;

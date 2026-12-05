@@ -101,7 +101,7 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 **PR minimal/focused** (`pull_request`, not every push to `main`):
 
 1. Classify changed paths against actual PR base/head, including both sides of renames. No silent full-suite fallback.
-2. Docs-only: diff and offline Markdown checks plus lightweight policy/security gates; no npm install, CodeQL or mutation lane.
+2. Docs-only: ordinary non-executable prose findings (terminology, architecture vocabulary and broken links) are advisory, not merge blockers. Keep stable required job names, changed-path classification and secret/security checks; no dependency install, CodeQL or mutation lane for ordinary prose. Active specifications, agent instructions, executable files and mixed code changes retain applicable implementation gates.
 3. Source/test/toolchain: one locked npm install and `ACE_TEST_BASE=<PR base SHA> npm run verify:pr`: typecheck, affected deterministic tests, bounded configuration smoke, lint, architecture and SDLC preflight.
 4. Go/Bifröst: scoped connector test/vet and existing required pinned plugin compile. Keep lightweight Hermes Python/contract tests in the affected deterministic scope; the actual native runtime is not a PR job.
 5. Keep secret scanning, workflow security and scoped CodeQL. No automatic PR mutation run.
@@ -133,14 +133,14 @@ Configure the following baseline in GitHub Settings → Branches (classic rule f
 
 | Required check (exact job name) | Scope |
 | --- | --- |
-| `no-optional-agent-tools` | Repository-wide retired-protocol regression audit |
-| `bifrost-only` | Single-gateway/context RPC boundary |
-| `reviewable-pr` | Reviewable PR and maintained documentation policy |
+| `no-optional-agent-tools` | Retired-protocol regression audit; ordinary prose findings advisory |
+| `bifrost-only` | Single-gateway/context RPC boundary; ordinary prose findings advisory |
+| `reviewable-pr` | Reviewable PR state; ordinary prose terminology advisory |
 | `pr-secret-scan` | Changed commit-range secret detection |
 | `workflow-security` | Scoped workflow security checks |
 | `Select affected PR language checks` | Explicit changed-path classification |
 | `Focused TypeScript and contracts` | Required Node verification when applicable |
-| `docs-links` | Changed Markdown links |
+| `docs-links` | Changed Markdown links (advisory findings; scope and checker self-tests remain blocking) |
 | `bifrost-connector` | Go connector tests and vet when applicable |
 | `Build pinned Bifröst ACE plugin` | Pinned Go plugin build when applicable |
 

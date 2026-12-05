@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, readlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync } from 'node:fs';
 
 const noFollow = constants.O_NOFOLLOW;
 if (typeof noFollow !== 'number') {
@@ -18,4 +18,13 @@ export const readAuditPathBytes = (path) => {
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+};
+
+// Ordinary prose is advisory, never an exception for executable files,
+// symlinks, active specifications, agent instructions or runtime inputs.
+export const isAdvisoryDocumentation = (path) => {
+  if (!(path === 'README.md' || /^(?:docs|benchmarks\/reports)\/.+\.(?:md|mdx|rst|txt)$/iu.test(path))
+      || /(?:^|\/)(?:AGENTS|SKILL|SOUL|TOOLS)\.md$/iu.test(path)) return false;
+  const info = lstatSync(path);
+  return info.isFile() && (info.mode & 0o111) === 0;
 };
