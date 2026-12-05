@@ -18,6 +18,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
@@ -327,6 +328,34 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         fields = ("watched", "strategy", "poll_interval_ms", "last_scan_at", "reason")
         return {"stage": stage, "watch": {key: watch[key] for key in fields if key in watch}}
 
+    def observe_without_refresh(stage, old_name, new_name=None):
+        # Diagnostic only: a single native graph query observes both names,
+        # without an explicit index request or a subsequent conversation.
+        # Record the immediate answer and bounded convergence separately.
+        pattern = "^(" + "|".join(re.escape(name) for name in (old_name, new_name) if name) + ")$"
+        started = time.monotonic()
+        samples = []
+        while True:
+            result = dispatch("search_graph", {
+                "project": project, "name_pattern": pattern,
+                "label": "Function", "format": "json",
+            })
+            assert result.get("has_more") is False and result.get("truncated", False) is False, result
+            old_visible = contains_symbol(result, old_name)
+            new_visible = contains_symbol(result, new_name) if new_name else False
+            fresh = not old_visible and (new_visible if new_name else True)
+            elapsed = round((time.monotonic() - started) * 1000)
+            samples.append({"elapsed_ms": elapsed, "old_visible": old_visible,
+                            "new_visible": new_visible, "fresh": fresh})
+            if fresh or elapsed >= 6500:
+                break
+            time.sleep(0.25)
+        print(json.dumps({"diagnostic": "native_without_explicit_refresh",
+                          "stage": stage, "scope": "shared_linked_worktree_fixture",
+                          "immediate": samples[0], "last": samples[-1],
+                          "samples": len(samples), "watch": observe(stage)["watch"],
+                          "qualification": "OBSERVATION_ONLY"}, sort_keys=True), flush=True)
+
     observations = [observe("initial")]
     assert contains_symbol(graph(marker), marker)
     assert not contains_symbol(graph(renamed), renamed)
@@ -340,6 +369,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert old_function in source and old_call in source
         patch_source(old_function, new_function)
         patch_source(old_call, new_call)
+        assert new_function in fixture.read_text(encoding="utf-8")
+        observe_without_refresh("rename_before_explicit_refresh", marker, renamed)
         refresh()
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(renamed), renamed)
@@ -362,6 +393,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
 
         patch_source(terminal_function, "")
         patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
+        assert terminal_function not in fixture.read_text(encoding="utf-8")
+        observe_without_refresh("delete_before_explicit_refresh", renamed)
         refresh()
         assert not contains_symbol(graph(renamed), renamed)
         assert renamed not in callees()
