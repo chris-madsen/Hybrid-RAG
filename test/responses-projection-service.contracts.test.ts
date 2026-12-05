@@ -594,7 +594,7 @@ test('native admission denies old wire modes, hidden history, secrets and disall
   }));
   assert.ok(escaped._tag === 'Ok' && escaped.value.kind === 'BLOCK');
   assert.equal(escaped.value.reasonCode, 'SECRET_DETECTED');
-  const encryptedReasoningValue = `sk-${'a'.repeat(5861)}`;
+  const encryptedReasoningValue = `${'a'.repeat(64)}-sk-${'b'.repeat(5861)}`;
   const encryptedReasoningBody = {
     ...native,
     input: [...native.input, {
@@ -621,6 +621,28 @@ test('native admission denies old wire modes, hidden history, secrets and disall
   if (realisticKey._tag === 'Ok' && realisticKey.value.kind === 'BLOCK') {
     assert.equal(realisticKey.value.reasonCode, 'SECRET_DETECTED');
   }
+  // The exception must not cover visible text, spoofed fields, leading keys,
+  // known provider-key families or raw duplicate fields erased by JSON.parse.
+  for (const bodyValue of [
+    { ...native, input: encryptedReasoningValue },
+    { ...native, input: [{ type: 'function_call_output', encrypted_content: encryptedReasoningValue }] },
+    { ...native, input: [{ type: 'reasoning', encrypted_content: `sk-${'a'.repeat(5861)}` }] },
+    { ...native, input: [{ type: 'reasoning', encrypted_content: `${'a'.repeat(64)}-sk-proj-${'b'.repeat(5861)}` }] },
+    { ...native, input: [{ type: 'reasoning', encrypted_content: `${'a'.repeat(64)}-sk-${'b'.repeat(48)}` }] },
+    { ...encryptedReasoningBody, instructions: encryptedReasoningValue },
+    { ...native, input: [{ type: 'reasoning', encrypted_content: `password: ${encryptedReasoningValue}` }] },
+  ]) {
+    const result = await Effect.runPromise(make().projectResponses(req({}, bodyValue)));
+    assert.ok(result._tag === 'Ok' && result.value.kind === 'BLOCK');
+    assert.equal(result.value.reasonCode, 'SECRET_DETECTED');
+  }
+  const duplicateRaw = decodeBase64Utf8(reasoningRequest.bodyBase64).replace(
+    '"encrypted_content":', `"encrypted_content":${JSON.stringify(encryptedReasoningValue)},"encrypted_content":`);
+  const duplicate = await Effect.runPromise(make().projectResponses({ ...reasoningRequest,
+    bodyBase64: encodeBase64Utf8(duplicateRaw), bodySha256: hash(duplicateRaw),
+  }));
+  assert.ok(duplicate._tag === 'Ok' && duplicate.value.kind === 'BLOCK');
+  assert.equal(duplicate.value.reasonCode, 'SECRET_DETECTED');
   const hidden = await Effect.runPromise(make().projectResponses(req({
     attestation: { ...ordinary.attestation, providerManagedHistoryCapability: 'hidden' },
   })));
