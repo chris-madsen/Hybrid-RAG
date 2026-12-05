@@ -38,7 +38,7 @@ def _hash(value, length=64):
 
 
 def _path(value, absolute=False):
-    if not isinstance(value, str) or not value or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
+    if not isinstance(value, str) or value.startswith("//") or not re.fullmatch(r"[A-Za-z0-9._/-]+", value):
         return False
     p = PurePosixPath(value)
     return (p.is_absolute() == absolute and str(p) == value and value not in (".", "/")
@@ -87,7 +87,8 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
         pid = phase["id"]
         _require(_token(pid) and pid not in by_id, "duplicate or invalid phase id")
         _require(isinstance(phase["kind"], str) and phase["kind"] in KINDS, f"{pid}: invalid kind")
-        _require(_path(phase["brief"]) and _hash(phase["brief_sha256"]), f"{pid}: invalid brief")
+        _require(phase["brief"] == f"openspec/changes/{data['change']}/phases/{pid}.md"
+                 and _hash(phase["brief_sha256"]), f"{pid}: invalid canonical brief")
         _require(_token(phase["profile"]) and phase["profile"] == phase["profile"].lower(), f"{pid}: invalid profile")
         _require(_tokens(phase["skills"]) and phase["skills"], f"{pid}: invalid skills")
         _require(_tokens(phase["owns"]), f"{pid}: invalid AC ownership")
@@ -97,10 +98,12 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
         writes = phase["writes"]
         _require(isinstance(writes, list) and all(_path(w) for w in writes) and len(set(writes)) == len(writes),
                  f"{pid}: invalid write scope")
+        _require(phase["kind"] != "code" or writes, f"{pid}: empty code write scope")
+        _require(phase["kind"] != "verify" or not writes, f"{pid}: verification must be read-only")
         workspace, branch = phase["workspace"], phase["branch"]
         _require(_path(workspace, absolute=True)
-                 and PurePosixPath(workspace).parent.name == ".worktrees"
                  and re.fullmatch(r"subagent-[A-Za-z0-9_-]+", PurePosixPath(workspace).name)
+                 and PurePosixPath(workspace).parent.name == ".worktrees"
                  and not any(_overlaps(workspace, w) for w in workspaces),
                  f"{pid}: shared or invalid workspace")
         _require(isinstance(branch, str) and re.fullmatch(r"codex/[A-Za-z0-9][A-Za-z0-9_-]{0,127}", branch)
@@ -135,11 +138,11 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
             if other not in ancestors[pid]:
                 _require(not any(_overlaps(a, b) for a in by_id[pid]["writes"] for b in by_id[other]["writes"]),
                          f"unordered write conflict: {other}, {pid}")
-    _validate_candidates(by_id, parents)
+    _validate_candidates(data["change"], by_id, parents)
     return data, order
 
 
-def _validate_candidates(by_id, parents):
+def _validate_candidates(change, by_id, parents):
     groups = {kind: [p for p in by_id if by_id[p]["kind"] == kind] for kind in ("plan-a", "plan-b", "synthesis")}
     if not any(groups.values()):
         return
@@ -151,8 +154,11 @@ def _validate_candidates(by_id, parents):
     _require(len({by_id[x]["profile"] for x in (a, b, c)}) == 3, "A/B/C requires distinct profiles")
     _require({a, b} <= parents[c], "synthesis requires both candidate outputs")
     _require(all(not ({a, b} & ps) for p, ps in parents.items() if p != c), "only synthesis consumes candidates")
-    _require(by_id[c]["writes"], "synthesis must declare its canonical write scope")
+    canonical = f"openspec/changes/{change}/"
+    _require(by_id[c]["writes"] and all(w.startswith(canonical) for w in by_id[c]["writes"]),
+             "synthesis must declare its canonical change write scope")
     for candidate in (a, b):
+        _require(not by_id[candidate]["owns"], "candidate output cannot own canonical acceptance IDs")
         writes = by_id[candidate]["writes"]
         _require(writes and not any(_overlaps(w, "openspec") for w in writes),
                  f"{candidate}: candidate cannot write canonical OpenSpec")
@@ -168,12 +174,93 @@ def _body(data, phase, manifest_sha):
     return "Governed ACE phase. Read the bound phase brief; completion requires protected admission.\n" + _json(binding)
 
 
-def project(conn, manifest, *, expected_manifest_sha256, expected_source_sha, expected_policy_sha256):
-    """Atomically create a parked graph or reconcile the exact existing graph.
+def _inventory(kb, conn, data, order, expected_native_ids):
+    """Read the entire dedicated board inside the native transaction."""
+    tenant = "ace-sdlc:" + data["change"]
+    prefix = tenant + ":"
+    keys = {prefix + pid: pid for pid in order}
+    cards = {}
+    for card in kb.list_tasks(conn, include_archived=True):
+        key = card.idempotency_key or ""
+        _require(card.tenant == tenant and key in keys, "foreign card on dedicated board")
+        _require(key not in cards and card.status != "archived", "duplicate or archived card")
+        cards[key] = card
+    _require(not cards or set(cards) == set(keys), "partial graph; protected reconciliation required")
+    ids = {keys[k]: card.id for k, card in cards.items()}
+    _require(all(_token(v) for v in ids.values()) and len(set(ids.values())) == len(ids),
+             "invalid native card identities")
+    if expected_native_ids is not None:
+        _require(type(expected_native_ids) is dict and set(expected_native_ids) == set(order)
+                 and all(_token(v) for v in expected_native_ids.values())
+                 and len(set(expected_native_ids.values())) == len(order),
+                 "invalid expected native IDs")
+        _require(ids == expected_native_ids, "native card identity drift or lost graph")
+    return ids
 
-    The native transaction covers key lookup, all creates, and readback. The
-    roots are sticky blocked; descendants start todo. No activation is exposed.
-    Reconcile rejects drift/partial graphs rather than editing live cards.
+
+def _readback(kb, conn, data, ids, manifest_sha, *, parked, reviewers):
+    tenant = "ace-sdlc:" + data["change"]
+    prefix = tenant + ":"
+    children = {pid: set() for pid in ids}
+    for p in data["phases"]:
+        for edge in p["depends"]:
+            children[edge["phase"]].add(ids[p["id"]])
+    for p in data["phases"]:
+        pid, tid = p["id"], ids[p["id"]]
+        card = kb.get_task(conn, tid)
+        deps = {ids[e["phase"]] for e in p["depends"]}
+        roles = {p["profile"]}
+        if not parked and pid in reviewers:
+            roles.add(reviewers[pid])
+        _require(card is not None and card.status != "archived" and card.tenant == tenant
+                 and card.idempotency_key == prefix + pid and card.title == f"ACE {data['change']}/{pid}"
+                 and card.body == _body(data, p, manifest_sha) and card.assignee in roles
+                 and card.created_by == "ace-sdlc" and card.workspace_kind == "worktree"
+                 and card.workspace_path == p["workspace"] and card.branch_name == p["branch"]
+                 and card.project_id is None and card.skills == p["skills"]
+                 and card.priority == p["priority"] and card.max_runtime_seconds == p["max_runtime_seconds"]
+                 and card.max_retries == p["max_retries"] and not card.goal_mode and card.goal_max_turns is None
+                 and card.completion_contract == "local-only" and card.session_id is None
+                 and card.workflow_template_id is None and card.current_step_key is None
+                 and not card.model_override and not card.provider_override and not card.reasoning_effort,
+                 f"card drift: {pid}")
+        _require(set(kb.parent_ids(conn, tid)) == deps and set(kb.child_ids(conn, tid)) == children[pid],
+                 f"edge drift: {pid}")
+        if parked:
+            _require(card.status == ("todo" if deps else "blocked") and card.current_run_id is None
+                     and card.claim_lock is None and card.worker_pid is None and card.started_at is None
+                     and card.completed_at is None and kb.latest_run(conn, tid) is None,
+                     f"graph is not pristine and parked: {pid}")
+            if not deps:
+                events = [e for e in kb.list_events(conn, tid) if e.kind in ("blocked", "unblocked")]
+                latest = max(events, key=lambda e: e.id, default=None)
+                _require(latest is not None and latest.kind == "blocked"
+                         and isinstance(latest.payload, dict) and latest.payload.get("reason") == "initial_status",
+                         f"root has no initial sticky block: {pid}")
+        else:
+            _require(card.status in {"blocked", "todo", "ready", "running", "review", "done"},
+                     f"unsupported managed state: {pid}")
+            if card.status in {"ready", "running", "review", "done"}:
+                _require(all(kb.get_task(conn, parent).status == "done" for parent in deps),
+                         f"unfinished mandatory predecessor: {pid}")
+            if card.status == "running":
+                _require(type(card.current_run_id) is int and card.current_run_id > 0 and card.claim_lock,
+                         f"missing current native claim: {pid}")
+            if card.status == "ready":
+                _require(card.assignee == p["profile"], f"invalid implementation lane: {pid}")
+            if card.status in {"review", "done"} and pid in reviewers:
+                _require(card.assignee == reviewers[pid], f"invalid review lane: {pid}")
+
+
+def project(conn, manifest, *, expected_manifest_sha256, expected_source_sha, expected_policy_sha256,
+            expected_native_ids=None):
+    """Publish or replay only a pristine parked graph on a dedicated board.
+
+    Call from the trusted owner connection, quiescent until sealed. On a
+    replay with known IDs, supply the protected mapping; an empty board
+    must not recreate a previously bound graph. Without a known mapping,
+    the caller is authorizing an initial publication (including lost ACK).
+    This operation cannot resume/activate an already executed graph.
     """
     data, order = validate(manifest, expected_manifest_sha256=expected_manifest_sha256,
                            expected_source_sha=expected_source_sha, expected_policy_sha256=expected_policy_sha256)
@@ -181,51 +268,42 @@ def project(conn, manifest, *, expected_manifest_sha256, expected_source_sha, ex
 
     phases = {p["id"]: p for p in data["phases"]}
     tenant = "ace-sdlc:" + data["change"]
-    prefix = tenant + ":"
-    keys = {prefix + pid: pid for pid in order}
-    cards = {}
     with kb.write_txn(conn):
-        # Native create_task checks its key before its nested transaction; the
-        # outer IMMEDIATE transaction serializes this lookup and every insert.
-        for card in kb.list_tasks(conn, include_archived=True):
-            key = card.idempotency_key or ""
-            _require(card.tenant == tenant and key.startswith(prefix), "foreign card in dedicated board")
-            _require(key in keys and key not in cards and card.status != "archived", "unknown, duplicate or archived card")
-            cards[key] = card
-        existing = bool(cards)
-        _require(not existing or set(cards) == set(keys), "partial graph; manual protected reconciliation required")
-        ids = {keys[k]: card.id for k, card in cards.items()}
-        if not existing:
+        ids = _inventory(kb, conn, data, order, expected_native_ids)
+        if not ids:
             for pid in order:
                 p = phases[pid]
                 deps = [ids[e["phase"]] for e in p["depends"]]
                 ids[pid] = kb.create_task(conn, title=f"ACE {data['change']}/{pid}",
                     body=_body(data, p, expected_manifest_sha256), assignee=p["profile"],
-                    created_by="ace-sdlc", tenant=tenant, idempotency_key=prefix + pid,
+                    created_by="ace-sdlc", tenant=tenant, idempotency_key=tenant + ":" + pid,
                     parents=deps, workspace_kind="worktree", workspace_path=p["workspace"],
                     branch_name=p["branch"], project_id="", skills=p["skills"], priority=p["priority"],
                     max_runtime_seconds=p["max_runtime_seconds"], max_retries=p["max_retries"],
-                    goal_mode=False, initial_status="running" if deps else "blocked")
-        children = {pid: set() for pid in order}
-        for pid, p in phases.items():
-            for edge in p["depends"]:
-                children[edge["phase"]].add(ids[pid])
-        for pid in order:
-            p, tid = phases[pid], ids[pid]
-            card = kb.get_task(conn, tid)
-            deps = {ids[e["phase"]] for e in p["depends"]}
-            _require(card is not None and card.status != "archived" and card.tenant == tenant
-                     and card.idempotency_key == prefix + pid and card.title == f"ACE {data['change']}/{pid}"
-                     and card.body == _body(data, p, expected_manifest_sha256) and card.assignee == p["profile"]
-                     and card.workspace_kind == "worktree" and card.workspace_path == p["workspace"]
-                     and card.branch_name == p["branch"] and card.project_id is None and card.skills == p["skills"]
-                     and card.priority == p["priority"] and card.max_runtime_seconds == p["max_runtime_seconds"]
-                     and card.max_retries == p["max_retries"] and not card.goal_mode
-                     and not card.model_override and not card.provider_override and not card.reasoning_effort,
-                     f"card drift: {pid}")
-            _require(set(kb.parent_ids(conn, tid)) == deps and set(kb.child_ids(conn, tid)) == children[pid],
-                     f"edge drift: {pid}")
-            if not existing:
-                _require(card.status == ("todo" if deps else "blocked") and card.current_run_id is None,
-                         f"unsafe initial card state: {pid}")
+                    goal_mode=False, completion_contract="local-only",
+                    initial_status="running" if deps else "blocked")
+        _readback(kb, conn, data, ids, expected_manifest_sha256, parked=True, reviewers={})
     return ids
+
+
+def reconcile(conn, manifest, *, expected_manifest_sha256, expected_source_sha, expected_policy_sha256,
+              expected_native_ids, reviewers):
+    """Read back existing identities and permitted native lanes, never create/repair.
+
+    The expected mapping and reviewer roles must come from the protected
+    binding. Native status is not evidence or OpenSpec acceptance; C owns
+    the protected transition and receipt verification.
+    """
+    data, order = validate(manifest, expected_manifest_sha256=expected_manifest_sha256,
+                           expected_source_sha=expected_source_sha, expected_policy_sha256=expected_policy_sha256)
+    profiles = {p["id"]: p["profile"] for p in data["phases"]}
+    _require(expected_native_ids is not None, "reconciliation requires protected native IDs")
+    _require(type(reviewers) is dict and set(reviewers) <= set(order)
+             and all(_token(v) and v == v.lower() and v != profiles[k] for k, v in reviewers.items()),
+             "invalid protected reviewer mapping")
+    from hermes_cli import kanban_db as kb
+
+    with kb.write_txn(conn):
+        ids = _inventory(kb, conn, data, order, expected_native_ids)
+        _readback(kb, conn, data, ids, expected_manifest_sha256, parked=False, reviewers=reviewers)
+        return ids
