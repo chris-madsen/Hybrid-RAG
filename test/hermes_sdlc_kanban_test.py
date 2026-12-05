@@ -110,6 +110,23 @@ class ValidationTests(unittest.TestCase):
         m["phases"][1]["writes"].append("elsewhere")
         self.assertEqual(data["phases"][1]["writes"], ["src/a.py"])
 
+    def test_split_code_uses_one_canonical_brief_and_ac_owner(self):
+        m = manifest()
+        m["required_acs"] = ["AC1"]
+        c = phase("P-code", writes=["src/p.py"])
+        c["brief"] = "openspec/changes/demo/phases/P.md"
+        v = phase("P", "verify", [("P-code", "code")], owns=["AC1"])
+        m["phases"] = [c, v]
+        _, order = p.validate(m, **params(m))
+        self.assertEqual(order, ("P-code", "P"))
+        for mutate in (lambda d: d["phases"][1].update(brief_sha256="e"*64),
+                       lambda d: d["phases"][0].update(owns=["AC2"]),
+                       lambda d: d["phases"][1].update(depends=[])):
+            bad = deepcopy(m)
+            mutate(bad)
+            with self.assertRaises(p.ProjectionError):
+                p.validate(bad, **params(bad))
+
     def test_candidate_fan_in(self):
         m = candidate_manifest()
         _, order = p.validate(m, **params(m))

@@ -87,7 +87,8 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
         pid = phase["id"]
         _require(_token(pid) and pid not in by_id, "duplicate or invalid phase id")
         _require(isinstance(phase["kind"], str) and phase["kind"] in KINDS, f"{pid}: invalid kind")
-        _require(phase["brief"] == f"openspec/changes/{data['change']}/phases/{pid}.md"
+        canonical_id = pid.removesuffix("-code") if phase["kind"] == "code" and pid.endswith("-code") else pid
+        _require(phase["brief"] == f"openspec/changes/{data['change']}/phases/{canonical_id}.md"
                  and _hash(phase["brief_sha256"]), f"{pid}: invalid canonical brief")
         _require(_token(phase["profile"]) and phase["profile"] == phase["profile"].lower(), f"{pid}: invalid profile")
         _require(_tokens(phase["skills"]) and phase["skills"], f"{pid}: invalid skills")
@@ -124,6 +125,15 @@ def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expecte
                      f"{pid}: integration dependency must gate a separate verification/stage node")
             parents[pid].add(parent)
         by_id[pid] = phase
+    for pid, phase in by_id.items():
+        if phase["kind"] == "code" and pid.endswith("-code"):
+            canonical_id = pid.removesuffix("-code")
+            peer = by_id.get(canonical_id)
+            _require(peer is not None and peer["kind"] == "verify" and not phase["owns"]
+                     and peer["owns"] and peer["brief"] == phase["brief"]
+                     and peer["brief_sha256"] == phase["brief_sha256"]
+                     and {"phase": pid, "kind": "code"} in peer["depends"],
+                     f"{pid}: code milestone must bind exactly one canonical acceptance milestone")
     _require(set(owners) == set(data["required_acs"]), "missing or unknown AC ownership")
     _require(all(p in by_id for ps in parents.values() for p in ps), "unknown parent")
     try:
