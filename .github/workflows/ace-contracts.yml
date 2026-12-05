@@ -1,4 +1,5 @@
-name: ACE verification (PR focused / nightly full)
+name: ACE verification
+run-name: ${{ github.event_name == 'pull_request' && 'Minimal PR CI' || github.event_name == 'schedule' && 'Nightly Full CI' || 'Manual Full CI' }}
 
 on:
   pull_request:
@@ -41,10 +42,14 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             printf 'node=true\ngo=true\nlocal_environment=true\n' >> "${GITHUB_OUTPUT}"
             echo "[scope] nightly/manual: exhaustive verification"
             exit 0
+          fi
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+            echo "[scope] BLOCKED: unsupported verification event" >&2
+            exit 1
           fi
           if [[ -z "${PR_BASE_SHA}" || -z "${PR_HEAD_SHA}" ]]; then
             echo "[scope] BLOCKED: missing PR commit identities" >&2
@@ -71,12 +76,12 @@ jobs:
               scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/gitops-app-configuration.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
-              scripts/build-bifrost-ace-plugin.sh|.github/workflows/ace-contracts.yml)
-                node=true; go=true
-                if [[ "${path}" == ".github/workflows/ace-contracts.yml" ]]; then
-                  root_deps=true; provider_deps=true; local_environment=true
-                fi
-                ;;
+              scripts/build-bifrost-ace-plugin.sh) node=true; go=true ;;
+              .github/workflows/ace-contracts.yml)
+                # A verification recipe edit is not a Go or dependency change.
+                # Exercise the bounded CI/deployment contracts; enable other
+                # language lanes only for their actual changed inputs.
+                node=true; local_environment=true ;;
               scripts/dependency-provider-smoke.py)
                 node=true; root_deps=true; provider_deps=true ;;
               .github/fixtures/contracts/*) node=true; go=true ;;
@@ -122,7 +127,7 @@ jobs:
   native-nix-profile:
     name: Real isolated Nix profile generation
     needs: scope
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -145,7 +150,7 @@ jobs:
   contracts:
     name: Focused TypeScript and contracts
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.node == 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || (github.event_name == 'pull_request' && needs.scope.outputs.node == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -196,7 +201,7 @@ jobs:
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh
       - name: Render Flux target manifests without applying them to a cluster
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh
@@ -224,7 +229,7 @@ jobs:
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
         run: npm run test:cbm-native-contracts
       - name: Real TypeScript LSP in full verification
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: npm run test:real-same-name
       - name: Set up Python for changed dependency environments
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'
@@ -252,13 +257,13 @@ jobs:
           ACE_LOCAL_PYTHON="$py" ACE_LOCAL_HARBOR_CLI="$UV_PROJECT_ENVIRONMENT/bin/harbor" bash scripts/check-local-python-tools.sh
           git diff --exit-code -- pyproject.toml uv.lock requirements-provider.txt
       - name: Full nightly deterministic TypeScript, architecture, build and property suite
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
       - name: Verify source-clean compiled runtime provenance
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -394,7 +399,7 @@ jobs:
 
   bifrost-connector:
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.go == 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || (github.event_name == 'pull_request' && needs.scope.outputs.go == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -421,7 +426,7 @@ jobs:
   bifrost-plugin-build:
     name: Build pinned Bifröst ACE plugin
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.go == 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || (github.event_name == 'pull_request' && needs.scope.outputs.go == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -461,7 +466,7 @@ jobs:
   real-non-ts-lsp:
     # Real rust-analyzer protocol conformance, no fake LSP or fixture server.
     needs: scope
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

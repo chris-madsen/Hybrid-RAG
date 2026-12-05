@@ -97,3 +97,44 @@ test('required registration baseline agrees with the documented branch protectio
   assert.match(registration, /check_run_deadline=\$\(\(SECONDS \+ 600\)\)/u);
   assert.match(workflow.slice(registrationEnd), /git rev-parse origin\/main[\s\S]*headRefOid[\s\S]*--match-head-commit/u);
 });
+
+test('CI recipe edits select bounded contracts without unrelated Go or dependency lanes', () => {
+  const verification = readFileSync('.github/workflows/ace-contracts.yml', 'utf8');
+  const start = verification.indexOf('            case "${path}" in');
+  const end = verification.indexOf('            esac\n          done < "${changed}"', start);
+  assert.ok(start >= 0 && end > start);
+  const classifier = verification.slice(start, end) + '            esac\n';
+  const select = (...paths) => {
+    const result = spawnSync('bash', ['-c', [
+      'set -euo pipefail',
+      'node=false; go=false; root_deps=false; provider_deps=false; local_environment=false; lsp_changed=false',
+      'for path in "$@"; do',
+      classifier,
+      'done',
+      'printf "%s %s %s %s %s\\n" "$node" "$go" "$root_deps" "$provider_deps" "$local_environment"',
+    ].join('\n'), 'scope-fixture', ...paths], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  assert.equal(select('.github/workflows/ace-contracts.yml'), 'true false false false true');
+  assert.equal(select('test/gitops-app-configuration.contracts.test.mjs'), 'true false false false true');
+  assert.equal(select('.github/workflows/ace-contracts.yml', 'package.json'), 'true false true false true');
+  assert.equal(select('.github/workflows/ace-contracts.yml', 'uv.lock'), 'true false false true true');
+  assert.equal(select('.github/workflows/ace-contracts.yml', 'integrations/bifrost/ace-connector/main.go'), 'true true false false true');
+});
+
+test('exhaustive verification is explicitly limited to scheduled and manual events', () => {
+  const verification = readFileSync('.github/workflows/ace-contracts.yml', 'utf8');
+  assert.match(verification, /run-name: .*Minimal PR CI.*Nightly Full CI/u);
+  for (const name of [
+    'Full nightly deterministic TypeScript, architecture, build and property suite',
+    'Real TypeScript LSP in full verification',
+    'Render Flux target manifests without applying them to a cluster',
+    'Verify source-clean compiled runtime provenance',
+  ]) {
+    const start = verification.indexOf('- name: ' + name);
+    assert.ok(start >= 0, name);
+    const line = verification.slice(start).split('\n')[1].trim();
+    assert.equal(line, "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
+  }
+});
