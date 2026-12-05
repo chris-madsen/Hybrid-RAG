@@ -141,6 +141,8 @@ test('outbound text guard catches common credential shapes without leaking fixtu
     'Authorization: Bearer ' + 'a'.repeat(20) + '.' + 'b'.repeat(20) + '.' + 'c'.repeat(20),
   ];
   for (const candidate of candidates) assert.equal(containsLikelySecret(candidate), true, candidate.slice(0, 18));
+  assert.equal(containsLikelySecret('sk-' + 'a'.repeat(48)), true);
+  assert.equal(containsLikelySecret('sk-' + 'a'.repeat(5861)), false);
   for (const ordinary of [
     'docs explain how to configure a bearer token without showing its value',
     'src/secret-service.ts exports credentialsProvider()',

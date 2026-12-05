@@ -594,6 +594,33 @@ test('native admission denies old wire modes, hidden history, secrets and disall
   }));
   assert.ok(escaped._tag === 'Ok' && escaped.value.kind === 'BLOCK');
   assert.equal(escaped.value.reasonCode, 'SECRET_DETECTED');
+  const encryptedReasoningValue = `sk-${'a'.repeat(5861)}`;
+  const encryptedReasoningBody = {
+    ...native,
+    input: [...native.input, {
+      type: 'reasoning', id: 'rs_fixture',
+      encrypted_content: encryptedReasoningValue,
+    }],
+  };
+  const reasoningRequest = req({}, encryptedReasoningBody);
+  const reasoning = await Effect.runPromise(make().projectResponses(reasoningRequest));
+  assert.ok(reasoning._tag === 'Ok' && reasoning.value.kind === 'PREPARED',
+    'opaque Responses reasoning ciphertext must not be classified as visible secret text');
+  if (reasoning._tag !== 'Ok' || reasoning.value.kind !== 'PREPARED') assert.fail('reasoning fixture must prepare');
+  assert.equal(reasoning.value.bodyBase64, reasoningRequest.bodyBase64);
+
+  const realisticKeyRequest = req({}, {
+    ...native,
+    input: [...native.input, {
+      type: 'reasoning', id: 'rs_key_fixture',
+      encrypted_content: `sk-${'a'.repeat(48)}`,
+    }],
+  });
+  const realisticKey = await Effect.runPromise(make().projectResponses(realisticKeyRequest));
+  assert.ok(realisticKey._tag === 'Ok' && realisticKey.value.kind === 'BLOCK');
+  if (realisticKey._tag === 'Ok' && realisticKey.value.kind === 'BLOCK') {
+    assert.equal(realisticKey.value.reasonCode, 'SECRET_DETECTED');
+  }
   const hidden = await Effect.runPromise(make().projectResponses(req({
     attestation: { ...ordinary.attestation, providerManagedHistoryCapability: 'hidden' },
   })));

@@ -22,7 +22,8 @@ const patterns: readonly RegExp[] = [
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/u,
   /\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat)_[A-Za-z0-9_-]{16,}\b/u,
   /\bxox[baprs]-[A-Za-z0-9_-]{16,}\b/u,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/u,
+  // Bound provider-key candidates so arbitrary opaque payloads are not one huge token.
+  /\bsk-[A-Za-z0-9_-]{16,512}\b/u,
   /\bAKIA[0-9A-Z]{16}\b/u,
   awsSecretKeyPattern,
   /\b(?:authorization\s*:\s*)?bearer\s+[A-Za-z0-9_.-]{20,}\b/iu,
