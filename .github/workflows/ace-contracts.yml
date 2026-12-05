@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   scope:
     name: Select affected PR language checks
@@ -96,7 +100,9 @@ jobs:
             if [[ "$base_effect" != "$head_effect" ]]; then effect_major=true; fi
             base_ts="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
             head_ts="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.typescript,.devDependencies["typescript-native"],.dependencies["typescript-language-server"]]')"
-            if [[ "$base_ts" != "$head_ts" ]]; then typescript_changed=true; fi
+            base_ts_lock="$(git show "$PR_BASE_SHA:package-lock.json" | jq -Sc '[.packages | to_entries[] | select(.key | test("(^|/)node_modules/(typescript|typescript-native|typescript-language-server|vscode-languageserver|vscode-languageserver-protocol|vscode-jsonrpc)(/|$)")) | {path: .key, version: .value.version, resolved: .value.resolved, integrity: .value.integrity, dependencies: .value.dependencies, optionalDependencies: .value.optionalDependencies}]')"
+            head_ts_lock="$(git show "$PR_HEAD_SHA:package-lock.json" | jq -Sc '[.packages | to_entries[] | select(.key | test("(^|/)node_modules/(typescript|typescript-native|typescript-language-server|vscode-languageserver|vscode-languageserver-protocol|vscode-jsonrpc)(/|$)")) | {path: .key, version: .value.version, resolved: .value.resolved, integrity: .value.integrity, dependencies: .value.dependencies, optionalDependencies: .value.optionalDependencies}]')"
+            if [[ "$base_ts" != "$head_ts" || "$base_ts_lock" != "$head_ts_lock" ]]; then typescript_changed=true; fi
             base_transport="$(git show "$PR_BASE_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
             head_transport="$(git show "$PR_HEAD_SHA:package.json" | jq -c '[.dependencies.effect,.dependencies["vscode-jsonrpc"]]')"
             if [[ "$base_transport" != "$head_transport" ]]; then transport_changed=true; fi
@@ -190,13 +196,12 @@ jobs:
       - name: Run dependency usage analysis on npm manifest changes
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
         run: npm run analyze:dependencies
-      - name: Verify native CBM and TypeScript LSP after npm dependency changes
+      - name: Deterministic CBM contracts after npm dependency changes
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
-        env:
-          ACE_TEST_REAL_CBM: 'true'
-        run: |
-          npm run test:cbm-native-contracts
-          npm run test:real-same-name
+        run: npm run test:cbm-native-contracts
+      - name: Real TypeScript LSP after toolchain dependency changes
+        if: github.event_name == 'pull_request' && (needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true')
+        run: npm run test:real-same-name
       - name: Set up Python for changed dependency environments
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
