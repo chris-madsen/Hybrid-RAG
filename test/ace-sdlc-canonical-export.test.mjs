@@ -13,7 +13,7 @@ const home = 'openspec/changes/' + change;
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 const blob = (s) => createHash('sha1').update('blob ' + Buffer.byteLength(s) + '\0').update(s).digest('hex');
 
-function fixture({ typed = 'SD01', duplicate = false, missing = false, stale = false, exportMode = true } = {}) {
+function fixture({ typed = 'SD01', duplicate = false, missing = false, stale = false, exportMode = true, writePath = 'test/demo.py', duplicateWrite = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ace-sdlc-export-'));
   const put = (p, s) => {
     const target = join(root, p);
@@ -44,7 +44,8 @@ function fixture({ typed = 'SD01', duplicate = false, missing = false, stale = f
       '**Specs SHA-256:** ' + hash(specPath + '\n' + spec + '\n'),
       '## Identity', '## Objective', '## Requirements and invariants',
       'require: exact input; ensure: exact result; invariant: no bypass; frame: unchanged; exceptional: deny.',
-      '## Architecture contract', '## File map', '| Create | test/demo.py | fixture |',
+      '## Architecture contract', '## File map', '| Create | `' + writePath + '` | fixture |',
+      ...(duplicateWrite ? ['| Modify | `' + writePath + '` | duplicate |'] : []),
       '## Task steps', 'RED GREEN rollback', '## Verification commands and expected proof',
       'node test/demo.mjs', '## Gate review', '## Completion', '',
     ].join('\n');
@@ -72,12 +73,22 @@ test('canonical phase export binds exact artifacts and typed edges without grant
     design_blob_sha: blob(design), spec_sha256: hash(specPath + '\n' + spec + '\n'),
     tasks_sha256: hash(tasks), brief: home + '/phases/SD02.md', brief_sha256: hash(brief),
     required_acs: ['DEMO-001', 'DEMO-002'], phase_ids: ['SD01', 'SD02'],
-    owns: ['DEMO-002'], depends: [{ phase: 'SD01', kind: 'integration' }],
+    owns: ['DEMO-002'], depends: [{ phase: 'SD01', kind: 'integration' }], writes: ['test/demo.py'],
   });
 });
 
 test('export rejects absent or mismatched edge types and duplicate AC owners', () => {
   for (const options of [{ missing: true }, { typed: 'none' }, { typed: 'SD99' }, { duplicate: true }]) {
+    const { status, report } = fixture(options);
+    assert.equal(status, 2, JSON.stringify(report));
+    assert.equal(report.canonical, undefined);
+    assert.ok(report.checks.some((c) => c.id === 'CANONICAL_EXPORT' && c.status === 'BLOCKED'));
+  }
+});
+
+test('export denies ambiguous or unsafe write scope', () => {
+  for (const options of [{ writePath: '../outside' }, { writePath: '.git/config' }, { writePath: '/tmp/x' },
+                         { writePath: 'test/*' }, { duplicateWrite: true }]) {
     const { status, report } = fixture(options);
     assert.equal(status, 2, JSON.stringify(report));
     assert.equal(report.canonical, undefined);

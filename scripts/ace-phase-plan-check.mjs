@@ -264,12 +264,29 @@ const main = () => {
         fail('typed dependencies differ from canonical phase DAG');
       }
       const joined = specs.map(({ path, content }) => path + '\n' + content + '\n').join('');
+      const lines = plan.split('\n');
+      const mapStart = lines.indexOf('## File map');
+      const mapEnd = lines.findIndex((line, index) => index > mapStart && /^##\s/u.test(line));
+      const writes = [];
+      for (const line of lines.slice(mapStart + 1, mapEnd < 0 ? undefined : mapEnd)) {
+        if (!/^\|\s*(?:Create|Modify|Delete)\s*\|/u.test(line)) continue;
+        const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+        const value = cells[1];
+        if (!value || value[0] !== '\x60' || value.at(-1) !== '\x60') fail('write path must be exact and code quoted');
+        const path = value.slice(1, -1);
+        if (!/^[A-Za-z0-9._/-]+$/u.test(path) ||
+            path.split('/').some((part) => !part || part === '.' || part === '..' || part === '.git')) {
+          fail('invalid canonical write path');
+        }
+        if (writes.includes(path)) fail('duplicate canonical write path');
+        writes.push(path);
+      }
       out.canonical = {
         schema: 'ace.sdlc.canonical-phase.v1',
         change, phase, design_blob_sha: blob(design), spec_sha256: sha256(joined), tasks_sha256: sha256(tasks),
         brief: home + '/phases/' + phase + '.md', brief_sha256: sha256(plan),
         required_acs: [...ids].sort(), phase_ids: [...graph.keys()].sort(),
-        owns: [...row.acceptanceIds].sort(), depends,
+        owns: [...row.acceptanceIds].sort(), depends, writes: writes.sort(),
       };
     });
   }
