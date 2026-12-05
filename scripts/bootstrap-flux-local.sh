@@ -82,10 +82,13 @@ verify_safe_adoption() {
 }
 verify_safe_adoption
 # Do not let ESO overwrite an unrelated same-name registry credential.
-pull_owner="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get secret ace-ghcr-pull \
-  --ignore-not-found -o jsonpath='{.metadata.name}{"/"}{.metadata.labels.ace\.local/managed-by}')"
-[[ -z "$pull_owner" || "$pull_owner" == ace-ghcr-pull/flux-gitops ]] \
-  || { printf '%s\n' 'Refusing to overwrite an unowned GHCR pull Secret.' >&2; exit 2; }
+pull_namespace="$(kubectl --kubeconfig "$kubeconfig" get namespace ace-local --ignore-not-found -o name)"
+if [[ -n "$pull_namespace" ]]; then
+  pull_owner="$(kubectl --kubeconfig "$kubeconfig" --namespace ace-local get secret ace-ghcr-pull \
+    --ignore-not-found -o jsonpath='{.metadata.name}{"/"}{.metadata.labels.ace\.local/managed-by}')"
+  [[ -z "$pull_owner" || "$pull_owner" == ace-ghcr-pull/flux-gitops ]] \
+    || { printf '%s\n' 'Refusing to overwrite an unowned GHCR pull Secret.' >&2; exit 2; }
+fi
 
 workspace_root_input="${ACE_LOCAL_WORKSPACE_ROOT:-$repository_root}"
 [[ "$workspace_root_input" == /* && -d "$workspace_root_input" && ! -L "$workspace_root_input" ]] \

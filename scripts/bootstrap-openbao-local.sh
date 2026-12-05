@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set +x +v
+set +x +v +a
 set -euo pipefail
 umask 077
 # Do not inherit an exported registry credential or write it to the checkout.
@@ -29,7 +29,8 @@ readonly context_token="$operator_config/local-bifrost-context-token"
 readonly workspace_key="$operator_config/local-bifrost-workspace-key"
 readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
-readonly temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
+temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
+readonly temp_root
 trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token' EXIT
 chmod 700 "$temp_root"
 
@@ -91,7 +92,7 @@ ensure_ghcr_kv_value() {
   # environment, a temporary file or terminal output. Suppress CLI errors
   # on this secret-bearing operation and report only a fixed diagnostic.
   expected="$(printf '%s' "$ghcr_read_packages_token" | jq -Rsc --arg username "$ghcr_username" '{username:$username,token:.}')"
-  if existing="$(bao kv get -mount=kv -format=json ace/local/ghcr-pull 2>/dev/null | jq -ce '.data.data | {username,token}')"; then
+  if existing="$(bao kv get -mount=kv -format=json ace/local/ghcr-pull 2>/dev/null | jq -ce '.data.data | {username,token}' 2>/dev/null)"; then
     [[ "$existing" == "$expected" ]] \
       || { printf '%s\n' 'Existing OpenBao GHCR credential differs from the entered PAT; stop for operator recovery.' >&2; exit 2; }
   else
@@ -125,10 +126,10 @@ write_completion_marker() {
 }
 
 finish_setup_token() {
-  local token_info="$temp_root/token-lookup.json"
-  if ! bao token lookup -format=json >"$token_info" 2>/dev/null; then
+  local is_root
+  if ! is_root="$(bao token lookup -format=json 2>/dev/null | jq -r '.data.policies | index("root") != null' 2>/dev/null)"; then
     printf '%s\n' 'OpenBao was configured, but setup token verification failed; verify and revoke the setup token through the reviewed recovery procedure.' >&2
-  elif jq -e '.data.policies | index("root") != null' "$token_info" >/dev/null; then
+  elif [[ "$is_root" == true ]]; then
     if ! bao token revoke -self >/dev/null 2>&1; then
       printf '%s\n' 'OpenBao was configured, but the one-time root token could not be revoked; revoke it through the reviewed recovery procedure.' >&2
     fi

@@ -14,6 +14,7 @@ __pycache__/
 
 # Local secrets must never be staged accidentally.
 .env
+*.env
 .env.*
 !.env.example
 !*.env.example
@@ -23,4 +24,4 @@ __pycache__/
 *.pfx
 *.cred
 *.kubeconfig
-secrets/
+/secrets/
