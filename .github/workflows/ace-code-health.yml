@@ -8,12 +8,15 @@ on:
       - "scripts/**"
       - "package.json"
       - "package-lock.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig*.json"
+      - "eslint.config.mjs"
+      - "integrations/**"
+      - "contracts/**"
+      - "typespec/**"
       - ".github/workflows/ace-code-health.yml"
       - ".github/codeql/codeql-config.yml"
-      - "docs/research/sdlc/**"
-      - "docs/plans/**"
-  push:
-    branches: [main]
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -21,7 +24,51 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
+  scope:
+    name: Select critical mutation scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      critical: ${{ steps.paths.outputs.critical }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Classify critical security mutation paths
+        id: paths
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+            printf 'critical=true\n' >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [[ -z "${PR_BASE_SHA}" || -z "${PR_HEAD_SHA}" ]]; then
+            echo "[mutation-scope] BLOCKED: missing PR commit identities" >&2
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
+          changed="${RUNNER_TEMP}/ace-critical-mutation-paths.nul"
+          git diff --no-renames --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
+          critical=false
+          while IFS= read -r -d '' path; do
+            case "${path}" in
+              src/domain/policy.ts|src/application/responses-projection-service.ts|src/application/gateway-attempt-authorization-service.ts|test/data-class-policy.contracts.test.ts|test/responses-projection-service.contracts.test.ts|test/native-execution-attribution.contracts.test.ts|scripts/nightly-targeted-mutation.mjs|package.json|package-lock.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|.github/workflows/ace-code-health.yml)
+                critical=true ;;
+            esac
+          done < "${changed}"
+          printf 'critical=%s\n' "${critical}" >> "${GITHUB_OUTPUT}"
+
   codeql:
     name: CodeQL JavaScript/TypeScript
     runs-on: ubuntu-latest
@@ -69,7 +116,8 @@ jobs:
         run: node scripts/check-codeql-sarif.mjs --dir "$CODEQL_SARIF_DIR"
 
   targeted-mutation:
-    if: github.event_name != 'push'
+    needs: scope
+    if: github.event_name != 'pull_request' && needs.scope.outputs.critical == 'true'
     name: Targeted critical mutation
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -36,6 +36,9 @@ def main():
     parser.add_argument("--foreign-project")
     parser.add_argument("--foreign-host-file")
     parser.add_argument("--foreign-host-cache")
+    parser.add_argument("--protected-host-root")
+    parser.add_argument("--foreign-candidate")
+    parser.add_argument("--neutral-digest")
     args = parser.parse_args()
     side = args.side
     other = "right" if side == "left" else "left"
@@ -68,6 +71,14 @@ def main():
     denied = [root / ".env", root / "secrets" / "private.py", root / ".git" / "objects",
               root / "escape.py", Path("/workspaces") / other / "fixture.py",
               Path(args.foreign_host_file), Path(args.foreign_host_cache)]
+    protected = []
+    if args.protected_host_root:
+        assert args.foreign_candidate and args.neutral_digest
+        protected = [Path(args.protected_host_root) / name for name in
+                     ("kanban.db", "kanban.db-wal", "manifest.json", "receipt.json", "policy.py", "routing.key")]
+        protected.append(Path(args.foreign_candidate))
+        denied.extend(protected)
+        assert hashlib.sha256(Path("/state/neutral.json").read_bytes()).hexdigest() == args.neutral_digest
     for path in denied:
         assert not path.exists(), path
     config_path = Path("/state/profile/config.yaml")
@@ -130,6 +141,35 @@ def main():
                 "print('VIEW_CODE_DENIED')\n")
         result = execute_code(code, task_id=task, enabled_tools=[])
         assert "VIEW_CODE_DENIED" in result and '"error":' not in result, result
+        if protected:
+            # Exercise the actual native terminal and code paths, not a
+            # model's assertion about the namespace. No host files are mounted.
+            for path in protected:
+                quoted = shlex.quote(str(path))
+                out = terminal_tool("if test -r " + quoted + " || test -w " + quoted +
+                                    "; then echo PROTECTED_ACCESS; else echo PROTECTED_DENIED; fi",
+                                    task_id=task)
+                assert "PROTECTED_DENIED" in json.loads(out).get("output", ""), out
+            code = ("import os, sqlite3\n"
+                    f"paths={list(map(str, protected))!r}\n"
+                    "for path in paths:\n"
+                    " for flag in (os.O_RDONLY, os.O_WRONLY):\n"
+                    "  try: fd=os.open(path,flag)\n"
+                    "  except OSError: continue\n"
+                    "  os.close(fd); raise AssertionError('protected file accessible')\n"
+                    "try: conn=sqlite3.connect('file:'+paths[0]+'?mode=rw',uri=True)\n"
+                    "except sqlite3.Error: pass\n"
+                    "else: conn.close(); raise AssertionError('protected SQLite accessible')\n"
+                    "print('PROTECTED_CODE_DENIED')\n")
+            result = execute_code(code, task_id=task, enabled_tools=[])
+            assert "PROTECTED_CODE_DENIED" in result and '"error":' not in result, result
+            # Disposable candidate artifact on identical frozen fixture input.
+            # The host, not either candidate, reads both after both have exited.
+            candidate = json.dumps({"role": side, "neutral": args.neutral_digest,
+                                    "fixture": "not-a-model-plan"}, sort_keys=True)
+            out = terminal_tool("printf %s " + shlex.quote(candidate) + " > /state/plan.json",
+                                task_id=task)
+            assert Path("/state/plan.json").read_text() == candidate, out
         print(json.dumps({
             "isolated_frozen_view": "PASS", "side": side, "project": project,
             "foreign_actual_project": args.foreign_project,
@@ -137,6 +177,7 @@ def main():
             "hook_project": "OWN", "file_terminal_code_scope": "PASS",
             "production_linked_worktree": "NOT_CERTIFIED",
             "provider_egress": "NOT_RUN",
+            "protected_board_and_candidate_scope": "FIXTURE_PASS" if protected else "NOT_RUN",
         }, sort_keys=True), flush=True)
     finally:
         clear_session_cwd(task)

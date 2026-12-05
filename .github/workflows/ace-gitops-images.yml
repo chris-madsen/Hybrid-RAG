@@ -1,0 +1,371 @@
+name: ACE GitOps images and digest promotion
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '53 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push must not silently cancel a queued independent image build.
+  group: ace-gitops-images-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  select:
+    name: Select changed images
+    runs-on: ubuntu-latest
+    outputs:
+      ace: ${{ steps.selection.outputs.ace }}
+      bifrost: ${{ steps.selection.outputs.bifrost }}
+      base: ${{ steps.selection.outputs.base }}
+      head: ${{ steps.selection.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select image inputs from exact source commits
+        id: selection
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_dispatch || "$EVENT_NAME" == schedule ]]; then
+            [[ "$EVENT_REF" == refs/heads/main ]] || { echo 'Manual publication is allowed only from main.' >&2; exit 2; }
+            base=$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)
+            head=$(git rev-parse HEAD)
+            images='["ace","bifrost"]'
+          else
+            if [[ "$EVENT_NAME" == pull_request ]]; then base="$PR_BASE"; head="$PR_HEAD"; else base="$PUSH_BASE"; head="$PUSH_HEAD"; fi
+            [[ "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ ]]
+            test "$(git rev-parse HEAD)" = "$head"
+            if [[ "$EVENT_NAME" == push ]]; then
+              # A digest-only promotion or deliberate rollback must not trigger
+              # publication again. Otherwise catch up from each promoted source,
+              # not just the preceding push (which might have failed).
+              if [[ ! "$base" =~ ^0{40}$ ]]; then
+                git fetch --no-tags origin "$base" "$head"
+                changed=$(git diff --no-renames --name-only "$base" "$head")
+                if [[ "$changed" == infra/k8s/flux/clusters/local-k3s/apps.yaml ]]; then
+                  images='[]'
+                else
+                  images=$(node scripts/deployment-plan.mjs select-pending-images "$head" | jq -c '.images')
+                fi
+              else
+                images='["ace","bifrost"]'
+              fi
+            else
+              git fetch --no-tags origin "$base" "$head"
+              images=$(node scripts/deployment-plan.mjs select-images --base "$base" --head "$head" | jq -c '.images')
+            fi
+          fi
+          selected_base="${base:-none}"
+          printf 'ace=%s\nbifrost=%s\nbase=%s\nhead=%s\n' \
+            "$(jq -r 'index("ace") != null' <<<"$images")" \
+            "$(jq -r 'index("bifrost") != null' <<<"$images")" \
+            "$selected_base" "$head" >> "$GITHUB_OUTPUT"
+          echo "Selected images: $images"
+
+  ace-image:
+    name: Publish ACE OCI image
+    needs: select
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.select.outputs.ace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Read pinned ACE base image
+        id: base
+        run: |
+          image=$(cat infra/release/ace-node-image.ref)
+          [[ "$image" =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Login to GHCR for main builds
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build; publish only from main or manual dispatch
+        id: build
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: Dockerfile.ace
+          platforms: linux/amd64
+          build-args: ACE_NODE_IMAGE=${{ steps.base.outputs.image }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-ace:${{ needs.select.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+          push: ${{ github.event_name != 'pull_request' }}
+          provenance: mode=max
+          sbom: true
+
+  ace-pr-build:
+    name: Nightly ACE OCI build without publishing
+    needs: select
+    if: github.event_name == 'schedule' && needs.select.outputs.ace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Read pinned ACE base image
+        id: base
+        run: |
+          image=$(cat infra/release/ace-node-image.ref)
+          [[ "$image" =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build without registry credentials or publication
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: Dockerfile.ace
+          platforms: linux/amd64
+          build-args: ACE_NODE_IMAGE=${{ steps.base.outputs.image }}
+          tags: ghcr.io/chris-madsen/hybrid-rag-ace:nightly-${{ github.run_id }}
+          push: false
+
+  bifrost-image:
+    name: Publish Bifröst OCI image
+    needs: select
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.select.outputs.bifrost == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Bootstrap pinned Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Compile pinned Bifröst server and ACE plugin, then prepare image context
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/bifrost-context"
+          export BIFROST_SOURCE_ROOT="$GITHUB_WORKSPACE/infra/upstream/bifrost"
+          export OUTPUT="$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
+          export ACE_PLUGIN_OUTPUT="$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
+          nix develop .#default --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
+          install -m 755 infra/upstream/bifrost/transports/docker-entrypoint.sh "$RUNNER_TEMP/bifrost-context/docker-entrypoint.sh"
+          install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
+          test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
+          test -s "$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Login to GHCR for main builds
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build; publish only from main or manual dispatch
+        id: build
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: ${{ runner.temp }}/bifrost-context
+          file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
+          platforms: linux/amd64
+          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:${{ needs.select.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+          push: ${{ github.event_name != 'pull_request' }}
+          provenance: mode=max
+          sbom: true
+
+  bifrost-pr-build:
+    name: Nightly Bifröst OCI build without publishing
+    needs: select
+    if: github.event_name == 'schedule' && needs.select.outputs.bifrost == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Bootstrap pinned Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Compile pinned Bifröst server and ACE plugin, then prepare image context
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/bifrost-context"
+          export BIFROST_SOURCE_ROOT="$GITHUB_WORKSPACE/infra/upstream/bifrost"
+          export OUTPUT="$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
+          export ACE_PLUGIN_OUTPUT="$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
+          nix develop .#default --no-write-lock-file --command bash -c 'set -euo pipefail; bash scripts/build-bifrost-subscriber-server.sh'
+          install -m 755 infra/upstream/bifrost/transports/docker-entrypoint.sh "$RUNNER_TEMP/bifrost-context/docker-entrypoint.sh"
+          install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
+          test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
+          test -s "$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build without registry credentials or publication
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: ${{ runner.temp }}/bifrost-context
+          file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
+          platforms: linux/amd64
+          tags: ghcr.io/chris-madsen/hybrid-rag-bifrost:nightly-${{ github.run_id }}
+          push: false
+
+  promote-digests:
+    name: Promote published image digests through a checked PR
+    needs: [select, ace-image, bifrost-image]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && needs.select.result == 'success'
+      && (needs.select.outputs.ace == 'true' || needs.select.outputs.bifrost == 'true')
+      && (needs.select.outputs.ace != 'true' || needs.ace-image.result == 'success')
+      && (needs.select.outputs.bifrost != 'true' || needs.bifrost-image.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate GitHub App configuration
+        env:
+          ACE_CICD_APP_ID: ${{ vars.ACE_CICD_APP_ID }}
+          ACE_CICD_APP_PRIVATE_KEY: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ACE_CICD_APP_ID" || -z "$ACE_CICD_APP_PRIVATE_KEY" ]]; then
+            echo 'Configure the ACE_CICD_APP_ID repository Actions variable and ACE_CICD_APP_PRIVATE_KEY repository Actions secret.' >&2
+            exit 1
+          fi
+      - name: Create repository-scoped GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
+        with:
+          app-id: ${{ vars.ACE_CICD_APP_ID }}
+          private-key: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: read
+      - name: Bind promotion to the current source and protected base
+        id: digests
+        env:
+          ACE_DIGEST: ${{ needs.ace-image.outputs.digest }}
+          BIFROST_DIGEST: ${{ needs.bifrost-image.outputs.digest }}
+          ACE_SELECTED: ${{ needs.select.outputs.ace }}
+          BIFROST_SELECTED: ${{ needs.select.outputs.bifrost }}
+          SOURCE_HEAD: ${{ needs.select.outputs.head }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          current_main=$(git rev-parse origin/main)
+          git merge-base --is-ancestor "$SOURCE_HEAD" "$current_main"
+          # Refuse stale builds and concurrent digest updates. A fresh run can
+          # select any outstanding components from their promoted source markers.
+          if [[ "$SOURCE_HEAD" != "$current_main" ]]; then
+            echo 'main advanced after source selection; refusing stale promotion. Dispatch from current main if needed.' >&2
+            exit 1
+          fi
+          git checkout --detach "$current_main"
+          if [[ "$ACE_SELECTED" == true ]]; then
+            [[ "$ACE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image ace --digest "$ACE_DIGEST" --source "$SOURCE_HEAD"
+          fi
+          if [[ "$BIFROST_SELECTED" == true ]]; then
+            [[ "$BIFROST_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+            node scripts/deployment-plan.mjs update-image-digest --target local-k3s --image bifrost --digest "$BIFROST_DIGEST" --source "$SOURCE_HEAD"
+          fi
+          git diff --check
+          printf 'base=%s\n' "$current_main" >> "$GITHUB_OUTPUT"
+          if git diff --quiet; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Push unique digest branch and open an ordinary PR
+        id: pr
+        if: steps.digests.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch="automation/image-digests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git config user.name 'ace-cicd[bot]'
+          git config user.email 'ace-cicd[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add infra/k8s/flux/clusters/local-k3s/apps.yaml
+          git commit -m 'chore(deploy): promote published image digests'
+          head=$(git rev-parse HEAD)
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/${branch}"
+          pr_url=$(gh pr create --base main --head "$branch" \
+            --title 'chore(deploy): promote published image digests' \
+            --body 'Promotes immutable GHCR image digests and their exact source commits. Requires ordinary protected-branch checks on this exact head.')
+          printf 'url=%s\nhead=%s\n' "$pr_url" "$head" >> "$GITHUB_OUTPUT"
+      - name: Verify the exact promotion and merge through branch protection
+        if: steps.digests.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+          PROMOTION_HEAD: ${{ steps.pr.outputs.head }}
+          PROMOTION_BASE: ${{ steps.digests.outputs.base }}
+        run: |
+          set -euo pipefail
+          # Never rebase a previously built digest onto unverified new source.
+          # The repository must require up-to-date branches; no bypass.
+          gh pr checks "$PR_URL" --required --watch
+          git fetch --no-tags origin main
+          test "$(git rev-parse origin/main)" = "$PROMOTION_BASE" || {
+            echo 'main advanced during checks; leaving the promotion open without rebasing. Build current main again.' >&2
+            exit 1
+          }
+          test "$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')" = "$PROMOTION_HEAD"
+          gh pr merge "$PR_URL" --squash --delete-branch --match-head-commit "$PROMOTION_HEAD"

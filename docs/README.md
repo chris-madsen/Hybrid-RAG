@@ -11,7 +11,7 @@ Start with the [Architecture Description](architecture/README.md) for the system
 | Architecture decisions | Accepted and historical ADRs, rationale and supersession | [Decision register](references/ADR-000-decision-register.md) |
 | Behavioral specifications | OpenSpec capability contracts, acceptance criteria and canonical change ledgers | [OpenSpec](../openspec/README.md) |
 | Current runtime | Implemented composition, provider readiness and verification boundary | [Current architecture](operations/current-architecture.md) |
-| Operations and assurance | Configuration, deployment, runbooks, security and release evidence | [Readiness](operations/ace-configuration-and-readiness-matrix.md), [security gates](operations/security-gates.md), [testing strategy](operations/testing-strategy.md) |
+| Operations and assurance | Configuration, deployment, runbooks, security and release evidence | [Readiness](operations/ace-configuration-and-readiness-matrix.md), [GitOps deployment](operations/gitops-deployment.md), [security gates](operations/security-gates.md), [testing strategy](operations/testing-strategy.md) |
 | Development governance | Risk-based AI-assisted SDLC and intent-first stage entry | [SDLC](operations/ai-assisted-sdlc.md), [AGENTS](../AGENTS.md) |
 | Research and spikes | Historical research, provider alternatives and evidence | [Research](research/), [spikes](spikes/) |
 | Plans and reviews | Dated implementation plans and source-specific reviews; not a substitute for current acceptance | [Plans](plans/README.md), [reviews](reviews/) |

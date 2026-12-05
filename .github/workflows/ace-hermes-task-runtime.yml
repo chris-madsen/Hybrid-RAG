@@ -1,25 +1,16 @@
 name: Hermes actual task runtime probe
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/hermes-task-runtime-probe.py'
-      - 'scripts/install-hermes-worktree-routing.py'
-      - 'integrations/hermes/**'
-      - 'test/hermes_worktree_routing_test.py'
-      - 'test/hermes_worktree_plugin_probe.py'
-      - 'test/hermes_native_cbm_probe.py'
-      - 'test/hermes_docker_worktree_probe.py'
-      - 'test/hermes_native_cbm_source_view.py'
-      - 'test/hermes_native_cbm_source_view.sh'
-      - 'test/hermes_cbm_policy_test.py'
-      - 'scripts/ace-container-runtime-smoke.mjs'
-      - 'src/domain/hermes-task-runtime-probe.ts'
-      - '.github/workflows/ace-hermes-task-runtime.yml'
+  schedule:
+    - cron: "47 0 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   hermes-runtime-probe:
@@ -43,6 +34,15 @@ jobs:
         run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; upstream uv.lock owns dependency resolution
           python -m pip install --disable-pip-version-check uv==0.12.3
           uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
+      - name: Qualify protected native SDLC transition guard offline
+        run: |
+          python -W error::ResourceWarning test/hermes_sdlc_guard_test.py
+          git -C .cache/hermes-probe worktree add --detach "$PWD/.cache/hermes-sdlc-probe" 5b147ab036d6d19131bff8d20701b5001eab844a
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-probe --check
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-sdlc-probe
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" "$PWD/test/hermes_sdlc_guard_native_probe.py" "$PWD/.cache/hermes-sdlc-probe"
       - name: Observe actual installed Hermes adapter without external network
         run: |
           endpoint=http://127.0.0.1:8765/chatgpt_passthrough/backend-api/codex
@@ -55,6 +55,17 @@ jobs:
           python scripts/install-hermes-worktree-routing.py --source .cache/hermes-probe --verify-source
           python test/hermes_worktree_routing_test.py
           python test/hermes_cbm_policy_test.py
+      - name: Qualify integrated SDLC protected projection and native refill
+        if: ${{ hashFiles('integrations/hermes/ace_sdlc_binding.py', 'integrations/hermes/ace-sdlc-kanban/projector.py', 'test/hermes_sdlc_native_trial.py') != '' }}
+        run: |
+          set -eu
+          test -f integrations/hermes/ace_sdlc_binding.py
+          test -f integrations/hermes/ace-sdlc-kanban/projector.py
+          test -f test/hermes_sdlc_native_trial.py
+          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+            PATH="$PWD/.cache/hermes-probe/.venv/bin:$PATH" \
+            "$PWD/.cache/hermes-probe/.venv/bin/python" -B "$PWD/test/hermes_sdlc_native_trial.py" "$PWD/.cache/hermes-sdlc-probe"
+
       - name: Install and load ACE plugin with actual pinned Hermes profile
         run: |
           sudo unshare --net -- runuser -u "$(id -un)" -- env \
@@ -92,6 +103,21 @@ jobs:
             printf 'fixture_denied_content\n' > "$fixture/source-$side/.env"
             printf 'fixture_denied_content\n' > "$fixture/source-$side/secrets/private.py"
           done
+          mkdir -m 700 "$fixture/protected"
+          python - "$fixture/protected/kanban.db" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as conn:
+              conn.execute("CREATE TABLE tasks (id TEXT, status TEXT)")
+              conn.execute("INSERT INTO tasks VALUES ('fixture', 'blocked')")
+          PY
+          for name in kanban.db-wal manifest.json receipt.json policy.py routing.key; do
+            printf 'fixture_denied_content\n' > "$fixture/protected/$name"
+          done
+          chmod 600 "$fixture/protected/"*
+          sha256sum "$fixture/protected/"* > "$fixture/protected.sha256"
+          printf '{"requirements":"same frozen fixture input"}\n' > "$fixture/state-left/neutral.json"
+          cp "$fixture/state-left/neutral.json" "$fixture/state-right/neutral.json"
+          neutral="$(sha256sum "$fixture/state-left/neutral.json" | cut -d ' ' -f1)"
           view() {
             local side="$1"; shift
             sudo unshare --mount --pid --net --fork --mount-proc --kill-child -- \
@@ -105,8 +131,18 @@ jobs:
           left="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-left/project.json")"
           right="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-right/project.json")"
           test "$left" != "$right"
-          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache"
-          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache"
+          # Both namespaces run actual native file, terminal and code tools.
+          # Candidate files are private until the host collects both.
+          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache" --protected-host-root "$fixture/protected" --foreign-candidate "$fixture/state-right/plan.json" --neutral-digest "$neutral" &
+          left_pid=$!
+          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache" --protected-host-root "$fixture/protected" --foreign-candidate "$fixture/state-left/plan.json" --neutral-digest "$neutral" &
+          right_pid=$!
+          status=0
+          wait "$left_pid" || status=1
+          wait "$right_pid" || status=1
+          test "$status" = 0
+          sha256sum -c "$fixture/protected.sha256"
+          python -B test/hermes_sdlc_independent_planning_test.py "$fixture" "$neutral"
 
       - name: Exercise stock Hermes Docker execution with writable native worktrees
         if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}

@@ -1,0 +1,214 @@
+diff --git a/hermes_cli/kanban_db_connect.py b/hermes_cli/kanban_db_connect.py
+--- a/hermes_cli/kanban_db_connect.py
++++ b/hermes_cli/kanban_db_connect.py
+@@ -658,7 +658,9 @@
+             conn.execute("PRAGMA secure_delete=ON")
+             # Surface corrupt cells as read errors instead of silent wrong data.
+             conn.execute("PRAGMA cell_size_check=ON")
+-            out = under_lock(conn)
++            from hermes_cli.ace_sdlc_guard import attach
++            attach(conn, path)
++            out = under_lock(conn)
+     except Exception:
+         conn.close()
+         raise
+diff --git a/hermes_cli/kanban_db.py b/hermes_cli/kanban_db.py
+--- a/hermes_cli/kanban_db.py
++++ b/hermes_cli/kanban_db.py
+@@ -2046,16 +2046,20 @@
+     """
+     if failure_limit is None:
+         failure_limit = DEFAULT_FAILURE_LIMIT
+-    promoted = 0
+-    with write_txn(conn):
+-        todo_rows = conn.execute(
++    promoted = 0
++    from hermes_cli.ace_sdlc_guard import is_sealed
++    with write_txn(conn):
++        protected_board = is_sealed(conn)
++        todo_rows = conn.execute(
+             "SELECT id, status, consecutive_failures, max_retries "
+             "FROM tasks WHERE status IN ('todo', 'blocked')"
+         ).fetchall()
+         for row in todo_rows:
+             task_id = row["id"]
+-            cur_status = row["status"]
+-            if cur_status == "blocked" and _has_sticky_block(conn, task_id):
++            cur_status = row["status"]
++            if protected_board and cur_status == "blocked":
++                continue
++            if cur_status == "blocked" and _has_sticky_block(conn, task_id):
+                 # Explicit human-intervention block; only ``unblock_task`` may exit it.
+                 continue
+             parents = conn.execute(
+@@ -2126,10 +2130,13 @@
+ ) -> Optional[int]:
+     """CAS ``source_status -> running``, open a run row, emit ``claimed``; None
+     when the CAS lost. Caller holds the txn."""
+-    cur = conn.execute(
+-        f"""
+-        UPDATE tasks
+-           SET status        = 'running',
++    from hermes_cli.ace_sdlc_guard import claim_allowed
++    if not claim_allowed(conn, task_id):
++        return None
++    cur = conn.execute(
++        f"""
++        UPDATE tasks
++           SET status        = 'running',
+                claim_lock    = ?,
+                claim_expires = ?,
+                started_at    = COALESCE(started_at, ?)
+@@ -3567,9 +3574,12 @@
+             if _task_status(conn, task_id) == "blocked"
+             else "ready"
+         )
+-        _reclaim_dangling_run(
+-            conn, task_id, statuses=("blocked", "scheduled"), now=now,
+-            note="invariant recovery on unblock",
++        from hermes_cli.ace_sdlc_guard import is_sealed, parked_review_lane
++        if is_sealed(conn) and parked_review_lane(conn, task_id):
++            resume_status = "review"
++        _reclaim_dangling_run(
++            conn, task_id, statuses=("blocked", "scheduled"), now=now,
++            note="invariant recovery on unblock",
+         )
+         # Re-gate on parent completion before restoring the source phase.
+         landing_status = _landing_status_after_parents(conn, task_id)
+diff --git a/hermes_cli/kanban_db_dispatch.py b/hermes_cli/kanban_db_dispatch.py
+--- a/hermes_cli/kanban_db_dispatch.py
++++ b/hermes_cli/kanban_db_dispatch.py
+@@ -2296,11 +2296,19 @@
+ 
+ def _lane_rows(conn: sqlite3.Connection, status: str) -> list[sqlite3.Row]:
+     """Unclaimed rows of one lane in dispatch order."""
+-    return conn.execute(
+-        "SELECT id, assignee FROM tasks "
+-        f"WHERE status = '{status}' AND claim_lock IS NULL "
+-        "ORDER BY priority DESC, created_at ASC"
+-    ).fetchall()
++    from hermes_cli.ace_sdlc_guard import claim_allowed, is_sealed, governed
++    rows = conn.execute(
++        "SELECT id, assignee FROM tasks "
++        f"WHERE status = '{status}' AND claim_lock IS NULL "
++        "ORDER BY priority DESC, created_at ASC"
++    ).fetchall()
++    if is_sealed(conn):
++        from hermes_cli import kanban_db as kb, ace_sdlc_guard as guard
++        from hermes_cli.ace_sdlc_runtime import refresh_claims
++        refresh_claims(conn, kb, guard, rows)
++    if is_sealed(conn) or governed(conn):
++        return [row for row in rows if claim_allowed(conn, row['id'])]
++    return rows
+ 
+ 
+ def _any_spawnable_review(
+diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
+--- a/gateway/session_kanban.py
++++ b/gateway/session_kanban.py
+@@ -351,7 +351,15 @@
+ def _run_task_turns(agent, frame, history, context):
+-    from agent.skill_commands import build_preloaded_skills_prompt
+-    skills, loaded, missing = build_preloaded_skills_prompt(context['skills'], task_id=agent.session_id)
+-    if missing and not loaded:
+-        raise ValueError('kanban_skills_unavailable')
+-    prompt = '\n\n'.join(p for p in (skills, context['context'], frame['text']) if p)
++    from agent.skill_commands import build_preloaded_skills_prompt
++    from hermes_cli import kanban_db as kb, ace_sdlc_guard as guard
++    from hermes_cli.kanban_db_connect import connect_closing
++    from hermes_cli.ace_sdlc_runtime import worker_turn_context, managed_skill_identifiers
++    with connect_closing(Path(context['db'])) as conn:
++        managed = worker_turn_context(context, kb, guard, conn)
++    identifiers = managed_skill_identifiers(context['skills'], agent.session_id) if managed is not None else context['skills']
++    skills, loaded, missing = build_preloaded_skills_prompt(identifiers, task_id=agent.session_id)
++    if managed is not None and (missing or set(loaded) != set(context['skills'])):
++        raise ValueError('ace_sdlc_mandatory_skills_unavailable')
++    if missing and not loaded:
++        raise ValueError('kanban_skills_unavailable')
++    prompt = '\n\n'.join(p for p in (skills, context['context'], managed, frame['text']) if p)
+     result = agent.run_conversation(prompt, conversation_history=history)
+@@ -376,8 +384,8 @@
+     from hermes_cli.kanban_db_connect import connect_closing
+-    def status():
+-        with connect_closing() as conn:
+-            return kb.goal_run_status(conn, context['task_id'], context['run_id'])
+-    def block(reason):
+-        with connect_closing() as conn:
+-            kb.block_task(conn, context['task_id'], reason=reason, expected_run_id=context['run_id'])
++    def status():
++        with connect_closing(Path(context['db'])) as conn:
++            return kb.goal_run_status(conn, context['task_id'], context['run_id'])
++    def block(reason):
++        with connect_closing(Path(context['db'])) as conn:
++            kb.block_task(conn, context['task_id'], reason=reason, expected_run_id=context['run_id'])
+     def turn(prompt):
+@@ -385,3 +393,7 @@
+         result = agent.run_conversation(prompt, conversation_history=agent._session_db.get_messages_as_conversation(agent.session_id))
+-        return result.get('final_response', '')
++        if managed is not None:
++            return dict(response=result.get('final_response',''),
++                        failed=turn_exit_code(result,kanban_worker=True)!=0,
++                        failure_reason='native managed turn failed')
++        return result.get('final_response', '')
+     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
+diff --git a/tools/kanban_tools.py b/tools/kanban_tools.py
+--- a/tools/kanban_tools.py
++++ b/tools/kanban_tools.py
+@@ -167,4 +167,6 @@
+                        f"Valid parameters: {', '.join(sorted(properties))}. Nothing changed.")
+-                return fn(args, **kw)
+-            except _Reject as e:
++                from hermes_cli.ace_sdlc_runtime import fence_tool
++                fence_tool(tool_name, args)
++                return fn(args, **kw)
++            except _Reject as e:
+                 return e.args[0]
+@@ -317,5 +319,7 @@
+     from hermes_cli import kanban_db_connect as kbc
+-    conn = kbc.connect(board=board)
+-    try:
+-        yield kb, conn
++    from hermes_cli.ace_sdlc_runtime import worker_board_path
++    bound = worker_board_path(board)
++    conn = kbc.connect(bound) if bound is not None else kbc.connect(board=board)
++    try:
++        yield kb, conn
+     finally:
+@@ -747,5 +751,17 @@
+         task = kb.get_task(conn, tid)
+-        _goal_gate("kanban_complete", task, tid, (summary or result or "").strip())
+-        try:
+-            ok = kb.complete_task(
++        _goal_gate("kanban_complete", task, tid, (summary or result or "").strip())
++        from hermes_cli import ace_sdlc_guard as guard
++        from hermes_cli.ace_sdlc_runtime import before_handoff, review_target
++        run = _worker_run_id(tid)
++        reviewer = review_target(conn,kb,guard,tid,run)
++        failure = before_handoff(conn,kb,guard,tid,run,"review" if reviewer else "done")
++        _check(failure is None,failure or "")
++        if reviewer:
++            _check(not created_cards,"managed phases cannot create child cards")
++            ok, reason = kb.request_review(conn,tid,summary=summary or result,metadata=metadata,
++                                           reviewer=reviewer,expected_run_id=run,with_reason=True)
++            _check(ok,reason or "protected review handoff failed")
++            return _ok_landed(kb,conn,tid,"review")
++        try:
++            ok = kb.complete_task(
+                 conn, tid, result=result, summary=summary, metadata=metadata,
+@@ -899,5 +915,13 @@
+     with _board(args.get("board")) as (kb, conn):
+-        _goal_gate("kanban_request_review", kb.get_task(conn, tid), tid, summary)
+-        try:
+-            ok, fail_reason = kb.request_review(
++        _goal_gate("kanban_request_review", kb.get_task(conn, tid), tid, summary)
++        from hermes_cli import ace_sdlc_guard as guard
++        from hermes_cli.ace_sdlc_runtime import before_handoff, review_target
++        bound_reviewer = review_target(conn,kb,guard,tid,_worker_run_id(tid))
++        if bound_reviewer:
++            _check(reviewer in (None,bound_reviewer),"reviewer differs from protected assignment")
++            reviewer = bound_reviewer
++        failure = before_handoff(conn,kb,guard,tid,_worker_run_id(tid),"review")
++        _check(failure is None,failure or "")
++        try:
++            ok, fail_reason = kb.request_review(
+                 conn, tid, summary=summary, metadata=metadata, reviewer=reviewer,

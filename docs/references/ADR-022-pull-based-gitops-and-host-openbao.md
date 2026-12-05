@@ -1,0 +1,45 @@
+# ADR-022 — Pull-based workload GitOps and host-managed OpenBao
+
+**Status:** Accepted by the project owner on 2026-12-05
+**Scope:** deployment target contract, local k3s workload reconciliation, image publication, digest promotion and local secret bootstrap.
+
+## Context
+
+ACE currently has a local Ubuntu/WSL+k3s installation path. Workload updates should be driven by Git state and change only when their image inputs change. The same deployment contract must support multiple deployment targets without encoding environment-specific branches throughout the shared workflow. CI must never need cluster credentials.
+
+The operator selected OpenBao for secrets, host-level Nix/systemd management, static auto-unseal within the local host trust boundary, and Flux for Kubernetes workloads. A recurring interactive unseal prompt is unacceptable. The first strategy is the existing local k3s target; no remote target behavior is implied. No KMS is used.
+
+## Decision
+
+1. Define deployment targets in a registry keyed by `targetKey`. Resolve a strategy by its registered key and fail closed for unknown targets or strategies. The initial strategy is `flux-kustomize`, configured for `local-k3s`.
+2. Nix installs and manages OpenBao as a host systemd service. Persistent Raft data remains outside `/nix/store`. A randomly generated static seal key is stored as a host-encrypted systemd credential and supplied to OpenBao without an operator password prompt. The host OS is the accepted local trust boundary. This does not claim resistance to a privileged host compromise.
+3. Flux pulls the protected `main` branch and reconciles the ordered infrastructure, secrets and workload Kustomizations. Flux, rather than the imperative local Helm installer, owns releases after explicit bootstrap adoption. Existing PVCs and release identities must be preserved.
+4. CI selects ACE and Bifröst images from a committed input map. PRs validate image selection and bounded contracts without publication or heavy OCI builds. Nightly full CI builds both OCI images without publication; the implementing agent owns relevant build/E2E evidence. Main builds publish only selected components to GHCR using immutable source-commit/run-attempt tags and image digests. Flux manifests pin those digests; floating tags are not deployment references.
+5. A repository-scoped GitHub App installation token creates the digest PR so normal PR checks start. The trusted publisher waits for required checks and merges through the ordinary protected-branch API. The App has only repository Contents and Pull Requests write and Checks read. It has no bypass permission. CI receives no kubeconfig, OpenBao credential or application secret.
+6. Image retention protects every digest referenced by deployment targets and keeps recent images. The owner requested active retention: scheduled weekly cleanup keeps the latest three tagged versions, versions younger than 24 hours, declared active and pending promotion digests and their OCI dependency closure; manual dispatch supports inventory and apply. Missing manifest evidence or changing references prevents deletion.
+7. Local host bootstrap and cluster adoption remain explicit operator steps. Application CD after adoption is pull-based; host Nix updates are outside application CD.
+
+## Consequences
+
+- Code changes to one image input set do not rebuild or publish the other image. Unknown changed paths fail closed until classified.
+- A main image publish can take several minutes to be reconciled because the digest update must pass through an ordinary required-check PR.
+- The GitHub App ID variable, App private-key secret and GHCR package visibility are repository setup prerequisites. The ID is not a credential; the private key is never committed. Public pull access is required for the initial local target unless a future target explicitly provisions registry credentials through OpenBao.
+- Static seal material is protected at rest by the host systemd credential mechanism; root or equivalent host compromise remains inside the accepted trust boundary.
+- Flux and the k3s Helm controller may coexist because they use different API groups. Operations must qualify resources where short names are ambiguous.
+- Declarative manifests and local contract tests do not establish that OpenBao was initialized, Flux adopted the live cluster, data was recovered, or the ACE retrieval/provider path is production-ready.
+
+## Alternatives considered
+
+- OpenBao inside k3s was rejected for the first local stage because it couples the secret authority lifecycle to the cluster it configures.
+- KMS or TPM-backed seal was rejected for the local stage.
+- Imperative CI deployment using kubeconfig was rejected in favor of pull reconciliation.
+- `GITHUB_TOKEN` digest PRs were rejected because PR workflows created by that token require manual approval in this repository context.
+- A PAT was rejected in favor of a repository-scoped GitHub App installation token.
+
+## Reconsideration
+
+Revisit this ADR before adding a deployment strategy, changing the trust boundary, changing retention bounds or protected references, moving OpenBao into Kubernetes, granting CI cluster access, or changing the protected-branch merge path.
+
+## Implementation and evidence
+
+The target registry, image selector, Flux manifests, Nix OpenBao units, bootstrap scripts and runbook are linked from the [deployment view](../architecture/views/deployment.md) and [GitOps operations runbook](../operations/gitops-deployment.md). CI checks and static manifest rendering are implementation evidence only; live host initialization and cluster reconciliation remain separate acceptance evidence.

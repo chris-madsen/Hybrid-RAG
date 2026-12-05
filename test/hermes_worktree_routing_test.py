@@ -1,10 +1,14 @@
+from contextlib import closing
 import concurrent.futures
 import importlib.util
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +132,195 @@ class WorktreeRouting(unittest.TestCase):
             os.chmod(keyfile, 0o644)
             with self.assertRaisesRegex(RuntimeError, "PERMISSIONS"):
                 routing.read_key(keyfile)
+
+
+    def test_managed_card_binding_rejects_reuse_and_stale_claim(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve() / "repo"
+            root.mkdir()
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), *args], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            git("init", "-q")
+            (root / "fixture.txt").write_text("fixture\n")
+            git("add", ".")
+            git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", "fixture")
+            left = root / ".worktrees" / "subagent-card-left"
+            right = root / ".worktrees" / "subagent-card-right"
+            git("worktree", "add", "-qb", "ace/left", str(left), "HEAD")
+            git("worktree", "add", "-qb", "ace/right", str(right), "HEAD")
+            db = Path(temporary) / "board.sqlite"
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE fixture (id TEXT)")
+            context = {"db": str(db), "board": "fixture", "task_id": "t_fixture",
+                       "run_id": 1, "claim_lock": "fixture-claim", "profile": "fixture",
+                       "workspace": str(left), "branch": "ace/left"}
+            card = SimpleNamespace(status="running", current_run_id=1,
+                                   claim_lock="fixture-claim", assignee="fixture",
+                                   workspace_kind="worktree", workspace_path=str(left),
+                                   branch_name="ace/left")
+            def verify(claim_is_live=lambda _: True):
+                return routing.live_managed_selector(root, context,
+                    claim_is_live=claim_is_live, get_task=lambda conn, task_id: card)
+            self.assertEqual(verify(), "hermes-worktree:.worktrees/subagent-card-left")
+            # A different valid worktree is not a valid substitute for this branch.
+            with self.assertRaisesRegex(RuntimeError, "BRANCH_MISMATCH"):
+                routing.managed_checkout_selector(root, str(right), "ace/left")
+            with self.assertRaisesRegex(RuntimeError, "WORKTREE_REQUIRED"):
+                routing.managed_checkout_selector(root, str(root), "ace/left")
+            alias = root / "alias"
+            alias.symlink_to(left, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, "WORKSPACE_ALIAS"):
+                routing.managed_checkout_selector(root, str(alias), "ace/left")
+            with self.assertRaisesRegex(RuntimeError, "CLAIM_STALE"):
+                verify(lambda _: False)
+            freshness = iter([True, False])
+            with self.assertRaisesRegex(RuntimeError, "CLAIM_STALE"):
+                verify(lambda _: next(freshness))
+            for field, invalid in [("workspace_path", str(right)), ("branch_name", "ace/right"),
+                                   ("current_run_id", 2), ("claim_lock", "new-claim"),
+                                   ("status", "done"), ("assignee", "other"),
+                                   ("workspace_kind", "dir")]:
+                with self.subTest(field=field):
+                    with patch.object(card, field, invalid):
+                        with self.assertRaisesRegex(RuntimeError, "CARD_BINDING_CHANGED"):
+                            verify()
+            # A real branch switch invalidates even an otherwise unchanged card.
+            subprocess.run(["git", "-C", str(left), "switch", "-qc", "ace/replacement"],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with self.assertRaisesRegex(RuntimeError, "BRANCH_MISMATCH"):
+                verify()
+
+    def test_auxiliary_route_uses_native_config_and_rejects_foreign_endpoint(self):
+        endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+        canonical = "https://chatgpt.com/backend-api/codex"
+        config = {"provider": "openai-codex", "base_url": endpoint}
+        calls = []
+        def resolve(base):
+            calls.append(base)
+            return endpoint
+        self.assertEqual(routing.configured_auxiliary_endpoint(
+            canonical, endpoint, config, resolve), endpoint)
+        self.assertEqual(calls, [canonical])
+        self.assertEqual(routing.configured_auxiliary_endpoint(
+            endpoint + "/", endpoint, config, resolve), endpoint)
+        self.assertEqual(calls, [canonical])
+        for foreign in ("https://api.openai.com/v1", "http://127.0.0.1:9999/v1", ""):
+            with self.subTest(foreign=foreign):
+                with self.assertRaisesRegex(RuntimeError, "AUX_ROUTE_DENIED"):
+                    routing.configured_auxiliary_endpoint(foreign, endpoint, config, resolve)
+        with self.assertRaisesRegex(RuntimeError, "AUX_ROUTE_DENIED"):
+            routing.configured_auxiliary_endpoint(canonical, endpoint, config, lambda _: canonical)
+        for wrong in ({}, {"provider": "openai", "base_url": endpoint},
+                      {"provider": "openai-codex", "base_url": canonical}):
+            with self.subTest(config=wrong):
+                with self.assertRaisesRegex(RuntimeError, "AUX_PROFILE_ROUTE_MISMATCH"):
+                    routing.configured_auxiliary_endpoint(endpoint, endpoint, wrong, resolve)
+
+
+    def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
+        spec = importlib.util.spec_from_file_location(
+            "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
+        native = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(native)
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            default = base / ".hermes"
+            default.mkdir(mode=0o700)
+            profiles = default / "profiles"
+            profiles.mkdir(mode=0o700)
+            left, right = profiles / "left", profiles / "right"
+            left.mkdir(mode=0o700)
+            right.mkdir(mode=0o700)
+            source = base / "source"
+            source.mkdir()
+            checkouts = [source / "left", source / "right"]
+            for checkout in checkouts:
+                checkout.mkdir()
+            active = [left]
+            constants = SimpleNamespace(
+                get_hermes_home=lambda: active[0],
+                get_default_hermes_root=lambda **kwargs: default)
+            with patch.dict(sys.modules, {"hermes_constants": constants}):
+                left_storage = native.managed_storage(left, checkouts[0], create=True)
+                active[0] = right
+                right_storage = native.managed_storage(right, checkouts[1], create=True)
+                self.assertEqual(left_storage["CBM_ALLOWED_ROOT"], str(checkouts[0]))
+                self.assertEqual(right_storage["CBM_ALLOWED_ROOT"], str(checkouts[1]))
+                for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
+                    self.assertNotEqual(left_storage[key], right_storage[key])
+                    self.assertTrue(Path(left_storage[key]).is_relative_to(left))
+                    self.assertTrue(Path(right_storage[key]).is_relative_to(right))
+                with self.assertRaisesRegex(RuntimeError, "Selected Hermes profile"):
+                    native.managed_storage(left, checkouts[0])
+                cache = Path(right_storage["CBM_CACHE_DIR"])
+                cache.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, "owner-private"):
+                    native.managed_storage(right, checkouts[1])
+                cache.chmod(0o700)
+                cache.rmdir()
+                cache.symlink_to(left_storage["CBM_CACHE_DIR"], target_is_directory=True)
+                with self.assertRaisesRegex(RuntimeError, "canonical private"):
+                    native.managed_storage(right, checkouts[1])
+                active[0] = default
+                with self.assertRaisesRegex(RuntimeError, "dedicated non-default"):
+                    native.managed_storage(default, checkouts[0], create=True)
+
+
+    def test_managed_board_rejects_wrong_source_board_and_profile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            checkout = base / "checkout"
+            checkout.mkdir()
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(checkout), *args], text=True,
+                    stderr=subprocess.DEVNULL).strip()
+            git("init", "-q")
+            git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-qm", "source")
+            source = git("rev-parse", "HEAD")
+            git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                "commit", "--allow-empty", "-qm", "phase edit")
+            later = git("rev-parse", "HEAD")
+            db = base / "board.sqlite"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE fixture (id TEXT)")
+            manifest = {"board": "fixture",
+                        "cards": {"t_fixture": {"implementer": "impl", "reviewer": "review",
+                                                "source_sha": source}}}
+            guard = SimpleNamespace(attach=lambda conn, db: None,
+                is_sealed=lambda conn: True, manifest_path=lambda db: db,
+                protected_json=lambda path: manifest, validate_manifest=lambda value: value)
+            context = {"db": str(db), "board": "fixture", "task_id": "t_fixture",
+                       "profile": "impl", "workspace": str(checkout)}
+            with patch.dict(sys.modules, {"hermes_cli": SimpleNamespace(ace_sdlc_guard=guard)}):
+                routing.require_managed_board(context)
+                routing.require_managed_board({**context, "profile": "review"})
+                for updates in ({"board": "wrong"}, {"profile": "wrong"}, {"task_id": "missing"}):
+                    with self.subTest(updates=updates):
+                        with self.assertRaisesRegex(RuntimeError, "GUARD_SCOPE_MISMATCH"):
+                            routing.require_managed_board({**context, **updates})
+                with patch.object(guard, "is_sealed", return_value=False):
+                    with self.assertRaisesRegex(RuntimeError, "SEAL_REQUIRED"):
+                        routing.require_managed_board(context)
+                alias = base / "alias.sqlite"
+                alias.symlink_to(db)
+                with self.assertRaisesRegex(RuntimeError, "BOARD_ALIAS"):
+                    routing.require_managed_board({**context, "db": str(alias)})
+                git("reset", "--hard", source)
+                manifest["cards"]["t_fixture"]["source_sha"] = later
+                with self.assertRaisesRegex(RuntimeError, "SOURCE_MISMATCH"):
+                    routing.require_managed_board(context)
+                manifest["cards"]["t_fixture"]["source_sha"] = "not-a-git-object"
+                with self.assertRaisesRegex(RuntimeError, "SOURCE_INVALID"):
+                    routing.require_managed_board(context)
+
+    def test_managed_setup_requires_guard_before_source_checks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(RuntimeError, "GUARD_REQUIRED"):
+                routing.verify_source(Path(temporary), require_guard=True)
 
 
 if __name__ == "__main__":

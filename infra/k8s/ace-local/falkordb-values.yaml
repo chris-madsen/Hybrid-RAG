@@ -14,6 +14,7 @@ controllers:
         image:
           repository: falkordb/falkordb
           tag: v4.20.4-alpine
+          digest: sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e
           pullPolicy: IfNotPresent
         env:
           BROWSER: "0"

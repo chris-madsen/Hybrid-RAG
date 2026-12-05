@@ -1,5 +1,7 @@
 # Tasks
 
+> **Execution policy supersession (2026-12-05):** this record preserves the original one-agent SDD preparation scope and evidence. The owner-selected parallel-first policy now governs execution: qualified native workers may research or review disjoint scopes with one canonical requirements owner; no competing executor, tracker or duplicate specification. The planning-only boundary, original evidence and SDD-001–008 acceptance remain unchanged.
+
 ## 1. Define the one-agent planning entrypoint
 
 - [x] 1.1 Add ace-sdd-prepare and explicit ace-sdlc routing; cover SDD-001, SDD-002, SDD-003, SDD-006, SDD-007 with a source-level regression test.

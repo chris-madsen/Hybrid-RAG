@@ -2,7 +2,7 @@
 
 # AI-assisted SDLC — full working prompts, standards and ACE integration
 
-This directory contains a **multi-file practical instruction set**, designed for one coding agent and portable across Codex, Claude Code, OpenCode, Gemini CLI, Cursor and similar tools. It defines maintained engineering procedures for research, design, implementation and verification, with explicit inputs, artifacts, failure conditions and acceptance criteria. Accepted ADRs, OpenSpec and the operational SDLC govern their application.
+This directory contains a **multi-file practical instruction set**, designed for one phase per isolated coding agent and portable across Codex, Claude Code, OpenCode, Gemini CLI, Cursor and similar tools. It defines maintained engineering procedures for research, design, implementation and verification, with explicit inputs, artifacts, failure conditions and acceptance criteria. Accepted ADRs, OpenSpec and the operational SDLC govern their application. The owner-selected parallel-first policy permits qualified native workers on independent phases; preserve one canonical artifact owner and do not introduce a second executor. Protected native execution remains subject to qualification.
 
 ## Start here
 1. Read [ACE operational SDLC](../../operations/ai-assisted-sdlc.md).

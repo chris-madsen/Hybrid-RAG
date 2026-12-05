@@ -4,6 +4,10 @@
 
 # ADR-000 — Register of agreed architecture decisions
 
+## Current deployment decision
+
+The owner accepted [ADR-022](ADR-022-pull-based-gitops-and-host-openbao.md) on 2026-12-05: Nix/systemd-managed host OpenBao with static auto-unseal for the local host trust boundary, Flux pull reconciliation for Kubernetes workloads, deployment strategy dispatch by target key, selective immutable GHCR images, and checked digest promotion PRs using a narrowly scoped GitHub App token. No KMS, CI kubeconfig or branch-protection bypass is authorized. The initial local target remains subject to live OpenBao and Flux acceptance.
+
 **Status:** Recorded  
 **Project:** Agentic Code Intelligence Harness / Adaptive Context Engine (ACE)  
 **Date:** 2026-10-17  

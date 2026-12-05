@@ -1,5 +1,7 @@
 # Design
 
+> **Execution policy supersession (2026-12-05):** this record preserves the original one-agent SDD preparation scope and evidence. The owner-selected parallel-first policy now governs execution: qualified native workers may research or review disjoint scopes with one canonical requirements owner; no competing executor, tracker or duplicate specification. The planning-only boundary, original evidence and SDD-001–008 acceptance remain unchanged.
+
 ## Context / AS-IS
 
 Current main already vendors Matt Pocock v1.3.2 helpers and seven OpenSpec skill files. ace-sdlc routes general Research → Design → Plan → Implement, but it does not define automatic preparation composition or a checkable SDD handoff. Upstream to-spec attempts issue-tracker publication; grill-with-docs delegates skill calls. The local overlay forbids a second tracker, unbounded questioning and invented agent attestations.

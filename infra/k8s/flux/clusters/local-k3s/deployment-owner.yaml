@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ace-deployment-owner
+  namespace: ace-local
+  labels:
+    ace.local/managed-by: flux-gitops
+data:
+  targetKey: local-k3s
+  strategy: flux-kustomize
