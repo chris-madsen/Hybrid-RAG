@@ -68,10 +68,12 @@ def git(root, *args):
     )
 
 
-def verify_source(root):
+def verify_source(root, *, require_guard=False):
     root = Path(root).resolve(strict=True)
     guard = root / "hermes_cli/ace_sdlc_guard.py"
     guarded = guard.exists() or guard.is_symlink()
+    if require_guard and not guarded:
+        raise RuntimeError("ACE_HERMES_KANBAN_GUARD_REQUIRED")
     pins = dict(PINNED_BLOBS)
     if guarded:
         pins.update(GUARDED_BLOBS)
@@ -238,18 +240,31 @@ def require_managed_board(context):
     This is a read-only admission prerequisite, not filesystem isolation or a
     substitute for the existing final-send authorization.
     """
-    from hermes_cli import ace_sdlc_guard as guard
     try:
+        from hermes_cli import ace_sdlc_guard as guard
         db = Path(context["db"]).resolve(strict=True)
+        if str(db) != context["db"]:
+            raise RuntimeError("ACE_HERMES_KANBAN_BOARD_ALIAS")
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
             guard.attach(conn, db)
             if not guard.is_sealed(conn):
                 raise RuntimeError("ACE_HERMES_KANBAN_SEAL_REQUIRED")
             manifest = guard.validate_manifest(guard.protected_json(guard.manifest_path(db)))
             card = manifest["cards"].get(context["task_id"])
-            if card is None or context["profile"] not in (card["implementer"], card.get("reviewer")):
+            if (manifest["board"] != context["board"] or card is None
+                    or context["profile"] not in (card["implementer"], card.get("reviewer"))):
                 raise RuntimeError("ACE_HERMES_KANBAN_GUARD_SCOPE_MISMATCH")
-    except (KeyError, OSError, ValueError, sqlite3.Error) as exc:
+            source_sha = card["source_sha"]
+        # The protected assignment's source must be in the actual worktree
+        # history. HEAD may advance during implementation; exact review-head
+        # evidence and authorized writes are still the protected gate's job.
+        if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", source_sha):
+            raise RuntimeError("ACE_HERMES_KANBAN_SOURCE_INVALID")
+        try:
+            git(context["workspace"], "merge-base", "--is-ancestor", source_sha, "HEAD")
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("ACE_HERMES_KANBAN_SOURCE_MISMATCH") from exc
+    except (ImportError, KeyError, OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("ACE_HERMES_KANBAN_GUARD_UNAVAILABLE") from exc
 
 
@@ -558,8 +573,15 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         # credentials, or model output in the routing scope.
         fields = ("db", "board", "task_id", "run_id", "claim_lock", "profile", "workspace", "branch")
         try:
+            # Reuse the owner's frozen frame, not worker-controlled ambient
+            # identity. Until H09 is enforced, no native goal-loop promotion.
+            frozen = json.loads(frame["policy"]["kanban_json"])
+            if (not isinstance(frozen, dict) or any(frozen.get(name) != context[name] for name in fields)
+                    or frozen.get("goal_mode") not in (False, None)
+                    or context.get("goal_mode") not in (False, None)):
+                raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID")
             binding = {name: context[name] for name in fields}
-        except KeyError as exc:
+        except (KeyError, ValueError, TypeError) as exc:
             raise RuntimeError("ACE_HERMES_KANBAN_FRAME_INVALID") from exc
         if (managed is None or managed["workspace"] != binding["workspace"]
                 or managed["branch"] != binding["branch"]):
@@ -707,7 +729,7 @@ def register(ctx):
     # implicitly: Bifröst worktree mode rejects all unsigned generation.
     import agent.conversation_loop
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
-    verify_source(source)
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
+    verify_source(source, require_guard=config.get("managed") is not None)
     install_execution_binding(config["root"], config["endpoint"], workspace_routing_key(read_key(config["keyFile"]), config["workspaceId"], config["root"]),
                               native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"))
