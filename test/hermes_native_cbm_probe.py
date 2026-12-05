@@ -639,15 +639,41 @@ def verify_native_spill(registry, checkout, project, prefix):
 
 def observe_harbor_session_project(profile, workspace, project, expected_tools):
     """Use actual Hermes discovery/registry to observe native project aliasing."""
-    from hermes_cli.config import load_config_readonly
+    from hermes_cli.config import load_config_readonly, save_config
     from agent import shell_hooks
+    from tools import mcp_tool
     from tools.mcp_tool_discovery import discover_mcp_tools
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
     from tools.registry import registry
+    from model_tools import get_tool_definitions
     prefix = "mcp__codebase_memory_mcp__"
+    expected = {prefix + name for name in expected_tools}
+
+    def snapshot():
+        raw = get_tool_definitions([NATIVE_ID], quiet_mode=True, skip_tool_search_assembly=True)
+        visible = get_tool_definitions([NATIVE_ID], quiet_mode=True)
+        raw_names = {d["function"]["name"] for d in raw}
+        visible_names = {d["function"]["name"] for d in visible}
+        assert raw_names == expected, raw_names
+        assert len(raw) == len(raw_names) and len(visible) == len(visible_names)
+        def size(defs):
+            return len(json.dumps(defs, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode())
+        def digest(defs):
+            ordered = sorted(defs, key=lambda d: d["function"]["name"])
+            return hashlib.sha256(json.dumps(ordered, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        matching = [server for server in mcp_tool._servers.values() if server.name == NATIVE_ID]
+        return {"live_connections": sum(server.session is not None for server in matching),
+                "raw_count": len(raw), "raw_schema_bytes": size(raw), "raw_schema_sha256": digest(raw),
+                "visible_count": len(visible), "visible_schema_bytes": size(visible),
+                "visible_schema_sha256": digest(visible), "visible_names": sorted(visible_names)}
+
     try:
+        started = time.monotonic()
         names = discover_mcp_tools([NATIVE_ID])
-        assert set(names) == {prefix + name for name in expected_tools}, names
+        eager_ms = round((time.monotonic() - started) * 1000)
+        assert set(names) == expected, names
+        eager = snapshot()
+        assert eager["live_connections"] == 1, eager
 
         def call(tool, **args):
             result = json.loads(registry.dispatch(prefix + tool, {**args, "format": "json"}))
@@ -677,6 +703,33 @@ def observe_harbor_session_project(profile, workspace, project, expected_tools):
                           "hook_project_matches": 'graph project="' + project + '"' in context,
                           "hook_context": context,
                           "registered_tool_count": len(names)}, sort_keys=True), flush=True)
+    finally:
+        shutdown_mcp_servers(names={NATIVE_ID})
+
+    effective = load_config_readonly()["mcp_servers"][NATIVE_ID]
+    entry = {**effective, "lazy": True}
+    save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
+    try:
+        started = time.monotonic()
+        names = discover_mcp_tools([NATIVE_ID])
+        lazy_ms = round((time.monotonic() - started) * 1000)
+        assert set(names) == expected, names
+        lazy = snapshot()
+        # A warm schema cache should register tools without starting CBM.
+        assert lazy["live_connections"] == 0, lazy
+        started = time.monotonic()
+        assert contains_symbol(call("search_graph", project=project,
+                                    name_pattern="^harbor_fixture_symbol$"), "harbor_fixture_symbol")
+        first_call_ms = round((time.monotonic() - started) * 1000)
+        connected = snapshot()
+        assert connected["live_connections"] == 1, connected
+        print(json.dumps({"native_lazy_schema_diagnostic": "PASS",
+                          "eager_discovery_ms": eager_ms, "warm_lazy_discovery_ms": lazy_ms,
+                          "lazy_first_call_ms": first_call_ms, "eager": eager,
+                          "warm_lazy": lazy, "after_first_call": connected,
+                          "raw_schema_equal": eager["raw_schema_sha256"] == lazy["raw_schema_sha256"],
+                          "visible_schema_equal": eager["visible_schema_sha256"] == lazy["visible_schema_sha256"],
+                          "provider_tokens": "NOT_MEASURED"}, sort_keys=True), flush=True)
     finally:
         shutdown_mcp_servers(names={NATIVE_ID})
 

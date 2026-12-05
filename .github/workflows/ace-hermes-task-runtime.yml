@@ -167,7 +167,7 @@ jobs:
       - name: Checkout the exact Harbor activation candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3b4689e3a7f4af61cf267eb81f7b8c63711fe1c8
+          ref: 49a2a6b810ecb374b92ff7f612519cd055bd7c55
           path: .cache/harbor-candidate
           persist-credentials: false
       - name: Run actual staged Harbor helper in an isolated synthetic task

@@ -18,7 +18,7 @@ def main():
     assert {line.split(":", 1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line} == {"lo"}
     assert Path("/proc/1/comm").read_text().strip() == "runuser"
     upstream, binary, candidate = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    assert git(candidate, "rev-parse", "HEAD") == "3b4689e3a7f4af61cf267eb81f7b8c63711fe1c8"
+    assert git(candidate, "rev-parse", "HEAD") == "49a2a6b810ecb374b92ff7f612519cd055bd7c55"
     assert git(upstream, "rev-parse", "HEAD") == "5b147ab036d6d19131bff8d20701b5001eab844a"
     python_dir = Path(sys.executable).parent
     with tempfile.TemporaryDirectory(prefix="ace-harbor-activation-diag-") as directory:
@@ -96,7 +96,7 @@ def main():
         assert not git(workspace, "status", "--porcelain", "--untracked-files=all")
         print(json.dumps({"actual_staged_harbor_activation": "PASS",
                           "native_profile_skill": "PASS", "provider_egress": "NOT_RUN",
-                          "harbor_task_execution": "NOT_RUN", "candidate": "3b4689e3a7f4af61cf267eb81f7b8c63711fe1c8"}), flush=True)
+                          "harbor_task_execution": "NOT_RUN", "candidate": "49a2a6b810ecb374b92ff7f612519cd055bd7c55"}), flush=True)
         os.chdir(root.parent)
 
 if __name__ == "__main__":
