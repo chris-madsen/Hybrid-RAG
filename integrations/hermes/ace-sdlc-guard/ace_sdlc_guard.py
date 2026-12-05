@@ -144,11 +144,19 @@ def verify_receipt(m, card, task, action, run, claim, event, snapshot, receipt):
                     and HEX.fullmatch(item["artifact"]), "invalid independent review")
 
 
-def verify_files(db, m, card, task, action, run, claim, event):
+def verify_files(conn, db, m, card, task, action, run, claim, event):
     snapshot = protected_json(receipt_path(db, task, action + "-snapshot"))
     receipt = protected_json(receipt_path(db, task, action))
     verify_receipt(m, card, task, action, run, claim, event, snapshot, receipt)
-    return snapshot, digest(receipt)
+    receipt_digest = digest(receipt)
+    # File replacement is not a commit. Require the latest trusted publication
+    # event in the same native board transaction, so failed/partial writes deny.
+    latest = conn.execute("SELECT payload FROM task_events WHERE task_id=? "
+                          "AND kind='ace_sdlc_evidence' ORDER BY id DESC", (task,))
+    publication = next((p for (raw,) in latest if (p := json.loads(raw)).get("action") == action), None)
+    require(publication == dict(action=action, snapshot=digest(snapshot), receipt=receipt_digest),
+            "missing or revoked publication")
+    return snapshot, receipt_digest
 
 
 def record_admission(conn, task, run, action, snapshot, receipt_digest):
@@ -192,9 +200,9 @@ def attach(conn, db):
                 return 1
             if new == "review" and old in ("blocked", "scheduled", "triage"):
                 require(reviewer and assignee == next_assignee == reviewer, "invalid review resume")
-                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task,)).fetchone()[0]
+                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
-                snap, receipt_digest = verify_files(db, m, card, task, "resume", run, claim, event)
+                snap, receipt_digest = verify_files(conn, db, m, card, task, "resume", run, claim, event)
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
                 return 1
             if new in ("done", "review"):
@@ -206,7 +214,7 @@ def attach(conn, db):
                     require(reviewer and assignee == impl and next_assignee == reviewer, "invalid review handoff")
                 else:
                     require(assignee == (reviewer or impl) and next_assignee == assignee, "invalid completion role")
-                snapshot, receipt_digest = verify_files(db, m, card, task, new, run, claim, None)
+                snapshot, receipt_digest = verify_files(conn, db, m, card, task, new, run, claim, None)
                 if new == "done":
                     contract = conn.execute("SELECT completion_contract FROM tasks WHERE id=?", (task,)).fetchone()[0]
                     if contract not in (None, "local-only"):
@@ -220,9 +228,9 @@ def attach(conn, db):
                 return 1
             require(new in ("todo", "ready", "blocked", "scheduled", "triage"), "unknown transition")
             if new in ("todo", "ready") and old in ("blocked", "scheduled", "triage", "review"):
-                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task,)).fetchone()[0]
+                event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
                 require(type(event) is int, "missing blocked event")
-                snap, receipt_digest = verify_files(db, m, card, task, "resume", run, claim, event)
+                snap, receipt_digest = verify_files(conn, db, m, card, task, "resume", run, claim, event)
                 record_admission(conn, task, run, "resume", snap, receipt_digest)
             if new == "ready":
                 require(next_assignee == impl, "wrong implementation lane")
@@ -337,7 +345,7 @@ def publish_evidence(conn, db, task, action, snapshot, receipt):
         event = None
         if action == "resume":
             require(status in ("blocked", "scheduled", "triage", "review"), "not resumable")
-            event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=?", (task,)).fetchone()[0]
+            event = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id=? AND (kind IS NULL OR kind!='ace_sdlc_evidence')", (task,)).fetchone()[0]
             require(type(event) is int, "missing blocked event")
         else:
             require(status == "running" and type(run) is int and claim, "no active run")
@@ -345,6 +353,9 @@ def publish_evidence(conn, db, task, action, snapshot, receipt):
         # Snapshot first: a crash between replacements leaves a mismatch and denies completion.
         _atomic_json(receipt_path(db, task, action + "-snapshot"), snapshot)
         _atomic_json(receipt_path(db, task, action), receipt)
+        payload = json.dumps(dict(action=action, snapshot=digest(snapshot), receipt=digest(receipt)), sort_keys=True)
+        conn.execute("INSERT INTO task_events(task_id,run_id,kind,payload,created_at) VALUES (?,?,?,?,?)",
+                     (task, run, "ace_sdlc_evidence", payload, int(time.time())))
         conn.commit()
     except BaseException:
         conn.rollback()
@@ -362,6 +373,8 @@ def revoke_evidence(conn, db, task, action):
     try:
         row = conn.execute("SELECT status FROM tasks WHERE id=?", (task,)).fetchone()
         require(row is not None and row[0] != "done", "accepted stage requires a new sealed board")
+        conn.execute("INSERT INTO task_events(task_id,kind,payload,created_at) VALUES (?,?,?,?)",
+                     (task, "ace_sdlc_evidence", json.dumps(dict(action=action, revoked=True)), int(time.time())))
         path = receipt_path(db, task, action + "-snapshot")
         path.unlink(missing_ok=True)
         fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
