@@ -361,7 +361,57 @@ jobs:
           set -euo pipefail
           # Never rebase a previously built digest onto unverified new source.
           # The repository must require up-to-date branches; no bypass.
-          gh pr checks "$PR_URL" --required --watch
+          # Wait for the complete documented required-check baseline, not just
+          # the first check-run. GitHub registers PR checks asynchronously.
+          test "$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')" = "$PROMOTION_HEAD"
+          required_checks=(
+            'no-optional-agent-tools'
+            'bifrost-only'
+            'reviewable-pr'
+            'pr-secret-scan'
+            'workflow-security'
+            'Select affected PR language checks'
+            'Focused TypeScript and contracts'
+            'docs-links'
+            'bifrost-connector'
+            'Build pinned Bifröst ACE plugin'
+          )
+          check_run_deadline=$((SECONDS + 600))
+          while true; do
+            test "$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')" = "$PROMOTION_HEAD"
+            if check_output=$(gh pr checks "$PR_URL" --required --json name,bucket 2>&1); then
+              # JSON mode reports data even when checks fail or are pending.
+              check_names=$(jq -er 'if type == "array" and all(.[]; (.name | type == "string") and (.bucket | IN("pass", "fail", "pending", "skipping", "cancel"))) then .[].name else error("invalid check response") end' <<<"$check_output")
+              if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$check_output" >/dev/null; then
+                echo 'A required PR check failed or was cancelled; leaving the promotion open.' >&2
+                exit 1
+              fi
+              missing=()
+              for check in "${required_checks[@]}"; do
+                if ! grep -Fxq -- "$check" <<<"$check_names"; then
+                  missing+=("$check")
+                fi
+              done
+              if (( ${#missing[@]} == 0 )); then
+                break
+              fi
+              printf 'Waiting for required check registration: %s\n' "${missing[*]}"
+            else
+              # Only the observed asynchronous registration errors are
+              # retryable. Authentication, API and other errors fail closed.
+              case "$check_output" in
+                "no checks reported on the '"*" branch"|"no required checks reported on the '"*" branch")
+                  echo 'Waiting for GitHub to register required PR checks.' ;;
+                *) printf '%s\n' "$check_output" >&2; exit 1 ;;
+              esac
+            fi
+            if (( SECONDS >= check_run_deadline )); then
+              echo 'Required PR checks were not registered within 10 minutes; leaving the promotion open.' >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          gh pr checks "$PR_URL" --required --watch --fail-fast
           git fetch --no-tags origin main
           test "$(git rev-parse origin/main)" = "$PROMOTION_BASE" || {
             echo 'main advanced during checks; leaving the promotion open without rebasing. Build current main again.' >&2
