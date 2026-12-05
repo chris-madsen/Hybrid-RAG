@@ -350,7 +350,7 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
     discover_plugins()
     ctx = PluginContext(PluginManifest(name="ace-cbm-policy-fixture"), get_plugin_manager())
     events = []
-    policy = module.CbmFirstPolicy("control", events.append, lambda _: False)
+    policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
     handles = policy.attach(ctx)
     session, task, turn = "fixture-policy-session", "fixture-policy-task", "fixture-policy-turn"
     policy.open_turn(session, task, turn, project, str(checkout))
@@ -363,15 +363,16 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         counter += 1
         raw = handle_function_call(tool, args, task_id=task, session_id=session,
                                    turn_id=active_turn, tool_call_id=f"fixture-{counter}",
+                                   api_request_id=f"{active_turn}:api:fixture",
                                    skip_pre_tool_call_hook=skip)
         return json.loads(raw)
 
     try:
         blocked = invoke("search_files", broad)
-        assert "Use the native CBM" in blocked.get("error", ""), blocked
+        assert "Try a relevant native CBM" in blocked.get("error", ""), blocked
         # Merely inspecting status must not count as discovery.
         assert "error" not in invoke(prefix + "index_status", {"project": project, "format": "json"})
-        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        assert "native_attempt" not in {event["outcome"] for event in events}
         # A foreign project is not credited, and a skipped hook does not
         # retroactively count as a controlled attempt.
         assert "bound project" in invoke(prefix + "search_graph", {
@@ -379,17 +380,19 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
         }).get("error", "")
         own = {"project": project, "name_pattern": marker, "format": "json"}
         assert "error" not in invoke(prefix + "search_graph", own, skip=True)
-        assert "Use the native CBM" in invoke("search_files", broad).get("error", "")
+        assert "Try a relevant native CBM" in invoke("search_files", broad).get("error", "")
         result = invoke(prefix + "search_graph", own)
         assert contains_symbol(json.loads(result["result"]), marker), result
         allowed = invoke("search_files", broad)
         assert "error" not in allowed and "fixture.py" in json.dumps(allowed), allowed
         # A later turn never inherits the preceding discovery credit.
-        policy.close_turn(session, task, turn)
+        summary = policy.close_turn(session, task, turn)
+        assert summary["native_attempt_observed"] is True, summary
+        assert summary["observation_complete"] is False, summary
         other = "fixture-next-turn"
         policy.open_turn(session, task, other, project, str(checkout))
         try:
-            assert "Use the native CBM" in invoke("search_files", broad, active_turn=other).get("error", "")
+            assert "Try a relevant native CBM" in invoke("search_files", broad, active_turn=other).get("error", "")
             literal = invoke("search_files", {"pattern": marker, "target": "content",
                                               "path": str(checkout)}, active_turn=other)
             assert "error" not in literal and marker in json.dumps(literal), literal
@@ -397,7 +400,8 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
             policy.close_turn(session, task, other)
         outcomes = {event["outcome"] for event in events}
         assert {"blocked_before_native_attempt", "foreign_project", "native_attempt",
-                "uncontrolled_native_outcome", "fallback_native_attempt"} <= outcomes, events
+                "uncontrolled_native_outcome", "fallback_native_attempt",
+                "fallback_unqualified_after_redirect"} <= outcomes, events
         print(json.dumps({"native_dispatcher_cbm_first": "PASS",
                           "policy_outcomes": sorted(outcomes),
                           "security_boundary": "NOT_CERTIFIED"}, sort_keys=True), flush=True)

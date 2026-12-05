@@ -30,6 +30,28 @@ The native integration is not certified as a multi-tenant filesystem security bo
 
 CBM uses a local index/cache and may coordinate with a detached daemon. Keep a dedicated service identity and canonical cache root per compatible runtime; qualify the actual daemon, worker, workspace and child-agent lifecycle before relying on shared state. Never add a second index, vector store, embedding worker, custom parser, semantic ranker, result cap or alternative CBM transport to work around an unverified native behavior. Preserve native pagination and surface provider errors honestly.
 
+## Using native discovery efficiently
+
+Keep the native compact tree default and request JSON only for a consumer that requires structured data. Prefer targeted graph, semantic or lexical queries, relevant fields and native pagination; inspect exact source where necessary. A zero-result reply is not proof of absence. Use native coverage and freshness evidence before trusting the index, and exact file reads for unindexed content, configuration, literals and verification. Do not insert compulsory tool calls into every turn.
+
+Use the upstream skill as guidance, not a second query planner. For managed SDLC, select only discovery operations that answer the current question:
+
+| Stage | Useful native discovery when relevant |
+| --- | --- |
+| R — Research | Architecture overview and targeted structural, semantic or lexical search. |
+| S — Requirements | Check relevant coverage, then verify requirements against exact source or authorized documentation. |
+| A — Architecture | Schema, query and trace for relevant dependencies and static service or infrastructure relationships. |
+| P — Plan | Impact scope and dependencies; validate changed or unindexed files directly. |
+| X — Executable phase plans | Reuse immutable source-bound facts where authorized, without sharing independent plan candidates or private reasoning. |
+| I — Implement | Exact snippets and outlines, current file reads, and relevant test locations; refresh or verify after edits. |
+| V — Verify | Actual diff and tests, impact analysis and comparison of explicitly authorized snapshots. |
+
+Do not treat this table as a mandatory call sequence or add it automatically to every prompt. The native index does not establish exact-source truth, security isolation, or completeness. Comparison requires authorization for both snapshots. Cross-repository indexing, trace ingestion, ADR mutations and project deletion are not ordinary discovery operations. Native embedded language analysis is not proof of external language-server coverage.
+
+Hermes lazy server startup is distinct from native schema deferral through tool search. A cached schema may still be advertised with lazy startup enabled. Measure the actual tools array and additional discovery calls before changing either setting. Keep native result spill, continuation and compaction; do not add another result formatter, token cap or transcript compressor.
+
+The experimental policy may redirect one narrowly classified broad source enumeration per bound turn. A later unqualified fallback is observable, not successful CBM discovery. Only trusted local connection state can establish an outage. Exact reads, tests, edits and nonclassified operations remain available. Do not activate the controller on a shared production profile or use its observations as source authorization. See the [Agent C source and contract review](../reviews/2026-12-05-cbm-agent-c-source-contract-review.md) for the interface and outstanding qualification.
+
 ## Documents and memory
 
 Vertex AI RAG remains the separately authorized source for project documents. It is not currently combined with native CBM results in the Hermes flow. Graphiti/FalkorDB remains the selected temporal-memory target; Gateway-native Graphiti recall is not configured. Neither source becomes active just because its adapter or corpus is available.
