@@ -22,10 +22,10 @@ spec:
       ACE_ACE_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-ace
       ACE_BIFROST_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-bifrost
       ACE_IMAGE_PULL_POLICY: IfNotPresent
-      ACE_IMAGE_DIGEST: "sha256:96a206e75ef62568f594f0132ad0c18573317a61311823cfb6fcee04e09b2eb5"
-      BIFROST_IMAGE_DIGEST: "sha256:a277f8993215f5ae9c0fa7c08e32de9f2de36d998bb7f499de08cb227fa77dc9"
-      ACE_IMAGE_SOURCE_SHA: "603aded2efa1169666a88b2d9499d8ffe0852c5e"
-      BIFROST_IMAGE_SOURCE_SHA: "603aded2efa1169666a88b2d9499d8ffe0852c5e"
+      ACE_IMAGE_DIGEST: "sha256:ff3be9869c75577532c7fd65e91d1ada3bf75535d5c24a2bbe84921560cc51f5"
+      BIFROST_IMAGE_DIGEST: "sha256:c6c207961ad4528ff6c1d2e9a871dfd0701e6715d98d6977cc29abf2cff19b41"
+      ACE_IMAGE_SOURCE_SHA: "04fb46d54314ce6c48cf8c2830eff1a3369ef4a3"
+      BIFROST_IMAGE_SOURCE_SHA: "04fb46d54314ce6c48cf8c2830eff1a3369ef4a3"
     substituteFrom:
       - kind: ConfigMap
         name: ace-local-target
