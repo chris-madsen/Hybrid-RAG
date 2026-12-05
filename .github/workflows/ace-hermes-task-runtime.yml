@@ -115,6 +115,21 @@ jobs:
             printf 'fixture_denied_content\n' > "$fixture/source-$side/.env"
             printf 'fixture_denied_content\n' > "$fixture/source-$side/secrets/private.py"
           done
+          mkdir -m 700 "$fixture/protected"
+          python - "$fixture/protected/kanban.db" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as conn:
+              conn.execute("CREATE TABLE tasks (id TEXT, status TEXT)")
+              conn.execute("INSERT INTO tasks VALUES ('fixture', 'blocked')")
+          PY
+          for name in kanban.db-wal manifest.json receipt.json policy.py routing.key; do
+            printf 'fixture_denied_content\n' > "$fixture/protected/$name"
+          done
+          chmod 600 "$fixture/protected/"*
+          sha256sum "$fixture/protected/"* > "$fixture/protected.sha256"
+          printf '{"requirements":"same frozen fixture input"}\n' > "$fixture/state-left/neutral.json"
+          cp "$fixture/state-left/neutral.json" "$fixture/state-right/neutral.json"
+          neutral="$(sha256sum "$fixture/state-left/neutral.json" | cut -d ' ' -f1)"
           view() {
             local side="$1"; shift
             sudo unshare --mount --pid --net --fork --mount-proc --kill-child -- \
@@ -128,8 +143,25 @@ jobs:
           left="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-left/project.json")"
           right="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project"])' "$fixture/state-right/project.json")"
           test "$left" != "$right"
-          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache"
-          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache"
+          # Both namespaces run actual native file, terminal and code tools.
+          # Candidate files are private until the host collects both.
+          view left --phase check --foreign-project "$right" --foreign-host-file "$fixture/source-right/fixture.py" --foreign-host-cache "$fixture/state-right/cache" --protected-host-root "$fixture/protected" --foreign-candidate "$fixture/state-right/plan.json" --neutral-digest "$neutral" &
+          left_pid=$!
+          view right --phase check --foreign-project "$left" --foreign-host-file "$fixture/source-left/fixture.py" --foreign-host-cache "$fixture/state-left/cache" --protected-host-root "$fixture/protected" --foreign-candidate "$fixture/state-left/plan.json" --neutral-digest "$neutral" &
+          right_pid=$!
+          status=0
+          wait "$left_pid" || status=1
+          wait "$right_pid" || status=1
+          test "$status" = 0
+          sha256sum -c "$fixture/protected.sha256"
+          python - "$fixture" "$neutral" <<'PY'
+          import json, pathlib, sys
+          root, neutral = pathlib.Path(sys.argv[1]), sys.argv[2]
+          for side in ("left", "right"):
+              value = json.loads((root / ("state-" + side) / "plan.json").read_text())
+              assert value == {"role": side, "neutral": neutral, "fixture": "not-a-model-plan"}
+          print("Two isolated native-tool candidate fixture outputs collected; actual A/B model independence NOT_RUN")
+          PY
 
       - name: Exercise stock Hermes Docker execution with writable native worktrees
         if: ${{ !cancelled() && steps.native-binary.outcome == 'success' }}
