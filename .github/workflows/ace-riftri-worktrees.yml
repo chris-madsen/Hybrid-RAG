@@ -1,19 +1,8 @@
 name: Riftri unmodified upstream regression control
 
 on:
-  pull_request:
-    paths:
-      - flake.nix
-      - flake.lock
-      - nix/riftri.nix
-      - nix/local-environment.nix
-      - test/riftri-*
-      - .gitattributes
-      - .gitmodules
-      - infra/upstream/bifrost
-      - scripts/git-worktree-lifecycle.mjs
-      - test/git-worktree-lifecycle.contracts.test.ts
-      - .github/workflows/ace-riftri-worktrees.yml
+  schedule:
+    - cron: "23 0 * * *"
   workflow_dispatch:
 
 permissions:

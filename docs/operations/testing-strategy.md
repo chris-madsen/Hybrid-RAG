@@ -23,7 +23,7 @@ This document describes the operational test loop. Normative capability acceptan
 | `npm run build` | Emit `dist/`; incremental state is reused locally | Runtime/E2E preparation |
 | `npm run verify:pr` | Typecheck + selected affected/limited smoke TS tests + lint + architecture + SDLC preflight | Fast PR/handoff; **not a full acceptance claim** |
 | `npm run verify:pr:affected` | Compatibility alias to the bounded `verify:pr` | Legacy local invocations |
-| `npm run verify:full` | All deterministic TS/Hermes, lint, build/source provenance, architecture, SDLC and Gateway property tests | Scheduled nightly/manual; also the native CBM dependency-change workflow |
+| `npm run verify:full` | All deterministic TS/Hermes, lint, build/source provenance, architecture, SDLC and Gateway property tests | Scheduled nightly/manual |
 
 The ACE build, strict source/public-contract checks and generated SDK typecheck use the pinned native TypeScript 7 compiler directly. TypeScript 6 remains only for upstream JavaScript compiler API consumers (typed lint, affected-test selection, Hey API and independent LSP). The [compiler migration record](../research/2026-11-30-typescript-7-compatibility.md) explains the explicit alias and retirement conditions.
 
@@ -96,24 +96,26 @@ Use upstream Agent Retrieval Bench and ContextBench to score *real retrieval out
 
 ## CI policy
 
-There are **two automatic execution scopes**, with optional manual full verification.
+There are **exactly two automatic verification scopes**: minimal PR and full nightly. Manual dispatch is an explicit additional execution method, not a third automatic scope. Keep required job names stable and unconditionally created; use job-level conditions for scoped work.
 
 **PR minimal/focused** (`pull_request`, not every push to `main`):
 
-1. Classify changed paths using NUL-delimited Git diff against the actual PR base/head; no silent full-suite fallback.
-2. Docs-only: `git diff --check` and offline changed-Markdown link check; no npm installation.
-3. Source/test/toolchain: `npm ci --ignore-scripts` **once**, `ACE_TEST_BASE=<PR base SHA> npm run verify:pr`: typecheck, affected TS tests and a bounded smoke set for broad config changes, lint, architecture and preflight.
-4. Go/Bifröst changes: only Go `test`/`vet` on changed Go scope. Hermes plugin changes: only its Python tests. Shared public-contract fixture changes trigger all three applicable language gates.
-5. Keep scoped secret scanning and actionlint/zizmor on changed workflows. These security checks are fast and independent; do not disable them to save minutes.
-6. No unrelated full native-provider, non-TS rust-analyzer, Harbor, TypeScript-wide `npm test`, Knip or OSV scans on an ordinary PR unless an applicable dependency scope explicitly triggers the checks below. A green fast PR is **not** a provider/release/whole-repo certification.
-7. Effect major-version changes affect application-wide execution semantics. On those PRs only, verify the npm lock by offline npm regeneration after the clean install, check source-clean provenance after the real TypeScript LSP build, and run the real non-TypeScript LSP job. The existing native CBM workflow already triggers full deterministic regression on the changed npm manifest/lock; do not duplicate that full suite in the focused job. The dependency-change CBM/TypeScript LSP and native projection gates still apply. These are local/synthetic CI tests, not authorization for real model-provider egress.
+1. Classify changed paths against actual PR base/head, including both sides of renames. No silent full-suite fallback.
+2. Docs-only: diff and offline Markdown checks plus lightweight policy/security gates; no npm install, CodeQL or mutation lane.
+3. Source/test/toolchain: one locked npm install and `ACE_TEST_BASE=<PR base SHA> npm run verify:pr`: typecheck, affected deterministic tests, bounded configuration smoke, lint, architecture and SDLC preflight.
+4. Go/Bifröst: scoped connector test/vet and existing required pinned plugin compile. Keep lightweight Hermes Python/contract tests in the affected deterministic scope; the actual native runtime is not a PR job.
+5. Keep secret scanning, workflow security and scoped CodeQL. No automatic PR mutation run.
+6. No automatic PR Harbor k3s, real CBM/provider/container integration, pnpm or Riftri worktree qualification, native Nix profile, real Hermes runtime/SDK probe, full Bifröst server admission build or real LSP E2E. These are full/nightly or explicit manual jobs.
+7. Dependency changes retain focused verification, dependency analysis, deterministic CBM contracts and existing compiler identity/TypeSpec codegen checks. Effect major changes retain offline npm lock regeneration; real LSP and compiled provenance qualification belong to the full scope.
+8. The implementing agent owns changed-capability E2E and acceptance evidence at the tested head under the applicable SDLC phase. CI does not repeat those expensive checks on every edit. Manual workflow dispatch is available when hosted infrastructure is needed; it is not an extra blanket PR gate.
 
-**Nightly full** (`schedule`, plus manual `workflow_dispatch`):
+**Nightly full** (`schedule`, plus explicit `workflow_dispatch`):
 
-1. `npm run verify:full` for all deterministic TS/Hermes tests, build/provenance, architecture, preflight and Gateway property checks.
-2. Real CBM provider/restart/cancellation and applicable daemon/cache coordination and real rust-analyzer conformance with retained logs.
-3. Go/Bifröst tests and vet; Knip and OSV via the separate scheduled dependency workflow.
-4. Failures stay failures. Do not rerun or weaken expensive oracles merely to get a green status; report sources, provider identity, source/tested SHA and any environment-induced uncertainty.
+1. `npm run verify:full` in `ace-contracts`: all deterministic tests, build/provenance, architecture, preflight and Gateway properties.
+2. Real CBM source-index/retrieval, zero-egress container integration and real TypeScript/non-TypeScript LSP. Duplicate generic CBM full regression is manual-only.
+3. Complete pnpm and Riftri worktree qualification, both Harbor k3s modes, pinned Hermes runtime and SDK route, pinned full Bifröst server build/admission and actual Nix profile generation.
+4. Go/Bifröst test/vet, CodeQL, targeted critical mutation, Knip and OSV scheduled reports.
+5. Failures stay failures. Retain exact tested SHA and evidence. Nightly regression is not a substitute for the implementing agent's acceptance evidence or permission for live provider egress.
 
 **Repository policy (owner decision 2026-11-24):** protect `main` with mandatory pull requests and required scoped CI. This supersedes the previous no-protection policy. Independent G02 architectural decisions, source correctness and relevant provider/release evidence are still required by their accepted contracts.
 
@@ -152,6 +154,6 @@ The flat `eslint.config.mjs` replaces the archived Airbnb TypeScript preset with
 
 ## Dependency changes: scoped verification
 
-Root npm manifest/lock changes execute the Knip report and actual native CBM/TypeScript LSP checks in the existing required focused job; the dedicated native CBM workflow also runs its existing full regression. Python manifest changes select the relevant isolated Python 3.13 dependency install, pip check and offline smoke test; Independent Python tooling does not provide a separate code embedding runtime. Python 3.11/3.12 marker compatibility remains a separate check for changes affecting those environments. Knip findings remain advisory; no findings are suppressed by this change. Major migrations and related dependency PRs must be reviewed against their actual integration contracts and refreshed against main after each merge. No CI result certifies real agent/provider acceptance.
+Root npm manifest/lock changes execute the Knip report, bounded focused verification and deterministic CBM contracts. Real CBM/provider/container checks run nightly or manually when needed; the generic full suite remains in `ace-contracts` nightly. Real TypeScript LSP runs in the full nightly/manual scope; the agent qualifies relevant compiler/LSP/RPC changes during its SDLC phase. TypeScript compiler identity and TypeSpec codegen checks remain on their package/lock workflows. Python manifest changes select the relevant isolated Python 3.13 dependency install, pip check and offline smoke test; independent Python tooling does not provide a separate code embedding runtime. Python 3.11/3.12 marker compatibility remains a separate check for changes affecting those environments. Knip findings remain advisory; no findings are suppressed by this change. Major migrations and related dependency PRs must be reviewed against their actual integration contracts and refreshed against main after each merge. No CI result certifies real agent/provider acceptance.
 
 The Python provider smoke now covers the retained HTTP/Graphiti dependencies, not retired Python parsers. Native CBM contract and integration tests own structural verification. The ast-grep CLI is a development dependency and its architecture-rule fixtures remain mandatory. The historical Codex benchmark configurations/task images are retained as historical identities; do not use them as current provider setup. See [current architecture](current-architecture.md) and [#363](https://github.com/chris-madsen/Hybrid-RAG/issues/363).
