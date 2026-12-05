@@ -289,6 +289,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/bootstrap-local-nix.sh
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           nix develop .#default --no-write-lock-file --command node infra/deployment/write-platform-runtime.mjs
       - name: Validate GitHub App configuration
         env:
