@@ -227,21 +227,56 @@ grouped = {
 assert activation_module._contains_symbol(grouped, "initTRPC")
 assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
-status = activation_module._parse_status_envelope(json.dumps({
-    "isError": False,
-    "content": [{"type": "text", "text": chr(10).join([
-        "project: trpc-05ad118",
-        "status: ready",
-        "root_path: /workspace/trpc",
-        "git:",
-        "  head_sha: " + "a" * 40,
-        "",
-    ])}],
-}))
-assert status["project"] == "trpc-05ad118"
-assert status["status"] == "ready"
-assert status["root_path"] == "/workspace/trpc"
-assert status["git.head_sha"] == "a" * 40
+# Probe the actual upload destinations and the same loader in the task layout,
+# not just the repository layout used by the Runner-side source test.
+import asyncio
+from pathlib import Path
+import shutil
+async def exercise_native_activation_layout():
+    agent = module.HermesCodexOAuth()
+    agent.options = types.SimpleNamespace(cbm_native=valid_cbm)
+    local_activation = Path("scripts/activate_harbor_native_cbm.py").resolve()
+    local_bootstrap = Path("integrations/hermes/ace-workspace-routing/native_bootstrap.py").resolve()
+    agent._verify_native_cbm_runtime = lambda config: (Path("/fixture/binary"), local_activation, local_bootstrap)
+    uploads = {}
+    commands = []
+    async def upload(environment, source, target):
+        uploads[target] = source
+    async def execute(environment, command, **kwargs):
+        commands.append(command)
+        if command.startswith("cat "):
+            return types.SimpleNamespace(stdout=json.dumps({
+                "schemaVersion": 1, "status": "READY", "integration": "upstream-native-hermes",
+                "version": valid_cbm["version"], "binarySha256": valid_cbm["binary_sha256"],
+                "projectName": valid_cbm["project_name"],
+                "workspaceRootSha256": hashlib.sha256(valid_cbm["workspace_root"].encode()).hexdigest(),
+                "sourceCommit": valid_cbm["source_commit"],
+                "representativeSymbol": valid_cbm["representative_symbol"],
+                "representativeQuery": "PASS", "diagnosticsEnabled": True, "indexStatus": "ready",
+                "upstreamSkillPresent": True, "upstreamHookApproved": True,
+            }))
+        return types.SimpleNamespace(stdout="")
+    agent._upload_agent_owned_file = upload
+    agent.exec_as_agent = execute
+    await agent._activate_native_cbm(None, {})
+    with tempfile.TemporaryDirectory() as task:
+        copied = {}
+        for target, source in uploads.items():
+            if source not in (local_activation, local_bootstrap):
+                continue
+            destination = Path(task) / target.lstrip("/")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            copied[source] = destination
+            assert str(Path(target).parent) in commands[0], commands[0]
+        task_spec = importlib.util.spec_from_file_location("ace_task_activation", copied[local_activation])
+        task_module = importlib.util.module_from_spec(task_spec)
+        task_spec.loader.exec_module(task_module)
+        loaded = task_module._load_native_bootstrap()
+        assert Path(loaded.__file__).resolve() == copied[local_bootstrap].resolve()
+        assert any(str(target) in command for target in uploads if uploads[target] == local_activation
+                   for command in commands[1:]), commands
+asyncio.run(exercise_native_activation_layout())
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     base_config = {"delegation": delegation, "model": {

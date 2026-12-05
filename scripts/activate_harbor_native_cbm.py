@@ -34,10 +34,9 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str], *, json_output: bool) -> str:
-    flags = ["cli", "--json" if json_output else "--quiet", tool]
+def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str]) -> str:
     result = subprocess.run(
-        [str(binary), *flags],
+        [str(binary), "cli", "--quiet", tool],
         input=json.dumps(arguments, separators=(",", ":")),
         text=True,
         encoding="utf-8",
@@ -49,32 +48,6 @@ def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: di
     if result.returncode != 0:
         raise RuntimeError("native CBM command failed")
     return result.stdout
-
-
-def _parse_status_envelope(raw: str) -> dict[str, str]:
-    try:
-        envelope = json.loads(raw)
-    except json.JSONDecodeError as error:
-        raise RuntimeError("native CBM status response is malformed") from error
-    if not isinstance(envelope, dict) or envelope.get("isError") is True:
-        raise RuntimeError("native CBM status response failed")
-    content = envelope.get("content")
-    if not isinstance(content, list) or not content or not isinstance(content[0], dict):
-        raise RuntimeError("native CBM status response is incomplete")
-    text = content[0].get("text")
-    if not isinstance(text, str):
-        raise RuntimeError("native CBM status response has no text")
-    fields: dict[str, str] = {}
-    section = ""
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.endswith(":") and ":" not in stripped[:-1]:
-            section = stripped[:-1]
-            continue
-        key, separator, value = stripped.partition(":")
-        if separator:
-            fields[f"{section}.{key}" if section else key] = value.strip().strip('"')
-    return fields
 
 
 def _contains_symbol(payload: Any, symbol: str) -> bool:
@@ -158,7 +131,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         "repo_path": str(root),
         "name": args.project_name,
         "mode": "full",
-    }, environment, json_output=False)
+    }, environment)
     try:
         index = json.loads(index_raw)
     except json.JSONDecodeError as error:
@@ -169,14 +142,18 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     status_raw = _run_cli(binary, "index_status", {
         "project": args.project_name,
         "verbose": True,
-    }, environment, json_output=True)
-    status = _parse_status_envelope(status_raw)
+        "format": "json",
+    }, environment)
+    try:
+        status = json.loads(status_raw)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("native CBM status response is malformed") from error
     search_raw = _run_cli(binary, "search_graph", {
         "project": args.project_name,
         "name_pattern": "^" + re.escape(args.representative_symbol) + "$",
         "format": "json",
         "limit": 10,
-    }, environment, json_output=False)
+    }, environment)
     try:
         search = json.loads(search_raw)
     except json.JSONDecodeError as error:
@@ -184,8 +161,10 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     source_after = _source_snapshot(root)
     if source_after != source_before:
         raise RuntimeError("native CBM source changed during the fresh index")
-    if (status.get("project") != args.project_name or status.get("status") != "ready"
-            or status.get("root_path") != str(root) or status.get("git.head_sha") != args.source_commit):
+    if (not isinstance(status, dict) or status.get("isError") is True or "error" in status
+            or status.get("project") != args.project_name or status.get("status") != "ready"
+            or status.get("root_path") != str(root) or not isinstance(status.get("git"), dict)
+            or status["git"].get("head_sha") != args.source_commit):
         raise RuntimeError("native CBM status does not bind the intended root and source SHA")
     if not _contains_symbol(search, args.representative_symbol):
         raise RuntimeError("native CBM representative query did not find the pinned source symbol")

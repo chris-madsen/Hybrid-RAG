@@ -258,11 +258,16 @@ class HermesCodexOAuth(Hermes):
             return agent_environment
         binary, activation, bootstrap = self._verify_native_cbm_runtime(config)
         remote_binary = "/tmp/hermes/native/codebase-memory-mcp"
-        remote_activation = "/tmp/hermes/activate_harbor_native_cbm.py"
-        remote_bootstrap = "/tmp/hermes/native_bootstrap.py"
+        # Preserve the same relative layout in the task as in the Runner.
+        # The activation helper resolves the bootstrap relative to its file.
+        remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
+        remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
         await self.exec_as_agent(
             environment,
-            command="mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run && chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run",
+            command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                     f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
+                     "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                     "/tmp/hermes/ace-runtime"),
             env=agent_environment,
             timeout_sec=10,
         )
