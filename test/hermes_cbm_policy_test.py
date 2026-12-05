@@ -14,7 +14,7 @@ PREFIX = "mcp__codebase_memory_mcp__"
 SEARCH = PREFIX + "search_graph"
 BROAD = {"target": "files", "pattern": "*.py", "path": "."}
 NATIVE = {"project": "p-left", "name_pattern": "fixture"}
-OK = json.dumps({"result": json.dumps({"rows": []})})
+OK = json.dumps({"result": json.dumps({"total": 0, "returned": 0, "has_more": False, "rows": []})})
 
 
 class PolicyTest(unittest.TestCase):
@@ -102,6 +102,50 @@ class PolicyTest(unittest.TestCase):
             self.assertIsNone(self.policy.before(tool, args, **self.ids(tool)))
         self.assertIn("uncontrolled_surface", [x["outcome"] for x in self.events])
         self.assertTrue(self.blocked())
+
+    def test_outage_without_call_and_bounded_redirect(self):
+        self.down = True
+        self.assertFalse(self.blocked())
+        self.assertIn("fallback_technical_unavailable", [x["outcome"] for x in self.events])
+        self.down = False
+        self.assertTrue(self.blocked("right"))
+        self.assertFalse(self.policy.before("search_files", BROAD, **self.ids("retry", "right")))
+        self.assertIn("fallback_unqualified_after_redirect", [x["outcome"] for x in self.events])
+
+    def test_arbitrary_text_and_error_envelopes_do_not_earn_credit(self):
+        for i, payload in enumerate((
+            {"result": "not a native result"},
+            {"result": "{}"},
+            {"result": '{"error":"failed"}'},
+            {"result": '{"total":0,"returned":0,"has_more":false}', "isError": True},
+            {"result": "total: 0\nreturned: 0\nhas_more: false\n", "structuredContent": {"error": "failed"}},
+        )):
+            call = f"invalid-{i}"
+            self.start(call)
+            self.finish(call, result=json.dumps(payload))
+        self.assertNotIn("native_attempt", [x["outcome"] for x in self.events])
+        self.assertTrue(self.blocked())
+
+    def test_native_tree_and_request_identity(self):
+        self.policy.before(SEARCH, NATIVE, api_request_id="api-1", **self.ids("first"))
+        self.policy.after(SEARCH, NATIVE, OK, "ok", api_request_id="api-2", **self.ids("first"))
+        self.assertNotIn("native_attempt", [x["outcome"] for x in self.events])
+        self.policy.before(SEARCH, NATIVE, api_request_id="api-3", **self.ids("second"))
+        self.policy.after(SEARCH, NATIVE, json.dumps({"result":
+            "total: 0\nreturned: 0\nhas_more: false\n"}), "ok",
+            api_request_id="api-3", **self.ids("second"))
+        self.assertIn("native_attempt", [x["outcome"] for x in self.events])
+        self.assertFalse(self.blocked())
+
+    def test_outage_observer_error_is_not_credit(self):
+        def broken(_):
+            raise RuntimeError("private diagnostic")
+        policy = module.CbmFirstPolicy("control", self.events.append, broken)
+        policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+        self.assertEqual(policy.before("search_files", BROAD, **self.ids("first"))["action"], "block")
+        self.assertIsNone(policy.before("search_files", BROAD, **self.ids("second")))
+        self.assertNotIn("private diagnostic", json.dumps(self.events))
+        self.assertNotIn("technical_unavailable", [x["outcome"] for x in self.events])
 
 
 if __name__ == "__main__":
