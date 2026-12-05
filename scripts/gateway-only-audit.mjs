@@ -41,6 +41,7 @@ const nativeHermesReferences = {
     "PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\""
   ],
   "test/hermes_native_cbm_probe.py": [
+    "binary = Path(raw[\"\u006dcp_servers\"][NATIVE_ID][\"command\"]).resolve(strict=True)",
     "from tools.\u006dcp_tool_content import _truncate_\u006dcp_text_result, _\u004dCP_HARD_RESULT_CAP_CHARS",
     "cap = _\u004dCP_HARD_RESULT_CAP_CHARS",
     "assert _truncate_\u006dcp_text_result(at_cap) == at_cap",
@@ -48,7 +49,6 @@ const nativeHermesReferences = {
     "from tools import \u006dcp_tool",
     "from tools.\u006dcp_tool_discovery import discover_\u006dcp_tools",
     "from tools.\u006dcp_tool_lifecycle import shutdown_\u006dcp_servers",
-    "raw[\"\u006dcp_servers\"][NATIVE_ID][\"command\"], os.environ[\"HERMES_HOME\"],",
     "names = discover_\u006dcp_tools([NATIVE_ID])",
     "assert discover_\u006dcp_tools([NATIVE_ID]) == []",
     "matching = [server for server in \u006dcp_tool._servers.values() if server.name == NATIVE_ID]",
