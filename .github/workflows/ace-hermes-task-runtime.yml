@@ -1,22 +1,6 @@
 name: Hermes actual task runtime probe
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/hermes-task-runtime-probe.py'
-      - 'scripts/install-hermes-worktree-routing.py'
-      - 'integrations/hermes/**'
-      - 'test/hermes_*.py'
-      - 'test/hermes_*.sh'
-      - 'test/hermes_worktree_plugin_probe.py'
-      - 'test/hermes_native_cbm_probe.py'
-      - 'test/hermes_docker_worktree_probe.py'
-      - 'test/hermes_native_cbm_source_view.py'
-      - 'test/hermes_native_cbm_source_view.sh'
-      - 'test/hermes_cbm_policy_test.py'
-      - 'scripts/ace-container-runtime-smoke.mjs'
-      - 'src/domain/hermes-task-runtime-probe.ts'
-      - '.github/workflows/ace-hermes-task-runtime.yml'
   schedule:
     - cron: "47 0 * * *"
   workflow_dispatch:

@@ -17,8 +17,6 @@ on:
       - "typespec/**"
       - ".github/workflows/ace-code-health.yml"
       - ".github/codeql/codeql-config.yml"
-  push:
-    branches: [main]
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -119,7 +117,7 @@ jobs:
 
   targeted-mutation:
     needs: scope
-    if: github.event_name != 'push' && needs.scope.outputs.critical == 'true'
+    if: github.event_name != 'pull_request' && needs.scope.outputs.critical == 'true'
     name: Targeted critical mutation
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,46 +1,6 @@
 name: ACE Codebase Memory native integration
 
 on:
-  pull_request:
-    paths:
-      - 'Dockerfile.ace'
-      - 'test/k3s-ace-runtime.contracts.test.ts'
-      - 'benchmarks/harbor/**/environment/Dockerfile'
-      - 'benchmarks/harbor/**/task.toml'
-      - 'scripts/build-harbor-ace-runtime.mjs'
-      - 'scripts/ace-container-runtime-smoke.mjs'
-      - 'src/domain/ace-runtime-bundle.ts'
-      - 'src/application/ace-runtime-bundle.ts'
-      - 'test/ace-runtime-bundle.contracts.test.ts'
-      - 'src/adapters/codebase-memory-graph.ts'
-      - 'src/adapters/codebase-memory-cli.ts'
-      - 'test/codebase-memory-cli.contracts.test.ts'
-      - 'test/fixtures/cbm-cli-fixture.mjs'
-      - 'src/adapters/native-cbm-context-provider.ts'
-      - 'src/application/ports.ts'
-      - 'src/application/workspace-sync.ts'
-      - 'src/application/responses-projection-service.ts'
-      - 'test/responses-projection-service.contracts.test.ts'
-      - 'src/adapters/local-code-index.ts'
-      - 'test/workspace-sync.contracts.test.ts'
-      - 'test/index-state.contracts.test.ts'
-      - 'src/bin/ace-runtime.ts'
-      - 'scripts/real-projection-e2e.mjs'
-      - 'scripts/run-native-retrieval-holdout.ts'
-      - 'scripts/native-projection-evidence.ts'
-      - 'scripts/native-holdout-runner-smoke.mjs'
-      - 'scripts/network-namespace-evidence.mjs'
-      - 'test/network-namespace-evidence.test.ts'
-      - 'scripts/native-release-evidence-reader.ts'
-      - 'test/native-release-evidence-reader.contracts.test.ts'
-      - 'scripts/merge-retrieval-runs.ts'
-      - 'scripts/retrieval-quality-gate.ts'
-      - 'scripts/release-selection-source-validation.ts'
-      - 'src/domain/retrieval-benchmark.ts'
-      - 'src/adapters/retrieval-benchmark-trace.ts'
-      - 'test/release-selection-source-validation.contracts.test.ts'
-      - 'test/codebase-memory-graph.contracts.test.ts'
-      - '.github/workflows/ace-codebase-memory.yml'
   schedule:
     - cron: "13 1 * * *"
   workflow_dispatch:

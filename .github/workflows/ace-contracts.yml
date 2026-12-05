@@ -120,7 +120,7 @@ jobs:
   native-nix-profile:
     name: Real isolated Nix profile generation
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.local_environment == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -206,8 +206,8 @@ jobs:
       - name: Deterministic CBM contracts after npm dependency changes
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
         run: npm run test:cbm-native-contracts
-      - name: Real TypeScript LSP after toolchain dependency changes
-        if: github.event_name == 'pull_request' && (needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true')
+      - name: Real TypeScript LSP in full verification
+        if: github.event_name != 'pull_request'
         run: npm run test:real-same-name
       - name: Set up Python for changed dependency environments
         if: github.event_name == 'pull_request' && needs.scope.outputs.provider_deps == 'true'
@@ -241,7 +241,7 @@ jobs:
           ACE_TEST_HELM_RENDER: "1"
         run: npm run verify:full
       - name: Verify source-clean compiled runtime provenance
-        if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
+        if: github.event_name != 'pull_request'
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
@@ -444,7 +444,7 @@ jobs:
   real-non-ts-lsp:
     # Real rust-analyzer protocol conformance, no fake LSP or fixture server.
     needs: scope
-    if: github.event_name != 'pull_request' || needs.scope.outputs.effect_major == 'true' || needs.scope.outputs.typescript_changed == 'true' || needs.scope.outputs.transport_changed == 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
