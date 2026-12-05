@@ -83,8 +83,11 @@ test('pinned Bifröst ACE plugin requires per-attempt native Responses authoriza
   assert.match(script, /plugin\/\*\.go/u);
   assert.match(workflow, /BIFROST_SOURCE_ROOT:\s+\$\{\{\s*runner\.temp\s*\}\}\/bifrost-src/u);
   assert.match(workflow, /git -C "\$source_root" fetch --no-tags --depth=1 origin "\$BIFROST_COMMIT"/u);
-  assert.match(workflow, /scripts\/build-bifrost-ace-plugin\.sh\|\.github\/workflows\/ace-contracts\.yml/u);
-  assert.match(workflow, /node=true; go=true/u);
+  // A build-script change selects both language lanes; an unrelated edit to
+  // the verification recipe must not force a full Go plugin compile.
+  assert.match(workflow, /scripts\/build-bifrost-ace-plugin\.sh\)\s*node=true; go=true\s*;;/u);
+  assert.match(workflow, /\.github\/workflows\/ace-contracts\.yml\)[\s\S]*?node=true; local_environment=true\s*;;/u);
+  assert.match(workflow, /integrations\/bifrost\/ace-connector\/\*\)\s*go=true\s*;;/u);
   assert.match(script, /test -tags=bifrost_plugin -count=1/u);
   assert.match(script, /-buildmode=plugin/u);
   assert.match(script, /-X main\.aceSourceCommit=\$ace_commit/u);

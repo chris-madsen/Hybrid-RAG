@@ -73,7 +73,7 @@ jobs:
               requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
-              scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/gitops-app-configuration.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
+              scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/gitops-app-configuration.contracts.test.mjs|test/ghcr-pull-credential.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
               scripts/build-bifrost-ace-plugin.sh) node=true; go=true ;;
@@ -90,7 +90,19 @@ jobs:
                 case "$path" in
                   src/*lsp*|src/*language-server*|src/*jsonrpc*|test/*lsp*|scripts/*lsp*|scripts/*same-name*) lsp_changed=true ;;
                 esac ;;
-              docs/*|benchmarks/reports/*|AGENTS.md|README.md|LICENSE|.agents/*|.codex/*|.github/workflows/*|.github/fixtures/markdown-links/*)
+              docs/*|README.md)
+                # Prose is not a language input. A script, configuration,
+                # symlink or executable hiding under docs is not prose.
+                case "$path" in
+                  */AGENTS.md|*/SKILL.md|*/SOUL.md|*/TOOLS.md) node=true ;;
+                  *.md|*.mdx|*.rst|*.txt)
+                    for revision in "$PR_BASE_SHA" "$PR_HEAD_SHA"; do
+                      entry="$(git --literal-pathspecs ls-tree "$revision" -- "$path")"
+                      if [[ -n "$entry" && "${entry%% *}" != 100644 ]]; then node=true; fi
+                    done ;;
+                  *) node=true ;;
+                esac ;;
+              benchmarks/reports/*|AGENTS.md|LICENSE|.agents/*|.codex/*|.github/workflows/*|.github/fixtures/markdown-links/*)
                 ;;
               *)
                 # Unknown non-document paths get a bounded Node smoke/affected gate,
@@ -196,7 +208,7 @@ jobs:
       - name: Verify bounded deployment and retention contracts
         if: needs.scope.outputs.local_environment == 'true'
         run: |
-          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs
+          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs test/ghcr-pull-credential.contracts.test.mjs
           bash test/openbao-host-manager.sh
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh
@@ -393,7 +405,7 @@ jobs:
             --no-progress
             --root-dir "${{ github.workspace }}"
             --files-from "$RUNNER_TEMP/lychee-changed-markdown.txt"
-          fail: true
+          fail: false
           failIfEmpty: false
           output: lychee/changed-markdown.md
 

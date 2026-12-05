@@ -8,6 +8,15 @@ benchmarks/reports
 .env
 .env.*
 secrets
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.cred
+**/*.kubeconfig
 
 # Host/CI-only scripts; keep aligned with image-build-inputs and runtime provenance.
 scripts/deployment-plan.mjs

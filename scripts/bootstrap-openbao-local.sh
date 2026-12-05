@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
+set +x +v +a
 set -euo pipefail
 umask 077
+# Do not inherit an exported registry credential or write it to the checkout.
+unset GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token
 
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+bootstrap_mode="${1:-initial}"
+[[ $# -le 1 && ( "$bootstrap_mode" == initial || "$bootstrap_mode" == --add-ghcr-pull-credential ) ]] \
+  || { printf '%s\n' 'Usage: bootstrap-openbao-local.sh [--add-ghcr-pull-credential]' >&2; exit 2; }
 operator="${SUDO_USER:-${USER:-}}"
 [[ "$operator" =~ ^[a-z_][a-z0-9_-]*$ ]] || { printf '%s\n' 'A valid local operator account is required.' >&2; exit 2; }
 operator_record="$(getent passwd "$operator")"
@@ -21,16 +27,28 @@ readonly completion_marker="$config_dir/local-bootstrap.complete"
 readonly operator_config="$operator_home/.config/ace"
 readonly context_token="$operator_config/local-bifrost-context-token"
 readonly workspace_key="$operator_config/local-bifrost-workspace-key"
+readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
-readonly temp_root="$(mktemp -d "${TMPDIR:-/tmp}/ace-openbao-bootstrap.XXXXXX")"
-trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN' EXIT
+temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
+readonly temp_root
+trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token' EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
   sudo -n grep -Fxq "operator=$operator" "$completion_marker" && systemctl --system is-active --quiet "ace-openbao-agent@$operator.service" \
     || { printf '%s\n' 'OpenBao bootstrap marker does not establish a healthy agent for this operator.' >&2; exit 2; }
-  printf '%s\n' 'OpenBao local auth and host agent are already configured; no token prompt is needed.'
-  exit 0
+  if [[ "$bootstrap_mode" == initial ]]; then
+    if sudo -n grep -Fxq 'ghcrPullCredential=kv/ace/local/ghcr-pull' "$completion_marker"; then
+      printf '%s\n' 'OpenBao local auth, registry credential and host agent are already configured.'
+      exit 0
+    fi
+    printf '%s\n' 'Existing bootstrap lacks the registry credential; rerun with --add-ghcr-pull-credential.' >&2
+    exit 2
+  fi
+  printf '%s\n' 'Adding the GHCR pull credential through the idempotent OpenBao bootstrap.'
+elif [[ "$bootstrap_mode" == --add-ghcr-pull-credential ]]; then
+  printf '%s\n' 'GHCR credential add mode requires an existing healthy OpenBao bootstrap marker.' >&2
+  exit 2
 fi
 
 command -v bao >/dev/null
@@ -58,6 +76,77 @@ if [[ -z "${BAO_TOKEN:-}" ]]; then
 fi
 [[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
 export BAO_ADDR="$bao_addr" BAO_TOKEN
+
+if [[ ! -t 0 ]]; then
+  printf '%s\n' 'Run from a private local console to enter the GitHub classic PAT with read:packages through hidden input.' >&2
+  exit 2
+fi
+read -r -s -p 'GitHub classic PAT with read:packages (chris-madsen account; hidden input): ' ghcr_read_packages_token
+printf '\n'
+[[ "$ghcr_read_packages_token" =~ ^ghp_[A-Za-z0-9]{36}$ ]] \
+  || { printf '%s\n' 'Expected a GitHub classic PAT; verify read:packages scope separately.' >&2; exit 2; }
+
+ensure_ghcr_kv_value() {
+  local existing expected
+  # The PAT is passed by a shell builtin over stdin, never argv, exported
+  # environment, a temporary file or terminal output. Suppress CLI errors
+  # on this secret-bearing operation and report only a fixed diagnostic.
+  expected="$(printf '%s' "$ghcr_read_packages_token" | jq -Rsc --arg username "$ghcr_username" '{username:$username,token:.}')"
+  if existing="$(bao kv get -mount=kv -format=json ace/local/ghcr-pull 2>/dev/null | jq -ce '.data.data | {username,token}' 2>/dev/null)"; then
+    [[ "$existing" == "$expected" ]] \
+      || { printf '%s\n' 'Existing OpenBao GHCR credential differs from the entered PAT; stop for operator recovery.' >&2; exit 2; }
+  else
+    printf '%s' "$ghcr_read_packages_token" | bao kv put -cas=0 -mount=kv ace/local/ghcr-pull \
+      "username=$ghcr_username" token=- >/dev/null 2>&1 \
+      || { printf '%s\n' 'Could not create GHCR credential using CAS zero; inspect OpenBao access and existing versions.' >&2; exit 2; }
+  fi
+  unset existing expected ghcr_read_packages_token
+}
+
+write_eso_policy() {
+  cat >"$temp_root/eso-policy.hcl" <<'POLICY'
+path "kv/data/ace/local/context-rpc" {
+  capabilities = ["read"]
+}
+path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
+}
+path "kv/data/ace/local/ghcr-pull" {
+  capabilities = ["read"]
+}
+POLICY
+  bao policy write ace-local-context-read "$temp_root/eso-policy.hcl" >/dev/null
+}
+
+write_completion_marker() {
+  sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
+  printf 'schemaVersion=2\ntargetKey=local-k3s\noperator=%s\nghcrPullCredential=kv/ace/local/ghcr-pull\n' "$operator" \
+    | sudo -n tee "$completion_marker.tmp" >/dev/null
+  sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
+}
+
+finish_setup_token() {
+  local is_root
+  if ! is_root="$(bao token lookup -format=json 2>/dev/null | jq -r '.data.policies | index("root") != null' 2>/dev/null)"; then
+    printf '%s\n' 'OpenBao was configured, but setup token verification failed; verify and revoke the setup token through the reviewed recovery procedure.' >&2
+  elif [[ "$is_root" == true ]]; then
+    if ! bao token revoke -self >/dev/null 2>&1; then
+      printf '%s\n' 'OpenBao was configured, but the one-time root token could not be revoked; revoke it through the reviewed recovery procedure.' >&2
+    fi
+  fi
+  unset BAO_TOKEN
+}
+
+if [[ "$bootstrap_mode" == --add-ghcr-pull-credential ]]; then
+  # The healthy existing bootstrap already owns the KV mount and auth roles.
+  # Do not recreate host credentials, alter Kubernetes auth or restart the agent.
+  ensure_ghcr_kv_value
+  write_eso_policy
+  write_completion_marker
+  finish_setup_token
+  printf '%s\n' 'GHCR pull credential and ESO read policy configured; existing agent untouched.'
+  exit 0
+fi
 
 if [[ -e "$operator_config" || -L "$operator_config" ]]; then
   [[ -d "$operator_config" && ! -L "$operator_config" && -O "$operator_config" ]] \
@@ -101,21 +190,12 @@ bao auth list -format=json >"$auth_methods"
 if ! jq -e 'has("kubernetes/")' "$auth_methods" >/dev/null; then bao auth enable -path=kubernetes kubernetes; fi
 if ! jq -e 'has("approle/")' "$auth_methods" >/dev/null; then bao auth enable approle; fi
 
-cat >"$temp_root/eso-policy.hcl" <<'POLICY'
-path "kv/data/ace/local/context-rpc" {
-  capabilities = ["read"]
-}
-
-path "kv/data/ace/local/hermes-routing" {
-  capabilities = ["read"]
-}
-POLICY
+write_eso_policy
 cat >"$temp_root/hermes-policy.hcl" <<'POLICY'
 path "kv/data/ace/local/hermes-routing" {
   capabilities = ["read"]
 }
 POLICY
-bao policy write ace-local-context-read "$temp_root/eso-policy.hcl"
 bao policy write ace-hermes-routing-read "$temp_root/hermes-policy.hcl"
 
 sudo -n cat /var/lib/rancher/k3s/server/tls/server-ca.crt >"$temp_root/kubernetes-ca.crt"
@@ -153,6 +233,9 @@ ensure_kv_value() {
 
 ensure_kv_value ace/local/context-rpc token "$context_token"
 ensure_kv_value ace/local/hermes-routing workspace-routing-key "$workspace_key"
+
+
+ensure_ghcr_kv_value
 
 agent_role_id_credential="$config_dir/agent-role-id.cred"
 agent_secret_id_credential="$config_dir/agent-secret-id.cred"
@@ -245,18 +328,6 @@ done
   && grep -Eq '^[0-9a-f]{64}$' "$workspace_key" \
   || { printf '%s\n' 'OpenBao Agent did not render the Hermes workspace key within 30 seconds.' >&2; exit 1; }
 
-sudo -n install -o root -g root -m 600 /dev/null "$completion_marker.tmp"
-printf 'schemaVersion=1\ntargetKey=local-k3s\noperator=%s\n' "$operator" \
-  | sudo -n tee "$completion_marker.tmp" >/dev/null
-sudo -n mv -Tf "$completion_marker.tmp" "$completion_marker"
-
-token_info="$temp_root/token-lookup.json"
-if ! BAO_ADDR="$bao_addr" bao token lookup -format=json >"$token_info" 2>/dev/null; then
-  printf '%s\n' 'OpenBao was configured, but setup token verification failed; verify and revoke the setup token through the reviewed recovery procedure.' >&2
-elif jq -e '.data.policies | index("root") != null' "$token_info" >/dev/null; then
-  if ! bao token revoke -self >/dev/null; then
-    printf '%s\n' 'OpenBao was configured, but the one-time root token could not be revoked; revoke it through the reviewed recovery procedure.' >&2
-  fi
-fi
-unset BAO_TOKEN
+write_completion_marker
+finish_setup_token
 printf 'OpenBao local auth and host agent are ready for target local-k3s. No password is required at service startup.\n'
