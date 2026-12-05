@@ -8,9 +8,9 @@ readonly repository_root
 readonly action="${1:-}"
 
 case "$action" in
-  install|uninstall) ;;
+  install|uninstall|install-openbao-host|uninstall-openbao-host|bootstrap-openbao-local|install-gitops-local) ;;
   *)
-    printf '%s\n' 'Usage: bash scripts/local-environment.sh install|uninstall' >&2
+    printf '%s\n' 'Usage: bash scripts/local-environment.sh install|uninstall|install-openbao-host|uninstall-openbao-host|bootstrap-openbao-local|install-gitops-local' >&2
     exit 2
     ;;
 esac
@@ -55,6 +55,23 @@ run_manager() {
   else
     sudo -n -- "$manager" "$@"
   fi
+}
+run_openbao_manager() {
+  local operation="$1"
+  if [[ "$test_mode" == '1' ]]; then
+    ACE_OPENBAO_TEST_MODE=1 ACE_OPENBAO_TEST_ROOT="$test_root" bash "$repository_root/scripts/openbao-host-manager.sh" "$operation"
+  else
+    local manager
+    manager="$(command -v ace-openbao-host-manager 2>/dev/null || true)"
+    [[ -n "$manager" && "$manager" == /nix/store/* && -x "$manager" ]] \
+      || { printf '%s\n' 'Enter the locked Nix devShell before managing host OpenBao.' >&2; exit 2; }
+    command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 \
+      || { printf '%s\n' 'Non-interactive sudo is required for the OpenBao host unit.' >&2; exit 2; }
+    sudo -n -- "$manager" "$operation"
+  fi
+}
+run_openbao_bootstrap() {
+  bash "$repository_root/scripts/bootstrap-openbao-local.sh"
 }
 run_helm_environment() {
   KUBECONFIG="$operator_home/.config/ace/local-kubeconfig" \
@@ -154,9 +171,18 @@ uninstall_local_environment() {
   run_manager uninstall "$operator_uid" "$operator_gid" "$operator_home"
 }
 
+install_openbao_host() { run_openbao_manager install; }
+uninstall_openbao_host() { run_openbao_manager uninstall; }
+bootstrap_openbao_local() { run_openbao_bootstrap; }
+install_gitops_local() { bash "$repository_root/scripts/bootstrap-flux-local.sh"; }
+
 declare -Ar LOCAL_ENVIRONMENT_ACTIONS=(
   [install]=install_local_environment
   [uninstall]=uninstall_local_environment
+  [install-openbao-host]=install_openbao_host
+  [uninstall-openbao-host]=uninstall_openbao_host
+  [bootstrap-openbao-local]=bootstrap_openbao_local
+  [install-gitops-local]=install_gitops_local
 )
 start_sudo_timestamp_keepalive
 "${LOCAL_ENVIRONMENT_ACTIONS[$action]}"

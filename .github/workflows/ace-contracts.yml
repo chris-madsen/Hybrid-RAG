@@ -68,6 +68,8 @@ jobs:
               requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
+              scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
+                node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;
               scripts/build-bifrost-ace-plugin.sh|.github/workflows/ace-contracts.yml)
                 node=true; go=true
@@ -134,6 +136,11 @@ jobs:
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           bash test/local-environment.native-profile.sh
+      - name: Verify OpenBao host unit and idempotent credential lifecycle
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          bash test/openbao-host-unit.sh
+          bash test/openbao-host-manager.sh
 
   contracts:
     name: Focused TypeScript and contracts
@@ -181,8 +188,18 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --offline --no-audit --no-fund
           git diff --exit-code -- package.json package-lock.json
+      - name: Verify bounded deployment and retention contracts
+        if: needs.scope.outputs.local_environment == 'true'
+        run: |
+          node --test test/deployment-plan.contracts.test.mjs test/ghcr-retention.contracts.test.mjs
+          bash test/openbao-host-manager.sh
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh
+      - name: Render Flux target manifests without applying them to a cluster
+        if: github.event_name != 'pull_request'
+        run: |
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh
       - name: Install pinned native Codebase Memory code-intelligence provider
         run: |
           set -euo pipefail

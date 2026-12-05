@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "strategies": {
+    "flux-kustomize": {
+      "kind": "flux-kustomize"
+    }
+  },
+  "targets": {
+    "local-k3s": {
+      "strategy": "flux-kustomize",
+      "clusterPath": "infra/k8s/flux/clusters/local-k3s",
+      "infrastructurePath": "infra/k8s/flux/infrastructure/local-k3s",
+      "secretsPath": "infra/k8s/flux/secrets/local-k3s",
+      "workloadPath": "infra/k8s/ace-local",
+      "digestFile": "infra/k8s/flux/clusters/local-k3s/apps.yaml",
+      "imageDigestVariables": {
+        "ace": "ACE_IMAGE_DIGEST",
+        "bifrost": "BIFROST_IMAGE_DIGEST"
+      },
+      "platform": "linux/amd64",
+      "workspaceAccess": "read-only-host-path",
+      "openbaoApiAddress": "http://127.0.0.1:8200",
+      "kubernetesApiAddress": "https://127.0.0.1:6443"
+    }
+  }
+}

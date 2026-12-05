@@ -188,6 +188,20 @@ test('ACE Bifrost sidecar mounts linked-worktree Git metadata read-only', () => 
   assert.match(values, /- name: ACE_ALLOWED_ROOTS\n\s+value: "\$\{ACE_LOCAL_WORKSPACE_CONTAINER_ROOT\}"/u);
 });
 
+test('local and Flux strategies share explicit Bifrost and ACE image repository inputs', () => {
+  const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
+  const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+
+  assert.match(values, /repository: "\$\{ACE_BIFROST_IMAGE_REPOSITORY\}"/u);
+  assert.match(values, /pullPolicy: "\$\{ACE_IMAGE_PULL_POLICY\}"/u);
+  assert.match(values, /image: "\$\{ACE_ACE_IMAGE_REPOSITORY\}:\$\{ACE_LOCAL_IMAGE_TAG\}"/u);
+  assert.equal((values.match(/imagePullPolicy: "\$\{ACE_IMAGE_PULL_POLICY\}"/gu) ?? []).length, 2);
+  assert.match(installer, /ACE_BIFROST_IMAGE_REPOSITORY=['"]ace-local\/bifrost-subscriber['"]/u);
+  assert.match(installer, /ACE_ACE_IMAGE_REPOSITORY=['"]ace-local\/ace['"]/u);
+  assert.match(installer, /ACE_IMAGE_PULL_POLICY=Never/u);
+  assert.match(installer, /envsubst "[^"\n]*ACE_BIFROST_IMAGE_REPOSITORY[^"\n]*ACE_ACE_IMAGE_REPOSITORY[^"\n]*ACE_IMAGE_PULL_POLICY/u);
+});
+
 test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () => {
   const valuesRoot = join(repositoryRoot, 'infra', 'k8s', 'ace-local');
   const falkordb = readFileSync(join(valuesRoot, 'falkordb-values.yaml'), 'utf8');
@@ -500,7 +514,9 @@ test('local k3s deploys pinned Bifrost and an internal loopback ACE sidecar with
   assert.doesNotMatch(localHelm, /delete pvc/u);
   assert.match(statePvc, /retain:\s*true/u);
   assert.match(imageBuilder, /ctr --namespace k8s\.io images import/u);
-  assert.match(imageBuilder, /node:22\.23\.5-bookworm-slim@sha256:/u);
+  const nodeImageRef = readFileSync(join(repositoryRoot, 'infra', 'release', 'ace-node-image.ref'), 'utf8').trim();
+  assert.match(nodeImageRef, /^node:22\.23\.5-bookworm-slim@sha256:[a-f0-9]{64}$/u);
+  assert.match(imageBuilder, /infra\/release\/ace-node-image\.ref/u);
   assert.match(bifrostPin.stdout, /039f8964b3b8312170fbeb01d6fcbf7a556cdccd/u);
 });
 
@@ -581,6 +597,10 @@ test('native workspace trust is an explicit fail-closed Helm input', () => {
 test('local Bifröst egress settings default closed and render only explicit allowlists', () => {
   const values = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'bifrost-values.yaml.in'), 'utf8');
   const installer = readFileSync(join(repositoryRoot, 'scripts', 'local-helm-environment.sh'), 'utf8');
+  const sharedPolicy = readFileSync(join(repositoryRoot, 'scripts', 'local-context-policy.sh'), 'utf8');
+  const flux = readFileSync(join(repositoryRoot, 'scripts', 'bootstrap-flux-local.sh'), 'utf8');
+  assert.match(installer, /source .*local-context-policy\.sh[\s\S]*load_local_context_policy/u);
+  assert.match(flux, /source .*local-context-policy\.sh[\s\S]*load_local_context_policy/u);
   const variables = [
     'ACE_CONTEXT_EXTERNAL_LLM_OPT_IN',
     'ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON',
@@ -589,17 +609,19 @@ test('local Bifröst egress settings default closed and render only explicit all
     'ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON',
     'ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON',
   ];
-  assert.ok(installer.includes('ACE_CONTEXT_EXTERNAL_LLM_OPT_IN:-false'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON:-[]'));
-  assert.ok(installer.includes('context_allowed_llm_models_json="${ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON:-}"'));
-  assert.ok(installer.includes("context_allowed_llm_models_json='{}'"));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON:-[]'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON:-[]'));
-  assert.ok(installer.includes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]'));
-  assert.match(installer, /ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON[\s\S]*jq -e/u);
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_EXTERNAL_LLM_OPT_IN:-false'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('context_allowed_llm_models_json="${ACE_CONTEXT_ALLOWED_LLM_MODELS_BY_PROVIDER_JSON:-}"'));
+  assert.ok(sharedPolicy.includes("context_allowed_llm_models_json='{}'"));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_DESTINATIONS_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_DATA_CLASSES_JSON:-[]'));
+  assert.ok(sharedPolicy.includes('ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON:-[]'));
+  assert.match(sharedPolicy, /ACE_CONTEXT_ALLOWED_LLM_PROVIDERS_JSON[\s\S]*jq -e/u);
   assert.match(installer, /envsubst[\s\S]*ACE_CONTEXT_ALLOWED_LLM_STREAMING_ROUTES_JSON/u);
   const sidecar = values.slice(values.indexOf('extraContainers:'));
   for (const name of variables) {
+    assert.ok(flux.includes('--from-literal="' + name + '='),
+      'Flux target must supply ' + name);
     assert.match(sidecar, new RegExp(`name: ${name}\\n\\s+value: "\\$\\{${name}\\}"`, 'u'),
       `the ACE context sidecar must receive ${name}`);
   }

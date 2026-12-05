@@ -6,6 +6,11 @@ infrastructure-as-code source of truth for the development toolchain, the
 ACE-owned k3s service, Helm lifecycle, in-cluster BuildKit image builder, and
 local lifecycle manager.
 
+For Flux-based continuous deployment, host-level OpenBao and first-time
+adoption of an existing local cluster, use the separate [GitOps deployment
+runbook](gitops-deployment.md). Nix still owns host bootstrap; Flux owns
+Kubernetes workloads after adoption.
+
 The local install verifies Graphiti Core 0.32.1, deploys FalkorDB with
 persistent storage, and installs the pinned upstream Bifrost chart with ACE
 context RPC as a loopback sidecar. It also builds and imports the pinned Harbor

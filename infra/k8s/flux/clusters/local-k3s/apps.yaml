@@ -1,0 +1,31 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ace-local-apps
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 15m
+  path: ./infra/k8s/ace-local
+  prune: true
+  wait: true
+  dependsOn:
+    - name: ace-local-secrets
+  sourceRef:
+    kind: GitRepository
+    name: hybrid-rag
+  targetNamespace: ace-local
+  postBuild:
+    substitute:
+      ACE_LOCAL_IMAGE_TAG: flux-managed
+      ACE_ACE_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-ace
+      ACE_BIFROST_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-bifrost
+      ACE_IMAGE_PULL_POLICY: IfNotPresent
+      ACE_IMAGE_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      BIFROST_IMAGE_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      ACE_IMAGE_SOURCE_SHA: "0000000000000000000000000000000000000000"
+      BIFROST_IMAGE_SOURCE_SHA: "0000000000000000000000000000000000000000"
+    substituteFrom:
+      - kind: ConfigMap
+        name: ace-local-target

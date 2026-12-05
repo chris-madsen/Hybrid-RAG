@@ -37,6 +37,8 @@ Do not run `npm ci` repeatedly inside an already-installed development workspace
 
 For the pinned Ubuntu/WSL toolchain, ACE/Bifrost k3s deployment, Graphiti Core/FalkorDB setup, and native BuildKit OCI packaging (no Docker/Podman host prerequisite), follow the [local Ubuntu Nix runbook](local-ubuntu-nix.md). It separates temporary-root contracts from real host acceptance and documents the PVC and k3s data retained by uninstall.
 
+For host OpenBao, selective GHCR publication, GitHub App digest promotion and Flux adoption of the local k3s target, follow the [pull-based GitOps runbook](gitops-deployment.md). It does not expose a cluster credential to CI; live OpenBao recovery and Flux adoption remain separate acceptance checks.
+
 ## Affected-test selection
 
 `scripts/run-affected-tests.mjs`:

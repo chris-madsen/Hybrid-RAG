@@ -1,10 +1,10 @@
 SHELL := bash
 .DEFAULT_GOAL := help
 ACE_IMAGE_TAG ?= ace:local
-ACE_NODE_IMAGE ?= node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ACE_NODE_IMAGE ?= $(shell cat infra/release/ace-node-image.ref)
 NIX ?= $(shell command -v nix 2>/dev/null || printf '/nix/var/nix/profiles/default/bin/nix')
 
-.PHONY: help install install-local uninstall-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight paired-harbor-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
+.PHONY: help install install-local uninstall-local install-openbao-host uninstall-openbao-host bootstrap-openbao-local install-gitops-local local-forward install-python-providers check lint lint-ts lint-rust probe-providers verify build test feedback-preflight paired-harbor-preflight acquire-repobench-r convert-repobench-r resolve-repobench-r harbor-task-identities freeze-feedback-tasks adapt-repobench-r collect-feedback-loop report-feedback-summary report-harbor-retrieval ace-image clean
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -18,6 +18,18 @@ install-local: ## Install local Python tools, k3s, FalkorDB and the ACE/Bifrost 
 
 uninstall-local: ## Remove ACE Helm releases and units while preserving k3s and local PVC data
 	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall
+
+install-openbao-host: ## Install the host OpenBao systemd service with an encrypted static seal credential
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install-openbao-host
+
+uninstall-openbao-host: ## Remove the OpenBao service while preserving its encrypted seal credential and data
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh uninstall-openbao-host
+
+bootstrap-openbao-local: ## Configure local OpenBao KV, Kubernetes auth, and the passwordless Hermes host agent
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh bootstrap-openbao-local
+
+install-gitops-local: ## Bootstrap Flux for the selected local-k3s deployment strategy after image digests are promoted
+	NIX_BIN="$(NIX)" bash scripts/local-environment-entrypoint.sh install-gitops-local
 
 .PHONY: enable-hermes-workspaces
 enable-hermes-workspaces: ## Enable native Hermes worktree routing in the installed pinned Hermes profile

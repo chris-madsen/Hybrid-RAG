@@ -1,8 +1,8 @@
 replicaCount: 1
 image:
-  repository: ace-local/bifrost-subscriber
+  repository: "${ACE_BIFROST_IMAGE_REPOSITORY}"
   tag: "${ACE_LOCAL_IMAGE_TAG}"
-  pullPolicy: Never
+  pullPolicy: "${ACE_IMAGE_PULL_POLICY}"
 service:
   type: ClusterIP
   port: 8080
@@ -79,8 +79,8 @@ securityContext:
   runAsNonRoot: true
 initContainers:
   - name: ace-state-permissions
-    image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
-    imagePullPolicy: Never
+    image: "${ACE_ACE_IMAGE_REPOSITORY}:${ACE_LOCAL_IMAGE_TAG}"
+    imagePullPolicy: "${ACE_IMAGE_PULL_POLICY}"
     command:
       - /bin/sh
       - -ec
@@ -122,8 +122,8 @@ initContainers:
         memory: 64Mi
 extraContainers:
   - name: ace-context
-    image: "ace-local/ace:${ACE_LOCAL_IMAGE_TAG}"
-    imagePullPolicy: Never
+    image: "${ACE_ACE_IMAGE_REPOSITORY}:${ACE_LOCAL_IMAGE_TAG}"
+    imagePullPolicy: "${ACE_IMAGE_PULL_POLICY}"
     command:
       - /bin/sh
       - -ec
