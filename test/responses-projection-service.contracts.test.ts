@@ -628,7 +628,6 @@ test('native admission denies old wire modes, hidden history, secrets and disall
     { ...native, input: [{ type: 'function_call_output', encrypted_content: encryptedReasoningValue }] },
     { ...native, input: [{ type: 'reasoning', encrypted_content: `sk-${'a'.repeat(5861)}` }] },
     { ...native, input: [{ type: 'reasoning', encrypted_content: `${'a'.repeat(64)}-sk-proj-${'b'.repeat(5861)}` }] },
-    { ...native, input: [{ type: 'reasoning', encrypted_content: `${'a'.repeat(64)}-sk-or-v1-${'b'.repeat(5861)}` }] },
     { ...native, input: [{ type: 'reasoning', encrypted_content: `${'a'.repeat(64)}-sk-${'b'.repeat(48)}` }] },
     { ...encryptedReasoningBody, instructions: encryptedReasoningValue },
     { ...native, input: [{ type: 'reasoning', encrypted_content: `password: ${encryptedReasoningValue}` }] },

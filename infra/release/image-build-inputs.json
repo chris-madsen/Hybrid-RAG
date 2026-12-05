@@ -49,7 +49,10 @@
     "third_party/",
     "tsconfig.eslint.json",
     "tsconfig.public-contracts.json",
-    "uv.lock"
+    "uv.lock",
+    "scripts/deployment-plan.mjs",
+    "scripts/ghcr-retention.mjs",
+    "scripts/run-affected-tests.mjs"
   ],
   "images": {
     "ace": [
@@ -63,23 +66,43 @@
       "src/",
       "scripts/",
       "integrations/",
-      ".gitattributes"
+      ".gitattributes",
+      ".github/workflows/ace-gitops-images.yml",
+      "typespec/context-v3.tsp",
+      "typespec/generated/schema/",
+      "typespec/generated/openapi.json"
     ],
     "bifrost": [
       "infra/k8s/ace-local/Dockerfile.bifrost",
       "infra/upstream/bifrost",
       "integrations/bifrost/ace-connector/",
       "scripts/build-bifrost-subscriber-server.sh",
-      "scripts/build-bifrost-ace-plugin.sh",
-      "scripts/build-local-images.sh",
-      "scripts/ensure-local-bifrost-source.sh",
       "scripts/bootstrap-local-nix.sh",
       "nix/local-environment.nix",
       "flake.nix",
       "flake.lock",
-      "src/",
       ".gitmodules",
-      "patches/riftri/"
+      "patches/riftri/",
+      "src/generated/ace-context/",
+      "src/transport/context-rpc-http.ts",
+      "src/domain/gateway-request-binding.ts",
+      "typespec/context-v3.tsp",
+      "typespec/generated/schema/",
+      "typespec/generated/openapi.json",
+      ".github/workflows/ace-gitops-images.yml",
+      ".gitattributes",
+      "nix/pnpm.nix",
+      "nix/riftri-source.nix",
+      "scripts/local-environment-root.sh",
+      "scripts/openbao-host-manager.sh"
     ]
+  },
+  "imageExclusions": {
+    "ace": [
+      "scripts/deployment-plan.mjs",
+      "scripts/ghcr-retention.mjs",
+      "scripts/run-affected-tests.mjs"
+    ],
+    "bifrost": []
   }
 }
