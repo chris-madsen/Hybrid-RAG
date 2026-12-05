@@ -48,6 +48,8 @@ def main():
     parser.add_argument("--source", type=Path, help="Pinned Hermes install directory")
     parser.add_argument("--native-cbm", type=Path,
                         help="Explicitly activate the original pinned CBM in this Hermes profile")
+    parser.add_argument("--managed-worktree", type=Path,
+                        help="Bind an existing dedicated native CBM profile to one registered phase checkout")
     parser.add_argument("--pnpm-archive", type=Path, help="Local copy of the exact pinned pnpm distribution (offline bootstrap)")
     parser.add_argument("--terminal-backend", choices=("docker", "local", "k3s-task-shell"),
                         help="Native terminal execution; inherits the configured backend, otherwise defaults to docker for --native-cbm")
@@ -66,7 +68,7 @@ def main():
         if match is None:
             raise RuntimeError("Cannot establish the Hermes installation directory")
         source = Path(match.group(1))
-    source = plugin.verify_source(source)
+    source = plugin.verify_source(source, require_guard=args.managed_worktree is not None)
     if args.verify_source:
         print("Pinned Hermes execution seams verified")
         return
@@ -83,6 +85,8 @@ def main():
             arguments += ["--terminal-backend", args.terminal_backend]
         if args.pnpm_archive:
             arguments += ["--pnpm-archive", str(args.pnpm_archive.resolve(strict=True))]
+        if args.managed_worktree:
+            arguments += ["--managed-worktree", str(args.managed_worktree)]
         os.execvpe(command[0], arguments, os.environ)
     sys.path.insert(0, str(source))
     from hermes_cli.config import load_config_readonly, remove_env_value, save_config, save_env_value
@@ -126,6 +130,25 @@ def main():
         raise RuntimeError("Set ACE_LOCAL_WORKSPACE_ID when overriding the workspace root")
     if Path(plugin.git(workspace_root, "rev-parse", "--show-toplevel").strip()).resolve(strict=True) != workspace_root:
         raise RuntimeError("ACE_LOCAL_WORKSPACE_ROOT must name a Git checkout root")
+    managed = None
+    if args.managed_worktree:
+        if not args.native_cbm or terminal_backend not in {"local", "docker"}:
+            raise RuntimeError("Managed worktrees require explicit native CBM and a supported writable backend")
+        checkout = args.managed_worktree
+        if not checkout.is_absolute() or checkout.resolve(strict=True) != checkout:
+            raise RuntimeError("Managed worktree must be a canonical absolute path")
+        branch = plugin.git(checkout, "symbolic-ref", "--short", "HEAD").strip()
+        plugin.managed_checkout_selector(workspace_root, str(checkout), branch)
+        if home.resolve(strict=True).is_relative_to(workspace_root):
+            raise RuntimeError("Managed profile must be outside the repository")
+        managed = {"workspace": str(checkout), "branch": branch}
+    existing_binding = home / "plugins" / "ace-workspace-routing" / "binding.json"
+    if existing_binding.exists() or existing_binding.is_symlink():
+        if existing_binding.is_symlink() or not existing_binding.is_file():
+            raise RuntimeError("Unsafe existing Hermes workspace binding")
+        previous_binding = json.loads(existing_binding.read_text())
+        if previous_binding.get("managed") != managed:
+            raise RuntimeError("Refusing to repurpose an existing Hermes profile; select a dedicated profile")
     task_binding = None
     if terminal_backend == "k3s-task-shell":
         remote_root = os.environ.get("ACE_AGENT_TASK_SHELL_CWD", "")
@@ -146,6 +169,8 @@ def main():
     if args.native_cbm:
         bootstrap = plugin.load_native_bootstrap()
         binary = bootstrap.verify_binary(args.native_cbm)
+        if managed is not None:
+            bootstrap.managed_storage(home, Path(managed["workspace"]), create=True)
     # Native plugin installation into the active profile; never rewrite Hermes.
     destination = home / "plugins" / "ace-workspace-routing"
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
@@ -161,7 +186,11 @@ def main():
     if args.native_cbm:
         if terminal_backend not in {"local", "docker", "k3s-task-shell"}:
             raise RuntimeError("Native CBM requires a supported Hermes terminal backend")
-        bootstrap.activate_shared_profile(binary, home, workspace_root)
+        if managed is None:
+            bootstrap.activate_shared_profile(binary, home, workspace_root)
+        else:
+            bootstrap.activate_managed_profile(binary, home, Path(managed["workspace"]))
+            binding["managed"] = managed
         binding["nativeCbmBinary"] = str(binary)
     else:
         existing = destination / "binding.json"

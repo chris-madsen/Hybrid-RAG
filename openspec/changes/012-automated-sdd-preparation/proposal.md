@@ -1,5 +1,7 @@
 # Proposal
 
+> **Execution policy supersession (2026-12-05):** this record preserves the original one-agent SDD preparation scope and evidence. The owner-selected parallel-first policy now governs execution: qualified native workers may research or review disjoint scopes with one canonical requirements owner; no competing executor, tracker or duplicate specification. The planning-only boundary, original evidence and SDD-001–008 acceptance remain unchanged.
+
 ## Why
 
 The approved Matt Pocock helpers and OpenSpec skills are already vendored, but ACE has no single supported planning entrypoint that predictably routes Research → bounded discovery → requirement synthesis → canonical OpenSpec authoring → G02 review. File discovery does not prove actual agent invocation.
