@@ -21,7 +21,7 @@ class PolicyTest(unittest.TestCase):
     def setUp(self):
         self.events = []
         self.down = False
-        self.policy = module.CbmFirstPolicy("control", self.events.append, lambda _: self.down)
+        self.policy = module.CbmFirstPolicy("control", self.events.append, lambda *_: self.down)
         self.policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
         self.policy.open_turn("s-right", "t-right", "turn-1", "p-right", "/right")
 
@@ -86,7 +86,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(self.events[-1]["outcome"], "fallback_unqualified_after_redirect")
 
     def test_observe_and_no_shell_parser(self):
-        policy = module.CbmFirstPolicy("observe", self.events.append, lambda _: False)
+        policy = module.CbmFirstPolicy("observe", self.events.append, lambda *_: False)
         policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
         self.assertIsNone(policy.before("search_files", BROAD, **self.ids()))
         self.assertIn("would_block", [x["outcome"] for x in self.events])
@@ -139,7 +139,7 @@ class PolicyTest(unittest.TestCase):
         self.assertFalse(self.blocked())
 
     def test_outage_observer_error_is_not_credit(self):
-        def broken(_):
+        def broken(*_):
             raise RuntimeError("private diagnostic")
         policy = module.CbmFirstPolicy("control", self.events.append, broken)
         policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
@@ -167,7 +167,7 @@ class PolicyTest(unittest.TestCase):
     def test_observer_failure_and_inflight_close_are_explicit(self):
         def broken(_):
             raise RuntimeError("private diagnostic")
-        policy = module.CbmFirstPolicy("control", broken, lambda _: False)
+        policy = module.CbmFirstPolicy("control", broken, lambda *_: False)
         policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
         self.assertEqual(policy.before("search_files", BROAD, **self.ids("broad"))["action"], "block")
         policy.before(SEARCH, NATIVE, **self.ids("pending"))
@@ -182,6 +182,39 @@ class PolicyTest(unittest.TestCase):
             self.start(call)
             self.finish(call, status=status)
         self.assertTrue(self.blocked())
+
+    def test_outage_observer_binds_full_turn_not_just_project(self):
+        observations = []
+        def down(*identity):
+            observations.append(identity)
+            return identity[0] == "s-left"
+        policy = module.CbmFirstPolicy("control", self.events.append, down)
+        policy.open_turn("s-left", "t-left", "turn-1", "same-name", "/left")
+        policy.open_turn("s-right", "t-right", "turn-1", "same-name", "/right")
+        self.assertIsNone(policy.before("search_files", BROAD, **self.ids("a")))
+        self.assertEqual(policy.before("search_files", BROAD, **self.ids("b", "right"))["action"], "block")
+        self.assertEqual(observations, [
+            ("s-left", "t-left", "turn-1", "same-name"),
+            ("s-right", "t-right", "turn-1", "same-name")])
+        self.assertEqual(self.events[-1]["api_request_id"], "api-default")
+
+    def test_mismatched_post_marks_local_observation_incomplete(self):
+        self.start("changed")
+        self.finish("changed", {**NATIVE, "name_pattern": "changed"})
+        summary = self.policy.close_turn("s-left", "t-left", "turn-1")
+        self.assertFalse(summary["observation_complete"])
+        self.assertFalse(summary["native_attempt_observed"])
+        self.assertEqual(summary["pending_calls"], 0)
+
+    def test_successful_observation_and_no_payload_retention(self):
+        self.start(args={**NATIVE, "name_pattern": "private-symbol"})
+        self.finish(args={**NATIVE, "name_pattern": "private-symbol"})
+        summary = self.policy.close_turn("s-left", "t-left", "turn-1")
+        self.assertTrue(summary["observation_complete"])
+        self.assertTrue(summary["native_attempt_observed"])
+        self.assertNotIn("private-symbol", json.dumps(self.events))
+        self.assertNotIn("private-symbol", json.dumps(summary))
+        self.assertNotIn("p-left", json.dumps(self.events))
 
 
 if __name__ == "__main__":

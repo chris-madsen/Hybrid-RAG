@@ -137,6 +137,12 @@ class CbmFirstPolicy:
     not proof of relevance, actual executed source, or coverage. At most one
     broad-search redirect per turn; an unqualified fallback is measured as
     such, never relabeled a successful native attempt.
+
+    Host contract: use fresh native turn identities; call close_turn in finally.
+    Both callbacks are trusted, synchronous, bounded and non-reentrant. The
+    connection observer receives session/task/turn/project, not an ambiguous
+    project name alone; it must not perform remote I/O. The close summary is
+    local hook consistency evidence only; join it with native dispatch traces.
     """
 
     def __init__(self, mode, emit, transport_unavailable):
@@ -177,22 +183,28 @@ class CbmFirstPolicy:
             ctx.register_hook("post_tool_call", self.after),
         )
 
-    def _down(self, scope, key, call_id):
+    def _down(self, scope, key, call_id, api_request_id):
         # The observer is supplied by the trusted host for this exact bound
         # project/connection. An unavailable observer is not a native outage.
         try:
-            return self.transport_unavailable(scope["project"]) is True
+            return self.transport_unavailable(*key, scope["project"]) is True
         except Exception:
-            self._event(key, call_id, "transport_observation_unknown")
+            self._event(key, call_id, "transport_observation_unknown", api_request_id)
             return False
 
-    def _event(self, key, call_id, outcome):
+    def _event(self, key, call_id, outcome, api_request_id=""):
         # No tool arguments, content, source path or raw errors are retained.
+        scope = self._turns.get(key)
+        if scope is not None and outcome in (
+                "unclassified_call", "ambiguous_native_call", "uncontrolled_native_outcome",
+                "transport_observation_unknown"):
+            scope["observation_failed"] = True
         try:
             self.emit({"session_id": key[0] if key else None,
                        "task_id": key[1] if key else None,
                        "turn_id": key[2] if key else None,
                        "tool_call_id": call_id if isinstance(call_id, str) and call_id else None,
+                       "api_request_id": api_request_id if isinstance(api_request_id, str) and api_request_id else None,
                        "mode": self.mode, "outcome": outcome})
         except Exception:
             # Observation is not admission. Missing telemetry disqualifies a
@@ -207,10 +219,10 @@ class CbmFirstPolicy:
         with self._lock:
             scope = self._turns.get(key)
             if scope is None:
-                self._event(key, tool_call_id, "unbound")
+                self._event(key, tool_call_id, "unbound", api_request_id)
                 return None
             if not isinstance(tool_name, str) or not isinstance(args, dict):
-                self._event(key, tool_call_id, "unclassified_call")
+                self._event(key, tool_call_id, "unclassified_call", api_request_id)
                 return None
             valid_id = isinstance(tool_call_id, str) and bool(tool_call_id)
             fresh = valid_id and tool_call_id not in scope["seen"]
@@ -219,7 +231,7 @@ class CbmFirstPolicy:
                 if not fresh:
                     scope["pending"].pop(tool_call_id, None)
             if tool_name.startswith(_PREFIX) and "project" in args and args["project"] != scope["project"]:
-                self._event(key, tool_call_id, "foreign_project")
+                self._event(key, tool_call_id, "foreign_project", api_request_id)
                 if self.mode == "control":
                     return {"action": "block", "message": "Native discovery must use the bound project."}
                 return None
@@ -228,30 +240,30 @@ class CbmFirstPolicy:
                 if fresh and identity is not None and isinstance(api_request_id, str) and api_request_id:
                     scope["pending"][tool_call_id] = (tool_name, identity, api_request_id)
                 else:
-                    self._event(key, tool_call_id, "ambiguous_native_call")
+                    self._event(key, tool_call_id, "ambiguous_native_call", api_request_id)
                 return None
             if tool_name in _UNKNOWN_SURFACES:
-                self._event(key, tool_call_id, "uncontrolled_surface")
+                self._event(key, tool_call_id, "uncontrolled_surface", api_request_id)
                 return None
             if not _broad_source_search(tool_name, args, scope["root"]):
                 return None
             if scope["credit"] == "native_attempt":
-                self._event(key, tool_call_id, "fallback_native_attempt")
+                self._event(key, tool_call_id, "fallback_native_attempt", api_request_id)
                 return None
-            if self._down(scope, key, tool_call_id):
+            if self._down(scope, key, tool_call_id, api_request_id):
                 # Before dispatch is important: an absent native tool cannot
                 # generate a post hook to report a connection failure.
-                self._event(key, tool_call_id, "fallback_technical_unavailable")
+                self._event(key, tool_call_id, "fallback_technical_unavailable", api_request_id)
                 return None
             if not fresh or not isinstance(api_request_id, str) or not api_request_id:
-                self._event(key, tool_call_id, "uncontrolled_surface")
+                self._event(key, tool_call_id, "uncontrolled_surface", api_request_id)
                 return None
             if scope["redirected"]:
-                self._event(key, tool_call_id, "fallback_unqualified_after_redirect")
+                self._event(key, tool_call_id, "fallback_unqualified_after_redirect", api_request_id)
                 return None
             scope["redirected"] = True
             self._event(key, tool_call_id,
-                        "blocked_before_native_attempt" if self.mode == "control" else "would_block")
+                        "blocked_before_native_attempt" if self.mode == "control" else "would_block", api_request_id)
             if self.mode == "control":
                 return {"action": "block", "message":
                         "Try a relevant native CBM discovery operation for the bound project. "
@@ -267,22 +279,24 @@ class CbmFirstPolicy:
             if scope is None:
                 return
             if not isinstance(tool_call_id, str) or not tool_call_id:
-                self._event(key, tool_call_id, "uncontrolled_native_outcome")
+                self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             pending = scope["pending"].pop(tool_call_id, None)
             if not isinstance(tool_name, str) or not isinstance(args, dict) or not _native_discovery(tool_name, args):
+                if pending is not None:
+                    self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             identity = _identity(args)
             if (identity is None or pending != (tool_name, identity, api_request_id)
                     or args.get("project") != scope["project"]):
-                self._event(key, tool_call_id, "uncontrolled_native_outcome")
+                self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             if status == "ok" and _successful_payload(tool_name, result):
                 scope["credit"] = "native_attempt"
-                self._event(key, tool_call_id, "native_attempt")
-            elif status == "error" and self._down(scope, key, tool_call_id):
+                self._event(key, tool_call_id, "native_attempt", api_request_id)
+            elif status == "error" and self._down(scope, key, tool_call_id, api_request_id):
                 # Never turn transient connection state into permanent credit.
                 # A subsequent broad call observes current transport state.
-                self._event(key, tool_call_id, "technical_unavailable")
+                self._event(key, tool_call_id, "technical_unavailable", api_request_id)
             else:
-                self._event(key, tool_call_id, "native_failed_unclassified")
+                self._event(key, tool_call_id, "native_failed_unclassified", api_request_id)
