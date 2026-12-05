@@ -85,6 +85,7 @@ def _result_shape(name, value):
         has = value.__contains__
         count = lambda key: type(value.get(key)) is int and value[key] >= 0
         flag = lambda key: type(value.get(key)) is bool
+        table = lambda key: isinstance(value.get(key), list)
     elif isinstance(value, str) and value.strip():
         # Top-level tree headers only; don't interpret embedded source lines.
         headers = set(re.findall(r"^([a-z][a-z0-9_]*)(?:\[[^\r\n]*?\])?\s*:", value, re.M))
@@ -93,18 +94,26 @@ def _result_shape(name, value):
         has = headers.__contains__
         count = lambda key: re.search(r"^" + key + r":[ \t]*[0-9]+[ \t]*$", value, re.M) is not None
         flag = lambda key: re.search(r"^" + key + r":[ \t]*(?:true|false)[ \t]*$", value, re.M) is not None
+        table = lambda key: re.search(r"^" + key + r":[ \t]*[0-9]+(?:[ \t]+\(cols:[^\r\n]*\))?[ \t]*$", value, re.M) is not None
     else:
         return False
     if name == "search_graph":
         return count("total") and count("returned") and flag("has_more")
     if name == "search_code":
-        return has("results") and any(has(k) for k in ("total", "count", "returned", "has_more", "total_matches"))
+        # The pinned renderer uses rows/cols or files in JSON, results in
+        # tree, and no table at all in the output-budget floor. The native
+        # summary fields are common to all these successful attempt shapes.
+        return (count("total_results") and count("raw_match_count")
+                and count("result_offset") and count("results_returned")
+                and flag("has_more"))
     if name == "trace_path":
         return has("function") and (count("callers_total") or count("callees_total"))
     if name == "get_architecture":
         return has("project") and count("total_nodes") and count("total_edges")
     if name == "query_graph":
-        return has("rows") and any(has(k) for k in ("cols", "columns", "total", "has_more"))
+        # A compact table is `rows: N  (cols: ...)`; the budget floor
+        # deliberately emits just `rows: 0`. Both include these counters.
+        return table("rows") and count("returned") and count("total") and flag("has_more")
     return False
 
 
@@ -226,6 +235,9 @@ class CbmFirstPolicy:
                 return None
             valid_id = isinstance(tool_call_id, str) and bool(tool_call_id)
             fresh = valid_id and tool_call_id not in scope["seen"]
+            valid_request = isinstance(api_request_id, str) and bool(api_request_id)
+            if not fresh or not valid_request:
+                scope["observation_failed"] = True
             if valid_id:
                 scope["seen"].add(tool_call_id)
                 if not fresh:
@@ -237,10 +249,13 @@ class CbmFirstPolicy:
                 return None
             if _native_discovery(tool_name, args) and args.get("project") == scope["project"]:
                 identity = _identity(args)
-                if fresh and identity is not None and isinstance(api_request_id, str) and api_request_id:
+                if fresh and identity is not None and valid_request:
                     scope["pending"][tool_call_id] = (tool_name, identity, api_request_id)
                 else:
                     self._event(key, tool_call_id, "ambiguous_native_call", api_request_id)
+                return None
+            if not fresh or not valid_request:
+                self._event(key, tool_call_id, "unclassified_call", api_request_id)
                 return None
             if tool_name in _UNKNOWN_SURFACES:
                 self._event(key, tool_call_id, "uncontrolled_surface", api_request_id)
@@ -254,9 +269,6 @@ class CbmFirstPolicy:
                 # Before dispatch is important: an absent native tool cannot
                 # generate a post hook to report a connection failure.
                 self._event(key, tool_call_id, "fallback_technical_unavailable", api_request_id)
-                return None
-            if not fresh or not isinstance(api_request_id, str) or not api_request_id:
-                self._event(key, tool_call_id, "uncontrolled_surface", api_request_id)
                 return None
             if scope["redirected"]:
                 self._event(key, tool_call_id, "fallback_unqualified_after_redirect", api_request_id)
