@@ -561,7 +561,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             agent, effective_task_id=task_id, turn_id="turn-" + task_id,
             original_user_message=user_message, messages=[], conversation_history=None,
         )
-        client = SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex")
+        client = auxiliary_client.CodexAuxiliaryClient(SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
         return {"context": context, "headers": auxiliary_client._relay_sync_completion(
             client, {"extra_headers": {}})}
 
