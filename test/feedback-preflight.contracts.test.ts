@@ -470,6 +470,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
           readonly scope: string;
           readonly status: string;
           readonly checks: Readonly<Record<string, { readonly status: string }>>;
+          readonly runtime?: unknown;
         },
         summary: JSON.parse(result.stdout.trim().split(/\\r?\\n/u).at(-1) ?? '{}') as {
           readonly blocked: readonly string[];
@@ -516,8 +517,61 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     assert.equal(invalid.manifest.checks.taskVerifier?.status, 'not_ready');
     assert.ok(invalid.summary.blocked.includes('taskVerifier'));
 
+    const validJob = join(temporary, 'matched-hermes-job.json');
+    const bifrostEndpointSha256 = 'a'.repeat(64);
+    await writeFile(validJob, JSON.stringify({
+      tasks: [{ path: '/frozen/native-cbm-task' }],
+      agents: [{
+        import_path: feedbackHermesAgentImportPath,
+        model_name: 'openai-codex/gpt-6-luna',
+        kwargs: {
+          version: feedbackHermesVersion,
+          reasoning_effort: 'high',
+          bifrost_endpoint_sha256: bifrostEndpointSha256,
+          ace_context_enabled: false,
+        },
+      }],
+      n_concurrent_trials: 1,
+      n_attempts: 1,
+    }));
+    const treatmentManifest = join(temporary, 'cbm-treatments.json');
+    const sha256 = (character: string) => character.repeat(64);
+    await writeFile(treatmentManifest, JSON.stringify({
+      schemaVersion: 1,
+      baseline: {
+        schemaVersion: 1,
+        arm: 'baseline',
+        sharedRuntimeSha256: sha256('1'),
+        profileConfigSha256: sha256('2'),
+        nativeCbm: null,
+      },
+      originalNativeCbm: {
+        schemaVersion: 1,
+        arm: 'original-native-cbm',
+        sharedRuntimeSha256: sha256('1'),
+        profileConfigSha256: sha256('3'),
+        nativeCbm: {
+          binarySha256: sha256('4'),
+          skillSha256: sha256('5'),
+          hookSha256: sha256('6'),
+          toolIds: ['cbm.search_graph'],
+        },
+      },
+    }));
+    const treatmentOutput = join(temporary, 'treatment-output');
+    const treatment = await readResult(invoke('paired-harbor-benchmark', treatmentOutput, [
+      '--native-job', validJob,
+      '--ace-job', validJob,
+      '--cbm-treatment-manifest', treatmentManifest,
+    ]), treatmentOutput);
+    assert.equal(treatment.manifest.status, 'BLOCKED');
+    assert.equal(treatment.manifest.checks.harborTreatmentDeclaration?.status, 'ready');
+    assert.equal(treatment.manifest.checks.harborJobs?.status, 'not_ready');
+    assert.ok(treatment.summary.blocked.includes('harborJobs'));
+    assert.equal(treatment.manifest.runtime, undefined, 'a declared profile pair does not qualify execution');
+
     const wrongScope = invoke('local-agent-loop', join(temporary, 'wrong-scope-output'),
-      ['--native-job', malformedJob]);
+      ['--native-job', malformedJob, '--cbm-treatment-manifest', treatmentManifest]);
     assert.notEqual(wrongScope.status, 0);
     assert.match(wrongScope.stderr, /Paired Harbor inputs require --paired-harbor/u);
     assert.equal(await readFile(callLog, 'utf8').catch(() => ''), '');

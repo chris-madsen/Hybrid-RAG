@@ -6,6 +6,12 @@ The question wording comes from Codebase Memory v0.12.1's working TypeScript eva
 
 The historical paired observations used ACE internal CLI retrieval. For the native migration, all arms use the same Bifröst admission and final-send policy. A uses unrestricted native Hermes without CBM; B adds the original CBM tools, skill and hook; C is a separate treatment only if the additional factual control is actually enabled. The native treatment runner and live matched evaluation are not yet qualified. Never run the retired automatic projector to simulate B or C.
 
+## Native treatment declaration preflight
+
+`feedback-loop-preflight.ts --paired-harbor --native-job <baseline-job> --ace-job <native-CBM-job> --cbm-treatment-manifest <manifest>` can validate an offline declaration pair before a runner exists. The version-1 manifest binds the expected common non-CBM runtime digest, distinct profile digests, explicit baseline CBM absence, and the original native-CBM binary/skill/hook digests plus discovered tool IDs. Its `harborTreatmentDeclaration` check validates only the supplied declarations; the digests and tool IDs are not independently read from a Hermes profile by this preflight.
+
+This check is informational and does not make the preflight ready. `harborJobs` remains `not_ready` with `NCBM-A10`, `runtime` stays absent, and the domain result fixes `executionEligible` to `false` with `activationEvidence: not-verified`. Actual Harbor profile activation, loaded skill/hook and tools/list evidence, model-selected calls, authorization, provider-wire receipts, accepted task quality and usage joins remain separate B0/C08 work. Do not copy fixture hashes into a run manifest or report a declaration as native-agent qualification. Normative acceptance remains [G11-017–020](../../openspec/changes/013-gateway-g11-production-acceptance/specs/gateway-real-agent-and-economics/spec.md).
+
 The experiment uses three fresh paired sessions per question, the fixed model/reasoning identity in the question manifest, and source-oracle scoring with the upstream PASS/PARTIAL/FAIL rubric. Provider usage and every Hermes tool invocation are captured directly from session exports. Cached and reasoning counts remain subsets. Observed token ratios stay separate from causal attribution and general route certification.
 
 `trpc-05ad118-oracle.json` records verified facts at the pinned source commit, including absent symbols and workspaces, so graders do not assume placeholders in the upstream questions are true.
