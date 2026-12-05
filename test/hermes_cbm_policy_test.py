@@ -83,6 +83,31 @@ class PolicyTest(unittest.TestCase):
                 self.assertFalse(summary["native_attempt_observed"])
                 self.assertEqual("foreign_project_blocked" in [event["outcome"] for event in events], expected)
 
+    def test_redirect_refusal_requires_matching_terminal_hook(self):
+        for status, tool, changes, api, expected in (
+            ("blocked", "search_files", {}, "api-default", True),
+            ("ok", "search_files", {}, "api-default", False),
+            ("cancelled", "search_files", {}, "api-default", False),
+            ("blocked", "read_file", {}, "api-default", False),
+            ("blocked", "search_files", {"pattern": "*.ts"}, "api-default", False),
+            ("blocked", "search_files", {}, "api-other", False),
+            (None, "search_files", {}, "api-default", False),
+        ):
+            with self.subTest(status=status, tool=tool, changes=changes, api=api):
+                events = []
+                policy = module.CbmFirstPolicy("control", events.append, lambda *_: False)
+                policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
+                self.assertEqual(policy.before("search_files", BROAD, **self.ids("broad"))["action"], "block")
+                if status is not None:
+                    policy.after(tool, {**BROAD, **changes}, '{"error":"redirect"}',
+                                 status, **self.ids("broad", api=api))
+                summary = policy.close_turn("s-left", "t-left", "turn-1")
+                self.assertEqual(summary["observation_complete"], expected)
+                self.assertEqual(summary["pending_calls"], int(status is None))
+                self.assertTrue(summary["redirected"])
+                self.assertFalse(summary["native_attempt_observed"])
+                self.assertEqual("redirect_blocked" in [event["outcome"] for event in events], expected)
+
     def test_outage_and_unknown_errors(self):
         self.start("error")
         self.finish("error", result='{"error":"unavailable"}', status="error")
@@ -345,6 +370,7 @@ class PolicyTest(unittest.TestCase):
         policy = module.CbmFirstPolicy("control", broken, lambda *_: False)
         policy.open_turn("s-left", "t-left", "turn-1", "p-left", "/left")
         self.assertEqual(policy.before("search_files", BROAD, **self.ids("broad"))["action"], "block")
+        policy.after("search_files", BROAD, '{"error":"redirect"}', "blocked", **self.ids("broad"))
         policy.before(SEARCH, NATIVE, **self.ids("pending"))
         summary = policy.close_turn("s-left", "t-left", "turn-1")
         self.assertEqual(summary, {"observation_complete": False, "pending_calls": 1,

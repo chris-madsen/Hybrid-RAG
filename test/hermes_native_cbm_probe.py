@@ -932,6 +932,7 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
     try:
         blocked = invoke("search_files", broad)
         assert "Try a relevant native CBM" in blocked.get("error", ""), blocked
+        assert events[-1]["outcome"] == "redirect_blocked", events
         # Merely inspecting status must not count as discovery.
         assert "error" not in invoke(prefix + "index_status", {"project": project, "format": "json"})
         assert "native_attempt" not in {event["outcome"] for event in events}
@@ -964,7 +965,9 @@ def verify_cbm_first_policy(checkout, project, marker, prefix):
                                               "path": str(checkout)}, active_turn=other)
             assert "error" not in literal and marker in json.dumps(literal), literal
         finally:
-            policy.close_turn(session, task, other)
+            next_summary = policy.close_turn(session, task, other)
+        assert next_summary["observation_complete"] is True, next_summary
+        assert next_summary["native_attempt_observed"] is False, next_summary
         outcomes = {event["outcome"] for event in events}
         assert {"blocked_before_native_attempt", "foreign_project", "native_attempt",
                 "uncontrolled_native_outcome", "fallback_native_attempt",

@@ -318,6 +318,13 @@ class CbmFirstPolicy:
             self._event(key, tool_call_id,
                         "blocked_before_native_attempt" if self.mode == "control" else "would_block", api_request_id)
             if self.mode == "control":
+                # A pre-hook decision is not evidence that dispatch stopped.
+                # Match the native terminal refusal just as for foreign scope.
+                identity = _identity(args)
+                if identity is not None:
+                    scope["pending"][tool_call_id] = (tool_name, identity, api_request_id, "redirect_block")
+                else:
+                    scope["observation_failed"] = True
                 return {"action": "block", "message":
                         "Try a relevant native CBM discovery operation for the bound project. "
                         "If it is unsuitable or fails, continue with targeted source search; "
@@ -335,12 +342,13 @@ class CbmFirstPolicy:
                 self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return
             pending = scope["pending"].pop(tool_call_id, None)
-            if pending is not None and pending[3] == "foreign_block":
+            if pending is not None and pending[3] in ("foreign_block", "redirect_block"):
                 identity = _identity(args) if isinstance(args, dict) else None
                 if (identity is not None
-                        and pending == (tool_name, identity, api_request_id, "foreign_block")
+                        and pending == (tool_name, identity, api_request_id, pending[3])
                         and status == "blocked"):
-                    self._event(key, tool_call_id, "foreign_project_blocked", api_request_id)
+                    outcome = "foreign_project_blocked" if pending[3] == "foreign_block" else "redirect_blocked"
+                    self._event(key, tool_call_id, outcome, api_request_id)
                 else:
                     self._event(key, tool_call_id, "uncontrolled_native_outcome", api_request_id)
                 return

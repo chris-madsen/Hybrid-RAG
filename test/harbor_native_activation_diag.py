@@ -13,6 +13,63 @@ import tempfile
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
+def observe_native_cache(profile, fixture_root, observe):
+    """Trace actual upstream cache reads/writes; no seeded or replacement cache."""
+    from unittest.mock import patch
+    from tools import mcp_schema_cache as cache
+    from tools import mcp_tool_registration as registration
+
+    events = []
+    original_read = cache.get_cached_entry
+    original_write = cache.write_cache_entry
+    original_register = registration._register_server_tools
+
+    def state(name, fingerprint):
+        path = cache._cache_path().resolve()
+        result = {"expected_profile": path.is_relative_to(profile),
+                  "inside_fixture": path.is_relative_to(fixture_root)}
+        if not result["inside_fixture"]:
+            return result
+        data = cache._load_all().get(name)
+        result["file_exists"] = path.is_file()
+        result["entry_exists"] = isinstance(data, dict)
+        if isinstance(data, dict):
+            result["fingerprint_matches"] = data.get("fingerprint") == fingerprint
+            result["ttl_ms"] = data.get("ttl_ms")
+            result["tool_count"] = len(cache.tools_from_cache_entry(data))
+        return result
+
+    def read(name, fingerprint):
+        result = original_read(name, fingerprint)
+        events.append({"operation": "native_read", "hit": result is not None,
+                       **state(name, fingerprint)})
+        return result
+
+    def write(name, fingerprint, **kwargs):
+        try:
+            return original_write(name, fingerprint, **kwargs)
+        finally:
+            events.append({"operation": "native_write",
+                           "ttl_supplied_ms": kwargs.get("ttl_ms"),
+                           **state(name, fingerprint)})
+
+    def register(name, server, config):
+        before = len(events)
+        result = original_register(name, server, config)
+        events.append({"operation": "native_registration", "registered_count": len(result),
+                       "observed_write": any(event["operation"] == "native_write"
+                                             for event in events[before:]),
+                       **state(name, cache.config_fingerprint(config))})
+        return result
+
+    try:
+        with patch.object(cache, "get_cached_entry", read), patch.object(cache, "write_cache_entry", write), \
+                patch.object(registration, "_register_server_tools", register):
+            observe()
+    finally:
+        print(json.dumps({"native_schema_cache_trace": events}, sort_keys=True), flush=True)
+
+
 def main():
     assert os.geteuid() != 0
     assert {line.split(":", 1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line} == {"lo"}
@@ -91,7 +148,8 @@ def main():
         assert skill.get("success") is True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from hermes_native_cbm_probe import observe_harbor_session_project
-        observe_harbor_session_project(profile, workspace, receipt["projectName"], bootstrap.READ_TOOLS)
+        observe_native_cache(profile, root, lambda: observe_harbor_session_project(
+            profile, workspace, receipt["projectName"], bootstrap.READ_TOOLS))
         assert not (profile / "auth.json").exists(), "no credential material in fixture"
         assert not git(workspace, "status", "--porcelain", "--untracked-files=all")
         print(json.dumps({"actual_staged_harbor_activation": "PASS",
