@@ -147,6 +147,63 @@ def verify_search_table_oracle():
     assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
 
 
+def direct_callee_names(payload):
+    """Exact names from a complete pinned native JSON trace at depth one."""
+    assert isinstance(payload, dict), payload
+    assert payload.get("direction") == "outbound", payload
+    assert payload.get("truncated", False) is False, payload
+    assert payload.get("has_more", False) is False, payload
+    assert payload.get("callees_total_relation") == "eq", payload
+    total = payload.get("callees_total")
+    assert type(total) is int and total >= 0, payload
+    leg = payload.get("callees")
+    assert isinstance(leg, dict), payload
+    cols, groups = leg.get("cols"), leg.get("groups")
+    assert isinstance(cols, list) and "name" in cols and "hop" in cols, payload
+    assert isinstance(groups, list), payload
+    ni, hi = cols.index("name"), cols.index("hop")
+    names = []
+    for group in groups:
+        assert isinstance(group, dict) and isinstance(group.get("rows"), list), payload
+        for row in group["rows"]:
+            assert isinstance(row, list) and len(row) == len(cols), payload
+            assert isinstance(row[ni], str) and row[ni], payload
+            assert type(row[hi]) is int and row[hi] == 1, payload
+            names.append(row[ni])
+    assert len(names) == total, payload
+    return set(names)
+
+
+def verify_direct_callee_oracle():
+    marker = "ace_fixture_left_only"
+    renamed = marker + "_renamed"
+    response = {
+        "direction": "outbound", "callees_total": 1, "callees_total_relation": "eq",
+        "callees": {"cols": ["name", "hop"],
+                    "groups": [{"qn_prefix": marker, "rows": [[renamed, 1]]}]},
+    }
+    # The previous substring check returned True for the removed symbol.
+    assert marker in json.dumps(response["callees"])
+    assert direct_callee_names(response) == {renamed}
+    assert direct_callee_names({**response, "callees_total": 0,
+                               "callees": {"cols": ["name", "hop"], "groups": []}}) == set()
+    for incomplete in (
+        {**response, "truncated": True},
+        {**response, "has_more": True},
+        {**response, "callees_total_relation": "gte"},
+        {**response, "callees_total": 2},
+        {**response, "callees": {}},
+        {**response, "callees": {"cols": ["name", "hop"],
+                                "groups": [{"rows": [[marker, 2]]}]}},
+    ):
+        try:
+            direct_callee_names(incomplete)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Incomplete trace cannot prove edge absence")
+
+
 def verify_refresh_status_contract():
     """Only a completed native index may satisfy the turn-boundary refresh."""
     bootstrap = load_native_bootstrap()
@@ -255,13 +312,13 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert "error" not in result, result
         return result
 
-    def has_callee(name):
+    def callees():
         result = dispatch("trace_path", {
             "project": project, "function_name": "ace_fixture_caller",
             "direction": "outbound", "mode": "calls", "depth": 1,
             "format": "json",
         })
-        return name in json.dumps(result.get("callees", []))
+        return direct_callee_names(result)
 
     def observe(stage):
         status = dispatch("index_status", {"project": project, "format": "json"})
@@ -286,7 +343,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         refresh()
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(renamed), renamed)
-        assert has_callee(renamed) and not has_callee(marker)
+        current = callees()
+        assert renamed in current and marker not in current, current
         exact_source(renamed, new_function)
         observations.append(observe("rename_and_edit_without_head_change"))
 
@@ -305,7 +363,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
         refresh()
         assert not contains_symbol(graph(renamed), renamed)
-        assert not has_callee(renamed)
+        assert renamed not in callees()
         exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
         observations.append(observe("delete_and_update_caller"))
 
@@ -314,7 +372,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         refresh()
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(renamed), renamed)
-        assert has_callee(marker)
+        assert marker in callees()
         exact_source(marker, old_function)
         observations.append(observe("edit_then_revert"))
 
@@ -330,7 +388,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         refresh()
         assert not contains_symbol(graph(marker), marker)
         assert contains_symbol(graph(branched), branched)
-        assert has_callee(branched) and not has_callee(marker)
+        current = callees()
+        assert branched in current and marker not in current, current
         exact_source(branched, branch_function)
         observations.append(observe("branch_switch_to_alternate"))
 
@@ -338,7 +397,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         refresh()
         assert contains_symbol(graph(marker), marker)
         assert not contains_symbol(graph(branched), branched)
-        assert has_callee(marker) and not has_callee(branched)
+        current = callees()
+        assert marker in current and branched not in current, current
         exact_source(marker, old_function)
         observations.append(observe("branch_switch_back"))
     finally:
@@ -815,6 +875,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
 def main():
     verify_search_table_oracle()
+    verify_direct_callee_oracle()
     verify_refresh_status_contract()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
