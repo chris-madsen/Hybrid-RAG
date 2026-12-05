@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -239,7 +240,7 @@ test('exact-current preflight binds experiment identity to checkout, jobs, Harbo
 });
 
 test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhigh effort', () => {
-  const job = (aceContextEnabled: boolean) => ({
+  const job = (aceContextEnabled: boolean, cbmNativeEnabled?: boolean) => ({
     tasks: [{ path: '/frozen/xhigh-task' }],
     agents: [{
       import_path: feedbackHermesAgentImportPath,
@@ -253,13 +254,38 @@ test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhi
           ace_context_bridge_sha256: 'a'.repeat(64),
           context_plugin_sha256: 'b'.repeat(64),
         } : {}),
+        ...(cbmNativeEnabled === undefined ? {} : {
+          cbm_native: cbmNativeEnabled ? {
+            enabled: true,
+            version: '0.12.1',
+            binary_sha256: 'f'.repeat(64),
+            project_name: 'workspace-trpc',
+            workspace_root: '/workspace/trpc',
+            source_commit: 'a'.repeat(40),
+            representative_symbol: 'initTRPC',
+          } : { enabled: false },
+        }),
       },
     }],
     n_concurrent_trials: 1,
     n_attempts: 1,
+    environment: {
+      type: 'kubernetes',
+      force_build: false,
+      delete: true,
+      kwargs: {
+        namespace: 'ace-harbor-cbm-test',
+        image_mode: 'prebuilt',
+        image_builder: 'none',
+        image_pull_policy: 'Never',
+        compose_strategy: 'pods',
+        service_account: 'ace-harbor-task',
+        automount_service_account_token: false,
+      },
+    },
   });
-  const native = validateFeedbackHarborJob(job(false));
-  const pair = validateMatchingFeedbackHarborJobs(job(false), job(false));
+  const native = validateFeedbackHarborJob(job(false, false));
+  const pair = validateMatchingFeedbackHarborJobs(job(false, false), job(false, true));
   assert.equal(native._tag, 'Ok');
   if (native._tag === 'Ok') {
     assert.equal(native.value.model, 'openai-codex/gpt-6-luna');
@@ -403,6 +429,7 @@ test('local loop gates only its own runtime while paired Harbor gates frozen ben
   ]);
   const paired = feedbackPreflight.feedbackPreflightRequiredChecks('paired-harbor-benchmark');
   assert.ok(paired.includes('harborJobs'));
+  assert.ok(paired.includes('cbmNativeRuntime'));
   assert.ok(paired.includes('harborDatasetPinned'));
   assert.ok(paired.includes('experimentBinding'));
   assert.ok(paired.includes('taskVerifier'));
@@ -460,6 +487,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
         ACE_AGENT_GATEWAY_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
         HERMES_CODEX_BASE_URL: 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex',
         HERMES_HOME: temporary,
+        HERMES_AUTH_JSON_PATH: join(temporary, 'auth.json'),
         HOME: temporary,
       },
     });
@@ -510,11 +538,122 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     await writeFile(malformedJob, '{ invalid json');
     const invalidOutput = join(temporary, 'invalid-job-output');
     const invalid = await readResult(invoke('paired-harbor-benchmark', invalidOutput,
-      ['--native-job', malformedJob, '--ace-job', malformedJob]), invalidOutput);
+      ['--native-job', malformedJob, '--cbm-job', malformedJob]), invalidOutput);
     assert.equal(invalid.manifest.status, 'BLOCKED');
     assert.equal(invalid.manifest.checks.harborJobs?.status, 'not_ready');
     assert.equal(invalid.manifest.checks.taskVerifier?.status, 'not_ready');
     assert.ok(invalid.summary.blocked.includes('taskVerifier'));
+
+    const sourceCommitResult = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+    assert.equal(sourceCommitResult.status, 0, sourceCommitResult.stderr);
+    const currentSourceCommit = sourceCommitResult.stdout.trim();
+    const runnerInputs = JSON.parse(await readFile('infra/k8s/harbor-sandbox/runner-image-inputs.json', 'utf8')) as {
+      readonly harborRevision: string;
+    };
+    const endpointIdentity = 'd'.repeat(64);
+    const baselineAgent = {
+      import_path: feedbackHermesAgentImportPath,
+      model_name: 'openai-codex/gpt-6-luna',
+      kwargs: {
+        version: feedbackHermesVersion,
+        reasoning_effort: 'xhigh',
+        bifrost_endpoint_sha256: endpointIdentity,
+        ace_context_enabled: false,
+        cbm_native: { enabled: false },
+      },
+    };
+    const baselineJob = {
+      tasks: [{ path: '/frozen/trpc-d1' }],
+      agents: [baselineAgent],
+      n_concurrent_trials: 1,
+      n_attempts: 1,
+      environment: {
+        type: 'kubernetes',
+        force_build: false,
+        delete: true,
+        kwargs: {
+          namespace: 'ace-harbor-cbm-test',
+          image_mode: 'prebuilt',
+          image_builder: 'none',
+          image_pull_policy: 'Never',
+          compose_strategy: 'pods',
+          service_account: 'ace-harbor-task',
+          automount_service_account_token: false,
+        },
+      },
+    };
+    const treatmentJob = {
+      ...baselineJob,
+      agents: [{
+        ...baselineAgent,
+        kwargs: {
+          ...baselineAgent.kwargs,
+          cbm_native: {
+            enabled: true,
+            version: '0.12.1',
+            binary_sha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+            project_name: 'workspace-trpc',
+            workspace_root: '/workspace/trpc',
+            source_commit: 'a'.repeat(40),
+            representative_symbol: 'initTRPC',
+          },
+        },
+      }],
+    };
+    const baselineJobPath = join(temporary, 'matched-baseline.json');
+    const cbmJobPath = join(temporary, 'matched-cbm.json');
+    const runnerManifestPath = join(temporary, 'runner-manifest.json');
+    await writeFile(baselineJobPath, JSON.stringify(baselineJob));
+    await writeFile(cbmJobPath, JSON.stringify(treatmentJob));
+    const fileSha256 = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');
+    await writeFile(runnerManifestPath, JSON.stringify({
+      schemaVersion: 1,
+      aceSourceCommit: currentSourceCommit,
+      harborRevision: runnerInputs.harborRevision,
+      codebaseMemoryVersion: '0.12.1',
+      nativeBinarySha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+      agentAdapterSha256: await fileSha256('scripts/harbor_hermes_codex_oauth.py'),
+      activationHelperSha256: await fileSha256('scripts/activate_harbor_native_cbm.py'),
+      nativeBootstrapSha256: await fileSha256('integrations/hermes/ace-workspace-routing/native_bootstrap.py'),
+      manifestDigest: 'b'.repeat(64),
+    }));
+    const taskManifestPath = join(temporary, 'cbm-task-manifest.json');
+    await writeFile(taskManifestPath, JSON.stringify({
+      schemaVersion: 1,
+      selection: 'smoke',
+      dataset: { id: 'upstream/codebase-memory-typescript', revision: 'a'.repeat(40), rawSha256: 'd'.repeat(64) },
+      tasks: [{
+        id: 'D1',
+        sourceRevision: 'a'.repeat(40),
+        sourceDigest: 'b'.repeat(64),
+        taskDigest: 'c'.repeat(64),
+      }],
+      holdout: [],
+    }));
+    await writeFile(join(temporary, 'auth.json'), validAuth);
+    const treatmentManifest = join(temporary, 'cbm-treatments.json');
+    await writeFile(treatmentManifest, JSON.stringify({
+      schemaVersion: 1,
+      baseline: { schemaVersion: 1, arm: 'baseline', sharedRuntimeSha256: '1'.repeat(64), profileConfigSha256: '2'.repeat(64), nativeCbm: null },
+      originalNativeCbm: { schemaVersion: 1, arm: 'original-native-cbm', sharedRuntimeSha256: '1'.repeat(64), profileConfigSha256: '3'.repeat(64),
+        nativeCbm: { binarySha256: treatmentJob.agents[0]!.kwargs.cbm_native.binary_sha256,
+          skillSha256: '5'.repeat(64), hookSha256: '6'.repeat(64), toolIds: ['cbm.search_graph'] } },
+    }));
+    const matchedOutput = join(temporary, 'matched-output');
+    const matched = await readResult(invoke('paired-harbor-benchmark', matchedOutput, [
+      '--native-job', baselineJobPath,
+      '--cbm-job', cbmJobPath,
+      '--cbm-treatment-manifest', treatmentManifest,
+      '--harbor-runner-manifest', runnerManifestPath,
+      '--task-manifest', taskManifestPath,
+    ]), matchedOutput);
+    assert.equal(matched.manifest.checks.harborJobs?.status, 'ready');
+    assert.equal(matched.manifest.checks.harborTreatmentDeclaration?.status, 'ready');
+    assert.equal(matched.manifest.checks.cbmNativeRuntime?.status, 'ready');
+    assert.equal(matched.manifest.checks.cbmDatasetBinding?.status, 'ready');
+    assert.equal(matched.manifest.checks.hermesCodexAuth?.status, 'ready');
+    assert.equal(matched.manifest.status, 'BLOCKED');
+    assert.equal(matched.manifest.checks.taskVerifier?.status, 'not_ready');
 
     const wrongScope = invoke('local-agent-loop', join(temporary, 'wrong-scope-output'),
       ['--native-job', malformedJob]);

@@ -125,6 +125,8 @@ yaml.safe_load = json.loads
 yaml.dump = lambda value, **kwargs: json.dumps(value)
 sys.modules["yaml"] = yaml
 pydantic = types.ModuleType("pydantic")
+pydantic.BaseModel = type("BaseModel", (), {})
+pydantic.ConfigDict = lambda **kwargs: kwargs
 pydantic.Field = lambda default=None, **kwargs: default
 sys.modules["pydantic"] = pydantic
 
@@ -151,7 +153,7 @@ class Hermes:
     async def install(self, environment):
         install_state["upstream_install"] += 1
         install_state["installed"] = True
-        # Harbor 0.24.0 has installed the CLI, but its final
+        # Harbor 0.27.0 has installed the CLI, but its final
         # invalid Hermes version subcommand fails despite a valid --version.
         raise base.NonZeroAgentExitCodeError("unsupported version subcommand")
 
@@ -187,6 +189,94 @@ spec.loader.exec_module(module)
 validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 configure = module.HermesCodexOAuth._provider_config
 gateway_environment = module.HermesCodexOAuth._agent_gateway_environment
+cbm_config = module.HermesCodexOAuth._native_cbm_config
+assert cbm_config({"enabled": False}) is None
+valid_cbm = {
+    "enabled": True,
+    "version": "0.12.1",
+    "binary_sha256": "f" * 64,
+    "project_name": "workspace-trpc",
+    "workspace_root": "/workspace/trpc",
+    "source_commit": "a" * 40,
+    "representative_symbol": "initTRPC",
+}
+assert cbm_config(valid_cbm)["representative_symbol"] == "initTRPC"
+for invalid_cbm in (
+    {**valid_cbm, "representative_symbol": ""},
+    {**valid_cbm, "workspace_root": "../workspace"},
+    {**valid_cbm, "unexpected": True},
+    {"enabled": False, "version": "0.12.1"},
+):
+    try:
+        cbm_config(invalid_cbm)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid native CBM treatment was accepted")
+
+activation_spec = importlib.util.spec_from_file_location(
+    "ace_harbor_native_cbm_activation", "scripts/activate_harbor_native_cbm.py")
+activation_module = importlib.util.module_from_spec(activation_spec)
+activation_spec.loader.exec_module(activation_module)
+native_bootstrap = activation_module._load_native_bootstrap()
+assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
+grouped = {
+    "cols": ["name", "label", "lines"],
+    "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],
+}
+assert activation_module._contains_symbol(grouped, "initTRPC")
+assert not activation_module._contains_symbol(grouped, "TRPCError")
+assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
+# Probe the actual upload destinations and the same loader in the task layout,
+# not just the repository layout used by the Runner-side source test.
+import asyncio
+from pathlib import Path
+import shutil
+async def exercise_native_activation_layout():
+    agent = module.HermesCodexOAuth()
+    agent.options = types.SimpleNamespace(cbm_native=valid_cbm)
+    local_activation = Path("scripts/activate_harbor_native_cbm.py").resolve()
+    local_bootstrap = Path("integrations/hermes/ace-workspace-routing/native_bootstrap.py").resolve()
+    agent._verify_native_cbm_runtime = lambda config: (Path("/fixture/binary"), local_activation, local_bootstrap)
+    uploads = {}
+    commands = []
+    async def upload(environment, source, target):
+        uploads[target] = source
+    async def execute(environment, command, **kwargs):
+        commands.append(command)
+        if command.startswith("cat "):
+            return types.SimpleNamespace(stdout=json.dumps({
+                "schemaVersion": 1, "status": "READY", "integration": "upstream-native-hermes",
+                "version": valid_cbm["version"], "binarySha256": valid_cbm["binary_sha256"],
+                "projectName": valid_cbm["project_name"],
+                "workspaceRootSha256": hashlib.sha256(valid_cbm["workspace_root"].encode()).hexdigest(),
+                "sourceCommit": valid_cbm["source_commit"],
+                "representativeSymbol": valid_cbm["representative_symbol"],
+                "representativeQuery": "PASS", "diagnosticsEnabled": True, "indexStatus": "ready",
+                "upstreamSkillPresent": True, "upstreamHookApproved": True,
+            }))
+        return types.SimpleNamespace(stdout="")
+    agent._upload_agent_owned_file = upload
+    agent.exec_as_agent = execute
+    await agent._activate_native_cbm(None, {})
+    with tempfile.TemporaryDirectory() as task:
+        copied = {}
+        for target, source in uploads.items():
+            if source not in (local_activation, local_bootstrap):
+                continue
+            destination = Path(task) / target.lstrip("/")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            copied[source] = destination
+            assert str(Path(target).parent) in commands[0], commands[0]
+        task_spec = importlib.util.spec_from_file_location("ace_task_activation", copied[local_activation])
+        task_module = importlib.util.module_from_spec(task_spec)
+        task_spec.loader.exec_module(task_module)
+        loaded = task_module._load_native_bootstrap()
+        assert Path(loaded.__file__).resolve() == copied[local_bootstrap].resolve()
+        assert any(str(target) in command for target in uploads if uploads[target] == local_activation
+                   for command in commands[1:]), commands
+asyncio.run(exercise_native_activation_layout())
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     base_config = {"delegation": delegation, "model": {
@@ -197,6 +287,11 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert result["model"]["provider"] == "openai-codex"
     assert result["model"]["base_url"] == endpoint
     assert result["model"]["context_length"] == 196000
+    # No historical ACE threshold or pruning overrides in either arm.
+    assert result["compression"] == {
+        "codex_responses_native": False,
+        "codex_app_server_auto": "off",
+    }
 assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
@@ -259,7 +354,7 @@ assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
 # Exercise the real run lifecycle, including partial credential upload failure.
-async def exercise_run(failure):
+async def exercise_run(failure, arm=None):
     runner = module.HermesCodexOAuth()
     runner._resume = False
     runner.model_name = "openai-codex/test-model"
@@ -267,6 +362,7 @@ async def exercise_run(failure):
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
         ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
+        cbm_native=arm,
     )
     runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
     runner._build_config_yaml = lambda *args: "{}"
@@ -289,6 +385,8 @@ async def exercise_run(failure):
             events.append("config")
             if failure == "config":
                 raise RuntimeError("config failed")
+        elif "/tmp/cbm-cache/logs/cbm-daemon.log" in command:
+            events.append("diagnostics")
         elif command == "rm -f /tmp/hermes/auth.json":
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
@@ -297,6 +395,11 @@ async def exercise_run(failure):
                 raise RuntimeError("run failed")
         else:
             raise AssertionError("unexpected command")
+    async def activate(environment, env):
+        if arm and arm["enabled"]:
+            events.append("activate")
+        return env
+    runner._activate_native_cbm = activate
     runner._stage_hermes_auth = stage
     runner._export_session = export
     runner._sync_hermes_auth = sync
@@ -311,10 +414,26 @@ async def exercise_run(failure):
         "config": ["config"],
         "stage": ["config", "stage", "cleanup"],
     }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
-    assert events == expected, (failure, events)
+    if arm and arm["enabled"] and failure != "config":
+        expected.insert(1, "activate")
+        expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
+    assert events == expected, (failure, arm, events)
 
-for failure in ("config", "stage", "run", "export", "sync", None):
-    asyncio.run(exercise_run(failure))
+for arm in (None, {"enabled": False}, valid_cbm):
+    for failure in ("config", "stage", "run", "export", "sync", None):
+        asyncio.run(exercise_run(failure, arm))
+
+# The same dedicated OAuth preflight works for both local R&D treatments.
+with tempfile.TemporaryDirectory() as auth_dir:
+    auth_path = str(Path(auth_dir) / "auth.json")
+    Path(auth_path).write_text(json.dumps({"credential_pool": {"openai-codex": [{
+        "auth_type": "oauth", "access_token": "fixture-access", "refresh_token": "fixture-refresh"
+    }]}}))
+    for arm in ({"enabled": False}, valid_cbm):
+        module.HermesCodexOAuth.preflight({"cbm_native": arm, "bifrost_endpoint_sha256": pin}, {
+            "ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path,
+        })
+
 `;
   const run = spawnSync('python3', ['-c', script, 'scripts/harbor_hermes_codex_oauth.py'], {
     cwd: resolve('.'),

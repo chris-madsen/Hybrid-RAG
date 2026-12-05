@@ -46,6 +46,19 @@ test('native observations use existing session export and never certify executio
   assert.equal(first.status, 'NOT_RUN');
   assert.equal(first.nativeExecutionAttribution, 'UNKNOWN');
   assert.equal(first.providerDelivery, 'UNKNOWN');
+  assert.deepEqual(first.nativeToolCallsByName, { search_graph: 1 });
+  assert.equal(first.nativeToolCallCount, 1);
+  const incompleteSession = summarizeHermesSessionExport(Buffer.from(JSON.stringify({
+    id: 'failed-session',
+    messages: [
+      { role: 'user', content: 'task' },
+      { role: 'assistant', tool_calls: [{ id: 'failed-call', function: { name, arguments: '{}' } }] },
+    ],
+  })));
+  const incomplete = observeNativeToolVisibility(incompleteSession, undefined);
+  assert.equal(incomplete.status, 'NOT_RUN');
+  assert.equal(incomplete.nativeToolCallCount, 1);
+  assert.deepEqual(incomplete.nativeToolCallsByName, { search_graph: 1 });
   assert.equal(observeNativeToolVisibility(b, observed).matchingGatewayVisibleCalls, 1);
   assert.equal(observeNativeToolVisibility(a, audit([attempt('b', 'c')])).matchingGatewayVisibleCalls, null);
   assert.equal(observeNativeToolVisibility(a, undefined).matchingGatewayVisibleCalls, null);

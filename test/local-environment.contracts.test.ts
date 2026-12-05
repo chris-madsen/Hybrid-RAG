@@ -565,6 +565,18 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
 });
 
+test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
+  const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
+  assert.match(builder, /nix build .*ace-codebase-memory-cli/u);
+  assert.match(builder, /harbor_hermes_codex_oauth\.py/u);
+  assert.match(builder, /activate_harbor_native_cbm\.py/u);
+  assert.match(builder, /native_bootstrap\.py/u);
+  assert.match(builder, /nativeBinarySha256/u);
+  assert.match(dockerfile, /COPY ace \/opt\/ace/u);
+  assert.match(dockerfile, /PYTHONPATH=.*\/opt\/ace/u);
+});
+
 test('disposable BuildKit reclaims only its own cache after verified image imports and diagnoses failure before cleanup', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-local-images.sh'), 'utf8');
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
