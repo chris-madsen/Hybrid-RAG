@@ -59,6 +59,16 @@ The bootstrap creates KV v2 entries using create-only CAS or verifies that exist
 
 For an already bootstrapped host that predates the registry entry, use the controlled OpenBao recovery procedure to obtain a temporary administrative token, then run `nix develop .#default --command bash scripts/bootstrap-openbao-local.sh --add-ghcr-pull-credential` from the repository. Enter both temporary administrative token and PAT only at the hidden prompts. This mode creates or verifies the registry entry with create-only CAS, updates the existing ESO read policy and bootstrap marker, and revokes a root-class token after setup. It does not recreate auth roles or restart the host agent. If the registry entry already exists with a different value, the script stops without rotating it. For rotation, use the reviewed administrative recovery procedure: create a replacement read-only PAT, update the existing KV version through an explicit CAS operation using hidden input/stdin, verify ESO Ready and an authenticated pull, then revoke the old PAT. The registry Secret is owned by its ExternalSecret and pruned with it; deleting the KV entry alone does not revoke the token. Never print the Docker config or use it as a build argument.
 
+## Provision the local release GitHub App key
+
+The repository-scoped GitHub App needs its existing Actions variable and secret for hosted release promotion. GitHub does not reveal a previously saved private key. Create a replacement RSA key in the App settings and update repository secret `ACE_CICD_APP_PRIVATE_KEY` with that PEM. Keep the newly downloaded PEM in a private local file. On a host already bootstrapped for GHCR, enter a temporary OpenBao administrative token and run:
+
+```bash
+nix develop .#default --command bash scripts/bootstrap-openbao-local.sh --add-e2e-app-credential
+```
+
+This mode reads the PEM path (not its contents), validates that it is an RSA private key, stores it at `kv/ace/local/release-github-app` with create-only CAS, updates the host AppRole policy, and renders it to `/run/ace-openbao-agent-$USER/github-app-private-key.pem` with mode 0600. It does not grant ESO access. If replacing a key already stored in OpenBao, update the Actions secret first, then run `--rotate-e2e-app-credential`; verify local App auth and hosted promotion before revoking the old App key. Never paste the PEM or installation token into chat, a command line, or this repository.
+
 ## Publish and promote application images
 
 The `ACE GitOps images and digest promotion` workflow uses `infra/release/image-build-inputs.json` to select the affected component. Minimal PR CI validates image selection and deterministic contracts without an OCI build, registry login or push. Nightly full CI builds both OCI images without publication; the implementing agent owns changed-capability build/E2E acceptance. A push to `main` publishes only selected images, each tagged with the exact source commit plus a unique workflow run/attempt suffix and recorded by its GHCR digest. Per-image promoted source markers allow later pushes to catch up a previously failed or superseded build. Documentation-only changes publish neither image when no earlier image changes are pending; a digest-only promotion or rollback does not trigger a new build. Unclassified files stop selection for review.
@@ -69,7 +79,15 @@ The workflow updates only the selected digest and corresponding source markers i
 
 To bootstrap the first GitOps release, dispatch the image workflow from `main` after configuring the App. It publishes both images and promotes both digests. The checked PR must merge before Flux bootstrap can proceed; the bootstrap script refuses zero digests.
 
+The Bifröst OCI builder now uses the isolated pinned `nix/bifrost-build.nix` shell. Nix/systemd edits for host OpenBao are classified as non-image inputs, so they do not rebuild Bifröst; changes to its build shell remain Bifröst image inputs.
+
+## Deployment bundle versions
+
+Each protected release promotion records one immutable `major.infra.logic` bundle containing selected and carried-forward image digests/source SHAs, chart revisions, the GitOps configuration digest, Nix lock identity, and pinned k3s/OpenBao/Flux versions. Human source PRs declare exactly one `Deployment impact` and one `Major version` line; required CI checks both against the changed paths and version policy. Infrastructure increments the middle counter, business logic increments the final counter, and mixed changes increment both. The owner chooses a new major only by changing `infra/deployment/releases/local-k3s/version-policy.json` and declaring that integer; both counters reset to zero. A failed version remains consumed, and fixes receive a higher version.
+
 ## Adopt the existing local k3s workloads
+
+Before adoption, ensure OpenBao is initialized, both the private GHCR pull credential and release App key are provisioned, a versioned active bundle is merged, and the ACE-owned local k3s service is running. Bootstrap refuses to adopt without those prerequisites.
 
 Before adoption, ensure OpenBao is initialized and bootstrapped, the Flux digest PR has merged, and the ACE-owned local k3s service is running. Then run:
 
@@ -86,9 +104,22 @@ kubectl get helmreleases.helm.toolkit.fluxcd.io -A
 kubectl get helmcharts.helm.cattle.io -A
 ```
 
+## Run E2E against one exact deployment
+
+Run from a clean checkout of protected `main`, enter the pinned Nix shell, and provide sudo credentials once so the runner can inspect containerd:
+
+```bash
+sudo -v
+nix develop .#default --command make e2e-gitops-local ACE_DEPLOYMENT_VERSION=0.1.0
+```
+
+Replace `0.1.0` with the active value from `infra/deployment/releases/local-k3s/state.json`. The runner refuses a missing or stale version, checks the active manifest/configuration, Flux source and Kustomizations, HelmReleases/chart artifacts, actual pod `repository@sha256` references and containerd repo digests, then runs only the authenticated in-cluster ACE context health smoke (no model/provider calls). It repeats the artifact/runtime checks after the test. A PASS is recorded with exact source, Flux revision, image IDs/digests, chart revisions and platform versions through a protected PR; only its merge advances `stableVersion`.
+
+On E2E failure the runner records the failed version and selected image source SHAs. If a stable bundle exists, it restores that bundle's target configuration in a normal protected rollback PR, waits for required checks and verifies Flux convergence. If no stable bundle exists, it records the failed first candidate and leaves workloads unchanged. Never reuse a failed version; fixes receive a higher bundle version.
+
 ## Recovery and rollback
 
-- Revert the digest and matching source markers together through a normal digest-only PR. Flux pulls the prior digest and reconciles it.
+- For an E2E failure, use the protected rollback PR created by the exact-version runner. For an operator-directed rollback outside that flow, restore the versioned target configuration and image/source markers together through a normal protected PR, then verify Flux convergence.
 - For an unavailable registry, restore the package or credential access and let Flux retry; do not edit the live release as an undocumented substitute.
 - Back up OpenBao's host-managed Raft data using a consistent Raft snapshot, together with the static seal key using an approved protected offline backup mechanism. Backing up the systemd encrypted credential alone is insufficient on a replacement host unless its host encryption key can also be recovered. Recovery shares cannot substitute for the static seal key; losing it can make the data permanently inaccessible. The repository does not yet automate or validate that backup or restore. See [OpenBao seal and unseal](https://openbao.org/docs/concepts/seal/).
 - Do not remove OpenBao data, seal credential or ACE PVCs as part of ordinary uninstall. Use the host manager's documented uninstall and confirm preservation before changing storage.

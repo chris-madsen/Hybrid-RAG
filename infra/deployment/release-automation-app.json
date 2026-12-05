@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "appId": 6073028,
+  "owner": "chris-madsen",
+  "repository": "Hybrid-RAG",
+  "installationRepository": "Hybrid-RAG",
+  "permissions": {
+    "contents": "write",
+    "pull_requests": "write",
+    "checks": "read"
+  },
+  "requiredChecks": [
+    "no-optional-agent-tools",
+    "bifrost-only",
+    "reviewable-pr",
+    "pr-secret-scan",
+    "workflow-security",
+    "Select affected PR language checks",
+    "Focused TypeScript and contracts",
+    "docs-links",
+    "bifrost-connector",
+    "Build pinned Bifröst ACE plugin"
+  ]
+}

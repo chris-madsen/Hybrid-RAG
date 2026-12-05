@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "k3sVersion": "1.37.2+k3s1",
+  "openbaoVersion": "generated-by-nix-promotion",
+  "fluxVersion": "generated-by-nix-promotion",
+  "fluxControllerImages": [
+    "ghcr.io/fluxcd/source-controller:generated-by-nix-promotion",
+    "ghcr.io/fluxcd/kustomize-controller:generated-by-nix-promotion",
+    "ghcr.io/fluxcd/helm-controller:generated-by-nix-promotion",
+    "ghcr.io/fluxcd/notification-controller:generated-by-nix-promotion"
+  ]
+}
