@@ -1,0 +1,220 @@
+"""Provisional H04 control-plane projection over the pinned Hermes Kanban API.
+
+This module does not register tools, start a dispatcher, authorize a claim, or
+unblock a root. Only a trusted caller may supply the checked manifest/digests.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from graphlib import CycleError, TopologicalSorter
+from pathlib import PurePosixPath
+
+
+class ProjectionError(ValueError):
+    """Invalid, stale, or divergent canonical projection."""
+
+
+def _require(condition, message):
+    if not condition:
+        raise ProjectionError(message)
+
+
+def _json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
+
+
+def _token(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value)
+
+
+def _hash(value, length=64):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value)
+
+
+def _path(value, absolute=False):
+    if not isinstance(value, str) or not value or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
+        return False
+    p = PurePosixPath(value)
+    return (p.is_absolute() == absolute and str(p) == value and value not in (".", "/")
+            and ".." not in p.parts and ".git" not in p.parts and not any(c in value for c in "*?[]"))
+
+
+def _overlaps(a, b):
+    x, y = PurePosixPath(a).parts, PurePosixPath(b).parts
+    return x[:len(y)] == y or y[:len(x)] == x
+
+
+def _tokens(values):
+    return (isinstance(values, list) and all(_token(v) for v in values)
+            and len(set(values)) == len(values))
+
+
+MANIFEST_FIELDS = {"change", "source_sha", "spec_sha256", "policy_sha256", "required_acs", "phases"}
+PHASE_FIELDS = {"id", "kind", "brief", "brief_sha256", "profile", "skills", "owns", "writes",
+                "workspace", "branch", "priority", "max_runtime_seconds", "max_retries", "depends"}
+KINDS = {"stage", "code", "verify", "plan-a", "plan-b", "synthesis"}
+EDGE_KINDS = {"stage", "code", "integration", "conflict"}
+
+
+def validate(manifest, *, expected_manifest_sha256, expected_source_sha, expected_policy_sha256):
+    """Validate immutable canonical input; return a private snapshot and dependency order.
+
+    Digests are freshness bindings from the caller, not proof of authorization.
+    Dependency ordering is validation/projection only, never dispatch scheduling.
+    """
+    _require(isinstance(manifest, dict) and set(manifest) == MANIFEST_FIELDS, "manifest fields")
+    try:
+        data = json.loads(_json(manifest))
+    except (TypeError, ValueError) as exc:
+        raise ProjectionError("manifest is not canonical JSON") from exc
+    _require(_hash(expected_manifest_sha256) and digest(data) == expected_manifest_sha256,
+             "manifest digest mismatch")
+    _require(_token(data["change"]), "invalid change id")
+    _require(_hash(data["source_sha"], 40) and data["source_sha"] == expected_source_sha, "stale source")
+    _require(_hash(data["policy_sha256"]) and data["policy_sha256"] == expected_policy_sha256, "stale policy")
+    _require(_hash(data["spec_sha256"]), "invalid spec digest")
+    _require(_tokens(data["required_acs"]) and data["required_acs"], "invalid required ACs")
+    _require(isinstance(data["phases"], list) and data["phases"], "empty phase graph")
+    by_id, parents, owners, branches, workspaces = {}, {}, {}, set(), []
+    for phase in data["phases"]:
+        _require(isinstance(phase, dict) and set(phase) == PHASE_FIELDS, "phase fields")
+        pid = phase["id"]
+        _require(_token(pid) and pid not in by_id, "duplicate or invalid phase id")
+        _require(isinstance(phase["kind"], str) and phase["kind"] in KINDS, f"{pid}: invalid kind")
+        _require(_path(phase["brief"]) and _hash(phase["brief_sha256"]), f"{pid}: invalid brief")
+        _require(_token(phase["profile"]) and phase["profile"] == phase["profile"].lower(), f"{pid}: invalid profile")
+        _require(_tokens(phase["skills"]) and phase["skills"], f"{pid}: invalid skills")
+        _require(_tokens(phase["owns"]), f"{pid}: invalid AC ownership")
+        for ac in phase["owns"]:
+            _require(ac not in owners, f"duplicate AC owner: {ac}")
+            owners[ac] = pid
+        writes = phase["writes"]
+        _require(isinstance(writes, list) and all(_path(w) for w in writes) and len(set(writes)) == len(writes),
+                 f"{pid}: invalid write scope")
+        workspace, branch = phase["workspace"], phase["branch"]
+        _require(_path(workspace, absolute=True) and not any(_overlaps(workspace, w) for w in workspaces),
+                 f"{pid}: shared or invalid workspace")
+        _require(isinstance(branch, str) and re.fullmatch(r"codex/[A-Za-z0-9][A-Za-z0-9_-]{0,127}", branch)
+                 and branch not in branches, f"{pid}: shared or invalid task branch")
+        workspaces.append(workspace)
+        branches.add(branch)
+        for key, minimum in (("priority", 0), ("max_runtime_seconds", 1), ("max_retries", 1)):
+            _require(type(phase[key]) is int and minimum <= phase[key] <= 2**31 - 1, f"{pid}: invalid {key}")
+        edges = phase["depends"]
+        _require(isinstance(edges, list), f"{pid}: invalid dependencies")
+        parents[pid] = set()
+        for edge in edges:
+            _require(isinstance(edge, dict) and set(edge) == {"phase", "kind"}, f"{pid}: invalid edge")
+            parent, kind = edge["phase"], edge["kind"]
+            _require(_token(parent) and parent != pid and parent not in parents[pid], f"{pid}: invalid parent")
+            _require(isinstance(kind, str) and kind in EDGE_KINDS, f"{pid}: invalid edge kind")
+            _require(not (kind == "integration" and phase["kind"] in {"code", "plan-a", "plan-b"}),
+                     f"{pid}: integration dependency must gate a separate verification/stage node")
+            parents[pid].add(parent)
+        by_id[pid] = phase
+    _require(set(owners) == set(data["required_acs"]), "missing or unknown AC ownership")
+    _require(all(p in by_id for ps in parents.values() for p in ps), "unknown parent")
+    try:
+        order = tuple(TopologicalSorter({p: sorted(ps) for p, ps in sorted(parents.items())}).static_order())
+    except CycleError as exc:
+        raise ProjectionError("cyclic dependencies") from exc
+    ancestors = {}
+    for pid in order:
+        ancestors[pid] = parents[pid] | set().union(*(ancestors[p] for p in parents[pid]))
+    for i, pid in enumerate(order):
+        for other in order[:i]:
+            if other not in ancestors[pid]:
+                _require(not any(_overlaps(a, b) for a in by_id[pid]["writes"] for b in by_id[other]["writes"]),
+                         f"unordered write conflict: {other}, {pid}")
+    _validate_candidates(by_id, parents)
+    return data, order
+
+
+def _validate_candidates(by_id, parents):
+    groups = {kind: [p for p in by_id if by_id[p]["kind"] == kind] for kind in ("plan-a", "plan-b", "synthesis")}
+    if not any(groups.values()):
+        return
+    _require(all(len(ids) == 1 for ids in groups.values()), "A/B/C requires exactly one node per role")
+    a, b, c = (groups[k][0] for k in ("plan-a", "plan-b", "synthesis"))
+    _require(parents[a] and parents[a] == parents[b], "A/B must share identical prerequisite nodes")
+    _require({(e["phase"], e["kind"]) for e in by_id[a]["depends"]} ==
+             {(e["phase"], e["kind"]) for e in by_id[b]["depends"]}, "A/B prerequisite edge types differ")
+    _require(len({by_id[x]["profile"] for x in (a, b, c)}) == 3, "A/B/C requires distinct profiles")
+    _require({a, b} <= parents[c], "synthesis requires both candidate outputs")
+    _require(all(not ({a, b} & ps) for p, ps in parents.items() if p != c), "only synthesis consumes candidates")
+    # This proves graph structure, not confidentiality of the underlying storage.
+
+
+def _body(data, phase, manifest_sha):
+    binding = {k: data[k] for k in ("change", "source_sha", "spec_sha256", "policy_sha256")}
+    binding.update(manifest_sha256=manifest_sha, phase=phase)
+    return "Governed ACE phase. Read the bound phase brief; completion requires protected admission.\n" + _json(binding)
+
+
+def project(conn, manifest, *, expected_manifest_sha256, expected_source_sha, expected_policy_sha256):
+    """Atomically create a parked graph or reconcile the exact existing graph.
+
+    The native transaction covers key lookup, all creates, and readback. The
+    roots are sticky blocked; descendants start todo. No activation is exposed.
+    Reconcile rejects drift/partial graphs rather than editing live cards.
+    """
+    data, order = validate(manifest, expected_manifest_sha256=expected_manifest_sha256,
+                           expected_source_sha=expected_source_sha, expected_policy_sha256=expected_policy_sha256)
+    from hermes_cli import kanban_db as kb
+
+    phases = {p["id"]: p for p in data["phases"]}
+    tenant = "ace-sdlc:" + data["change"]
+    prefix = tenant + ":"
+    keys = {prefix + pid: pid for pid in order}
+    cards = {}
+    with kb.write_txn(conn):
+        # Native create_task checks its key before its nested transaction; the
+        # outer IMMEDIATE transaction serializes this lookup and every insert.
+        for card in kb.list_tasks(conn, include_archived=True):
+            key = card.idempotency_key or ""
+            if card.tenant == tenant or key.startswith(prefix):
+                _require(key in keys and key not in cards and card.status != "archived", "unknown, duplicate or archived card")
+                cards[key] = card
+        existing = bool(cards)
+        _require(not existing or set(cards) == set(keys), "partial graph; manual protected reconciliation required")
+        ids = {keys[k]: card.id for k, card in cards.items()}
+        if not existing:
+            for pid in order:
+                p = phases[pid]
+                deps = [ids[e["phase"]] for e in p["depends"]]
+                ids[pid] = kb.create_task(conn, title=f"ACE {data['change']}/{pid}",
+                    body=_body(data, p, expected_manifest_sha256), assignee=p["profile"],
+                    created_by="ace-sdlc", tenant=tenant, idempotency_key=prefix + pid,
+                    parents=deps, workspace_kind="worktree", workspace_path=p["workspace"],
+                    branch_name=p["branch"], project_id="", skills=p["skills"], priority=p["priority"],
+                    max_runtime_seconds=p["max_runtime_seconds"], max_retries=p["max_retries"],
+                    goal_mode=False, initial_status="running" if deps else "blocked")
+        children = {pid: set() for pid in order}
+        for pid, p in phases.items():
+            for edge in p["depends"]:
+                children[edge["phase"]].add(ids[pid])
+        for pid in order:
+            p, tid = phases[pid], ids[pid]
+            card = kb.get_task(conn, tid)
+            deps = {ids[e["phase"]] for e in p["depends"]}
+            _require(card is not None and card.status != "archived" and card.tenant == tenant
+                     and card.idempotency_key == prefix + pid and card.title == f"ACE {data['change']}/{pid}"
+                     and card.body == _body(data, p, expected_manifest_sha256) and card.assignee == p["profile"]
+                     and card.workspace_kind == "worktree" and card.workspace_path == p["workspace"]
+                     and card.branch_name == p["branch"] and card.project_id is None and card.skills == p["skills"]
+                     and card.priority == p["priority"] and card.max_runtime_seconds == p["max_runtime_seconds"]
+                     and card.max_retries == p["max_retries"] and not card.goal_mode
+                     and not card.model_override and not card.provider_override and not card.reasoning_effort,
+                     f"card drift: {pid}")
+            _require(set(kb.parent_ids(conn, tid)) == deps and set(kb.child_ids(conn, tid)) == children[pid],
+                     f"edge drift: {pid}")
+            if not existing:
+                _require(card.status == ("todo" if deps else "blocked") and card.current_run_id is None,
+                         f"unsafe initial card state: {pid}")
+    return ids
