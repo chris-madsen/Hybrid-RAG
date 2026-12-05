@@ -7,6 +7,7 @@ on:
       - 'integrations/hermes/ace_sdlc_loop_policy.py'
       - 'test/hermes_sdlc_policy_test.py'
       - 'test/hermes_sdlc_loop_policy_test.py'
+      - 'test/ace-sdlc-canonical-export.test.mjs'
       - 'openspec/changes/015-hermes-native-sdlc/**'
       - 'scripts/ace-phase-plan-check.mjs'
       - 'scripts/sdd-preparation-check.mjs'
@@ -38,7 +39,8 @@ jobs:
       - name: Validate canonical phase links and fingerprints
         run: |
           set -eu
+          node --test test/ace-sdlc-canonical-export.test.mjs
           node scripts/sdd-preparation-check.mjs --change 015-hermes-native-sdlc --tier T2 --json
           for phase in SD01 SD02 SD03 SD04 SD05 SD06 SD07 SD08 SD09; do
-            node scripts/ace-phase-plan-check.mjs --change 015-hermes-native-sdlc --phase "$phase" --json
+            node scripts/ace-phase-plan-check.mjs --change 015-hermes-native-sdlc --phase "$phase" --json --emit-canonical
           done
