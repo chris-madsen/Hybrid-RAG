@@ -360,12 +360,18 @@ const uniqueSourceSha = (source, key) => {
   return values[0];
 };
 
-const sourceRevision = (source, name, kind) => {
+const ociChartIdentity = (source, name) => {
   const documents = source.split(/^---[ \t]*$/mu);
-  const document = documents.find((item) => item.includes(`kind: ${kind}`) && new RegExp(`^[ \\t]*name:[ \\t]*${name}[ \\t]*$`, 'mu').test(item));
-  if (document === undefined) throw new Error(`missing ${kind} source ${name}`);
-  if (kind === 'GitRepository') return uniqueYamlScalar(document, 'commit');
-  return `sha256:${uniqueYamlScalar(document, 'digest').replace(/^sha256:/u, '')}`;
+  const document = documents.find((item) => item.includes('kind: OCIRepository')
+    && new RegExp(`^[ \t]*name:[ \t]*${name}[ \t]*$`, 'mu').test(item));
+  if (document === undefined) throw new Error(`missing OCIRepository chart source ${name}`);
+  const url = uniqueYamlScalar(document, 'url');
+  const digest = uniqueYamlScalar(document, 'digest');
+  const version = document.match(/^[ \t]*ace\.local\/chart-version:[ \t]*"?([0-9]+\.[0-9]+\.[0-9]+)"?[ \t]*$/mu)?.[1];
+  if (!url.startsWith('oci://') || !/^sha256:[a-f0-9]{64}$/u.test(digest) || version === undefined) {
+    throw new Error(`OCI chart source ${name} requires an exact URL, digest and version`);
+  }
+  return { sourceName: name, version, reference: `${url}@${digest}` };
 };
 
 const fileAtWorkspace = (relativePath) => {
@@ -464,7 +470,6 @@ export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact,
   const externalSecretsImage = [...externalSecretsValues.matchAll(/^[ \t]*newName:[ \t]*(\S+)[ \t]*\r?\n[ \t]*digest:[ \t]*(sha256:[a-f0-9]{64})[ \t]*$/gmu)];
   if (externalSecretsImage.length !== 1) throw new Error('expected one digest-pinned External Secrets image');
   const sources = fileAtWorkspace('infra/k8s/flux/clusters/local-k3s/sources.yaml').toString('utf8');
-  const templateReference = fileAtWorkspace('infra/k8s/app-template.oci-ref').toString('utf8').trim();
   const flakeLock = fileAtWorkspace('flake.lock');
   const lockHash = sha256(flakeLock);
   const runtimeVersions = readJson('infra/deployment/platform-runtime.json');
@@ -493,9 +498,9 @@ export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact,
       { name: 'external-secrets', reference: `${externalSecretsImage[0][1]}@${externalSecretsImage[0][2]}` },
     ],
     charts: [
-      { name: 'bifrost', sourceCommit: sourceRevision(sources, 'bifrost-chart', 'GitRepository') },
-      { name: 'app-template', reference: templateReference },
-      { name: 'external-secrets', sourceCommit: sourceRevision(sources, 'external-secrets-chart', 'GitRepository') },
+      { name: 'bifrost', ...ociChartIdentity(sources, 'bifrost-chart') },
+      { name: 'app-template', ...ociChartIdentity(sources, 'app-template') },
+      { name: 'external-secrets', ...ociChartIdentity(sources, 'external-secrets-chart') },
     ],
     platform: { targetPlatform: target.platform, nixFlakeLockSha256: lockHash, runtimeVersions: { k3sVersion: runtimeVersions.k3sVersion, openbaoVersion: runtimeVersions.openbaoVersion, fluxVersion: runtimeVersions.fluxVersion }, fluxControllerImages: [...runtimeVersions.fluxControllerImages] },
   };
@@ -755,6 +760,12 @@ export const validateDeploymentBundle = (bundle) => {
     if (chart.reference !== undefined && !isDigestReference(chart.reference.replace(/^oci:\/\//u, ''))) {
       throw new TypeError(`chart ${chart.name} must use an immutable digest reference`);
     }
+    if (chart.sourceName !== undefined && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/u.test(chart.sourceName)) {
+      throw new TypeError(`chart ${chart.name} has an invalid source name`);
+    }
+    if (chart.version !== undefined && !/^[0-9]+\.[0-9]+\.[0-9]+$/u.test(chart.version)) {
+      throw new TypeError(`chart ${chart.name} must declare an exact chart version`);
+    }
     if (chart.sourceCommit === undefined && chart.reference === undefined) {
       throw new TypeError(`chart ${chart.name} has no immutable revision`);
     }
@@ -798,7 +809,10 @@ export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
     const observed = observedCharts.get(expected.name);
     if (observed === undefined
       || (expected.sourceCommit !== undefined && observed.sourceCommit !== expected.sourceCommit)
-      || (expected.reference !== undefined && observed.reference !== expected.reference)) {
+      || (expected.reference !== undefined && observed.reference !== expected.reference)
+      || (expected.reference !== undefined && expected.reference.includes('@') && observed.artifactRevision !== expected.reference.split('@').at(-1))
+      || (expected.sourceName !== undefined && observed.sourceName !== expected.sourceName)
+      || (expected.version !== undefined && observed.version !== expected.version)) {
       throw new Error(`chart artifact revision mismatch: ${expected.name}`);
     }
   }

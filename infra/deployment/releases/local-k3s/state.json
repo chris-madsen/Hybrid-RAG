@@ -1,10 +1,15 @@
 {
   "schemaVersion": 1,
   "targetKey": "local-k3s",
-  "highestAssignedVersion": "0.8.2",
-  "activeVersion": "0.8.2",
+  "highestAssignedVersion": "0.15.2",
+  "activeVersion": "0.15.2",
   "stableVersion": null,
-  "failedVersions": [],
-  "rejectedSources": {},
-  "lastSourceSha": "f40523fb8b39a33db817dac1bd97500109745ab9"
+  "failedVersions": [
+    "0.15.2"
+  ],
+  "rejectedSources": {
+    "ace": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f",
+    "bifrost": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f"
+  },
+  "lastSourceSha": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f"
 }

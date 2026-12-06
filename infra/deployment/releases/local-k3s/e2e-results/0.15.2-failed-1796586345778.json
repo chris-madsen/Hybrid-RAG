@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "result": "failed",
+  "version": "0.15.2",
+  "sourceMainSha": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f",
+  "gitopsConfigSha256": "9b58597e41ebb32937a0b3d682f243a4e947722eb6b2cdbe90acb012edd1eda9",
+  "startedAt": "2026-12-06T19:45:41.444Z",
+  "finishedAt": "2026-12-06T19:45:44.087Z",
+  "suite": "deployment-smoke",
+  "failure": "sudo -n failed: sudo: interactive authentication is required",
+  "failedSources": {
+    "ace": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f",
+    "bifrost": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f"
+  }
+}

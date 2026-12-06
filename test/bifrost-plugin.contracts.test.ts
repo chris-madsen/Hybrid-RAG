@@ -86,7 +86,7 @@ test('pinned Bifröst ACE plugin requires per-attempt native Responses authoriza
   // A build-script change selects both language lanes; an unrelated edit to
   // the verification recipe must not force a full Go plugin compile.
   assert.match(workflow, /scripts\/build-bifrost-ace-plugin\.sh\)\s*node=true; go=true\s*;;/u);
-  assert.match(workflow, /\.github\/workflows\/ace-contracts\.yml\)[\s\S]*?node=true; local_environment=true\s*;;/u);
+  assert.match(workflow, /\.github\/workflows\/ace-contracts\.yml\)[\s\S]*?node=true; local_environment=true; cbm_policy=true\s*;;/u);
   assert.match(workflow, /integrations\/bifrost\/ace-connector\/\*\)\s*go=true\s*;;/u);
   assert.match(script, /test -tags=bifrost_plugin -count=1/u);
   assert.match(script, /-buildmode=plugin/u);
@@ -193,6 +193,7 @@ test('local Bifröst image build uses a musl compiler with dynamic plugin loadin
   assert.ok(bifrostBuildShell.includes('pkgs.pkgsMusl.stdenv.cc'));
   assert.ok(flakeSource.includes('bifrost-build = localEnvironment.bifrostBuild.devShell'));
   assert.ok(buildScript.includes('BIFROST_CGO_CC'));
+  assert.ok(buildScript.includes('ACE_BIFROST_CGO_CC'), 'the pinned Nix shell compiler must be consumed by the Bifröst image build');
   assert.ok(buildScript.includes('BIFROST_CGO_CC must target a musl C compiler'));
   assert.ok(buildScript.includes('CGO_ENABLED=1'));
   assert.doesNotMatch(buildScript, /-extldflags ['"]?-static/u);
