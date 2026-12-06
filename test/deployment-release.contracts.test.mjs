@@ -27,7 +27,7 @@ import {
   validateDeployedBundleSnapshot,
   observeOciChartBinding,
   restoreDeploymentBundleConfiguration,
-  canonicalPinnedImageReference,
+  canonicalImageDigestReference,
   requireContainerdInspection,
   DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
@@ -298,7 +298,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     gitopsConfigSha256: deploymentConfigDigestForFiles(configurationFiles),
     configurationFiles,
     images: ['ace', 'bifrost', 'falkordb', 'external-secrets']
-      .map((name, index) => ({ name, reference: `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
+      .map((name, index) => ({ name, reference: name === 'falkordb' ? `falkordb/falkordb@${digest(String(index + 1))}` : `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
     charts: [
       { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: `oci://ghcr.io/maximhq/helm-charts/bifrost@${digest('c')}` },
       { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}` },
@@ -322,9 +322,9 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     containers: bundle.images.map((image, index) => ({
       name: image.name,
       ready: true,
-      imageRef: image.reference,
+      imageRef: image.name === 'falkordb' ? `falkordb/falkordb:v4.20.4-alpine@${digest(String(index + 1))}` : image.reference,
       imageID: `containerd://config-${index}`,
-      repoDigests: [image.reference],
+      repoDigests: [image.name === 'falkordb' ? `docker.io/${image.reference}` : image.reference],
     })),
   };
   assert.equal(validateDeploymentBundle(bundle), true);
@@ -370,18 +370,12 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     assert.equal(existsSync(join(checkout, added)), false);
     assert.match(git('diff', '--cached', '--name-only'), /apps\.yaml/u);
   } finally { rmSync(checkout, { recursive: true, force: true }); }
-  // Actual #535 evidence: Helm preserves a tag while containerd expands
-  // Docker Hub to docker.io. Both still identify the exact same digest.
-  const hubBundle = { ...bundle, images: bundle.images.map((item) => item.name === 'falkordb'
-    ? { ...item, reference: 'falkordb/falkordb@' + digest('3') } : item) };
-  const hubSnapshot = { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'falkordb'
-    ? { ...item, imageRef: 'falkordb/falkordb:v4.20.4-alpine@' + digest('3'),
-      repoDigests: ['docker.io/falkordb/falkordb@' + digest('3')] } : item) };
-  assert.equal(validateDeployedBundleSnapshot(hubBundle, hubSnapshot), true);
+  // Preserve the main-branch Docker Hub case and reject another repository
+  // even when it reports the very same digest.
   for (const reference of ['docker.io/other/falkordb@' + digest('3'), 'docker.io/falkordb/falkordb@' + digest('4')]) {
-    const changed = { ...hubSnapshot, containers: hubSnapshot.containers.map((item) => item.name === 'falkordb'
+    const changed = { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'falkordb'
       ? { ...item, repoDigests: [reference] } : item) };
-    assert.throws(() => validateDeployedBundleSnapshot(hubBundle, changed), /containerd image digest mismatch/u);
+    assert.throws(() => validateDeployedBundleSnapshot(bundle, changed), /containerd image digest mismatch: falkordb/u);
   }
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
@@ -433,7 +427,7 @@ test('unavailable privileged image inspection is blocked, not a rejected source'
   assert.deepEqual(requireContainerdInspection(() => ({ status: { repoDigests: ['fixture'] } })), { status: { repoDigests: ['fixture'] } });
   assert.throws(() => requireContainerdInspection(() => { throw new Error('sudo: interactive authentication is required'); }),
     DeploymentInspectionBlocked);
-  assert.equal(canonicalPinnedImageReference('registry.example:5000/org/image:tag@' + digest('a')),
+  assert.equal(canonicalImageDigestReference('registry.example:5000/org/image:tag@' + digest('a')),
     'registry.example:5000/org/image@' + digest('a'));
-  assert.equal(canonicalPinnedImageReference('falkordb/falkordb:latest'), null);
+  assert.equal(canonicalImageDigestReference('falkordb/falkordb:latest'), null);
 });
