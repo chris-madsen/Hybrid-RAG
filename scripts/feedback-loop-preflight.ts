@@ -294,8 +294,10 @@ const harborRunnerCbmRuntime = async (
     ]);
     const value = JSON.parse(manifestBytes.toString('utf8')) as Record<string, unknown>;
     const inputs = JSON.parse(inputsBytes.toString('utf8')) as Record<string, unknown>;
-    const validDigest = (field: unknown): field is string =>
+    const validSha256 = (field: unknown): field is string =>
       typeof field === 'string' && /^[a-f0-9]{64}$/u.test(field);
+    const validOciDigest = (field: unknown): field is string =>
+      typeof field === 'string' && /^sha256:[a-f0-9]{64}$/u.test(field);
     const adapterSha256 = sha256(adapterBytes);
     if (value.schemaVersion !== 1
       || value.aceSourceCommit !== currentSourceCommit
@@ -307,9 +309,9 @@ const harborRunnerCbmRuntime = async (
       || (experiment !== undefined && value.agentAdapterSha256 !== experiment.agentAdapterSha256)
       || value.harborRevision !== inputs.harborRevision
       || typeof value.harborRevision !== 'string' || !/^[a-f0-9]{40}$/u.test(value.harborRevision)
-      || !validDigest(value.manifestDigest)
-      || !validDigest(value.activationHelperSha256)
-      || !validDigest(value.nativeBootstrapSha256)) {
+      || !validOciDigest(value.manifestDigest)
+      || !validSha256(value.activationHelperSha256)
+      || !validSha256(value.nativeBootstrapSha256)) {
       return { status: 'not_ready', reason: 'Harbor Runner manifest does not match the pinned ACE, Hermes adapter and CBM binary' };
     }
     return {

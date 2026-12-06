@@ -615,7 +615,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
       agentAdapterSha256: await fileSha256('scripts/harbor_hermes_codex_oauth.py'),
       activationHelperSha256: await fileSha256('scripts/activate_harbor_native_cbm.py'),
       nativeBootstrapSha256: await fileSha256('integrations/hermes/ace-workspace-routing/native_bootstrap.py'),
-      manifestDigest: 'b'.repeat(64),
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
     }));
     const taskManifestPath = join(temporary, 'cbm-task-manifest.json');
     await writeFile(taskManifestPath, JSON.stringify({
