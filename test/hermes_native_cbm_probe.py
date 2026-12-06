@@ -895,13 +895,18 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
     def turn(agent, user_message, conversation_history=None, stream_callback=None,
              task_id=None, **kwargs):
+        client = auxiliary_client.CodexAuxiliaryClient(SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
+        before = auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
+        # Model only the upstream session transition (conversation_compression.py).
+        # The actual shell hook, worktree resolution and relay wrapper below
+        # must follow the new session without changing the bound checkout.
+        agent.session_id = task_id + "-compression-child"
         context = _collect_pre_llm_call_context(
             agent, effective_task_id=task_id, turn_id="turn-" + task_id,
             original_user_message=user_message, messages=[], conversation_history=None,
         )
-        client = auxiliary_client.CodexAuxiliaryClient(SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
-        return {"context": context, "headers": auxiliary_client._relay_sync_completion(
-            client, {"extra_headers": {}})}
+        return {"context": context, "before": before,
+                "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
     conversation_loop.run_conversation = turn
     auxiliary_client._relay_sync_completion = relay
@@ -928,7 +933,10 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert "check_index_coverage" in context, context
         expected = "hermes-worktree:" + checkout.relative_to(source).as_posix() if child else "root"
         assert result["headers"]["x-bf-ace-workspace"] == expected
-        assert result["headers"]["x-bf-session-id"] == task + "-session"
+        assert result["before"]["x-bf-ace-workspace"] == expected
+        assert result["before"]["x-bf-session-id"] == task + "-session"
+        assert result["headers"]["x-bf-session-id"] == task + "-compression-child"
+        assert result["before"]["x-bf-ace-workspace-proof"] != result["headers"]["x-bf-ace-workspace-proof"]
         # Match the entire quoted project identifier rather than a substring of
         # a nested project's native name.
         assert 'graph project="' + project + '"' in context, (task, context)

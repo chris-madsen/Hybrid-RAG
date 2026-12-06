@@ -627,11 +627,24 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         finally:
             _KANBAN_SCOPE.reset(token)
 
+    def scope_session(agent, initial_session):
+        # Hermes may adopt a compression child inside build_turn_context, or
+        # rotate during compression. Keep the task/worktree binding, but use
+        # the live agent's session for ordinary turns and their hook/relay
+        # correlation. Managed Kanban frames retain their frozen identity.
+        if _KANBAN_SCOPE.get() is not None:
+            return initial_session
+        session = str(getattr(agent, "session_id", "") or "")
+        if not session:
+            raise RuntimeError("ACE_HERMES_SESSION_REQUIRED")
+        return session
+
     def current_scope():
         scope = _SCOPE.get()
         if scope is None:
             raise RuntimeError("ACE_HERMES_WORKSPACE_SCOPE_REQUIRED")
-        task, session, selector, child, child_id, backend = scope
+        task, agent, initial_session, selector, child, child_id, backend = scope
+        session = scope_session(agent, initial_session)
         if active_terminal_backend(child, root) != backend:
             raise RuntimeError("ACE_HERMES_TERMINAL_BACKEND_CHANGED_DURING_TURN")
         if selector_for_backend(root, task, child, child_id, backend) != selector:
@@ -649,7 +662,8 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         scope = _SCOPE.get()
         if scope is None:
             return None
-        task, session, selector, child, child_id, backend = scope
+        task, agent, initial_session, selector, child, child_id, backend = scope
+        session = scope_session(agent, initial_session)
         if kwargs.get("task_id") != task or kwargs.get("session_id") != session:
             return None
         if selector_for_backend(root, task, child, child_id, backend) != selector:
@@ -677,7 +691,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         verify_managed_turn(session, selector, child, backend)
         if backend == "docker" and not child:
             bind_docker_session_workspace(root, task)
-        token = _SCOPE.set((task, session, selector, child, child_id, backend))
+        token = _SCOPE.set((task, agent, session, selector, child, child_id, backend))
         try:
             if native is not None:
                 checkout = bound_checkout({"task_id": task, "session_id": session})
