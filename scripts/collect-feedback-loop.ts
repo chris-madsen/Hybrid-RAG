@@ -424,6 +424,9 @@ const observationsFor = async (
       toolLoopStatus: sessionSummary?.toolLoopStatus ?? 'unknown',
       rawTraceSha256: sessionSummary?.rawTraceSha256 ?? null,
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
+      // Do not replace Harbor's trial usage with a single native session's counters.
+      hermesReportedUsage: sessionSummary?.hermesReportedUsage ?? null,
+      harborReportedUsage: rawUsage(result),
       nativeVisibility,
       ...(diagnosticAdmission !== undefined ? { nativeAdmissionAudit: diagnosticAdmission } : {}),
     });

@@ -61,8 +61,31 @@ test('completed Responses stream preserves event order and reports only observed
   assert.equal(receipt.eventSequence[2]?.callIdSha256, receipt.eventSequence[1]?.callIdSha256);
   assert.deepEqual(receipt.usage, {
     status: 'observed', inputTokens: 11, outputTokens: 7, totalTokens: 18,
+    cachedInputTokens: null, reasoningOutputTokens: null,
   });
   assert.equal(receipt.trustLimitation, 'unsigned_local_summary');
+});
+
+test('native Responses cache and reasoning counters survive evidence and receipt round-trip', () => {
+  for (const cachedInputTokens of [0, 9]) {
+    const usage = { inputTokens: 11, outputTokens: 7, totalTokens: 18, cachedInputTokens, reasoningOutputTokens: 3 };
+    const receipt = evaluate(evidence({ usage }));
+    assert.deepEqual(receipt.usage, { status: 'observed', ...usage });
+    const parsed = validateNativeResponsesStreamReceipt(receipt);
+    assert.equal(parsed._tag, 'Ok');
+    if (parsed._tag === 'Ok') assert.deepEqual(parsed.value.usage, receipt.usage);
+  }
+  const old = { ...evaluate(evidence()), usage: { status: 'observed', inputTokens: 11, outputTokens: 7, totalTokens: 18 } };
+  const parsed = validateNativeResponsesStreamReceipt(old);
+  assert.equal(parsed._tag, 'Ok');
+  if (parsed._tag === 'Ok') assert.deepEqual(parsed.value.usage, {
+    ...old.usage, cachedInputTokens: null, reasoningOutputTokens: null,
+  });
+  for (const invalid of [{ cachedInputTokens: 12 }, { reasoningOutputTokens: 8 }, { cachedInputTokens: -1 }, { reasoningOutputTokens: 0.5 }]) {
+    const usage = { inputTokens: 11, outputTokens: 7, totalTokens: 18, ...invalid };
+    assert.equal(evaluateNativeResponsesStreamEvidence(evidence({ usage }))._tag, 'Err');
+    assert.equal(validateNativeResponsesStreamReceipt({ ...old, usage: { status: 'observed', ...usage } })._tag, 'Err');
+  }
 });
 
 test('C08 stream receipt validator retains unsigned status and rejects receipt tampering', () => {
@@ -103,6 +126,7 @@ test('EOF without a terminal event is truncated; cancellation and transport erro
   assert.equal(cancelled.streamStatus, 'cancelled');
   assert.deepEqual(cancelled.usage, {
     status: 'observed', inputTokens: 4, outputTokens: null, totalTokens: null,
+    cachedInputTokens: null, reasoningOutputTokens: null,
   });
 
   const partial = evaluate(evidenceWithoutUsage({

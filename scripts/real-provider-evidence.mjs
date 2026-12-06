@@ -146,6 +146,24 @@ const sessionToolCalls = (message) => {
   });
 };
 
+// Read the existing native session counters, not a reconstruction from messages.
+// Hermes normalizes missing usage details to zero in its DB; these counters
+// are diagnostic only and cannot establish completeness across provider sends.
+const hermesReportedUsage = (session) => {
+  const count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const uncachedInputTokens = count(session.input_tokens);
+  const cacheReadTokens = count(session.cache_read_tokens);
+  const cacheWriteTokens = count(session.cache_write_tokens);
+  const outputTokens = count(session.output_tokens);
+  const reasoningOutputTokens = count(session.reasoning_tokens);
+  const apiCallCount = count(session.api_call_count);
+  const sum = [uncachedInputTokens, cacheReadTokens, cacheWriteTokens];
+  const promptTokens = sum.every((value) => value !== null) ? count(sum.reduce((total, value) => total + value, 0)) : null;
+  return { source: 'hermes-session-export', providerCompleteness: 'unknown',
+    apiCallCount, uncachedInputTokens, cacheReadTokens, cacheWriteTokens, promptTokens,
+    outputTokens, reasoningOutputTokens };
+};
+
 /**
  * Reduce Hermes's pinned JSONL session export to safe structural evidence.
  * The raw transcript is hashed but never returned or copied into the redacted index.
@@ -264,6 +282,7 @@ export const summarizeHermesSessionExport = (rawBytes) => {
       nativeToolCallsByName: nativeToolCountsComplete ? nativeToolCallsByName : null },
     rawTraceSha256: createHash('sha256').update(bytes).digest('hex'),
     rawTraceBytes: bytes.length,
+    hermesReportedUsage: hermesReportedUsage(session),
     sessionIdSha256: digestIdentifier(sessionId),
     messageCounts,
     reasoningMessages,

@@ -12,6 +12,17 @@ export declare function summarizeHermesSessionExport(rawBytes: Uint8Array): Read
   evidenceKind: 'hermes-session-export-unattested';
   rawTraceSha256: string;
   rawTraceBytes: number;
+  hermesReportedUsage: Readonly<{
+    source: 'hermes-session-export';
+    providerCompleteness: 'unknown';
+    apiCallCount: number | null;
+    uncachedInputTokens: number | null;
+    cacheReadTokens: number | null;
+    cacheWriteTokens: number | null;
+    promptTokens: number | null;
+    outputTokens: number | null;
+    reasoningOutputTokens: number | null;
+  }>;
   sessionIdSha256: string;
   messageCounts: Readonly<Record<'user' | 'assistant' | 'tool' | 'system' | 'other', number>>;
   reasoningMessages: number;

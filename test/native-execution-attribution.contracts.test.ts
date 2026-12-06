@@ -70,6 +70,30 @@ test('native observations use existing session export and never certify executio
   assert.equal(JSON.stringify(a).includes('private result'), false);
 });
 
+test('native Hermes session usage keeps cache buckets separate and completeness unknown', () => {
+  const summarize = (counters: Record<string, unknown>) => summarizeHermesSessionExport(Buffer.from(JSON.stringify({
+    id: 'session-cache', messages: [{ role: 'user', content: 'private prompt' }], ...counters,
+  }))).hermesReportedUsage;
+  const reported = summarize({
+    input_tokens: 100, cache_read_tokens: 800, cache_write_tokens: 100,
+    output_tokens: 50, reasoning_tokens: 20, api_call_count: 3,
+  });
+  assert.deepEqual(reported, {
+    source: 'hermes-session-export', providerCompleteness: 'unknown',
+    apiCallCount: 3, uncachedInputTokens: 100, cacheReadTokens: 800,
+    cacheWriteTokens: 100, promptTokens: 1000, outputTokens: 50, reasoningOutputTokens: 20,
+  });
+  const missing = summarize({ input_tokens: 10, output_tokens: 2 });
+  assert.equal(missing.cacheReadTokens, null);
+  assert.equal(missing.promptTokens, null);
+  const zero = summarize({ input_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0 });
+  assert.equal(zero.cacheReadTokens, 0);
+  assert.equal(zero.promptTokens, 10);
+  assert.equal(zero.providerCompleteness, 'unknown');
+  assert.equal(summarize({ cache_read_tokens: -1 }).cacheReadTokens, null);
+  assert.equal(summarize({ input_tokens: Number.MAX_SAFE_INTEGER, cache_read_tokens: 1, cache_write_tokens: 0 }).promptTokens, null);
+});
+
 test('historical audit is not a native-mode marker; mixed and unbound journals are not accepted as evidence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ace-native-audit-'));
   try {
