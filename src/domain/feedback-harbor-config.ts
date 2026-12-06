@@ -248,6 +248,12 @@ export const validateFeedbackHarborJob = (
   }
   const contextEngine = validateContextEngine(kwargs ?? {}, `${path}.agents[0].kwargs`);
   if (contextEngine._tag === 'Err') return contextEngine;
+  if (root.skip_credential_checks !== true) {
+    return invalid(
+      path + '.skip_credential_checks',
+      'Set skip_credential_checks=true to defer the generic Harbor API-key check to the pinned Hermes subscription adapter.',
+    );
+  }
   if (root.n_concurrent_trials !== 1) return invalid(`${path}.n_concurrent_trials`, 'feedback jobs must be serial');
   if (root.n_attempts !== 1) return invalid(`${path}.n_attempts`, 'feedback jobs must use one attempt per task');
   return ok({

@@ -569,6 +569,7 @@ const hermesAgent = (withAce: boolean, overrides: Record<string, unknown> = {}):
 const harborJob = (withAce = false, overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   tasks: [{ path: '/frozen/task-a' }],
   agents: [hermesAgent(withAce)],
+  skip_credential_checks: true,
   n_concurrent_trials: 1,
   n_attempts: 1,
   environment: {
@@ -619,6 +620,15 @@ test('feedback Harbor identity accepts matched baseline and native CBM treatment
   assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), nativeCbmHarborJob(false))._tag, 'Err');
   assert.equal(validateFeedbackHarborJob(harborJob(true))._tag, 'Err');
   assert.equal(validateMatchingFeedbackHarborJobs(nativeCbmHarborJob(false), harborJob(true))._tag, 'Err');
+});
+
+test('subscription Hermes Harbor jobs must defer generic API-key checks to the pinned adapter', () => {
+  const job = nativeCbmHarborJob(false, { skip_credential_checks: false });
+  const checked = validateFeedbackHarborJob(job);
+  assert.equal(checked._tag, 'Err');
+  if (checked._tag === 'Err') {
+    assert.match(checked.error.message, /skip_credential_checks/u);
+  }
 });
 
 test('paired CBM jobs reject different or malformed prompt additions', () => {

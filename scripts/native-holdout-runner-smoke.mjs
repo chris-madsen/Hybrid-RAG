@@ -50,6 +50,7 @@ try {
         } : { enabled: false },
       },
     }],
+    skip_credential_checks: true,
     n_concurrent_trials: 1,
     n_attempts: 1,
     environment: {

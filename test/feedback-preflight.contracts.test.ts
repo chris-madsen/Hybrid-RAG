@@ -283,6 +283,7 @@ test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhi
         }),
       },
     }],
+    skip_credential_checks: true,
     n_concurrent_trials: 1,
     n_attempts: 1,
     environment: {
@@ -349,6 +350,7 @@ test('unsupported feedback reasoning effort is blocked instead of normalized', (
         ace_context_enabled: false,
       },
     }],
+    skip_credential_checks: true,
     n_concurrent_trials: 1,
     n_attempts: 1,
   };
@@ -581,6 +583,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     const baselineJob = {
       tasks: [{ path: '/frozen/trpc-d1' }],
       agents: [baselineAgent],
+      skip_credential_checks: true,
       n_concurrent_trials: 1,
       n_attempts: 1,
       environment: {
@@ -785,6 +788,7 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     };
     const commonJob = {
       tasks: [{ path: '/work/task' }],
+      skip_credential_checks: true,
       n_concurrent_trials: 1,
       n_attempts: 1,
       environment: {
