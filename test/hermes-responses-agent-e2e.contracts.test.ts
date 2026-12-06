@@ -466,6 +466,9 @@ async def exercise_run(failure, arm=None, resume=False):
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
             assert ("--resume fixture-native-session" in command) == resume
+            assert "2> /tmp/hermes/harbor-turn.stderr" in command
+            assert "rm -f /logs/agent/hermes-session.jsonl" in command
+            assert 'exit "$status"' in command
             events.append("run")
             if failure == "run":
                 raise RuntimeError("run failed")
@@ -499,6 +502,42 @@ for arm in (None, {"enabled": False}, valid_cbm):
     for failure in ("config", "stage", "run", "export", "sync", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
+
+# Test the actual export method against the pinned quiet CLI stderr seam.
+# Bulk session ordering is intentionally not an identity oracle.
+async def exercise_exact_export(footer, rows, expected):
+    runner = module.HermesCodexOAuth()
+    runner._native_session_id = "stale-previous-session"
+    commands = []
+    async def execute(environment, command, **kwargs):
+        commands.append(command)
+        if "sort -u" in command:
+            return types.SimpleNamespace(stdout=footer)
+        if "hermes sessions export" in command:
+            assert "--source" not in command and "--session-id " + footer.strip() in command
+            return types.SimpleNamespace(stdout=rows)
+        assert command == "rm -f /logs/agent/hermes-session.jsonl", command
+        return types.SimpleNamespace(stdout="")
+    runner.exec_as_agent = execute
+    await runner._export_session(None)
+    assert runner._native_session_id == expected
+    assert "rm -f /logs/agent/hermes-session.jsonl" in commands[0]
+    if expected is not None:
+        assert len(commands) == 2, commands
+    elif len(commands) > 1:
+        assert commands[-1] == "rm -f /logs/agent/hermes-session.jsonl"
+root_session = json.dumps({"id": "root-session", "messages": []})
+tip_session = json.dumps({"id": "compression-child", "messages": []})
+for footer, rows, expected in (
+    ("compression-child\n", tip_session, "compression-child"),
+    ("compression-child\n", root_session, None),
+    ("compression-child\n", root_session + "\n" + tip_session, None),
+    ("compression-child\n", "", None),
+    ("", tip_session, None),
+    ("root-session\ncompression-child\n", tip_session, None),
+    ("--unsafe\n", tip_session, None),
+):
+    asyncio.run(exercise_exact_export(footer, rows, expected))
 
 # The same dedicated OAuth preflight works for both local R&D treatments.
 with tempfile.TemporaryDirectory() as auth_dir:

@@ -535,10 +535,15 @@ class HermesCodexOAuth(Hermes):
             cli_parts.append(f"--toolsets {shlex.quote(str(self.options.toolsets))}")
         # Do not pipe Hermes directly into tee: without a guaranteed pipefail
         # shell, tee can turn a blocked/non-zero Hermes exit into apparent success.
-        # Capture the agent status first, replay the log, then return that exact code.
+        # Quiet Hermes emits the current session ID on stderr (including after
+        # native compression). Keep stderr separate until the session export has
+        # its own identity, rather than parsing model text on stdout.
         run_cmd = (
-            f"{cli_parts[0]} && {' '.join(cli_parts[1:])} > /logs/agent/hermes.txt 2>&1; "
-            'status=$?; cat /logs/agent/hermes.txt; exit "$status"'
+            'rm -f /logs/agent/hermes-session.jsonl /tmp/hermes/harbor-turn.stderr && '
+            f"{cli_parts[0]} && {' '.join(cli_parts[1:])} > /logs/agent/hermes.txt "
+            '2> /tmp/hermes/harbor-turn.stderr; status=$?; '
+            'cat /tmp/hermes/harbor-turn.stderr >> /logs/agent/hermes.txt; '
+            'cat /logs/agent/hermes.txt; exit "$status"'
         )
 
         # Stage credentials only after all profile and command validation. A
@@ -568,18 +573,42 @@ class HermesCodexOAuth(Hermes):
                     )
 
     async def _export_session(self, environment: BaseEnvironment) -> None:
+        # The pinned native quiet CLI reports the live ID on stderr, not
+        # necessarily the first row in a bulk export (which can include
+        # compression parents and delegated sessions). Never reuse an earlier
+        # run's artifact or guess a resume ID when this turn did not report one.
+        self._native_session_id = None
+        env = {"HERMES_HOME": "/tmp/hermes"}
+        footer = await self.exec_as_agent(
+            environment,
+            command=(
+                "rm -f /logs/agent/hermes-session.jsonl; "
+                "sed -n 's/^session_id: //p' /tmp/hermes/harbor-turn.stderr 2>/dev/null | sort -u"
+            ),
+            env=env, timeout_sec=10,
+        )
+        session_id = footer.stdout.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,255}", session_id) or session_id == "None":
+            return
         export_result = await self.exec_as_agent(
             environment,
             command=(
                 'export PATH="$HOME/.local/bin:$PATH" && '
-                "(hermes sessions export /logs/agent/hermes-session.jsonl --source oneshot 2>/dev/null; "
-                "[ -s /logs/agent/hermes-session.jsonl ] || "
-                "hermes sessions export /logs/agent/hermes-session.jsonl --source cli 2>/dev/null) && "
-                "head -n 1 /logs/agent/hermes-session.jsonl || true"
+                "hermes sessions export /logs/agent/hermes-session.jsonl "
+                f"--session-id {shlex.quote(session_id)} >/dev/null 2>&1 && "
+                "cat /logs/agent/hermes-session.jsonl || true"
             ),
-            env={"HERMES_HOME": "/tmp/hermes"},
-            timeout_sec=30,
+            env=env, timeout_sec=30,
         )
-        native_session_id = self._extract_native_session_id(export_result.stdout)
-        if native_session_id:
-            self._native_session_id = native_session_id
+        rows = [line for line in export_result.stdout.splitlines() if line.strip()]
+        try:
+            exported = json.loads(rows[0]) if len(rows) == 1 else None
+        except ValueError:
+            exported = None
+        if not isinstance(exported, dict) or exported.get("id") != session_id:
+            await self.exec_as_agent(
+                environment, command="rm -f /logs/agent/hermes-session.jsonl",
+                env=env, timeout_sec=10,
+            )
+            return
+        self._native_session_id = session_id
