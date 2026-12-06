@@ -53,6 +53,10 @@ test('host Nix service edits do not rebuild BifrГ¶st; the isolated pinned buil
   assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/bifrost-build.nix'])).stdout), { images: ['bifrost'] });
 });
 
+test('host OpenBao helper changes do not rebuild the BifrГ¶st image', () => {
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['scripts/openbao-host-manager.sh'])).stdout), { images: ['ace'] });
+});
+
 test('ordinary TypeScript runtime changes rebuild ACE only', async () => {
   const { selectImageTargets } = await import('../scripts/deployment-plan.mjs');
   for (const path of ['src/application/runtime-provenance.ts', 'src/domain/sensitive-text.ts', 'src/new-runtime.ts']) {

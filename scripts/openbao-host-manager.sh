@@ -248,11 +248,15 @@ install_openbao() {
   verify_bundle
   if [[ "$test_mode" != 1 ]]; then
     [[ -d /run/systemd/system ]] || fail 'systemd is not running'
-    local version
-    version="$(systemctl_run show --property=Version --value)"
-    [[ "$version" =~ ^[0-9]+$ && "$version" -ge 250 ]] \
-      || fail 'systemd 250 or newer is required for encrypted service credentials'
   fi
+  local systemd_version systemd_major
+  systemd_version="$(systemctl_run show --property=Version --value)"
+  if [[ "$systemd_version" =~ ^([0-9]+)(\.|$) ]]; then
+    systemd_major="${BASH_REMATCH[1]}"
+  else
+    fail 'could not parse the systemd version required for encrypted service credentials'
+  fi
+  [[ "$systemd_major" -ge 250 ]] || fail 'systemd 250 or newer is required for encrypted service credentials'
   acquire_lock
   install -d -m 755 -- "$config_dir"
   verify_profile_namespace
