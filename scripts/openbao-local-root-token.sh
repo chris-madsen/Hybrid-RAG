@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set +x +v
+set +x +v +a
 set -euo pipefail
 umask 077
 
@@ -17,6 +17,13 @@ bao_addr="${BAO_ADDR:-http://127.0.0.1:8200}"
 command -v curl >/dev/null || fail 'curl is required for local OpenBao recovery.'
 command -v jq >/dev/null || fail 'jq is required for local OpenBao recovery.'
 
+# A numeric loopback URL is not sufficient: curl can still use an inherited
+# HTTP proxy or .curlrc. Disable both for every recovery request, including
+# cancellation, and bound the network operation.
+local_curl() {
+  curl -q --noproxy '*' --proto '=http' --max-time 15 "$@"
+}
+
 temp_root="$(mktemp -d /tmp/ace-openbao-root-token.XXXXXX)"
 readonly temp_root
 attempt_started=0
@@ -24,7 +31,7 @@ complete=0
 output_created=0
 cleanup() {
   if (( attempt_started == 1 && complete == 0 )); then
-    curl --silent --show-error --request DELETE \
+    local_curl --silent --show-error --request DELETE \
       "$bao_addr/v1/sys/generate-root/attempt" >/dev/null 2>&1 || true
   fi
   if (( output_created == 1 && complete == 0 )); then rm -f -- "$output_file"; fi
@@ -40,14 +47,14 @@ fi
 [[ -s "$recovery_key_file" ]] || fail 'The host-protected OpenBao recovery share is empty.'
 
 attempt_status="$temp_root/attempt-status.json"
-status_code="$(curl --silent --show-error --output "$attempt_status" --write-out '%{http_code}' \
+status_code="$(local_curl --silent --show-error --output "$attempt_status" --write-out '%{http_code}' \
   --request GET "$bao_addr/v1/sys/generate-root/attempt" 2>/dev/null)"   || fail 'Could not inspect local OpenBao root-generation state.'
 [[ "$status_code" == 200 ]]   && jq -e '.started == false' "$attempt_status" >/dev/null 2>&1   || fail 'An OpenBao root-generation attempt is already active or the endpoint is unavailable.'
 
 request_file="$temp_root/request.json"
 response_file="$temp_root/response.json"
 jq -n '{}' >"$request_file"
-status_code="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+status_code="$(local_curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$request_file" "$bao_addr/v1/sys/generate-root/attempt" 2>/dev/null)"   || fail 'Could not start local OpenBao root generation.'
 [[ "$status_code" == 200 ]]   || fail 'Could not start local OpenBao root generation.'
@@ -57,7 +64,7 @@ otp="$(jq -er '.otp | select(type == "string" and length > 0)' "$response_file" 
 
 jq -n --rawfile recovery "$recovery_key_file" --arg nonce "$nonce" \
   '{key:($recovery | rtrimstr("\n")),nonce:$nonce}' >"$request_file"
-status_code="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+status_code="$(local_curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$request_file" "$bao_addr/v1/sys/generate-root/update" 2>/dev/null)"   || fail 'Could not submit the host-protected recovery share.'
 [[ "$status_code" == 200 ]] \
@@ -68,7 +75,7 @@ encoded_token="$(jq -er '.encoded_token | select(type == "string" and length > 0
 
 jq -n --arg otp "$otp" --arg encoded_token "$encoded_token" \
   '{otp:$otp,encoded_token:$encoded_token}' >"$request_file"
-status_code="$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+status_code="$(local_curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$request_file" "$bao_addr/v1/sys/decode-token" 2>/dev/null)" \
   || fail 'Could not decode the generated local OpenBao root token.'

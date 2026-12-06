@@ -20,6 +20,10 @@ SUDO
 cat >"$test_root/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
+# The very first flag must disable the ambient curl configuration.
+[[ "$#" -ge 7 && "$1" == -q && "$2" == --noproxy && "$3" == '*' \
+  && "$4" == --proto && "$5" == '=http' && "$6" == --max-time && "$7" == 15 ]] || exit 92
+shift 7
 method=GET
 output=/dev/null
 payload=
@@ -58,6 +62,7 @@ output_log="$test_root/output.log"
 PATH="$test_root/bin:$PATH" \
   ACE_OPENBAO_TEST_RECOVERY_KEY="$test_root/recovery-key" \
   BAO_ADDR=http://127.0.0.1:8200 \
+  http_proxy=http://untrusted.invalid:8080 NO_PROXY='' no_proxy='' \
   "$script" "$output_file" >"$output_log"
 [[ ! -s "$output_log" ]]
 [[ "$(cat "$output_file")" == s.fixture-root-token ]]
