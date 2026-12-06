@@ -710,7 +710,12 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
         finished_at: '2026-11-20T00:00:01Z',
         verifier_result: { rewards: { reward: 1 } },
         exception_info: null,
-        agent_result: { n_input_tokens: 100, n_output_tokens: 20, n_cache_tokens: 0 },
+        // Harbor coerces absent ATIF metrics to zero. Only the baseline
+        // has an explicitly observed zero output in this fixture.
+        agent_result: { n_input_tokens: 100, n_output_tokens: 0, n_cache_tokens: 0 },
+      }));
+      await writeFile(join(trial, 'agent', 'trajectory.json'), JSON.stringify({
+        final_metrics: { total_prompt_tokens: 100, total_completion_tokens: arm === 'native' ? 0 : null },
       }));
       if (arm === 'ace') {
         await writeFile(join(trial, 'agent', 'ace-responses-projection.jsonl'), `${JSON.stringify({
@@ -782,10 +787,16 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
     const metrics = JSON.parse(await readFile(join(outputRoot, 'metrics.json'), 'utf8')) as {
       readonly status: string;
       readonly tokenRatio: number | null;
-      readonly rows: readonly { readonly aceCalled: boolean | null; readonly aceCorrelation: string }[];
+      readonly rows: readonly { readonly aceCalled: boolean | null; readonly aceCorrelation: string;
+        readonly nativeOutputTokens: number | null; readonly aceOutputTokens: number | null;
+        readonly nativeTotalTokens: number | null; readonly aceTotalTokens: number | null }[];
     };
     assert.equal(metrics.status, 'UNKNOWN');
     assert.equal(metrics.tokenRatio, null);
+    assert.equal(metrics.rows[0]?.nativeOutputTokens, 0);
+    assert.equal(metrics.rows[0]?.nativeTotalTokens, 100);
+    assert.equal(metrics.rows[0]?.aceOutputTokens, null);
+    assert.equal(metrics.rows[0]?.aceTotalTokens, null);
     assert.equal(metrics.rows[0]?.aceCalled, true);
     assert.equal(metrics.rows[0]?.aceCorrelation, 'UNKNOWN');
 

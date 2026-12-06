@@ -377,6 +377,27 @@ const rawUsage = (result: JsonObject): {
   };
 };
 
+// Pinned Harbor's Hermes adapter coerces missing ATIF prompt/completion
+// counters to 0 (populate_context_post_run). Preserve a real observed zero
+// only when the corresponding retained trajectory explicitly reports it.
+// Positive Harbor counts remain observations, not proof of provider coverage.
+const qualifiedHermesUsage = async (result: JsonObject, directory: string): Promise<ReturnType<typeof rawUsage>> => {
+  const { inputTokens, outputTokens, ...other } = rawUsage(result);
+  let metrics: JsonObject | undefined;
+  if (inputTokens === 0 || outputTokens === 0) {
+    try {
+      metrics = object((await readJson(join(directory, 'agent', 'trajectory.json'))).final_metrics);
+    } catch {
+      // Missing/malformed telemetry is unknown; never block functional trials.
+    }
+  }
+  return {
+    ...other,
+    ...(inputTokens === undefined || inputTokens === 0 && metrics?.total_prompt_tokens !== 0 ? {} : { inputTokens }),
+    ...(outputTokens === undefined || outputTokens === 0 && metrics?.total_completion_tokens !== 0 ? {} : { outputTokens }),
+  };
+};
+
 const observationsFor = async (
   arm: 'native' | 'ace_optional',
   aggregatePath: string,
@@ -468,7 +489,7 @@ const observationsFor = async (
       sourceDigest: task.sourceDigest,
       taskDigest: task.taskDigest,
       quality: trial.quality,
-      usage: rawUsage(result),
+      usage: await qualifiedHermesUsage(result, directory),
       ...(sessionSummary === undefined ? {} : {
         agentToolCalls: sessionSummary.toolCallCount,
         agentToolResults: sessionSummary.toolResultCount,

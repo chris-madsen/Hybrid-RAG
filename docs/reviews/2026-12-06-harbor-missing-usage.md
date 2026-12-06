@@ -1,0 +1,11 @@
+# Harbor Hermes missing-usage review — 2026-12-06
+
+Baseline: ACE `a6b9e66f84ee0c96fa7d4e9b39b2d644f44e31bf`; Harbor `33e3a17b639bdb9b34a07f6418a9fe3d68fe7887`; Hermes `5b147ab036d6d19131bff8d20701b5001eab844a`.
+
+Pinned [Harbor conversion](https://github.com/tenstorrent/harbor/blob/33e3a17b639bdb9b34a07f6418a9fe3d68fe7887/src/harbor/agents/installed/hermes.py#L527-L550) leaves absent per-message usage as null in the ATIF final metrics. [Post-run population](https://github.com/tenstorrent/harbor/blob/33e3a17b639bdb9b34a07f6418a9fe3d68fe7887/src/harbor/agents/installed/hermes.py#L598-L621) converts those missing metrics to zero before writing AgentContext. The current ACE feedback collector treats those zeros as observed usage. Partial counters can therefore yield a misleading nonzero total and observed token ratio even when another counter was not observed.
+
+Keep the raw Harbor artifact unchanged. In the existing feedback collector only, qualify zero prompt/output counters against the retained ATIF final metrics. Unknown or absent evidence remains unknown; explicitly reported zero remains zero. For resumed runs a zero delta with nonzero cumulative ATIF totals remains conservatively unknown. Positive counts remain host-reported observations and do not establish completeness. No change to benchmark execution, runtime admission, token arithmetic, provider routing or production acceptance.
+
+The native Hermes `-z --usage-file` interface ([oneshot ledger](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/oneshot.py#L25-L87)) already supports per-turn and auxiliary observations. Its [CLI contract](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/_parser.py#L154-L158) limits that option to one-shot mode; do not silently switch the current Harbor chat surface. Compare the native ledger or stream-json surface on matched local runs before adopting it. Neither one session's counters nor the auxiliary ledger alone proves every physical provider attempt or child-session usage.
+
+Regression: existing collector fixture distinguishes an explicit zero from a null ATIF counter represented by identical Harbor result numbers. No real provider invocation.
