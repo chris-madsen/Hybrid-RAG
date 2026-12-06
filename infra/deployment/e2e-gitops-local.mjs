@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions, assertDeploymentEvidenceBase } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -141,7 +141,7 @@ const runSmokeSuite = () => {
   run(process.env.ACE_KUBECTL ?? 'kubectl', ['--kubeconfig', process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`, 'exec', '-n', 'ace-local', pod.metadata.name, '-c', 'ace-context', '--', 'node', '-e', probe]);
 };
 
-const publishStateChange = async ({ state, priorState = state, bundle, result, rollback = false }) => {
+const publishStateChange = async ({ state, priorState = state, bundle, result, startingMainSha, rollback = false }) => {
   const app = JSON.parse(readFileSync(resolve(root, 'infra/deployment/release-automation-app.json'), 'utf8'));
   const keyPath = process.env.ACE_GITHUB_APP_KEY_FILE ?? `/run/ace-openbao-agent-${process.env.USER}/github-app-private-key.pem`;
   const privateKey = readGitHubAppPrivateKey(keyPath);
@@ -154,6 +154,7 @@ const publishStateChange = async ({ state, priorState = state, bundle, result, r
     run('git', ['-C', checkout, 'remote', 'set-url', 'origin', `https://github.com/${app.owner}/${app.repository}.git`]);
     run('git', ['-C', checkout, 'fetch', '--no-tags', 'origin', 'main']);
     const baseSha = run('git', ['-C', checkout, 'rev-parse', 'origin/main']);
+    assertDeploymentEvidenceBase(startingMainSha, baseSha);
     run('git', ['-C', checkout, 'checkout', '--detach', baseSha]);
     const baseState = JSON.parse(readFileSync(resolve(checkout, target.releaseBundle.stateFile), 'utf8'));
     if (JSON.stringify(baseState) !== JSON.stringify(priorState)) fail('main deployment release state changed during E2E');
@@ -282,14 +283,23 @@ const main = async () => {
     validateDeployedBundleSnapshot(bundle, after);
     assertRuntimeIdentityStable(identitySnapshot(before), identitySnapshot(after));
     git('fetch', '--no-tags', 'origin', 'main');
-    if (git('rev-parse', 'origin/main') !== startingMainSha) throw new DeploymentInspectionBlocked('main advanced during E2E; refusing to credit a stale test run');
+    assertDeploymentEvidenceBase(startingMainSha, git('rev-parse', 'origin/main'));
   } catch (error) {
     e2eFailure = error;
+  }
+  // Also bind failures: a stale failure must not reject images or roll back
+  // a newer main even when the release-state JSON has not changed yet.
+  try {
+    git('fetch', '--no-tags', 'origin', 'main');
+    assertDeploymentEvidenceBase(startingMainSha, git('rev-parse', 'origin/main'));
+  } catch (error) {
+    e2eFailure = error instanceof DeploymentInspectionBlocked ? error
+      : new DeploymentInspectionBlocked('could not confirm current protected main after E2E');
   }
   if (e2eFailure === undefined) {
     const result = { schemaVersion: 1, result: 'passed', version, sourceMainSha: bundle.sourceMainSha, gitopsConfigSha256: bundle.gitopsConfigSha256, startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), suite, observedBefore, observedAfter };
     const stableState = recordDeploymentE2ePass(state, version);
-    await publishStateChange({ state: stableState, priorState: state, bundle, result });
+    await publishStateChange({ state: stableState, priorState: state, bundle, result, startingMainSha });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }
@@ -311,10 +321,10 @@ const main = async () => {
   const failedState = recordDeploymentE2eFailure(state, version, failedSources);
   const result = { schemaVersion: 1, result: 'failed', version, sourceMainSha: bundle.sourceMainSha, gitopsConfigSha256: bundle.gitopsConfigSha256, startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), suite, failure: e2eFailure.message, failedSources, ...(observedBefore === undefined ? {} : { observedBefore }), ...(observedAfter === undefined ? {} : { observedAfter }) };
   if (failedState.stableVersion === null) {
-    await publishStateChange({ state: failedState, priorState: state, bundle, result });
+    await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha });
     fail(`E2E failed and no stable bundle exists; recorded failure without changing workloads: ${e2eFailure.message}`);
   }
-  const rollback = await publishStateChange({ state: failedState, priorState: state, bundle, result, rollback: true });
+  const rollback = await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha, rollback: true });
   const stableBundle = JSON.parse(readFileSync(resolve(root, target.releaseBundle.manifestDirectory, `${failedState.stableVersion}.json`), 'utf8'));
   const deadline = Date.now() + 15 * 60_000;
   let restored = false;

@@ -149,6 +149,12 @@ export const allocateDeploymentVersion = (state, impact, requestedMajor = undefi
   };
 };
 
+export const assertDeploymentEvidenceBase = (expected, observed) => {
+  if (!isGitSha(expected) || observed !== expected) {
+    throw new DeploymentInspectionBlocked('main advanced during E2E; refusing to publish stale evidence');
+  }
+};
+
 export const recordDeploymentE2ePass = (state, version) => {
   validateReleaseState(state);
   parseVersion(version);

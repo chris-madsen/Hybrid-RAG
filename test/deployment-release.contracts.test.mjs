@@ -28,6 +28,7 @@ import {
   observeOciChartBinding,
   restoreDeploymentBundleConfiguration,
   sourceContainsDeploymentRevisions,
+  assertDeploymentEvidenceBase,
   canonicalImageDigestReference,
   requireContainerdInspection,
   DeploymentInspectionBlocked,
@@ -437,4 +438,10 @@ test('unavailable privileged image inspection is blocked, not a rejected source'
   assert.equal(canonicalImageDigestReference('registry.example:5000/org/image:tag@' + digest('a')),
     'registry.example:5000/org/image@' + digest('a'));
   assert.equal(canonicalImageDigestReference('falkordb/falkordb:latest'), null);
+});
+
+test('E2E publication rejects an advanced main even if release state is unchanged', () => {
+  assert.doesNotThrow(() => assertDeploymentEvidenceBase(sha('a'), sha('a')));
+  assert.throws(() => assertDeploymentEvidenceBase(sha('a'), sha('b')), DeploymentInspectionBlocked);
+  assert.throws(() => assertDeploymentEvidenceBase(sha('a'), undefined), DeploymentInspectionBlocked);
 });
