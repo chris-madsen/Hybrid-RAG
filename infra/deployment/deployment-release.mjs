@@ -149,10 +149,17 @@ export const allocateDeploymentVersion = (state, impact, requestedMajor = undefi
   };
 };
 
+export const assertDeploymentEvidenceBase = (expected, observed) => {
+  if (!isGitSha(expected) || observed !== expected) {
+    throw new DeploymentInspectionBlocked('main advanced during E2E; refusing to publish stale evidence');
+  }
+};
+
 export const recordDeploymentE2ePass = (state, version) => {
   validateReleaseState(state);
   parseVersion(version);
   if (state.activeVersion !== version) throw new Error('E2E result does not match the active deployment version');
+  if (state.failedVersions.includes(version)) throw new Error('failed deployment version cannot become stable; promote a new bundle');
   return { ...state, stableVersion: version };
 };
 
@@ -177,7 +184,9 @@ export const rollbackStateToStable = (state, failedVersion) => {
   if (state.activeVersion !== failedVersion || !state.failedVersions.includes(failedVersion)) {
     throw new Error('rollback requires the active failed deployment version');
   }
-  if (state.stableVersion === null) throw new Error('no stable deployment version exists; refusing an unverified rollback');
+  if (state.stableVersion === null || state.failedVersions.includes(state.stableVersion)) {
+    throw new Error('no stable deployment version exists that has not failed; refusing an unverified rollback');
+  }
   return { ...state, activeVersion: state.stableVersion };
 };
 
@@ -242,10 +251,13 @@ const isGeneratedReleasePath = (path, targetKey) => {
   return (path === release.digestFile || path === release.state || path.startsWith(`${release.manifestDirectory}/`))
     || path.startsWith(`${resolveTarget(targetKey).releaseBundle.resultDirectory}/`);
 };
-const isRollbackPath = (path, targetKey) => targetReleasePaths(targetKey).paths.has(path)
-  || [...targetReleasePaths(targetKey).paths].some((targetPath) => matchesTargetReleasePath(path, targetPath));
+const isRollbackConfigurationPath = (path, targetKey) => resolveTarget(targetKey).releaseBundle.configurationPaths
+  .some((targetPath) => matchesTargetReleasePath(path, targetPath));
+const isRollbackPath = (path, targetKey, configurationPaths) => targetReleasePaths(targetKey).paths.has(path)
+  || [...targetReleasePaths(targetKey).paths].some((targetPath) => matchesTargetReleasePath(path, targetPath))
+  || configurationPaths.some((targetPath) => matchesTargetReleasePath(path, targetPath));
 
-export const validateDeploymentPullRequest = (body, changedPaths, headRef, { targetKey = 'local-k3s', baseMajor, headMajor } = {}) => {
+export const validateDeploymentPullRequest = (body, changedPaths, headRef, { targetKey = 'local-k3s', baseMajor, headMajor, rollbackConfigurationPaths } = {}) => {
   if (!Array.isArray(changedPaths) || changedPaths.length === 0 || typeof headRef !== 'string') {
     throw new TypeError('pull request path and branch identity are required');
   }
@@ -260,7 +272,8 @@ export const validateDeploymentPullRequest = (body, changedPaths, headRef, { tar
   }
   if (headRef.startsWith('automation/deployment-rollback-')) {
     if (declaration.impact !== 'rollback' || declaration.majorVersion !== null
-      || changedPaths.some((path) => !isRollbackPath(path, targetKey))) {
+      || changedPaths.some((path) => !isRollbackPath(path, targetKey,
+        rollbackConfigurationPaths ?? resolveTarget(targetKey).releaseBundle.configurationPaths))) {
       throw new Error('rollback PR must declare rollback and change only target deployment paths');
     }
     return { operation: 'rollback', ...declaration };
@@ -320,7 +333,13 @@ export const validatePullRequestImpactFromGit = ({ body, baseSha, headSha, headR
   if (changedPaths.length === 0) throw new Error('PR has no changed paths');
   const majorChanged = changedPaths.includes(targetReleasePaths(targetKey).policy);
   const majors = majorChanged ? { baseMajor: readMajorAtCommit(targetKey, baseSha), headMajor: readMajorAtCommit(targetKey, headSha) } : {};
-  return validateDeploymentPullRequest(body, changedPaths, headRef, { ...majors, targetKey });
+  // A rollback may restore an older policy that predates a newly tracked
+  // config file. Scope its changes using the trusted base policy.
+  const rollbackConfigurationPaths = headRef.startsWith('automation/deployment-rollback-')
+    ? JSON.parse(execFileSync('git', ['show', `${baseSha}:infra/deployment/deployment-targets.json`], { cwd: root, encoding: 'utf8' }))
+      .targets[targetKey].releaseBundle.configurationPaths
+    : undefined;
+  return validateDeploymentPullRequest(body, changedPaths, headRef, { ...majors, targetKey, rollbackConfigurationPaths });
 };
 
 const isGitSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
@@ -399,9 +418,19 @@ export const calculateDeploymentConfigSnapshot = (targetKey) => {
 
 export const calculateDeploymentConfigSnapshotAtCommit = (targetKey, sourceCommit) => {
   if (!isGitSha(sourceCommit)) throw new TypeError('configuration source must be an exact Git SHA');
-  const target = resolveTarget(targetKey);
-  const paths = target.releaseBundle.configurationPaths;
-  if (!Array.isArray(paths) || paths.length === 0) throw new Error(`deployment target ${targetKey} has no configuration paths`);
+  // Historical fingerprints use the policy committed with that source,
+  // not today's allowlist (which may have gained new host inputs).
+  const historical = JSON.parse(execFileSync('git', ['show', `${sourceCommit}:infra/deployment/deployment-targets.json`], { cwd: root, encoding: 'utf8' }));
+  let paths = historical.targets?.[targetKey]?.releaseBundle?.configurationPaths;
+  if (!Array.isArray(paths) || paths.length === 0) {
+    // The initial bootstrap source predates the policy itself. Reuse its
+    // immutable recorded path manifest, never the expanded current policy.
+    const target = resolveTarget(targetKey);
+    const baseline = readJson(target.releaseBundle.bootstrapBaselineFile);
+    validateDeploymentBootstrapBaseline(baseline, targetKey);
+    if (baseline.sourceCommit !== sourceCommit) throw new Error('historical configuration policy is unavailable');
+    paths = baseline.configurationFiles.map((file) => file.path);
+  }
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', sourceCommit, '--', ...paths], { cwd: root })
     .toString('utf8').split('\0').filter(Boolean).sort();
   if (tracked.length === 0) throw new Error(`deployment target ${targetKey} has no configuration files at baseline commit`);
@@ -695,24 +724,59 @@ export const prepareDeploymentBundle = ({ targetKey, sourceMainSha, impact, sele
   return { version: allocation.version, impact, bundle, state: finalState, manifestPath };
 };
 
+// Restore the exact stable configuration and the separately generated image
+// markers. Stage only the target's declared configuration paths; git restore
+// also removes files added since the stable commit and preserves executable mode.
+export const sourceContainsDeploymentRevisions = (source, requiredRevisions, checkout = root) => {
+  return isGitSha(source) && requiredRevisions.length > 0
+    && requiredRevisions.every((revision) => isGitSha(revision)
+      && spawnSync('git', ['merge-base', '--is-ancestor', revision, source], { cwd: checkout, stdio: 'ignore' }).status === 0);
+};
+
+export const restoreDeploymentBundleConfiguration = ({ checkout, bundle, manifestCommit }) => {
+  validateDeploymentBundle(bundle);
+  if (!isGitSha(manifestCommit)) throw new TypeError('stable manifest commit must be exact');
+  const target = resolveTarget(bundle.targetKey);
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, maxBuffer: 8 * 1024 * 1024 });
+  const stableFiles = bundle.configurationFiles.map((file) => file.path);
+  for (const file of bundle.configurationFiles) {
+    if (!isRollbackConfigurationPath(file.path, bundle.targetKey)) throw new Error('stable configuration path is outside the current rollback policy: ' + file.path);
+    if (sha256(normalizeDeploymentConfigBytes(git('show', manifestCommit + ':' + file.path))) !== file.sha256) {
+      throw new Error('stable configuration evidence does not match ' + file.path);
+    }
+  }
+  const apps = git('show', manifestCommit + ':' + target.digestFile).toString('utf8');
+  assertBundleAppMarkers(target, bundle, apps);
+  const tracked = git('ls-files', '-z', '--', ...target.releaseBundle.configurationPaths).toString('utf8').split('\0').filter(Boolean);
+  const paths = [...new Set([...tracked, ...stableFiles, target.digestFile])].sort();
+  git('--literal-pathspecs', 'restore', '--source=' + manifestCommit, '--staged', '--worktree', '--', ...paths);
+  return paths;
+};
+
+const assertBundleAppMarkers = (target, bundle, apps) => {
+  if (uniqueYamlScalar(apps, target.releaseBundle.versionVariable) !== bundle.version) {
+    throw new Error('active deployment version marker does not match release state');
+  }
+  for (const image of bundle.images.filter((entry) => ['ace', 'bifrost'].includes(entry.name))) {
+    const sourceVariable = target.imageDigestVariables[image.name].replace('_DIGEST', '_SOURCE_SHA');
+    const repositoryVariable = image.name === 'ace' ? 'ACE_ACE_IMAGE_REPOSITORY' : 'ACE_BIFROST_IMAGE_REPOSITORY';
+    if (uniqueYamlScalar(apps, repositoryVariable) !== image.reference.slice(0, image.reference.lastIndexOf('@'))
+      || uniqueYamlScalar(apps, target.imageDigestVariables[image.name]) !== image.reference.slice(image.reference.lastIndexOf('@') + 1)
+      || uniqueSourceSha(apps, sourceVariable) !== image.sourceSha) {
+      throw new Error(`active ${image.name} digest/source marker differs from its release bundle`);
+    }
+  }
+};
+
 export const validateActiveDeploymentBundle = (targetKey) => {
   const target = resolveTarget(targetKey);
   const state = readDeploymentReleaseState(targetKey);
   if (state.activeVersion === null) throw new Error('deployment target has no promoted active release bundle');
   const bundle = activeBundle(target, state.activeVersion);
   const apps = fileAtWorkspace(target.digestFile).toString('utf8');
-  if (uniqueYamlScalar(apps, target.releaseBundle.versionVariable) !== bundle.version) {
-    throw new Error('active deployment version marker does not match release state');
-  }
+  assertBundleAppMarkers(target, bundle, apps);
   if (calculateDeploymentConfigDigest(targetKey) !== bundle.gitopsConfigSha256) {
     throw new Error('active deployment configuration has drifted from its bundle');
-  }
-  for (const image of bundle.images.filter((entry) => ['ace', 'bifrost'].includes(entry.name))) {
-    const sourceVariable = target.imageDigestVariables[image.name].replace('_DIGEST', '_SOURCE_SHA');
-    if (`${uniqueYamlScalar(apps, target.imageDigestVariables[image.name])}` !== image.reference.slice(image.reference.lastIndexOf('@') + 1)
-      || uniqueSourceSha(apps, sourceVariable) !== image.sourceSha) {
-      throw new Error(`active ${image.name} digest/source marker differs from its release bundle`);
-    }
   }
   return { state, bundle };
 };
@@ -783,6 +847,69 @@ export const validateDeploymentBundle = (bundle) => {
   return true;
 };
 
+// Flux helm-controller v1.7.1 retains the OCI digest in both the last
+// attempted revision and the deployed release history. A Ready source alone
+// cannot prove that each consumer has reconciled that artifact.
+export const observeOciChartBinding = ({ name, sourceName, releases }, repositories, helmReleases) => {
+  const sources = repositories.filter((entry) => entry.kind === 'OCIRepository'
+    && entry.metadata?.name === sourceName && entry.metadata?.namespace === 'flux-system');
+  if (sources.length !== 1) throw new Error('OCI chart source is missing or ambiguous: ' + sourceName);
+  const repository = sources[0];
+  const version = repository.metadata.annotations?.['ace.local/chart-version'];
+  const digest = repository.spec?.ref?.digest;
+  const artifactRevision = repository.status?.artifact?.revision;
+  if (typeof version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version)
+    || typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(digest)
+    || artifactRevision !== digest || typeof repository.spec?.url !== 'string') {
+    throw new Error('OCI chart digest or version is not ready: ' + name);
+  }
+  const currentReady = (resource) => Number.isSafeInteger(resource.metadata?.generation)
+    && resource.status?.observedGeneration === resource.metadata.generation
+    && resource.status?.conditions?.some((condition) => condition.type === 'Ready'
+      && condition.status === 'True' && condition.observedGeneration === resource.metadata.generation) === true;
+  if (!currentReady(repository)) throw new Error('OCI chart source has not reconciled its current generation: ' + name);
+  const boundReleases = releases.map((releaseName) => {
+    const namespace = releaseName === 'external-secrets' ? 'external-secrets' : 'ace-local';
+    const matches = helmReleases.filter((release) => release.metadata?.name === releaseName
+      && release.metadata?.namespace === namespace);
+    if (matches.length !== 1) throw new Error('HelmRelease chart binding is missing or ambiguous: ' + releaseName);
+    const release = matches[0];
+    const chart = release.spec?.chartRef;
+    if (chart?.kind !== 'OCIRepository' || chart.name !== sourceName || chart.namespace !== 'flux-system') {
+      throw new Error('HelmRelease does not use the pinned OCI source: ' + releaseName);
+    }
+    const status = release.status;
+    const attempted = status?.lastAttemptedRevision;
+    const deployed = status?.history?.filter((item) => item.status === 'deployed') ?? [];
+    if (!currentReady(release) || status.lastAttemptedGeneration !== release.metadata.generation
+      || status.lastAttemptedRevisionDigest !== digest
+      || typeof attempted !== 'string' || attempted.split('+')[0] !== version
+      || deployed.length !== 1 || deployed[0].ociDigest !== digest
+      || deployed[0].chartVersion !== attempted) {
+      throw new Error('HelmRelease has not deployed the pinned OCI artifact: ' + releaseName);
+    }
+    return { name: releaseName, namespace, revision: attempted, digest: deployed[0].ociDigest };
+  });
+  return { name, sourceName, version, reference: repository.spec.url + '@' + digest,
+    artifactRevision, boundReleases };
+};
+
+export class DeploymentInspectionBlocked extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'DeploymentInspectionBlocked';
+  }
+}
+
+// Missing privileged inspection evidence is not evidence that the image failed.
+export const requireContainerdInspection = (inspect) => {
+  try {
+    return inspect();
+  } catch (error) {
+    throw new DeploymentInspectionBlocked('containerd image inspection unavailable: ' + (error instanceof Error ? error.message : String(error)));
+  }
+};
+
 const requireReadyNames = (entries, names, description) => {
   if (!Array.isArray(entries)) throw new TypeError(`${description} snapshot must be an array`);
   const readyNames = new Set(entries.filter((entry) => entry?.ready === true && typeof entry.name === 'string').map((entry) => entry.name));
@@ -790,8 +917,8 @@ const requireReadyNames = (entries, names, description) => {
   if (missing.length > 0) throw new Error(`${description} is not Ready: ${missing.join(', ')}`);
 };
 
-const canonicalImageDigestReference = (reference) => {
-  if (typeof reference !== 'string') return null;
+export const canonicalImageDigestReference = (reference) => {
+  if (!isDigestReference(reference)) return null;
   const digestSeparator = reference.lastIndexOf('@');
   if (digestSeparator < 1) return null;
   let repository = reference.slice(0, digestSeparator);
@@ -847,11 +974,11 @@ export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
 
   if (!Array.isArray(snapshot.containers)) throw new TypeError('runtime container snapshot must be an array');
   for (const expected of bundle.images) {
-    const expectedReference = canonicalImageDigestReference(expected.reference);
     const observed = snapshot.containers.filter((container) => container?.name === expected.name);
+    const pinnedReference = canonicalImageDigestReference(expected.reference);
     if (observed.length === 0 || observed.some((container) => container.ready !== true
-      || canonicalImageDigestReference(container.imageRef) !== expectedReference || !Array.isArray(container.repoDigests)
-      || !container.repoDigests.some((reference) => canonicalImageDigestReference(reference) === expectedReference)
+      || canonicalImageDigestReference(container.imageRef) !== pinnedReference || !Array.isArray(container.repoDigests)
+      || !container.repoDigests.some((reference) => canonicalImageDigestReference(reference) === pinnedReference)
       || typeof container.imageID !== 'string' || container.imageID.length === 0)) {
       throw new Error(`containerd image digest mismatch: ${expected.name}`);
     }

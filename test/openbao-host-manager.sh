@@ -92,6 +92,8 @@ export ACE_OPENBAO_TEST_SYSTEMCTL="$test_root/bin/systemctl"
 export ACE_OPENBAO_TEST_CREDS="$test_root/bin/systemd-creds"
 export ACE_OPENBAO_TEST_NIX_ENV="$test_root/bin/nix-env"
 export ACE_OPENBAO_TEST_OPERATOR=rdpadminuser
+export ACE_OPENBAO_TEST_OPERATOR_HOME="$test_root/srv/operator-home"
+mkdir -p "$ACE_OPENBAO_TEST_OPERATOR_HOME"
 
 bash "$manager" install
 if ACE_OPENBAO_TEST_SYSTEMD_VERSION=249.5-0ubuntu3.4 bash "$manager" install >"$test_root/old-systemd.stdout" 2>"$test_root/old-systemd.stderr"; then
@@ -99,6 +101,29 @@ if ACE_OPENBAO_TEST_SYSTEMD_VERSION=249.5-0ubuntu3.4 bash "$manager" install >"$
   exit 1
 fi
 grep -Fq 'systemd 250 or newer' "$test_root/old-systemd.stderr"
+for version in 250 255-1ubuntu8 256~rc1 259.5-0ubuntu3.4; do
+  ACE_OPENBAO_TEST_SYSTEMD_VERSION="$version" bash "$manager" install
+done
+for version in 249-1ubuntu8 259invalid 0259 999999999999999999999; do
+  if ACE_OPENBAO_TEST_SYSTEMD_VERSION="$version" bash "$manager" install; then
+    printf 'Unexpected acceptance of systemd version %s\n' "$version" >&2
+    exit 1
+  fi
+done
+home_dropin="$test_root/etc/systemd/system/ace-openbao-agent@rdpadminuser.service.d/90-ace-home.conf"
+grep -Fxq "Environment=HOME=$ACE_OPENBAO_TEST_OPERATOR_HOME" "$home_dropin"
+grep -Fxq "ReadWritePaths=-$ACE_OPENBAO_TEST_OPERATOR_HOME/.config/ace" "$home_dropin"
+[[ "$(stat -c '%a' "$home_dropin")" == 644 ]]
+saved_home_dropin="$(cat -- "$home_dropin")"
+printf '%s\n' 'foreign drop-in' >"$home_dropin"
+for operation in install uninstall; do
+  if bash "$manager" "$operation"; then
+    printf 'Unexpected acceptance of foreign agent drop-in during %s\n' "$operation" >&2
+    exit 1
+  fi
+  [[ "$(cat -- "$home_dropin")" == 'foreign drop-in' ]]
+done
+printf '%s\n' "$saved_home_dropin" >"$home_dropin"
 unit_link="$test_root/etc/systemd/system/ace-openbao.service"
 agent_unit_link="$test_root/etc/systemd/system/ace-openbao-agent@.service"
 profile="$test_root/nix/var/nix/profiles/ace-openbao"
@@ -140,5 +165,6 @@ printf '%s\n' 'persistent data' >"$test_root/var/lib/ace-openbao/data.marker"
 bash "$manager" uninstall
 [[ ! -e "$unit_link" && ! -L "$unit_link" && ! -e "$agent_unit_link" && ! -L "$agent_unit_link" ]]
 [[ -f "$credential" && -f "$test_root/var/lib/ace-openbao/data.marker" ]]
+[[ ! -e "$home_dropin" ]]
 [[ ! -e "$service_profile" && ! -L "$service_profile" && ! -e "$profile" ]]
 printf '%s\n' 'OpenBao host install is idempotent, non-interactive, and preserves seal/data on uninstall.'

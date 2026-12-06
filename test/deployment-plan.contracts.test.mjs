@@ -138,6 +138,7 @@ test('the local target resolves through a named strategy', () => {
         'nix/local-environment.nix',
         'scripts/openbao-host-manager.sh',
         'scripts/bootstrap-openbao-local.sh',
+        'scripts/openbao-local-root-token.sh',
         'scripts/bootstrap-flux-local.sh',
         'flake.nix',
         'flake.lock',
