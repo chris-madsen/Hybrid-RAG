@@ -186,7 +186,7 @@ let
     [Service]
     Type=simple
     User=%i
-    Environment=HOME=%h
+    Environment=HOME=/home/%i
     RuntimeDirectory=ace-openbao-agent-%i
     RuntimeDirectoryMode=0700
     LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred
@@ -198,7 +198,7 @@ let
     NoNewPrivileges=true
     ProtectSystem=strict
     ProtectHome=read-only
-    ReadWritePaths=%h/.config/ace /run/ace-openbao-agent-%i
+    ReadWritePaths=/home/%i/.config/ace /run/ace-openbao-agent-%i
     PrivateTmp=true
     ProtectKernelTunables=true
     ProtectKernelModules=true
