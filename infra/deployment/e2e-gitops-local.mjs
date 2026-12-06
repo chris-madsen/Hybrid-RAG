@@ -92,14 +92,30 @@ const targetSnapshot = (bundle) => {
     if (semanticName === null) fail(`unregistered runtime container image: ${spec.image}`);
     return { name: semanticName, ready: status.ready === true, imageRef: spec.image, imageID: status.imageID, repoDigests };
   }));
-  const charts = repositories.map((repository) => ({
-    name: repository.metadata.name === 'app-template' ? 'app-template'
-      : repository.metadata.name === 'bifrost-chart' ? 'bifrost'
-        : repository.metadata.name === 'external-secrets-chart' ? 'external-secrets' : null,
-    sourceCommit: revisionSha(repository.status?.artifact?.revision) ?? undefined,
-    reference: typeof repository.spec?.ref?.digest === 'string'
-      ? `${repository.spec.url}@${repository.spec.ref.digest}` : repository.spec?.url,
-  })).filter((chart) => chart.name !== null);
+  const chartBindings = [
+    { name: 'app-template', sourceName: 'app-template', releases: ['ace-local-state', 'falkordb'] },
+    { name: 'bifrost', sourceName: 'bifrost-chart', releases: ['bifrost'] },
+    { name: 'external-secrets', sourceName: 'external-secrets-chart', releases: ['external-secrets'] },
+  ];
+  const charts = chartBindings.map(({ name, sourceName, releases: releaseNamesForChart }) => {
+    const repository = repositories.find((entry) => entry.kind === 'OCIRepository' && entry.metadata.name === sourceName);
+    if (!repository) fail(`OCI chart source is missing: ${sourceName}`);
+    const expectedReleaseNames = releaseNamesForChart;
+    const boundReleases = helmReleases.filter((release) => expectedReleaseNames.includes(release.metadata.name));
+    if (boundReleases.length !== expectedReleaseNames.length) fail(`HelmRelease chart binding is missing: ${name}`);
+    if (boundReleases.some((release) => release.spec?.chartRef?.kind !== 'OCIRepository'
+      || release.spec.chartRef.name !== sourceName || release.spec.chartRef.namespace !== 'flux-system')) {
+      fail(`HelmRelease does not use the pinned OCI source: ${name}`);
+    }
+    const versions = new Set(boundReleases.map((release) => release.status?.lastAttemptedRevision
+      ?.match(/^([0-9]+\.[0-9]+\.[0-9]+)/u)?.[1]).filter(Boolean));
+    const version = repository.metadata.annotations?.['ace.local/chart-version'];
+    if (versions.size !== 1 || !versions.has(version)) fail(`HelmRelease chart version is missing or inconsistent: ${name}`);
+    const digest = repository.spec?.ref?.digest;
+    const artifactRevision = repository.status?.artifact?.revision;
+    if (typeof digest !== 'string' || typeof artifactRevision !== 'string') fail(`OCI chart digest is not Ready: ${name}`);
+    return { name, sourceName, version, reference: `${repository.spec.url}@${digest}`, artifactRevision };
+  });
   const kubeNodes = json(kubectl('get', 'nodes', '-o', 'json'), 'Kubernetes nodes').items;
   const nodeVersions = new Set(kubeNodes.map((node) => node.status?.nodeInfo?.kubeletVersion));
   if (nodeVersions.size !== 1 || kubeNodes.length === 0) fail('local k3s node runtime identity is missing or inconsistent');

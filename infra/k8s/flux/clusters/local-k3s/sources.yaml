@@ -1,34 +1,42 @@
 apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
+kind: OCIRepository
 metadata:
   name: bifrost-chart
   namespace: flux-system
+  annotations:
+    ace.local/chart-version: "2.1.49"
 spec:
   interval: 1h
-  url: https://github.com/chris-madsen/bifrost
+  url: oci://ghcr.io/maximhq/helm-charts/bifrost
   ref:
-    branch: ace/physical-denial-stream-error
-    commit: 039f8964b3b8312170fbeb01d6fcbf7a556cdccd
-  timeout: 10m
+    digest: sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
+kind: OCIRepository
 metadata:
   name: external-secrets-chart
   namespace: flux-system
+  annotations:
+    ace.local/chart-version: "2.15.0"
 spec:
   interval: 1h
-  url: https://github.com/external-secrets/external-secrets
+  url: oci://ghcr.io/external-secrets/charts/external-secrets
   ref:
-    branch: main
-    commit: 54d622f42d4b1b03900d49f8bda05f077d83f2fe
-  timeout: 10m
+    digest: sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
   name: app-template
   namespace: flux-system
+  annotations:
+    ace.local/chart-version: "4.5.0"
 spec:
   interval: 1h
   url: oci://ghcr.io/bjw-s-labs/helm/app-template
