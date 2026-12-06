@@ -59,14 +59,51 @@ def verify_profile(profile):
     return profile
 
 
+def original_install_is_current(binary, profile):
+    """Return whether the pinned upstream server, hook and skill are already installed."""
+    from hermes_cli.config import load_config_readonly
+    binary = Path(binary).resolve(strict=True)
+    profile = verify_profile(profile)
+    config = load_config_readonly()
+    entries = config.get("mcp_servers")
+    entry = entries.get(NATIVE_ID) if isinstance(entries, dict) else None
+    if not isinstance(entry, dict) or entry.get("url"):
+        return False
+    try:
+        if Path(entry.get("command", "")).resolve(strict=True) != binary:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    hooks = config.get("hooks", {}).get("pre_llm_call", [])
+    owned_hooks = [hook for hook in hooks if isinstance(hook, dict) and hook.get("id") == NATIVE_ID]
+    if len(owned_hooks) != 1 or owned_hooks[0].get("type") != "command":
+        return False
+    try:
+        hook_argv = shlex.split(owned_hooks[0].get("command", ""))
+        if (len(hook_argv) != 4 or Path(hook_argv[0]).resolve(strict=True) != binary
+                or hook_argv[1:] != ["hook-augment", "--dialect", "hermes"]):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+    skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+    return skill.is_file() and not skill.is_symlink()
+
+
 def install_original(binary, profile, cwd):
-    """Config-only original install. Do not replace/activate a managed binary."""
+    """Install the original integration only when its upstream-owned surface is missing."""
     binary = verify_binary(binary)
-    verify_profile(profile)
+    profile = verify_profile(profile)
+    # CBM 0.12.1's Hermes YAML writer refuses an existing server entry with
+    # client-owned fields. ACE adds those fields to scope tools and bind the
+    # workspace, so a refresh must retain a complete original installation.
+    if original_install_is_current(binary, profile):
+        return
     subprocess.run([str(binary), "install", "--skip-binary", "--clients=hermes",
                     "--dir", str(binary.parent), "-y"], cwd=cwd,
                    check=True, timeout=120, capture_output=True, text=True)
     verify_binary(binary)
+    if not original_install_is_current(binary, profile):
+        raise RuntimeError("Pinned CBM install did not produce the original Hermes server, hook and skill")
 
 
 def configure_native_profile(binary, profile, root, cache=None, runtime=None, *, include=READ_TOOLS,
@@ -76,17 +113,16 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     Shared worktrees intentionally reuse the account cache. An indexing root
     and native project identity are not a confidentiality boundary.
     """
-    from hermes_cli.config import load_config_readonly, save_config
+    from hermes_cli.config import load_config_readonly, load_env, save_config, save_env_value
     binary = verify_binary(binary)
     profile = verify_profile(profile)
     root = Path(root).resolve(strict=True)
     if shared_worktrees:
         if cache is not None or runtime is not None:
             raise RuntimeError("Shared worktrees must use the existing account cache")
-        # Use the same values for the original hook, native CLI and native client.
-        # Do not allocate a new cache, daemon or identity per delegated task.
-        storage = {name: os.environ[name] for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
-                   if os.environ.get(name)}
+        # Use the existing profile registration when these values are scoped to
+        # the Hermes-managed child process rather than exported in the installer shell.
+        storage = {}
     else:
         cache, runtime = _private_directory(cache), _private_directory(runtime)
         if len({profile, cache, runtime}) != 3:
@@ -114,12 +150,18 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     # supported configuration, never a handwritten request/response transport.
     env = dict(entry.get("env") or {})
     if shared_worktrees:
+        profile_env = load_env()
         for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
-            if name in env and env[name] != storage.get(name):
+            values = {value for value in (os.environ.get(name), env.get(name), profile_env.get(name)) if value}
+            if len(values) > 1:
                 raise RuntimeError("Native hook and client storage configuration disagree")
+            if values:
+                storage[name] = values.pop()
     env.update(storage)
     env["CBM_ALLOWED_ROOT"] = str(root)
     entry.update({
+        "enabled": True,
+        "args": [],
         "cwd": str(root),
         "env": env,
         "sampling": {"enabled": False}, "elicitation": {"enabled": False},
@@ -129,7 +171,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
     effective = load_config_readonly()
     selected = effective["mcp_servers"][NATIVE_ID]
-    if (selected["sampling"]["enabled"] is not False or selected["elicitation"]["enabled"] is not False
+    if (selected.get("enabled") is not True or selected.get("args") != []
+            or selected["sampling"]["enabled"] is not False or selected["elicitation"]["enabled"] is not False
             or selected["tools"]["resources"] is not False or selected["tools"]["prompts"] is not False
             or set(selected["tools"]["include"]) != tools
             or selected["env"]["CBM_ALLOWED_ROOT"] != str(root)
@@ -142,6 +185,15 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if [hook for hook in effective.get("hooks", {}).get("pre_llm_call", [])
         if hook.get("id") == NATIVE_ID] != original_hook:
         raise RuntimeError("Original native hook configuration changed")
+    if shared_worktrees:
+        # The original hook and turn-boundary CLI do not inherit the native
+        # server entry's child environment. Persist the same selected storage
+        # through Hermes' existing profile environment for subsequent launches.
+        for name, value in storage.items():
+            if profile_env.get(name) != value:
+                save_env_value(name, value)
+        if any(load_env().get(name) != value for name, value in storage.items()):
+            raise RuntimeError("Native shared storage was not retained in the Hermes profile")
     return tools
 
 def activate_shared_profile(binary, profile, root):
@@ -211,17 +263,15 @@ def activate_managed_profile(binary, profile, checkout):
     return tools
 
 
-def managed_profile_environment(binary, checkout):
-    """Compare native server, hook child environment and exact checkout."""
-    from agent.secret_scope import is_multiplex_active
+def verify_native_profile_binding(binary, checkout, storage):
+    """Verify the existing native registration without rewriting the profile."""
     from hermes_cli.config import load_config_readonly
-    from hermes_constants import get_hermes_home
-    from tools.environments.local import build_subprocess_env
-    storage = managed_storage(get_hermes_home(), checkout)
     config = load_config_readonly()
     entries = config.get("mcp_servers")
     entry = (entries or {}).get(NATIVE_ID) or {}
     if (entry.get("command") != str(binary) or entry.get("url")
+            or entry.get("enabled", True) is not True
+            or entry.get("args") not in (None, [])
             or entry.get("cwd") != str(checkout)
             or any((entry.get("env") or {}).get(name) != value
                    for name, value in storage.items())
@@ -237,8 +287,18 @@ def managed_profile_environment(binary, checkout):
         argv = shlex.split(hooks[0].get("command") or "") if len(hooks) == 1 else []
     except (TypeError, ValueError) as exc:
         raise RuntimeError("Managed native CBM hook binding changed") from exc
-    if argv != [str(binary), "hook-augment", "--dialect", "hermes"]:
+    if (len(hooks) != 1 or hooks[0].get("type") != "command"
+            or argv != [str(binary), "hook-augment", "--dialect", "hermes"]):
         raise RuntimeError("Managed native CBM hook binding changed")
+
+
+def managed_profile_environment(binary, checkout):
+    """Compare native server, hook child environment and exact checkout."""
+    from agent.secret_scope import is_multiplex_active
+    from hermes_constants import get_hermes_home
+    from tools.environments.local import build_subprocess_env
+    storage = managed_storage(get_hermes_home(), checkout)
+    verify_native_profile_binding(binary, checkout, storage)
     hook_env = build_subprocess_env(scrub_secrets=is_multiplex_active())
     if any(hook_env.get(name) != value for name, value in storage.items()):
         raise RuntimeError("Managed native CBM hook environment does not match the profile")

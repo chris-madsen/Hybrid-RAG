@@ -651,6 +651,7 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.ok(builder.indexOf('then diagnose_builder; fi') < builder.indexOf('delete --raw'));
   assert.match(builder, /restartCount,state,lastState/u);
   assert.match(values, /failureThreshold: 6/u);
+  assert.match(values, /limits:[\s\S]*?ephemeral-storage:\s*24Gi/u);
   const rootless = workflow.slice(workflow.indexOf('      - name: Build all local OCI images'), workflow.indexOf('      - name: Execute Helm-managed Harbor Runner Job'));
   assert.match(rootless, /ACE_LOCAL_WITH_HARBOR=1 bash scripts\/build-local-images\.sh/u);
   assert.doesNotMatch(rootless, /bash scripts\/build-harbor-runner-image\.sh/u);
