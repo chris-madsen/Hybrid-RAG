@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -962,6 +963,16 @@ def main():
     upstream = args.upstream.resolve(strict=True)
     binary = args.native.resolve(strict=True)
     python_dir = Path(sys.executable).parent
+    git_binary = shutil.which("git")
+    if git_binary is None:
+        raise RuntimeError("Git is required for native workspace routing qualification")
+    git_bin_dir = Path(git_binary).resolve().parent
+    # Fail before the expensive native fixture when the selected Git cannot
+    # emit the NUL-delimited linked-worktree format used by ACE routing.
+    subprocess.run(
+        [git_binary, "-C", str(upstream), "worktree", "list", "--porcelain", "-z"],
+        capture_output=True, check=True, timeout=15,
+    )
     with tempfile.TemporaryDirectory(prefix="ace-native-cbm-") as temporary:
         root = Path(temporary).resolve()
         home, profile, cache, runtime, workspaces = (
@@ -972,7 +983,7 @@ def main():
         # Inherit no authentication, provider, plugin or configuration overrides.
         os.environ.clear()
         os.environ.update({
-            "PATH": os.pathsep.join(map(str, (python_dir, binary.parent, "/usr/bin", "/bin"))),
+            "PATH": os.pathsep.join(map(str, (python_dir, binary.parent, git_bin_dir, "/usr/bin", "/bin"))),
             "HOME": str(home), "HERMES_HOME": str(profile),
             "XDG_CACHE_HOME": str(home / ".cache"),
             "XDG_CONFIG_HOME": str(home / ".config"),
