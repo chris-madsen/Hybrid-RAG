@@ -25,6 +25,7 @@ import {
 } from '../src/domain/feedback-harbor-config.js';
 import { validateFeedbackExperimentManifest } from '../src/domain/feedback-loop-experiment.js';
 import { runtimeRelevantPath, sourceManifestBytes } from '../src/domain/runtime-provenance.js';
+import { readTaskTomlNoFollow } from '../scripts/feedback-task-source.js';
 
 const validAuth = JSON.stringify({
   providers: {
@@ -37,6 +38,20 @@ const validAuth = JSON.stringify({
       last_refresh: '2026-10-22T16:00:00Z',
     },
   },
+});
+
+test('task.toml reader rejects a symlink without opening its target', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'ace-task-toml-nofollow-'));
+  try {
+    const outside = join(temporary, 'outside.toml');
+    const leaf = join(temporary, 'task.toml');
+    await writeFile(outside, '[verifier.env]\n');
+    await symlink(outside, leaf);
+    await assert.rejects(readTaskTomlNoFollow(leaf), (error: unknown) =>
+      typeof error === 'object' && error !== null && 'code' in error && error.code === 'ELOOP');
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
 });
 
 test('Hermes ChatGPT/Codex OAuth is ready without a manually supplied API key', () => {

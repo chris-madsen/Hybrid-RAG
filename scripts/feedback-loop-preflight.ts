@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { constants, existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   ociImageDigestPattern,
@@ -34,6 +34,7 @@ import {
   type FeedbackTaskManifest,
 } from '../src/domain/feedback-loop-experiment.js';
 import { verifyCompiledRuntimeProvenance } from '../src/application/runtime-provenance.js';
+import { readTaskTomlNoFollow } from './feedback-task-source.js';
 
 type CheckStatus = FeedbackPreflightCheckStatus;
 
@@ -143,13 +144,12 @@ const taskVerifier = async (
   for (const taskPath of verifierTaskPaths) {
     let taskToml: string;
     try {
-      const taskTomlPath = resolve(taskPath, 'task.toml');
-      if (!(await lstat(taskTomlPath)).isFile()) {
-        return { status: 'not_ready', reason: 'task verifier requires a regular task.toml file, not a symlink' };
-      }
-      taskToml = await readFile(taskTomlPath, 'utf8');
-    } catch {
-      return { status: 'not_ready', reason: 'task verifier probe could not read task.toml' };
+      taskToml = await readTaskTomlNoFollow(resolve(taskPath, 'task.toml'));
+    } catch (error) {
+      const isSymlink = typeof error === 'object' && error !== null && 'code' in error && error.code === 'ELOOP';
+      return isSymlink
+        ? { status: 'not_ready', reason: 'task verifier requires a regular task.toml file, not a symlink' }
+        : { status: 'not_ready', reason: 'task verifier probe could not read task.toml' };
     }
     const section = verifierEnvSection(taskToml);
     const declaredVerifierKeys = ['EVAL_API_KEY', 'EVAL_BASE_URL', 'EVAL_MODEL']
