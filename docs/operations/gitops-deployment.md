@@ -109,10 +109,10 @@ Run from a clean checkout of protected `main`, enter the pinned Nix shell, and p
 
 ```bash
 sudo -v
-nix develop .#default --command make e2e-gitops-local ACE_DEPLOYMENT_VERSION=0.1.0
+nix develop .#default --command make e2e-gitops-local ACE_DEPLOYMENT_VERSION=0.17.3
 ```
 
-Replace `0.1.0` with the active value from `infra/deployment/releases/local-k3s/state.json`. The runner refuses a missing or stale version, checks the active manifest/configuration, Flux source and Kustomizations, HelmReleases/chart artifacts, actual pod `repository@sha256` references and containerd repo digests, then runs only the authenticated in-cluster ACE context health smoke (no model/provider calls). It repeats the artifact/runtime checks after the test. A PASS is recorded with exact source, Flux revision, image IDs/digests, chart revisions and platform versions through a protected PR; only its merge advances `stableVersion`.
+`0.17.3` is the current stable bundle in this revision; read `infra/deployment/releases/local-k3s/state.json` and pass its `activeVersion` when running against a later release. The runner refuses a missing or stale version, checks the active manifest/configuration, Flux source and Kustomizations, HelmReleases/chart artifacts, actual pod `repository@sha256` references and containerd repo digests, then runs only the authenticated in-cluster ACE context health smoke (no model/provider calls). It repeats the artifact/runtime checks after the test. A PASS is recorded with exact source, Flux revision, image IDs/digests, chart revisions and platform versions through a protected PR; only its merge advances `stableVersion`.
 
 On E2E failure the runner records the failed version and selected image source SHAs. If a stable bundle exists, it restores that bundle's target configuration in a normal protected rollback PR, waits for required checks and verifies Flux convergence. If no stable bundle exists, it records the failed first candidate and leaves workloads unchanged. Never reuse a failed version; fixes receive a higher bundle version.
 
