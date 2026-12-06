@@ -460,6 +460,65 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert marker in current and branched not in current, current
         exact_source(marker, old_function)
         observations.append(observe("branch_switch_back"))
+
+        # Separate experiment: never call refresh/index in the observation
+        # window. The connected native client owns this checkout's watch.
+        # Record the immediate and eventual graph answers, not just watch flags.
+        watched = observe("watcher_before_edit")
+        watch = watched["watch"]
+        observations.append(watched)
+        if watch.get("watched") is True and watch.get("strategy") == "git":
+            interval = watch.get("poll_interval_ms")
+            budget = min(130.0, max(20.0, 2 * interval / 1000 + 10)) if (
+                isinstance(interval, int) and interval > 0) else 30.0
+            watcher_marker = marker + "_watcher_only"
+            watcher_function = f"def {watcher_marker}():\n    return 7\n"
+            watcher_call = f"def ace_fixture_caller():\n    return {watcher_marker}()\n"
+            started = time.monotonic()
+            patch_source(old_function, watcher_function)
+            patch_source(old_call, watcher_call)
+
+            def watcher_graph_current():
+                # Exact symbol and direct edge oracles. Errors must not count
+                # as successful absence. Reading current source bytes alone
+                # cannot prove graph freshness.
+                try:
+                    new_found = contains_symbol(graph(watcher_marker), watcher_marker)
+                    old_found = contains_symbol(graph(marker), marker)
+                    edges = callees()
+                    return new_found and not old_found and watcher_marker in edges and marker not in edges
+                except AssertionError:
+                    # During native reindex a query may be unavailable.
+                    # Unknown is not evidence that a symbol or edge is absent.
+                    return None
+
+            immediate = watcher_graph_current()
+            eventual = immediate
+            unknown_queries = int(immediate is None)
+            while eventual is not True and time.monotonic() - started < budget:
+                time.sleep(0.5)
+                eventual = watcher_graph_current()
+                unknown_queries += int(eventual is None)
+            observations.append({
+                **observe("watcher_only_rename"),
+                "immediate_graph_current": immediate,
+                "eventual_graph_current": eventual,
+                "unknown_query_observations": unknown_queries,
+                "observed_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+                "observation_budget_ms": round(budget * 1000),
+                "explicit_refresh_in_window": False,
+            })
+            # Restore and verify via the existing accepted explicit operation;
+            # an observation of stale data cannot make the rest of the probe pass.
+            patch_source(watcher_function, old_function)
+            patch_source(watcher_call, old_call)
+            refresh("restore_after_watcher_observation")
+            assert contains_symbol(graph(marker), marker)
+            assert not contains_symbol(graph(watcher_marker), watcher_marker)
+            assert marker in callees()
+        else:
+            observations.append({"stage": "watcher_only_rename", "status": "NOT_RUN",
+                                 "reason": "native_git_watch_not_observed"})
     finally:
         current_head = run(["git", "rev-parse", "HEAD"], cwd=checkout).stdout.strip()
         if current_head != original_head:
@@ -812,6 +871,19 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
 
         verify_native_operations(dispatch, checkout, project, marker)
         verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch)
+        # Compare watch ownership on the foreign fixture with the *same*
+        # connected client, rather than assuming an explicit index registered it.
+        try:
+            sibling_status = dispatch("index_status", {"project": foreign_project, "format": "json"})
+        except AssertionError:
+            sibling_status = {}
+        sibling_watch = sibling_status.get("watch")
+        if isinstance(sibling_watch, dict):
+            print(json.dumps({"foreign_project_watch_observation": {
+                key: sibling_watch[key] for key in ("watched", "strategy", "reason", "poll_interval_ms")
+                if key in sibling_watch}}, sort_keys=True), flush=True)
+        else:
+            print(json.dumps({"foreign_project_watch_observation": "UNKNOWN"}), flush=True)
         verify_native_spill(registry, checkout, project, prefix)
         compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
         assert marker in json.dumps(compared["nodes"]["removed"]), compared
