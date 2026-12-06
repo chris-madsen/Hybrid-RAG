@@ -718,6 +718,12 @@ export const prepareDeploymentBundle = ({ targetKey, sourceMainSha, impact, sele
 // Restore the exact stable configuration and the separately generated image
 // markers. Stage only the target's declared configuration paths; git restore
 // also removes files added since the stable commit and preserves executable mode.
+export const sourceContainsDeploymentRevisions = (source, requiredRevisions, checkout = root) => {
+  return isGitSha(source) && requiredRevisions.length > 0
+    && requiredRevisions.every((revision) => isGitSha(revision)
+      && spawnSync('git', ['merge-base', '--is-ancestor', revision, source], { cwd: checkout, stdio: 'ignore' }).status === 0);
+};
+
 export const restoreDeploymentBundleConfiguration = ({ checkout, bundle, manifestCommit }) => {
   validateDeploymentBundle(bundle);
   if (!isGitSha(manifestCommit)) throw new TypeError('stable manifest commit must be exact');

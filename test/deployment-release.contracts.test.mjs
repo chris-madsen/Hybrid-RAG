@@ -27,6 +27,7 @@ import {
   validateDeployedBundleSnapshot,
   observeOciChartBinding,
   restoreDeploymentBundleConfiguration,
+  sourceContainsDeploymentRevisions,
   canonicalImageDigestReference,
   requireContainerdInspection,
   DeploymentInspectionBlocked,
@@ -359,6 +360,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     put(path, 'failed helper\n'); put(appsPath, apps.replace('0.23.44', '0.23.45'));
     const added = 'infra/k8s/flux/infrastructure/local-k3s/new.yaml';
     put(added, 'new configuration\n'); git('add', '.'); git('commit', '-qm', 'failed bundle');
+    const failedCommit = git('rev-parse', 'HEAD');
     const badFiles = [{ path, sha256: 'f'.repeat(64) }];
     assert.throws(() => restoreDeploymentBundleConfiguration({ checkout, manifestCommit, bundle: {
       ...stable, configurationFiles: badFiles, gitopsConfigSha256: deploymentConfigDigestForFiles(badFiles),
@@ -369,6 +371,11 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     assert.equal(readFileSync(join(checkout, appsPath), 'utf8'), apps);
     assert.equal(existsSync(join(checkout, added)), false);
     assert.match(git('diff', '--cached', '--name-only'), /apps\.yaml/u);
+    git('commit', '-qm', 'rollback');
+    const rollbackCommit = git('rev-parse', 'HEAD');
+    assert.equal(sourceContainsDeploymentRevisions(failedCommit, [manifestCommit, rollbackCommit], checkout), false);
+    assert.equal(sourceContainsDeploymentRevisions(rollbackCommit, [manifestCommit, rollbackCommit], checkout), true);
+    assert.equal(sourceContainsDeploymentRevisions(rollbackCommit, [manifestCommit, 'f'.repeat(40)], checkout), false);
   } finally { rmSync(checkout, { recursive: true, force: true }); }
   // Preserve the main-branch Docker Hub case and reject another repository
   // even when it reports the very same digest.

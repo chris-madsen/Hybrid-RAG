@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -41,7 +41,7 @@ const identitySnapshot = (snapshot) => ({
   fluxControllers: [...snapshot.fluxControllers].sort((a, b) => a.name.localeCompare(b.name)),
 });
 
-const targetSnapshot = (bundle) => {
+const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
   const kubeconfig = process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`;
   const kubeconfigStat = lstatSync(kubeconfig);
   if (!kubeconfigStat.isFile() || kubeconfigStat.isSymbolicLink() || (kubeconfigStat.mode & 0o777) !== 0o600
@@ -49,7 +49,7 @@ const targetSnapshot = (bundle) => {
   if (!existsSync(kubeconfig)) fail('ACE local kubeconfig is missing');
   const source = json(kubectl('get', 'gitrepository', 'hybrid-rag', '-n', 'flux-system', '-o', 'json'), 'Flux GitRepository');
   const fluxSourceSha = revisionSha(source.status?.artifact?.revision);
-  const sourceAncestor = fluxSourceSha !== null && spawnSync('git', ['merge-base', '--is-ancestor', bundle.sourceMainSha, fluxSourceSha], { cwd: root }).status === 0;
+  const sourceAncestor = sourceContainsDeploymentRevisions(fluxSourceSha, [bundle.sourceMainSha, requiredRevision]);
   if (!fluxSourceSha) fail('Flux source revision is not an exact Git commit');
   const fluxConfig = calculateDeploymentConfigSnapshotAtCommit(targetKey, fluxSourceSha);
   const kustomizations = json(kubectl('get', 'kustomizations', '-n', 'flux-system', '-o', 'json'), 'Flux Kustomizations').items;
@@ -245,8 +245,8 @@ const publishStateChange = async ({ state, priorState = state, bundle, result, r
     run('git', ['-C', checkout, 'fetch', '--no-tags', 'origin', 'main']);
     if (run('git', ['-C', checkout, 'rev-parse', 'origin/main']) !== baseSha) fail('main advanced during deployment result checks; leaving PR open');
     const merge = await api('PUT', `/repos/${app.owner}/${app.repository}/pulls/${pullRequest.number}/merge`, { sha: headSha, merge_method: 'squash' });
-    if (merge.merged !== true) fail('GitHub did not confirm the protected deployment PR merge');
-    return { prUrl, state: updatedState };
+    if (merge.merged !== true || !/^[a-f0-9]{40}$/u.test(merge.sha ?? '')) fail('GitHub did not confirm the protected deployment PR merge identity');
+    return { prUrl, state: updatedState, mergeSha: merge.sha };
   } finally {
     const remove = spawnSync(process.platform === 'win32' ? 'powershell.exe' : 'rm', process.platform === 'win32' ? ['-NoProfile', '-Command', `Remove-Item -LiteralPath '${temporary.replaceAll("'", "''")}' -Recurse -Force`] : ['-rf', '--', temporary], { cwd: root, encoding: 'utf8', windowsHide: true });
     if (remove.status !== 0) process.stderr.write('Temporary deployment PR checkout cleanup failed.\n');
@@ -320,7 +320,11 @@ const main = async () => {
   let restored = false;
   while (Date.now() < deadline) {
     try {
-      const snapshot = targetSnapshot(stableBundle);
+      // The rollback PR was published from a separate clone. Fetch its
+      // protected merge revision into this read-only checkout before checking
+      // Flux, and require Flux to have observed the rollback itself.
+      git('fetch', '--no-tags', 'origin', 'main');
+      const snapshot = targetSnapshot(stableBundle, rollback.mergeSha);
       validateDeployedBundleSnapshot(stableBundle, snapshot);
       restored = true;
       break;
