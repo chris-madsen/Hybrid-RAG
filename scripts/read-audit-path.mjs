@@ -42,10 +42,16 @@ export const documentationOnlyPaths = (base, head) => {
   const checkout = git('rev-parse', 'HEAD').trim();
   const parents = git('show', '-s', '--format=%P', 'HEAD').trim().split(' ');
   let target;
-  if (parents.length === 2 && parents[0] === base && parents[1] === head) target = checkout;
-  else if (checkout === head) target = head;
+  let diffBase = base;
+  // A PR event can retain its original base SHA while GitHub refreshes the
+  // synthetic merge commit after main advances. Bind to the exact PR head
+  // parent, then diff against that merge commit's current base parent.
+  if (parents.length === 2 && parents[1] === head) {
+    target = checkout;
+    diffBase = parents[0];
+  } else if (checkout === head) target = head;
   else throw new Error('Audit checkout does not match PR head or bound merge tree');
-  const records = git('diff', '--raw', '--no-renames', '-z', base, target).split('\0');
+  const records = git('diff', '--raw', '--no-renames', '-z', diffBase, target).split('\0');
   if (records.pop() !== '' || records.length % 2 !== 0) throw new Error('Invalid Git diff records');
   const docs = [];
   for (let i = 0; i < records.length; i += 2) {
