@@ -10,11 +10,10 @@ persistence:
     size: 8Gi
     retain: true
 
-# The gateway accepts subscription bearer passthrough without a separate
-# inference credential. A ClusterIP alone does not isolate it from other pods.
-# Retain the documented operator kubectl port-forward path; do not allow
-# direct pod-network ingress. Node traffic and other additive policies are
-# outside this policy's authentication boundary.
+# Bifrost is the only agent-facing generation route. Permit only Harbor task
+# pods in explicitly labeled candidate namespaces to reach the Responses API;
+# their namespace egress policy must allow this service and no provider hosts.
+# Node traffic and other additive policies are outside this isolation boundary.
 networkpolicies:
   bifrost-ingress:
     forceRename: ace-local-bifrost-ingress
@@ -25,4 +24,16 @@ networkpolicies:
         app.kubernetes.io/component: server
     policyTypes:
       - Ingress
-    rules: {}
+    rules:
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  ace-harbor-sandbox: candidate
+              podSelector:
+                matchExpressions:
+                  - key: ace-harbor-run
+                    operator: Exists
+          ports:
+            - protocol: TCP
+              port: 8080

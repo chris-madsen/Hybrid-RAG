@@ -229,7 +229,7 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
-  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?app\.kubernetes\.io\/name: bifrost[\s\S]*?app\.kubernetes\.io\/instance: bifrost[\s\S]*?app\.kubernetes\.io\/component: server[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules: \{\}/u);
+  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules:\n\s+ingress:[\s\S]*?ace-harbor-sandbox: candidate[\s\S]*?ace-harbor-run[\s\S]*?port: 8080/u);
   assert.ok(installer.indexOf('upgrade --install ace-local-state') < installer.indexOf('upgrade --install bifrost'),
     'the ingress policy must exist before the gateway is upgraded');
 });
@@ -256,7 +256,10 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(gatewayPolicy, /^  name: ace-local-bifrost-ingress$/mu);
   assert.match(gatewayPolicy, /^  podSelector:\n    matchLabels:\n      app\.kubernetes\.io\/component: server\n      app\.kubernetes\.io\/instance: bifrost\n      app\.kubernetes\.io\/name: bifrost$/mu);
   assert.match(gatewayPolicy, /^  policyTypes:\n {2,4}- Ingress$/mu);
-  assert.doesNotMatch(gatewayPolicy, /^  (ingress|egress):/mu);
+  assert.match(gatewayPolicy, /namespaceSelector:[\s\S]*?ace-harbor-sandbox: candidate/u);
+  assert.match(gatewayPolicy, /podSelector:[\s\S]*?key: ace-harbor-run[\s\S]*?operator: Exists/u);
+  assert.match(gatewayPolicy, /port: 8080[\s\S]*?protocol: TCP/u);
+  assert.doesNotMatch(gatewayPolicy, /^  egress:/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
   assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
