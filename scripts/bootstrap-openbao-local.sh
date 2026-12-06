@@ -32,7 +32,15 @@ readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
 temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
 readonly temp_root
-trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path' EXIT
+root_token_generated=0
+cleanup() {
+  if [[ "$root_token_generated" == 1 && -n "${BAO_TOKEN:-}" ]]; then
+    bao token revoke -self >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$temp_root"
+  unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path
+}
+trap cleanup EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
@@ -71,12 +79,18 @@ jq -e '.initialized == true and .sealed == false' "$status_file" >/dev/null \
   || { printf '%s\n' 'Initialize OpenBao once and securely retain the returned recovery keys before bootstrap.' >&2; exit 2; }
 
 if [[ -z "${BAO_TOKEN:-}" ]]; then
-  if [[ ! -t 0 ]]; then
-    printf '%s\n' 'Provide BAO_TOKEN for the one-time OpenBao setup; the value is not logged or persisted.' >&2
-    exit 2
+  if [[ "$bootstrap_mode" != initial && -f "$config_dir/recovery-key" && ! -L "$config_dir/recovery-key" ]]; then
+    "$repository_root/scripts/openbao-local-root-token.sh" "$temp_root/root-token"
+    BAO_TOKEN="$(<"$temp_root/root-token")"
+    root_token_generated=1
+  else
+    if [[ ! -t 0 ]]; then
+      printf '%s\n' 'Provide BAO_TOKEN for the initial OpenBao bootstrap through a protected local environment.' >&2
+      exit 2
+    fi
+    read -r -s -p 'OpenBao setup token (initialization only; hidden input): ' BAO_TOKEN
+    printf '\n'
   fi
-  read -r -s -p 'OpenBao setup token (one-time; hidden input): ' BAO_TOKEN
-  printf '\n'
 fi
 [[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
 export BAO_ADDR="$bao_addr" BAO_TOKEN

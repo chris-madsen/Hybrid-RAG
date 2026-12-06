@@ -35,6 +35,7 @@ test('deployment impact derives all changed categories and treats docs/tests as 
   assert.equal(classifyDeploymentImpact(['infra/k8s/flux/clusters/local-k3s/sources.yaml']), 'infrastructure');
   assert.equal(classifyDeploymentImpact(['src/application/ace-runtime.ts', 'infra/k8s/flux/clusters/local-k3s/sources.yaml']), 'both');
   assert.equal(classifyDeploymentImpact(['package-lock.json']), 'infrastructure');
+  assert.equal(classifyDeploymentImpact(['scripts/openbao-local-root-token.sh']), 'infrastructure');
 });
 
 test('unclassified paths fail closed instead of silently assigning a deployment impact', () => {
