@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "k3sVersion": "1.37.2+k3s1",
-  "openbaoVersion": "generated-by-nix-promotion",
-  "fluxVersion": "generated-by-nix-promotion",
+  "openbaoVersion": "2.7.3",
+  "fluxVersion": "2.10.0",
   "fluxControllerImages": [
-    "ghcr.io/fluxcd/source-controller:generated-by-nix-promotion",
-    "ghcr.io/fluxcd/kustomize-controller:generated-by-nix-promotion",
-    "ghcr.io/fluxcd/helm-controller:generated-by-nix-promotion",
-    "ghcr.io/fluxcd/notification-controller:generated-by-nix-promotion"
+    "ghcr.io/fluxcd/helm-controller:v1.7.1",
+    "ghcr.io/fluxcd/kustomize-controller:v1.10.1",
+    "ghcr.io/fluxcd/notification-controller:v1.10.0",
+    "ghcr.io/fluxcd/source-controller:v1.10.1"
   ]
 }
