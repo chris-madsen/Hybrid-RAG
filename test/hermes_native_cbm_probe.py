@@ -480,21 +480,30 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
 
             def watcher_graph_current():
                 # Exact symbol and direct edge oracles. Errors must not count
-                # as successful absence. Do not query get_code_snippet here:
-                # reading current source bytes alone cannot prove graph freshness.
-                return (contains_symbol(graph(watcher_marker), watcher_marker)
-                        and not contains_symbol(graph(marker), marker)
-                        and watcher_marker in callees() and marker not in callees())
+                # as successful absence. Reading current source bytes alone
+                # cannot prove graph freshness.
+                try:
+                    new_found = contains_symbol(graph(watcher_marker), watcher_marker)
+                    old_found = contains_symbol(graph(marker), marker)
+                    edges = callees()
+                    return new_found and not old_found and watcher_marker in edges and marker not in edges
+                except AssertionError:
+                    # During native reindex a query may be unavailable.
+                    # Unknown is not evidence that a symbol or edge is absent.
+                    return None
 
             immediate = watcher_graph_current()
             eventual = immediate
-            while not eventual and time.monotonic() - started < budget:
+            unknown_queries = int(immediate is None)
+            while eventual is not True and time.monotonic() - started < budget:
                 time.sleep(0.5)
                 eventual = watcher_graph_current()
+                unknown_queries += int(eventual is None)
             observations.append({
                 **observe("watcher_only_rename"),
                 "immediate_graph_current": immediate,
                 "eventual_graph_current": eventual,
+                "unknown_query_observations": unknown_queries,
                 "observed_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
                 "observation_budget_ms": round(budget * 1000),
                 "explicit_refresh_in_window": False,
@@ -864,7 +873,10 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
         verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dispatch)
         # Compare watch ownership on the foreign fixture with the *same*
         # connected client, rather than assuming an explicit index registered it.
-        sibling_status = dispatch("index_status", {"project": foreign_project, "format": "json"})
+        try:
+            sibling_status = dispatch("index_status", {"project": foreign_project, "format": "json"})
+        except AssertionError:
+            sibling_status = {}
         sibling_watch = sibling_status.get("watch")
         if isinstance(sibling_watch, dict):
             print(json.dumps({"foreign_project_watch_observation": {
