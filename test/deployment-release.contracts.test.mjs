@@ -23,6 +23,9 @@ import {
   validateDeploymentBootstrapBaseline,
   validateDeployedBundleSnapshot,
   observeOciChartBinding,
+  canonicalPinnedImageReference,
+  requireContainerdInspection,
+  DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
 
@@ -308,6 +311,19 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  // Actual #535 evidence: Helm preserves a tag while containerd expands
+  // Docker Hub to docker.io. Both still identify the exact same digest.
+  const hubBundle = { ...bundle, images: bundle.images.map((item) => item.name === 'falkordb'
+    ? { ...item, reference: 'falkordb/falkordb@' + digest('3') } : item) };
+  const hubSnapshot = { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'falkordb'
+    ? { ...item, imageRef: 'falkordb/falkordb:v4.20.4-alpine@' + digest('3'),
+      repoDigests: ['docker.io/falkordb/falkordb@' + digest('3')] } : item) };
+  assert.equal(validateDeployedBundleSnapshot(hubBundle, hubSnapshot), true);
+  for (const reference of ['docker.io/other/falkordb@' + digest('3'), 'docker.io/falkordb/falkordb@' + digest('4')]) {
+    const changed = { ...hubSnapshot, containers: hubSnapshot.containers.map((item) => item.name === 'falkordb'
+      ? { ...item, repoDigests: [reference] } : item) };
+    assert.throws(() => validateDeployedBundleSnapshot(hubBundle, changed), /containerd image digest mismatch/u);
+  }
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, kustomizations: snapshot.kustomizations.map((item) => item.name === 'ace-local-apps' ? { ...item, ready: false } : item) }), /Flux Kustomization is not Ready/u);
@@ -352,4 +368,13 @@ test('OCI chart evidence requires every namespaced HelmRelease to have deployed 
   const staleSource = structuredClone(source);
   staleSource.status.observedGeneration = 1;
   assert.throws(() => observeOciChartBinding(binding, [staleSource], releases), /not reconciled its current generation/u);
+});
+
+test('unavailable privileged image inspection is blocked, not a rejected source', () => {
+  assert.deepEqual(requireContainerdInspection(() => ({ status: { repoDigests: ['fixture'] } })), { status: { repoDigests: ['fixture'] } });
+  assert.throws(() => requireContainerdInspection(() => { throw new Error('sudo: interactive authentication is required'); }),
+    DeploymentInspectionBlocked);
+  assert.equal(canonicalPinnedImageReference('registry.example:5000/org/image:tag@' + digest('a')),
+    'registry.example:5000/org/image@' + digest('a'));
+  assert.equal(canonicalPinnedImageReference('falkordb/falkordb:latest'), null);
 });

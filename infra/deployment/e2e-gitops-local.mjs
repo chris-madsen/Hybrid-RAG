@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -80,8 +80,10 @@ const targetSnapshot = (bundle) => {
     const imageId = status.imageID?.replace(/^containerd:\/\//u, '');
     let repoDigests = [];
     if (imageId) {
-      const k3sBinary = process.env.ACE_K3S ?? run('which', ['k3s']);
-      const inspected = json(run('sudo', ['-n', k3sBinary, 'crictl', 'inspecti', imageId]), 'containerd image inspect');
+      const inspected = requireContainerdInspection(() => {
+        const k3sBinary = process.env.ACE_K3S ?? run('which', ['k3s']);
+        return json(run('sudo', ['-n', k3sBinary, 'crictl', 'inspecti', imageId]), 'containerd image inspect');
+      });
       repoDigests = inspected.status?.repoDigests ?? [];
     }
     const registry = spec.image.includes('/') ? spec.image.split('/').slice(0, 2).join('/') : 'docker.io/library';
@@ -281,7 +283,7 @@ const main = async () => {
     validateDeployedBundleSnapshot(bundle, after);
     assertRuntimeIdentityStable(identitySnapshot(before), identitySnapshot(after));
     git('fetch', '--no-tags', 'origin', 'main');
-    if (git('rev-parse', 'origin/main') !== startingMainSha) fail('main advanced during E2E; refusing to credit a stale test run');
+    if (git('rev-parse', 'origin/main') !== startingMainSha) throw new DeploymentInspectionBlocked('main advanced during E2E; refusing to credit a stale test run');
   } catch (error) {
     e2eFailure = error;
   }
@@ -293,6 +295,19 @@ const main = async () => {
     return;
   }
 
+  if (e2eFailure instanceof DeploymentInspectionBlocked) {
+    // An unavailable inspection does not justify rejecting a source or
+    // rolling back a deployment. Preserve the existing release state.
+    process.stdout.write(JSON.stringify({
+      schemaVersion: 1, result: 'blocked', version, sourceMainSha: bundle.sourceMainSha,
+      gitopsConfigSha256: bundle.gitopsConfigSha256, startedAt: startedAt.toISOString(),
+      finishedAt: new Date().toISOString(), suite, failure: e2eFailure.message,
+      ...(observedBefore === undefined ? {} : { observedBefore }),
+      ...(observedAfter === undefined ? {} : { observedAfter }),
+    }) + '\n');
+    process.exitCode = 2;
+    return;
+  }
   const failedSources = Object.fromEntries(bundle.images.filter((image) => bundle.selectedImages.includes(image.name)).map((image) => [image.name, image.sourceSha]));
   const failedState = recordDeploymentE2eFailure(state, version, failedSources);
   const result = { schemaVersion: 1, result: 'failed', version, sourceMainSha: bundle.sourceMainSha, gitopsConfigSha256: bundle.gitopsConfigSha256, startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), suite, failure: e2eFailure.message, failedSources, ...(observedBefore === undefined ? {} : { observedBefore }), ...(observedAfter === undefined ? {} : { observedAfter }) };

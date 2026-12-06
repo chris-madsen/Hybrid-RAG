@@ -326,6 +326,20 @@ export const validatePullRequestImpactFromGit = ({ body, baseSha, headSha, headR
 const isGitSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
 const isDigest = (value) => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/u.test(value);
 const isDigestReference = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/u.test(value);
+// A digest pins the manifest regardless of a redundant tag. Kubernetes can
+// preserve the input tag while CRI reports the normalized Docker Hub name.
+export const canonicalPinnedImageReference = (value) => {
+  if (!isDigestReference(value)) return null;
+  let [repository, digest] = value.split('@');
+  const slash = repository.lastIndexOf('/');
+  const colon = repository.lastIndexOf(':');
+  if (colon > slash) repository = repository.slice(0, colon);
+  const first = repository.split('/')[0];
+  if (!first.includes('.') && !first.includes(':') && first !== 'localhost') {
+    repository = 'docker.io/' + (repository.includes('/') ? repository : 'library/' + repository);
+  }
+  return repository + '@' + digest;
+};
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 export const normalizeDeploymentConfigBytes = (bytes) => Buffer.from(bytes.toString('utf8').replace(/\r\n/gu, '\n'), 'utf8');
 
@@ -830,6 +844,22 @@ export const observeOciChartBinding = ({ name, sourceName, releases }, repositor
     artifactRevision, boundReleases };
 };
 
+export class DeploymentInspectionBlocked extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'DeploymentInspectionBlocked';
+  }
+}
+
+// Missing privileged inspection evidence is not evidence that the image failed.
+export const requireContainerdInspection = (inspect) => {
+  try {
+    return inspect();
+  } catch (error) {
+    throw new DeploymentInspectionBlocked('containerd image inspection unavailable: ' + (error instanceof Error ? error.message : String(error)));
+  }
+};
+
 const requireReadyNames = (entries, names, description) => {
   if (!Array.isArray(entries)) throw new TypeError(`${description} snapshot must be an array`);
   const readyNames = new Set(entries.filter((entry) => entry?.ready === true && typeof entry.name === 'string').map((entry) => entry.name));
@@ -881,9 +911,10 @@ export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
   if (!Array.isArray(snapshot.containers)) throw new TypeError('runtime container snapshot must be an array');
   for (const expected of bundle.images) {
     const observed = snapshot.containers.filter((container) => container?.name === expected.name);
+    const pinnedReference = canonicalPinnedImageReference(expected.reference);
     if (observed.length === 0 || observed.some((container) => container.ready !== true
-      || container.imageRef !== expected.reference || !Array.isArray(container.repoDigests)
-      || !container.repoDigests.includes(expected.reference)
+      || canonicalPinnedImageReference(container.imageRef) !== pinnedReference || !Array.isArray(container.repoDigests)
+      || !container.repoDigests.some((reference) => canonicalPinnedImageReference(reference) === pinnedReference)
       || typeof container.imageID !== 'string' || container.imageID.length === 0)) {
       throw new Error(`containerd image digest mismatch: ${expected.name}`);
     }
