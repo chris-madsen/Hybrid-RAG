@@ -919,9 +919,10 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     ], { cwd: checkout, encoding: 'utf8', env: childEnv });
     assert.equal(escapedPreflight.status, 2, escapedPreflight.stderr || escapedPreflight.stdout);
     const escapedResult = JSON.parse(await readFile(join(escapedOutput, 'manifest.json'), 'utf8')) as {
-      checks?: Record<string, { status?: string }>;
+      checks?: Record<string, { status?: string; reason?: string }>;
     };
     assert.equal(escapedResult.checks?.taskVerifier?.status, 'not_ready');
+    assert.match(escapedResult.checks?.taskVerifier?.reason ?? '', /escapes the configured task root/u);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
