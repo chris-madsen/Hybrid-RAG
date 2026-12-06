@@ -266,27 +266,28 @@ class HermesCodexOAuth(Hermes):
         # The activation helper resolves the bootstrap relative to its file.
         remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
         remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
-        await self.exec_as_agent(
-            environment,
-            command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
-                     f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
-                     "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
-                     "/tmp/hermes/ace-runtime"),
-            env=agent_environment,
-            timeout_sec=10,
-        )
-        for source, target in (
-            (binary, remote_binary),
-            (activation, remote_activation),
-            (bootstrap, remote_bootstrap),
-        ):
-            await self._upload_agent_owned_file(environment, source, target)
-        await self.exec_as_agent(
-            environment,
-            command=f"chmod 700 {remote_binary} {remote_activation} {remote_bootstrap}",
-            env=agent_environment,
-            timeout_sec=10,
-        )
+        if not self._resume:
+            await self.exec_as_agent(
+                environment,
+                command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                         f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
+                         "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                         "/tmp/hermes/ace-runtime"),
+                env=agent_environment,
+                timeout_sec=10,
+            )
+            for source, target in (
+                (binary, remote_binary),
+                (activation, remote_activation),
+                (bootstrap, remote_bootstrap),
+            ):
+                await self._upload_agent_owned_file(environment, source, target)
+            await self.exec_as_agent(
+                environment,
+                command=f"chmod 700 {remote_binary} {remote_activation} {remote_bootstrap}",
+                env=agent_environment,
+                timeout_sec=10,
+            )
         command = (
             'set -eu; launcher=$(readlink -f "$(command -v hermes)"); '
             'shebang=$(sed -n "1{s/^#!//;p;}" "$launcher"); '
@@ -300,6 +301,7 @@ class HermesCodexOAuth(Hermes):
             f'--representative-symbol {shlex.quote(config["representative_symbol"])} '
             f'--expected-version {config["version"]} '
             f'--expected-binary-sha256 {config["binary_sha256"]}'
+            + (" --resume" if self._resume else "")
         )
         await self.exec_as_agent(
             environment,
@@ -503,12 +505,20 @@ class HermesCodexOAuth(Hermes):
             value = option_value or self._extra_env.get(name) or os.environ.get(name)
             if value:
                 env[name] = value
-        await self.exec_as_agent(
-            environment,
-            command=("mkdir -p /tmp/hermes && " + f"cat > /tmp/hermes/config.yaml << 'EOF'\n{config_yaml}EOF"),
-            env=env,
-            timeout_sec=10,
-        )
+        # A resumed Harbor turn uses the existing native Hermes profile in
+        # both arms. Replacing it would discard the original CBM registration
+        # and any native session configuration already written by Hermes.
+        if self._resume:
+            await self.exec_as_agent(
+                environment, command="test -s /tmp/hermes/config.yaml", env=env, timeout_sec=10,
+            )
+        else:
+            await self.exec_as_agent(
+                environment,
+                command=("mkdir -p /tmp/hermes && " + f"cat > /tmp/hermes/config.yaml << 'EOF'\n{config_yaml}EOF"),
+                env=env,
+                timeout_sec=10,
+            )
         env = await self._activate_native_cbm(environment, env)
         skills_command = self._build_register_skills_command()
         if skills_command:
