@@ -808,6 +808,8 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
 
     repositoryArtifactRoot = await mkdtemp(join(resolve('node_modules'), '.c07-repo-artifacts-'));
     await writeTrial(repositoryArtifactRoot, 'ace-trial-1', 'ace-symlink-1', 'ace');
+    // No retained ATIF counter is also unknown, not an observed zero.
+    await rm(join(repositoryArtifactRoot, 'ace-trial-1', 'agent', 'trajectory.json'));
     await writeFile(join(repositoryArtifactRoot, 'aggregate.json'), JSON.stringify({ n_total_trials: 1 }));
     const externalAlias = join(root, 'ace-repo-alias');
     await symlink(repositoryArtifactRoot, externalAlias, 'dir');
@@ -824,6 +826,11 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
       verificationPublicKeyPath,
     ], { cwd: resolve('.'), encoding: 'utf8', timeout: 120_000 });
     assert.equal(symlinkRun.status, 0, symlinkRun.stderr + symlinkRun.stdout);
+    const symlinkMetrics = JSON.parse(await readFile(join(symlinkOutputRoot, 'metrics.json'), 'utf8')) as {
+      readonly rows: readonly { readonly aceOutputTokens: number | null; readonly aceTotalTokens: number | null }[];
+    };
+    assert.equal(symlinkMetrics.rows[0]?.aceOutputTokens, null);
+    assert.equal(symlinkMetrics.rows[0]?.aceTotalTokens, null);
     const symlinkEvidence = JSON.parse(await readFile(join(symlinkOutputRoot, 'agent-loop-evidence.json'), 'utf8')) as {
       readonly status: string;
       readonly trials: readonly { readonly evidence: { readonly status: string; readonly reasonCodes?: readonly string[] } }[];
