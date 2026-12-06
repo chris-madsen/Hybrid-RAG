@@ -259,7 +259,7 @@ async def exercise_native_activation_layout():
         commands.append(command)
         if "hermes --print-runtime-command" in command:
             return types.SimpleNamespace(stdout=json.dumps([
-                sys.executable, "-I", "-c",
+                str(Path(shutil.which("python3") or sys.executable).resolve()), "-I", "-c",
                 "import os, sys, runpy; runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)",
             ]))
         if command.startswith("cat "):
@@ -315,7 +315,7 @@ async def exercise_runtime_program():
     async def resolve_runtime(environment, command, **kwargs):
         assert "hermes --print-runtime-command" in command
         return types.SimpleNamespace(stdout=json.dumps([
-            sys.executable, "-I", "-c",
+            str(Path(shutil.which("python3") or sys.executable).resolve()), "-I", "-c",
             "import os, sys, runpy; runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)",
         ]))
     runner.exec_as_agent = resolve_runtime

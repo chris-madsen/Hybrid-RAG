@@ -478,7 +478,7 @@ const observationsFor = async (
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
       // Do not replace Harbor's trial usage with a single native session's counters.
       hermesReportedUsage: sessionSummary?.hermesReportedUsage ?? null,
-      hermesAuxiliaryUsage: await auxiliaryUsageFor(directory, sessionSummary?.sessionIdSha256),
+      hermesAuxiliaryUsage: await auxiliaryUsageFor(directory, sessionSummary?.nativeVisibility.sessionIdSha256),
       harborReportedUsage: rawUsage(result),
       nativeAttemptUsage: observeNativeAttemptUsage(nativeAdmission, trial.nativeResponsesStreamReceipts),
       nativeVisibility,

@@ -270,10 +270,12 @@ class HermesCodexOAuth(Hermes):
         argv = json.loads(resolved.stdout)
         entry = "runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)"
         if (not isinstance(argv, list) or len(argv) != 4
-                or not all(isinstance(value, str) for value in argv)
-                or not Path(argv[0]).is_absolute() or argv[1:3] != ["-I", "-c"]
-                or not argv[3].endswith(entry)):
-            raise RuntimeError("Unrecognized pinned Hermes runtime command")
+                or not all(isinstance(value, str) for value in argv)):
+            raise RuntimeError("Unrecognized pinned Hermes runtime argv shape")
+        if not Path(argv[0]).is_absolute() or argv[1:3] != ["-I", "-c"]:
+            raise RuntimeError("Unrecognized pinned Hermes interpreter arguments")
+        if not argv[3].endswith(entry):
+            raise RuntimeError("Unrecognized pinned Hermes runtime entry")
         return shlex.join([*argv[:3], argv[3][:-len(entry)] + program, *args])
 
     async def _activate_native_cbm(
