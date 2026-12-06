@@ -233,10 +233,12 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.ok(readinessProbe);
   assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
   assert.doesNotMatch(readinessProbe, /address:/u);
-  assert.equal(bundle.charts.find((chart) => chart.name === 'bifrost').sourceCommit, '039f8964b3b8312170fbeb01d6fcbf7a556cdccd');
+  assert.deepEqual(bundle.charts.find((chart) => chart.name === 'bifrost'), { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: 'oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86' });
+  assert.deepEqual(bundle.charts.find((chart) => chart.name === 'app-template'), { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: 'oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822' });
   const chartSources = readFileSync('infra/k8s/flux/clusters/local-k3s/sources.yaml', 'utf8');
-  assert.match(chartSources, /name: bifrost-chart[\s\S]*?branch: ace\/physical-denial-stream-error[\s\S]*?commit: 039f8964b3b8312170fbeb01d6fcbf7a556cdccd[\s\S]*?timeout: 10m/u);
-  assert.match(chartSources, /name: external-secrets-chart[\s\S]*?branch: main[\s\S]*?commit: 54d622f42d4b1b03900d49f8bda05f077d83f2fe[\s\S]*?timeout: 10m/u);
+  assert.ok(chartSources.includes('name: bifrost-chart') && chartSources.includes('ace.local/chart-version: \"2.1.49\"') && chartSources.includes('digest: sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86'));
+  assert.ok(chartSources.includes('name: app-template') && chartSources.includes('ace.local/chart-version: \"4.5.0\"'));
+  assert.ok(chartSources.includes('name: external-secrets-chart') && chartSources.includes('digest: sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb'));
   assert.equal(bundle.charts.find((chart) => chart.name === 'app-template').reference, 'oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822');
 });
 
@@ -274,9 +276,9 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     images: ['ace', 'bifrost', 'falkordb', 'external-secrets']
       .map((name, index) => ({ name, reference: `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
     charts: [
-      { name: 'bifrost', sourceCommit: sha('c') },
-      { name: 'app-template', reference: `oci://ghcr.io/charts/app-template@${digest('d')}` },
-      { name: 'external-secrets', sourceCommit: sha('e') },
+      { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: `oci://ghcr.io/maximhq/helm-charts/bifrost@${digest('c')}` },
+      { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}` },
+      { name: 'external-secrets', sourceName: 'external-secrets-chart', version: '2.15.0', reference: `oci://ghcr.io/external-secrets/charts/external-secrets@${digest('e')}` },
     ],
     platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: ['source-controller', 'kustomize-controller', 'helm-controller', 'notification-controller'].map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`) },
   };
@@ -287,9 +289,9 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     kustomizations: ['flux-system', 'ace-local-infrastructure', 'ace-local-secrets', 'ace-local-apps'].map((name) => ({ name, ready: true })),
     helmReleases: ['ace-local-state', 'falkordb', 'bifrost', 'external-secrets'].map((name) => ({ name, ready: true })),
     chartArtifacts: [
-      { name: 'bifrost', sourceCommit: sha('c') },
-      { name: 'app-template', reference: `oci://ghcr.io/charts/app-template@${digest('d')}` },
-      { name: 'external-secrets', sourceCommit: sha('e') },
+      { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: `oci://ghcr.io/maximhq/helm-charts/bifrost@${digest('c')}`, artifactRevision: digest('c') },
+      { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}`, artifactRevision: digest('d') },
+      { name: 'external-secrets', sourceName: 'external-secrets-chart', version: '2.15.0', reference: `oci://ghcr.io/external-secrets/charts/external-secrets@${digest('e')}`, artifactRevision: digest('e') },
     ],
     fluxControllers: bundle.platform.fluxControllerImages.map((imageRef, index) => ({ name: imageRef.split('/').pop().split(':')[0], ready: true, imageRef, imageID: `containerd://flux-${index}` })),
     platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' } },
@@ -306,7 +308,8 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, kustomizations: snapshot.kustomizations.map((item) => item.name === 'ace-local-apps' ? { ...item, ready: false } : item) }), /Flux Kustomization is not Ready/u);
-  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, chartArtifacts: snapshot.chartArtifacts.map((item) => item.name === 'bifrost' ? { ...item, sourceCommit: sha('f') } : item) }), /chart artifact revision mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, chartArtifacts: snapshot.chartArtifacts.map((item) => item.name === 'bifrost' ? { ...item, artifactRevision: digest('f') } : item) }), /chart artifact revision mismatch/u);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, chartArtifacts: snapshot.chartArtifacts.map((item) => item.name === 'external-secrets' ? { ...item, version: '2.14.0' } : item) }), /chart artifact revision mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxControllers: snapshot.fluxControllers.map((item) => item.name === 'source-controller' ? { ...item, imageID: '' } : item) }), /Flux controller runtime identity mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'ace' ? { ...item, repoDigests: [] } : item) }), /containerd image digest mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, gitopsConfigSha256: '0'.repeat(64) }), /GitOps configuration digest mismatch/u);

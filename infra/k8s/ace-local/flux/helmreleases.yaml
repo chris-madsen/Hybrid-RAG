@@ -62,14 +62,10 @@ spec:
   dependsOn:
     - name: ace-local-state
     - name: falkordb
-  chart:
-    spec:
-      chart: ./helm-charts/bifrost
-      reconcileStrategy: Revision
-      sourceRef:
-        kind: GitRepository
-        name: bifrost-chart
-        namespace: flux-system
+  chartRef:
+    kind: OCIRepository
+    name: bifrost-chart
+    namespace: flux-system
   valuesFrom:
     - kind: ConfigMap
       name: bifrost-values
