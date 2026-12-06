@@ -7,10 +7,10 @@
 | Purpose | Explain the architecture, its rationale and the evidence needed to establish safe, correct, effective context delivery |
 | Audience | See [stakeholders and concerns](concerns.md) |
 | Custodian | Repository maintainer; architecture decisions follow the explicit owner/ADR policy |
-| Baseline | Native Hermes/CBM integration and policy-only Bifröst admission in PR #442; target-keyed local-k3s Flux and Nix-managed host OpenBao are implemented as deployment code; live activation and acceptance remain separate |
-| Status | Version 1.8, internally assessed architecture description; implementation and acceptance statuses are separate |
+| Baseline | Native Hermes/CBM integration and policy-only Bifröst admission in PR #442; target-keyed local-k3s Flux and Nix-managed host OpenBao are active; exact-artifact local bundle 0.16.2 passed live E2E; clean-host recovery and other deployment targets remain separate |
+| Status | Version 1.9, internally assessed architecture description; implementation and acceptance statuses are separate |
 | Issuing project | Adaptive Context Engine open-source repository, chris-madsen/Hybrid-RAG |
-| Issued / revised | 2026-12-05; v1.0 initial migration; v1.1 normative review/path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI boundary; v1.5 native Hermes/CBM tool integration and unchanged-body Gateway admission; v1.6 pull-based workload GitOps and host OpenBao; v1.7 private GHCR pull authentication; v1.8 immutable deployment bundles and exact-artifact local E2E model |
+| Issued / revised | 2026-12-06; v1.0 initial migration; v1.1 normative review/path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI boundary; v1.5 native Hermes/CBM tool integration and unchanged-body Gateway admission; v1.6 pull-based workload GitOps and host OpenBao; v1.7 private GHCR pull authentication; v1.8 immutable deployment bundles and exact-artifact local E2E model; v1.9 records the local-k3s 0.16.2 live E2E evidence and remaining recovery/target limits |
 | Author / review | AI-assisted repository contribution; author-side review; maintainer approval remains the PR decision |
 | Configuration | Git-versioned Markdown; view, component and convention versions recorded in the architecture catalog |
 | Standard reference | [ISO/IEC/IEEE 42010:2022](https://www.iso.org/standard/74393.html) |
