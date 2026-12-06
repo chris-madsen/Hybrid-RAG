@@ -31,6 +31,8 @@ export interface NativeResponsesStreamEvidence {
     inputTokens?: number;
     outputTokens?: number;
     totalTokens?: number;
+    cachedInputTokens?: number;
+    reasoningOutputTokens?: number;
   }>;
 }
 
@@ -48,6 +50,9 @@ export type NativeResponsesStreamUsage =
     inputTokens: number | null;
     outputTokens: number | null;
     totalTokens: number | null;
+    /** Optional for compatibility with historical receipts; absent means unreported. */
+    cachedInputTokens?: number | null;
+    reasoningOutputTokens?: number | null;
   }>
   | Readonly<{ status: 'unknown'; reason: 'usage_not_reported' }>;
 
@@ -80,7 +85,7 @@ const evidenceKeys = new Set([
   'storeFalseVerified', 'protectedItemsVerified', 'events', 'transportOutcome', 'usage',
 ]);
 const eventKeys = new Set(['sequenceNumber', 'type', 'itemIdSha256', 'callIdSha256']);
-const usageKeys = new Set(['inputTokens', 'outputTokens', 'totalTokens']);
+const usageKeys = new Set(['inputTokens', 'outputTokens', 'totalTokens', 'cachedInputTokens', 'reasoningOutputTokens']);
 const terminalTypes = new Set(['response.completed', 'response.failed', 'response.incomplete', 'error']);
 const sha256Hex = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -93,6 +98,13 @@ const rejected = (path: string, message: string): Result<never, DomainError> =>
 
 const isNonNegativeSafeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
+
+// Native Responses details are subsets, not extra billable tokens.
+const usageSubsetsConsistent = (value: Record<string, unknown>): boolean =>
+  !(isNonNegativeSafeInteger(value.cachedInputTokens) && isNonNegativeSafeInteger(value.inputTokens)
+    && value.cachedInputTokens > value.inputTokens)
+  && !(isNonNegativeSafeInteger(value.reasoningOutputTokens) && isNonNegativeSafeInteger(value.outputTokens)
+    && value.reasoningOutputTokens > value.outputTokens);
 
 export const evaluateNativeResponsesStreamEvidence = (
   raw: unknown,
@@ -179,12 +191,17 @@ export const evaluateNativeResponsesStreamEvidence = (
       return rejected('stream_evidence.usage',
         'reported total tokens cannot be smaller than combined input and output usage');
     }
+    if (!usageSubsetsConsistent(rawUsage)) {
+      return rejected('stream_evidence.usage', 'reported cache or reasoning subset exceeds its parent counter');
+    }
     if (Object.values(rawUsage).some((value) => value !== undefined)) {
       usage = {
         status: 'observed',
         inputTokens: isNonNegativeSafeInteger(rawUsage.inputTokens) ? rawUsage.inputTokens : null,
         outputTokens: isNonNegativeSafeInteger(rawUsage.outputTokens) ? rawUsage.outputTokens : null,
         totalTokens: isNonNegativeSafeInteger(rawUsage.totalTokens) ? rawUsage.totalTokens : null,
+        cachedInputTokens: isNonNegativeSafeInteger(rawUsage.cachedInputTokens) ? rawUsage.cachedInputTokens : null,
+        reasoningOutputTokens: isNonNegativeSafeInteger(rawUsage.reasoningOutputTokens) ? rawUsage.reasoningOutputTokens : null,
       };
     }
   }
@@ -317,7 +334,7 @@ export const validateNativeResponsesStreamReceipt = (
     }
     normalizedUsage = { status: 'unknown', reason: 'usage_not_reported' };
   } else if (rawUsage.status === 'observed') {
-    if (Object.keys(rawUsage).some((key) => !['status', 'inputTokens', 'outputTokens', 'totalTokens'].includes(key))) {
+    if (Object.keys(rawUsage).some((key) => key !== 'status' && !usageKeys.has(key))) {
       return rejected('stream_receipt.usage', 'observed usage contains an unsupported field');
     }
     for (const key of ['inputTokens', 'outputTokens', 'totalTokens'] as const) {
@@ -330,11 +347,21 @@ export const validateNativeResponsesStreamReceipt = (
       && rawUsage.totalTokens < rawUsage.inputTokens + rawUsage.outputTokens) {
       return rejected('stream_receipt.usage', 'total usage cannot be below input plus output');
     }
+    for (const key of ['cachedInputTokens', 'reasoningOutputTokens'] as const) {
+      if (!(rawUsage[key] === undefined || rawUsage[key] === null || isNonNegativeSafeInteger(rawUsage[key]))) {
+        return rejected('stream_receipt.usage', 'optional usage details must be non-negative integers or unknown');
+      }
+    }
+    if (!usageSubsetsConsistent(rawUsage)) {
+      return rejected('stream_receipt.usage', 'reported cache or reasoning subset exceeds its parent counter');
+    }
     normalizedUsage = {
       status: 'observed',
       inputTokens: rawUsage.inputTokens as number | null,
       outputTokens: rawUsage.outputTokens as number | null,
       totalTokens: rawUsage.totalTokens as number | null,
+      cachedInputTokens: isNonNegativeSafeInteger(rawUsage.cachedInputTokens) ? rawUsage.cachedInputTokens : null,
+      reasoningOutputTokens: isNonNegativeSafeInteger(rawUsage.reasoningOutputTokens) ? rawUsage.reasoningOutputTokens : null,
     };
   } else {
     return rejected('stream_receipt.usage', 'stream receipt usage status is invalid');

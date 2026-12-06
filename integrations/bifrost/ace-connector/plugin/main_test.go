@@ -419,7 +419,7 @@ func TestInitValidatesContextV3URLAndRejectsStaleConfigAtStartup(t *testing.T) {
 
 func TestChatGPTSubscriptionPassthroughUsesExistingNativePluginAndTerminalGuard(t *testing.T) {
 	model := "gpt-5.6-sol"
-	original := []byte(`{"model":"gpt-5.6-sol","store":false,"stream":false,"opaque":9007199254740993,"input":[{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"native output"}]}]}`)
+	original := []byte(`{"model":"gpt-5.6-sol","store":false,"stream":false,"prompt_cache_key":"synthetic-session-cache-key","instructions":"stable system instructions","tools":[{"type":"function","name":"search_graph","parameters":{"type":"object"}},{"type":"function","name":"read","parameters":{"type":"object"}}],"opaque":9007199254740993,"input":[{"role":"user","content":"first turn with native hook guidance"},{"type":"reasoning","id":"r1","encrypted_content":"opaque"},{"type":"function_call","call_id":"c1","name":"read","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"native output"}]},{"role":"user","content":"next turn with changed hook guidance"}]}`)
 	projected := original
 	var calls atomic.Int32
 	var preparations atomic.Int32
