@@ -576,6 +576,18 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
 });
 
+test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI import', () => {
+  const result = spawnSync('nix', ['develop', '--ignore-env', '.#harbor-kubernetes', '-c', 'k3s', '--version'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'Harbor Kubernetes shell did not expose k3s');
+  assert.match(result.stdout, /k3s version v1\.37\.2\+k3s1/u);
+});
+
 test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
   const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
