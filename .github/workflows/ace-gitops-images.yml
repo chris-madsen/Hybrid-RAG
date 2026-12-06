@@ -285,31 +285,6 @@ jobs:
           ref: ${{ needs.select.outputs.head }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Refresh host runtime versions from the pinned Nix environment
-        run: |
-          set -euo pipefail
-          bash scripts/bootstrap-local-nix.sh
-          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
-          nix develop .#default --no-write-lock-file --command node infra/deployment/write-platform-runtime.mjs
-      - name: Validate GitHub App configuration
-        env:
-          ACE_CICD_APP_ID: ${{ vars.ACE_CICD_APP_ID }}
-          ACE_CICD_APP_PRIVATE_KEY: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$ACE_CICD_APP_ID" || -z "$ACE_CICD_APP_PRIVATE_KEY" ]]; then
-            echo 'Configure the ACE_CICD_APP_ID repository Actions variable and ACE_CICD_APP_PRIVATE_KEY repository Actions secret.' >&2
-            exit 1
-          fi
-      - name: Create repository-scoped GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
-        with:
-          app-id: ${{ vars.ACE_CICD_APP_ID }}
-          private-key: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-checks: read
       - name: Bind promotion to the current source and protected base
         id: digests
         env:
@@ -331,11 +306,27 @@ jobs:
             exit 1
           fi
           git checkout --detach "$current_main"
-          if [[ -n "$MANUAL_IMPACT" ]]; then
-            plan=$(node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main" --manual-impact "$MANUAL_IMPACT")
-          else
-            plan=$(node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main")
+          plan_candidate() {
+            if [[ -n "$MANUAL_IMPACT" ]]; then
+              node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main" --manual-impact "$MANUAL_IMPACT"
+            else
+              node infra/deployment/deployment-release.mjs plan-candidate local-k3s "$current_main"
+            fi
+          }
+          plan=$(plan_candidate)
+          initial_impact=$(jq -er '.impact' <<<"$plan")
+          if [[ "$initial_impact" == none ]]; then
+            printf 'base=%s\nimpact=none\nversion=\nchanged=false\n' "$current_main" >> "$GITHUB_OUTPUT"
+            echo 'No deployment-impacting change or artifact is pending.'
+            exit 0
           fi
+          # Only evaluate the host toolchain when a release candidate actually
+          # needs a new runtime or artifact. Documentation/state-only pushes do
+          # not instantiate the development shell.
+          bash scripts/bootstrap-local-nix.sh
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix develop .#default --no-write-lock-file --command node infra/deployment/write-platform-runtime.mjs
+          plan=$(plan_candidate)
           impact=$(jq -er '.impact' <<<"$plan")
           selected=$(jq -cer '.images' <<<"$plan")
           [[ "$impact" != none ]] || { echo 'No deployment-impacting change or artifact is pending.'; exit 0; }
@@ -361,6 +352,27 @@ jobs:
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Validate GitHub App configuration
+        if: steps.digests.outputs.changed == 'true'
+        env:
+          ACE_CICD_APP_ID: ${{ vars.ACE_CICD_APP_ID }}
+          ACE_CICD_APP_PRIVATE_KEY: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ACE_CICD_APP_ID" || -z "$ACE_CICD_APP_PRIVATE_KEY" ]]; then
+            echo 'Configure the ACE_CICD_APP_ID repository Actions variable and ACE_CICD_APP_PRIVATE_KEY repository Actions secret.' >&2
+            exit 1
+          fi
+      - name: Create repository-scoped GitHub App token
+        id: app-token
+        if: steps.digests.outputs.changed == 'true'
+        uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
+        with:
+          app-id: ${{ vars.ACE_CICD_APP_ID }}
+          private-key: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: read
       - name: Push unique digest branch and open an ordinary PR
         id: pr
         if: steps.digests.outputs.changed == 'true'
