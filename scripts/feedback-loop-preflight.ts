@@ -549,6 +549,7 @@ const main = async (): Promise<void> => {
     }
   }
   const endpoint = hermesBifrostEndpoint(args.scope, experimentManifest?.bifrostEndpointSha256);
+  let harborJobPairIdentity: FeedbackHarborPairIdentity | undefined;
   const checks: Record<string, PreflightCheck> = {
     sourceCheckout: source.check,
     runtimeProvenance,
@@ -567,6 +568,7 @@ const main = async (): Promise<void> => {
   };
   if (paired) {
     const harborJobs = await harborJobIdentity(args.nativeJobPath, args.cbmJobPath);
+    harborJobPairIdentity = harborJobs.identity;
     checks.harborJobs = harborJobs.check;
     checks.harborTreatmentDeclaration = await harborTreatmentDeclaration(args.nativeJobPath, args.cbmJobPath, args.treatmentManifestPath);
     checks.cbmNativeRuntime = await harborRunnerCbmRuntime(
@@ -630,8 +632,8 @@ const main = async (): Promise<void> => {
           harborVersion: experimentManifest.harborVersion,
           ...(experimentManifest.imageDigest === undefined ? {} : { imageDigest: experimentManifest.imageDigest }),
           ...(experimentManifest.taskImages.length === 0 ? {} : { taskImages: experimentManifest.taskImages }),
-          ...(harborJobs.identity?.nativeCbm === undefined ? {} : { nativeCbm: harborJobs.identity.nativeCbm }),
-          ...(harborJobs.identity?.taskRuntime === undefined ? {} : { taskRuntime: harborJobs.identity.taskRuntime }),
+          ...(harborJobPairIdentity?.nativeCbm === undefined ? {} : { nativeCbm: harborJobPairIdentity.nativeCbm }),
+          ...(harborJobPairIdentity?.taskRuntime === undefined ? {} : { taskRuntime: harborJobPairIdentity.taskRuntime }),
           mode: 'cold' as const,
           nConcurrentTrials: 1 as const,
           nAttempts: 1 as const,
