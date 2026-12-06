@@ -790,6 +790,20 @@ const requireReadyNames = (entries, names, description) => {
   if (missing.length > 0) throw new Error(`${description} is not Ready: ${missing.join(', ')}`);
 };
 
+const canonicalImageDigestReference = (reference) => {
+  if (typeof reference !== 'string') return null;
+  const digestSeparator = reference.lastIndexOf('@');
+  if (digestSeparator < 1) return null;
+  let repository = reference.slice(0, digestSeparator);
+  const finalSlash = repository.lastIndexOf('/');
+  const tagSeparator = repository.lastIndexOf(':');
+  if (tagSeparator > finalSlash) repository = repository.slice(0, tagSeparator);
+  const firstComponent = repository.split('/')[0];
+  const hasRegistry = firstComponent.includes('.') || firstComponent.includes(':') || firstComponent === 'localhost';
+  if (!hasRegistry) repository = repository.includes('/') ? `docker.io/${repository}` : `docker.io/library/${repository}`;
+  return `${repository}${reference.slice(digestSeparator)}`;
+};
+
 export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
   validateDeploymentBundle(bundle);
   if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new TypeError('deployment runtime snapshot is invalid');
@@ -833,10 +847,11 @@ export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
 
   if (!Array.isArray(snapshot.containers)) throw new TypeError('runtime container snapshot must be an array');
   for (const expected of bundle.images) {
+    const expectedReference = canonicalImageDigestReference(expected.reference);
     const observed = snapshot.containers.filter((container) => container?.name === expected.name);
     if (observed.length === 0 || observed.some((container) => container.ready !== true
-      || container.imageRef !== expected.reference || !Array.isArray(container.repoDigests)
-      || !container.repoDigests.includes(expected.reference)
+      || canonicalImageDigestReference(container.imageRef) !== expectedReference || !Array.isArray(container.repoDigests)
+      || !container.repoDigests.some((reference) => canonicalImageDigestReference(reference) === expectedReference)
       || typeof container.imageID !== 'string' || container.imageID.length === 0)) {
       throw new Error(`containerd image digest mismatch: ${expected.name}`);
     }

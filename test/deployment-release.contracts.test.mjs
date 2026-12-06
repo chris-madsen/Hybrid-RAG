@@ -229,6 +229,9 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.equal(bundle.images.find((image) => image.name === 'ace').sourceSha, sourceMarker('ACE_IMAGE_SOURCE_SHA'));
   assert.equal(bundle.images.find((image) => image.name === 'bifrost').sourceSha, sourceMarker('BIFROST_IMAGE_SOURCE_SHA'));
   const externalSecretsValues = readFileSync('infra/k8s/flux/infrastructure/local-k3s/external-secrets.yaml', 'utf8');
+  const livenessProbe = externalSecretsValues.match(/livenessProbe:[\s\S]*?(?=\n    readinessProbe:)/u)?.[0];
+  assert.ok(livenessProbe);
+  assert.match(livenessProbe, /httpGet:\s*\n\s+host: 127\.0\.0\.1/u);
   const readinessProbe = externalSecretsValues.match(/readinessProbe:[\s\S]*?(?=\n  postRenderers:)/u)?.[0];
   assert.ok(readinessProbe);
   assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
@@ -276,7 +279,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     gitopsConfigSha256: deploymentConfigDigestForFiles(configurationFiles),
     configurationFiles,
     images: ['ace', 'bifrost', 'falkordb', 'external-secrets']
-      .map((name, index) => ({ name, reference: `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
+      .map((name, index) => ({ name, reference: name === 'falkordb' ? `falkordb/falkordb@${digest(String(index + 1))}` : `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
     charts: [
       { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: `oci://ghcr.io/maximhq/helm-charts/bifrost@${digest('c')}` },
       { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}` },
@@ -300,13 +303,19 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     containers: bundle.images.map((image, index) => ({
       name: image.name,
       ready: true,
-      imageRef: image.reference,
+      imageRef: image.name === 'falkordb' ? `falkordb/falkordb:v4.20.4-alpine@${digest(String(index + 1))}` : image.reference,
       imageID: `containerd://config-${index}`,
-      repoDigests: [image.reference],
+      repoDigests: [image.name === 'falkordb' ? `docker.io/${image.reference}` : image.reference],
     })),
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  assert.throws(() => validateDeployedBundleSnapshot(bundle, {
+    ...snapshot,
+    containers: snapshot.containers.map((container) => container.name === 'falkordb'
+      ? { ...container, repoDigests: [`docker.io/falkordb/falkordb@${digest('f')}`] }
+      : container),
+  }), /containerd image digest mismatch: falkordb/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, kustomizations: snapshot.kustomizations.map((item) => item.name === 'ace-local-apps' ? { ...item, ready: false } : item) }), /Flux Kustomization is not Ready/u);
