@@ -629,6 +629,9 @@ test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', 
   assert.match(builder, /nativeBinarySha256/u);
   assert.match(dockerfile, /COPY ace \/opt\/ace/u);
   assert.match(dockerfile, /PYTHONPATH=.*\/opt\/ace/u);
+  assert.ok(builder.includes('chmod -R a+rX "$context/ace"'));
+  const runtimeIdentityCheck = dockerfile.indexOf('RUN test -r /opt/ace/runtime-manifest.json');
+  assert.ok(runtimeIdentityCheck > dockerfile.indexOf('USER 10001:10001'), 'native CBM payload must be readable by the Harbor runtime UID');
 });
 
 test('disposable BuildKit reclaims only its own cache after verified image imports and diagnoses failure before cleanup', () => {

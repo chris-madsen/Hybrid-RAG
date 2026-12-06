@@ -64,6 +64,8 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" \
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,activationHelperSha256:$activationHelperSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
+# git archive and the private umask create root-only directories; the Runner executes as UID 10001.
+chmod -R a+rX "$context/ace"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$root/infra/k8s/harbor-sandbox" \
   --opt filename=Dockerfile.runner --opt platform=linux/amd64 \

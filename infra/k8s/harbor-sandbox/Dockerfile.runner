@@ -17,7 +17,11 @@ COPY --from=build /opt/harbor /opt/harbor
 COPY ace /opt/ace
 ENV PATH="/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="/opt/ace"
 WORKDIR /work
-RUN /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
-    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"'
 USER 10001:10001
+RUN test -r /opt/ace/runtime-manifest.json && \
+    test -r /opt/ace/scripts/harbor_hermes_codex_oauth.py && \
+    test -r /opt/ace/scripts/activate_harbor_native_cbm.py && \
+    test -r /opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py && \
+    /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
+    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"'
 ENTRYPOINT ["/opt/harbor/bin/harbor"]
