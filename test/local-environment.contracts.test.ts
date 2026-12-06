@@ -7,11 +7,19 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
+  const flake = readFileSync(join(repositoryRoot, 'flake.nix'), 'utf8');
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const defaultShellStart = nixSource.indexOf('devShell = pkgs.mkShell');
+  const defaultShellEnd = nixSource.indexOf('shellHook =', defaultShellStart);
+  const defaultShell = nixSource.slice(defaultShellStart, defaultShellEnd);
   const makefile = readFileSync(join(repositoryRoot, 'Makefile'), 'utf8');
   const pyproject = readFileSync(join(repositoryRoot, 'pyproject.toml'), 'utf8');
   const lock = readFileSync(join(repositoryRoot, 'uv.lock'), 'utf8');
 
+  assert.match(flake, /harbor-kubernetes\s*=\s*pkgs\.mkShell\s*\{[\s\S]*?packages\s*=\s*\[[^\n]*pkgs\.nix/u,
+    'the Harbor build shell must include Nix because its runner image builder resolves the pinned CBM binary with nix build');
+  assert.match(defaultShell, /pkgs\.nix/u,
+    'the default Nix shell must provide Nix to image-build scripts that resolve pinned packages');
   assert.match(nixSource, /pkgs\.kubernetes-helm/u);
   assert.match(makefile, /uv sync [^\n]*--locked/u);
   assert.match(pyproject, /graphiti-core\[falkordb\]==0\.32\.1/u);
