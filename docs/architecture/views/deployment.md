@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.8; ACE-AD-001 v1.9; 2026-12-06. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.9; ACE-AD-001 v1.10; 2026-12-06. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -116,8 +116,8 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
-| Flux GitOps target | Target-key dispatch, private GHCR pull wiring, protected bundle promotion, immutable local-k3s bundle `0.16.2`, and exact-artifact live E2E PASS; four Flux Kustomizations and four HelmReleases Ready. The [retained result](../../../infra/deployment/releases/local-k3s/e2e-results/0.16.2-passed-1796588117358.json) records bundle source `b0202fd63ef80a49e2f4bc251b1857a36671c03f` and Flux revision `7d5ddc27fa0745d9ed6c6e5ce0f25495577eca00`. The operator reported that existing PVCs remained Bound after adoption with their pre-adoption UIDs: `ace-local-state` `79f3dbac-1a5e-476f-a28b-231c67e80a48`, `data-bifrost-0` `813700a6-3fb4-41b7-920c-adbc73f3fed1`, `data-bifrost-baseline-0` `89d770d8-f69b-4ab1-9b18-d00498b4a006`, and `falkordb-data` `d9460397-7492-4e63-8c89-429193eafe99`. | Qualification of subsequent bundle versions, per-release OCI digest binding added after 0.16.2, clean-host recovery/backup-restore and a non-local deployment target |
-| Nix and host OpenBao | Locked flake, OpenBao systemd service reported active and initialized/unsealed during the 0.16.2 adoption, AppRole agent and OpenBao-backed External Secrets | Clean-host reproducibility, recovery-key custody, backup/restore and interrupted recovery |
+| Flux GitOps target | Target-key dispatch, private GHCR pull wiring and protected bundle promotion are operating on local-k3s. Bundle `0.17.3` is active and stable after exact-artifact live E2E PASS; its [retained result](../../../infra/deployment/releases/local-k3s/e2e-results/0.17.3-passed-1796593316170.json) records bundle source `24caa11a580fe9651cccd8bb2b0d314707b42f32` and Flux revision `063912640adda8d080a913bbe0381a5eb1ab7c97`. Four Flux Kustomizations and four HelmReleases are Ready, including per-release OCI digest bindings. Existing PVCs remain Bound with their pre-adoption UIDs: `ace-local-state` `79f3dbac-1a5e-476f-a28b-231c67e80a48`, `data-bifrost-0` `813700a6-3fb4-41b7-920c-adbc73f3fed1`, `data-bifrost-baseline-0` `89d770d8-f69b-4ab1-9b18-d00498b4a006`, and `falkordb-data` `d9460397-7492-4e63-8c89-429193eafe99`. | Clean-host recovery/backup-restore and a non-local deployment target |
+| Nix and host OpenBao | Locked flake, active OpenBao systemd service, initialized/unsealed static-seal Raft storage, AppRole agent and OpenBao-backed External Secrets | Clean-host reproducibility, recovery-key custody, backup/restore and interrupted recovery |
 | Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s unit and native profile, Helm, BuildKit and the Python extension C++ runtime | Exact combined-head clean-host lifecycle and interrupted recovery |
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |
 | ACE/Bifröst k3s release | Pinned Bifröst, dynamically linked musl host/plugin, authenticated loopback ACE sidecar, retained state and SQLite PVCs | Native CBM retrieval readiness and live provider-wire/agent E2E |
