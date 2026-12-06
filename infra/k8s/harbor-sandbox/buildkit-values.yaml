@@ -56,7 +56,7 @@ controllers:
             cpu: "2"
             # Bound the trusted builder, allowing for native snapshot copies.
             memory: 4Gi
-            ephemeral-storage: 8Gi
+            ephemeral-storage: 24Gi
 persistence:
   build-state:
     type: emptyDir
