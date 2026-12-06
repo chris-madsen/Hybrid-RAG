@@ -588,6 +588,37 @@ test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI im
   assert.match(result.stdout, /k3s version v1\.37\.2\+k3s1/u);
 });
 
+test('Harbor Runner build inputs serialize the versioned OCI manifest consumed by paired preflight', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
+  const outputMarker = '> "$output/inputs.json"';
+  const outputIndex = builder.indexOf(outputMarker);
+  assert.notEqual(outputIndex, -1, 'Runner image builder must write its input manifest');
+  const writerStart = builder.lastIndexOf('jq -n', outputIndex);
+  assert.notEqual(writerStart, -1, 'Runner input manifest must be generated as JSON');
+  const writer = builder.slice(writerStart, outputIndex);
+  const expressionStart = writer.indexOf("'{");
+  const expressionEnd = writer.lastIndexOf("}'");
+  assert.ok(expressionStart >= 0 && expressionEnd > expressionStart, 'Runner input manifest must have a jq object expression');
+  const expression = writer.slice(expressionStart + 1, expressionEnd + 1);
+  const args = [
+    '-n', '--arg', 'revision', 'a'.repeat(40),
+    '--arg', 'python', 'docker.io/library/python@sha256:' + 'b'.repeat(64),
+    '--arg', 'uv', 'ghcr.io/astral-sh/uv@sha256:' + 'c'.repeat(64),
+    '--arg', 'digest', 'sha256:' + 'd'.repeat(64),
+    '--arg', 'aceSourceCommit', 'e'.repeat(40),
+    '--arg', 'nativeBinarySha256', 'f'.repeat(64),
+    '--arg', 'agentAdapterSha256', '1'.repeat(64),
+    '--arg', 'activationHelperSha256', '2'.repeat(64),
+    '--arg', 'nativeBootstrapSha256', '3'.repeat(64),
+    expression,
+  ];
+  const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });
+  assert.equal(generated.status, 0, generated.stderr || generated.stdout || 'Runner manifest serialization failed');
+  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string };
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.manifestDigest, 'sha256:' + 'd'.repeat(64));
+});
+
 test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
   const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
