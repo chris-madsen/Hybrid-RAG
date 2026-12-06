@@ -86,7 +86,9 @@ test('release App-key migration is explicit, host-only, mode-0600 and separate f
   assert.match(script, /--rotate-e2e-app-credential/u);
   assert.match(script, /openssl rsa -in .* -check -noout/u);
   assert.match(script, /bao kv put -cas=0 -mount=kv ace\/local\/release-github-app/u);
-  assert.match(script, /destination = .*release_app_key/u);
+  assert.match(script, /release_destination_json=.*release_app_key/u);
+  assert.match(script, /source = \$release_template_json/u);
+  assert.match(script, /destination = \$release_destination_json/u);
   assert.match(script, /stat -c '%a' "\$release_app_key"\)" == 600/u);
   const eso = script.slice(script.indexOf('write_eso_policy() {'), script.indexOf('\nwrite_agent_policy() {'));
   assert.doesNotMatch(eso, /release-github-app/u);
