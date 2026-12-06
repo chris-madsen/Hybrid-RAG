@@ -247,6 +247,7 @@ import shutil
 async def exercise_native_activation_layout():
     agent = module.HermesCodexOAuth()
     agent.options = types.SimpleNamespace(cbm_native=valid_cbm)
+    agent._resume = False
     local_activation = Path("scripts/activate_harbor_native_cbm.py").resolve()
     local_bootstrap = Path("integrations/hermes/ace-workspace-routing/native_bootstrap.py").resolve()
     agent._verify_native_cbm_runtime = lambda config: (Path("/fixture/binary"), local_activation, local_bootstrap)
@@ -288,7 +289,67 @@ async def exercise_native_activation_layout():
         assert Path(loaded.__file__).resolve() == copied[local_bootstrap].resolve()
         assert any(str(target) in command for target in uploads if uploads[target] == local_activation
                    for command in commands[1:]), commands
+    # Resuming uses the staged helper and existing registration, not a new
+    # installer/full-index activation with the old frozen source pin.
+    uploads.clear()
+    commands.clear()
+    agent._resume = True
+    resumed = await agent._activate_native_cbm(None, {})
+    assert not uploads
+    assert len(commands) == 2 and "--resume" in commands[0] and commands[1].startswith("cat "), commands
+    assert resumed["CBM_CACHE_DIR"] == "/tmp/cbm-cache"
 asyncio.run(exercise_native_activation_layout())
+
+# Real Git state with an edited/removed representative symbol. Stub only the
+# native CBM process boundary; the original checkout assertion runs unchanged.
+import subprocess
+from unittest.mock import patch
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary).resolve()
+    checkout = root / "repo"
+    checkout.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(checkout), *args], text=True).strip()
+    git("init", "-q")
+    source_file = checkout / "fixture.py"
+    source_file.write_text("def original_symbol(): pass\n")
+    git("add", ".")
+    git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base")
+    initial_sha = git("rev-parse", "HEAD")
+    source_file.write_text("def changed_symbol(): pass\n")
+    git("add", ".")
+    git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "edit")
+    source_file.write_text("def unsaved_symbol(): pass\n")
+    try:
+        activation_module._source_snapshot(checkout)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("initial frozen activation accepted dirty source")
+    binary = root / "cbm"
+    binary.write_bytes(b"fixture")
+    profile, cache, runtime = [root / name for name in ("profile", "cache", "runtime")]
+    for directory in (profile, cache, runtime):
+        directory.mkdir()
+    receipt_path = root / "receipt.json"
+    initial_receipt = {"sourceCommit": initial_sha, "status": "READY"}
+    receipt_bytes = json.dumps(initial_receipt).encode()
+    receipt_path.write_bytes(receipt_bytes)
+    args = types.SimpleNamespace(binary=str(binary), expected_binary_sha256=hashlib.sha256(b"fixture").hexdigest(),
+        expected_version="0.12.1", project_name="fixture-repo", source_commit=initial_sha,
+        representative_symbol="original_symbol", workspace_root=str(checkout), profile=str(profile),
+        cache=str(cache), runtime=str(runtime), receipt=str(receipt_path), resume=True)
+    refresh_calls = []
+    def refresh(binary_path, allowed_root, cwd, *, environment):
+        refresh_calls.append((binary_path, allowed_root, cwd, environment["CBM_CACHE_DIR"]))
+        return "fixture-repo"
+    bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
+        verify_profile=lambda path: path, refresh_workspace=refresh)
+    with patch.object(activation_module, "_load_native_bootstrap", return_value=bootstrap):
+        assert activation_module._activate(args) == initial_receipt
+    assert refresh_calls == [(binary, checkout, checkout, str(cache))]
+    assert receipt_path.read_bytes() == receipt_bytes
+    assert source_file.read_text() == "def unsaved_symbol(): pass\n"
 endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
 for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     base_config = {"delegation": delegation, "model": {
@@ -366,9 +427,10 @@ assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
 # Exercise the real run lifecycle, including partial credential upload failure.
-async def exercise_run(failure, arm=None):
+async def exercise_run(failure, arm=None, resume=False):
     runner = module.HermesCodexOAuth()
-    runner._resume = False
+    runner._resume = resume
+    runner._native_session_id = "fixture-native-session"
     runner.model_name = "openai-codex/test-model"
     runner.options = types.SimpleNamespace(
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
@@ -394,6 +456,7 @@ async def exercise_run(failure, arm=None):
             raise RuntimeError("sync failed")
     async def execute(environment, command, **kwargs):
         if "config.yaml" in command:
+            assert command.startswith("test -s ") == resume, command
             events.append("config")
             if failure == "config":
                 raise RuntimeError("config failed")
@@ -402,6 +465,7 @@ async def exercise_run(failure, arm=None):
         elif command == "rm -f /tmp/hermes/auth.json":
             events.append("cleanup")
         elif "hermes --yolo chat" in command:
+            assert ("--resume fixture-native-session" in command) == resume
             events.append("run")
             if failure == "run":
                 raise RuntimeError("run failed")
@@ -434,6 +498,7 @@ async def exercise_run(failure, arm=None):
 for arm in (None, {"enabled": False}, valid_cbm):
     for failure in ("config", "stage", "run", "export", "sync", None):
         asyncio.run(exercise_run(failure, arm))
+        asyncio.run(exercise_run(failure, arm, resume=True))
 
 # The same dedicated OAuth preflight works for both local R&D treatments.
 with tempfile.TemporaryDirectory() as auth_dir:

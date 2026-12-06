@@ -68,7 +68,7 @@ def _contains_symbol(payload: Any, symbol: str) -> bool:
                for table in tables for row in table)
 
 
-def _source_snapshot(root: Path) -> str:
+def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
     try:
         top = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
@@ -81,7 +81,7 @@ def _source_snapshot(root: Path) -> str:
         dirty = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain=v1", "--untracked-files=all"],
             capture_output=True, text=True, timeout=30, check=True,
-        ).stdout
+        ).stdout if require_clean else ""
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("CBM workspace Git identity is unavailable") from error
     if Path(top).resolve(strict=True) != root or dirty:
@@ -106,9 +106,6 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     root = Path(args.workspace_root).resolve(strict=True)
     if not root.is_dir():
         raise RuntimeError("native CBM workspace is unavailable")
-    source_before = _source_snapshot(root)
-    if source_before != args.source_commit:
-        raise RuntimeError("native CBM workspace SHA does not match the frozen task")
     profile = Path(args.profile).resolve(strict=True)
     cache = Path(args.cache).resolve(strict=True)
     runtime = Path(args.runtime).resolve(strict=True)
@@ -121,6 +118,23 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         "CBM_DIAGNOSTICS": "1",
     }
 
+    if args.resume:
+        # Keep the initial frozen-source receipt immutable. The agent may
+        # legitimately have changed HEAD, edited files or removed the original
+        # representative symbol. The same native project is refreshed, not
+        # reinstalled or fully reindexed against an obsolete source pin.
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+        if not isinstance(receipt, dict):
+            raise RuntimeError("native CBM initial activation receipt is unavailable")
+        _source_snapshot(root, require_clean=False)
+        bootstrap.verify_profile(profile)
+        if bootstrap.refresh_workspace(binary, root, root, environment=environment) != args.project_name:
+            raise RuntimeError("native CBM resumed a different project")
+        return receipt
+
+    source_before = _source_snapshot(root)
+    if source_before != args.source_commit:
+        raise RuntimeError("native CBM workspace SHA does not match the frozen task")
     bootstrap.install_original(binary, profile, root)
     selected_tools = bootstrap.configure_native_profile(
         binary, profile, root, cache, runtime, include=bootstrap.READ_TOOLS,
@@ -208,12 +222,14 @@ def main() -> None:
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--expected-binary-sha256", required=True)
     parser.add_argument("--receipt", default="/logs/agent/cbm-native-activation.json")
+    parser.add_argument("--resume", action="store_true", help="refresh the existing native project without replacing initial activation evidence")
     args = parser.parse_args()
     receipt = _activate(args)
-    receipt_path = Path(args.receipt)
-    receipt_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
-    receipt_path.chmod(0o600)
+    if not args.resume:
+        receipt_path = Path(args.receipt)
+        receipt_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+        receipt_path.chmod(0o600)
     sys.stdout.write(json.dumps(receipt, sort_keys=True) + "\n")
 
 
