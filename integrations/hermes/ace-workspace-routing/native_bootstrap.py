@@ -186,7 +186,7 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
         if hook.get("id") == NATIVE_ID] != original_hook:
         raise RuntimeError("Original native hook configuration changed")
     if shared_worktrees:
-        # The original hook and turn-boundary CLI do not inherit the MCP
+        # The original hook and turn-boundary CLI do not inherit the native
         # server entry's child environment. Persist the same selected storage
         # through Hermes' existing profile environment for subsequent launches.
         for name, value in storage.items():
