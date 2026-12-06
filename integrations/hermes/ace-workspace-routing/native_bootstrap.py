@@ -59,14 +59,51 @@ def verify_profile(profile):
     return profile
 
 
+def original_install_is_current(binary, profile):
+    """Return whether the pinned upstream server, hook and skill are already installed."""
+    from hermes_cli.config import load_config_readonly
+    binary = Path(binary).resolve(strict=True)
+    profile = verify_profile(profile)
+    config = load_config_readonly()
+    entries = config.get("mcp_servers")
+    entry = entries.get(NATIVE_ID) if isinstance(entries, dict) else None
+    if not isinstance(entry, dict) or entry.get("url"):
+        return False
+    try:
+        if Path(entry.get("command", "")).resolve(strict=True) != binary:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    hooks = config.get("hooks", {}).get("pre_llm_call", [])
+    owned_hooks = [hook for hook in hooks if isinstance(hook, dict) and hook.get("id") == NATIVE_ID]
+    if len(owned_hooks) != 1 or owned_hooks[0].get("type") != "command":
+        return False
+    try:
+        hook_argv = shlex.split(owned_hooks[0].get("command", ""))
+        if (len(hook_argv) != 4 or Path(hook_argv[0]).resolve(strict=True) != binary
+                or hook_argv[1:] != ["hook-augment", "--dialect", "hermes"]):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+    skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+    return skill.is_file() and not skill.is_symlink()
+
+
 def install_original(binary, profile, cwd):
-    """Config-only original install. Do not replace/activate a managed binary."""
+    """Install the original integration only when its upstream-owned surface is missing."""
     binary = verify_binary(binary)
-    verify_profile(profile)
+    profile = verify_profile(profile)
+    # CBM 0.12.1's Hermes YAML writer refuses an existing server entry with
+    # client-owned fields. ACE adds those fields to scope tools and bind the
+    # workspace, so a refresh must retain a complete original installation.
+    if original_install_is_current(binary, profile):
+        return
     subprocess.run([str(binary), "install", "--skip-binary", "--clients=hermes",
                     "--dir", str(binary.parent), "-y"], cwd=cwd,
                    check=True, timeout=120, capture_output=True, text=True)
     verify_binary(binary)
+    if not original_install_is_current(binary, profile):
+        raise RuntimeError("Pinned CBM install did not produce the original Hermes server, hook and skill")
 
 
 def configure_native_profile(binary, profile, root, cache=None, runtime=None, *, include=READ_TOOLS,
@@ -83,10 +120,9 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if shared_worktrees:
         if cache is not None or runtime is not None:
             raise RuntimeError("Shared worktrees must use the existing account cache")
-        # Use the same values for the original hook, native CLI and native client.
-        # Do not allocate a new cache, daemon or identity per delegated task.
-        storage = {name: os.environ[name] for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
-                   if os.environ.get(name)}
+        # Use the existing profile registration when these values are scoped to
+        # the Hermes-managed child process rather than exported in the installer shell.
+        storage = {}
     else:
         cache, runtime = _private_directory(cache), _private_directory(runtime)
         if len({profile, cache, runtime}) != 3:
@@ -115,8 +151,13 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     env = dict(entry.get("env") or {})
     if shared_worktrees:
         for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
-            if name in env and env[name] != storage.get(name):
+            inherited = os.environ.get(name)
+            registered = env.get(name)
+            if inherited and registered and inherited != registered:
                 raise RuntimeError("Native hook and client storage configuration disagree")
+            value = inherited or registered
+            if value:
+                storage[name] = value
     env.update(storage)
     env["CBM_ALLOWED_ROOT"] = str(root)
     entry.update({

@@ -1106,7 +1106,26 @@ def main():
         print(json.dumps({"baseline_native_cbm_disabled": "PASS",
                           "provider_egress": "NOT_RUN"}), flush=True)
         bootstrap.install_original(binary, profile, root)
+        # Native setup adds legitimate Hermes/CBM extension fields to the
+        # upstream-owned server entry. A later ACE refresh must recognize the
+        # already-correct upstream registration and preserve those fields,
+        # rather than asking the pinned installer to rewrite the whole entry.
+        bootstrap.configure_native_profile(
+            binary, profile, root, include=bootstrap.READ_TOOLS, shared_worktrees=True)
+        configured = load_config_readonly()
+        assert bootstrap.original_install_is_current(binary, profile)
+        # CBM subprocess variables belong to the Hermes server entry; launching
+        # the profile installer does not export them into the parent process.
+        # Refresh must reuse the registered shared cache/runtime in that case.
+        storage = {name: os.environ.pop(name) for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR")}
+        try:
+            bootstrap.configure_native_profile(
+                binary, profile, root, include=bootstrap.READ_TOOLS, shared_worktrees=True)
+        finally:
+            os.environ.update(storage)
+        assert load_config_readonly() == configured
         bootstrap.install_original(binary, profile, root)
+        assert load_config_readonly() == configured
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
         assert unrelated_skill.read_bytes() == saved_skill
         from hermes_constants import get_hermes_home
