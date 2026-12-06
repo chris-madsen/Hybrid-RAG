@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
   ociImageDigestPattern,
   feedbackNativeCbmVersion,
@@ -104,10 +104,43 @@ const verifierTomlValue = (section: string, name: string): string | undefined =>
 
 // Use the validated pair identity, not a second read of mutable or malformed
 // job JSON. No task verifier probe is admitted before the frozen inputs pass.
-const taskVerifier = async (taskPaths: readonly string[]): Promise<PreflightCheck> => {
+const taskVerifier = async (
+  taskPaths: readonly string[],
+  taskManifest: FeedbackTaskManifest | undefined,
+  taskSourceRoot: string | undefined,
+): Promise<PreflightCheck> => {
   if (taskPaths.length === 0) return { status: 'not_ready', reason: 'task verifier probe requires generated task paths' };
+  let verifierTaskPaths = taskPaths;
+  if (taskSourceRoot !== undefined) {
+    if (taskManifest === undefined || taskManifest.tasks.length !== taskPaths.length) {
+      return { status: 'not_ready', reason: 'task source root must map each Harbor job task to one frozen task identity' };
+    }
+    let root: string;
+    try {
+      root = realpathSync(taskSourceRoot);
+    } catch {
+      return { status: 'not_ready', reason: 'task verifier source root is unavailable' };
+    }
+    const resolvedPaths: string[] = [];
+    for (const task of taskManifest.tasks) {
+      if (task.taskPath === undefined) {
+        return { status: 'not_ready', reason: 'frozen task identity is missing a source-relative task path' };
+      }
+      try {
+        const path = realpathSync(resolve(root, task.taskPath));
+        const relativePath = relative(root, path);
+        if (relativePath.length === 0 || relativePath === '..' || relativePath.startsWith('..' + sep) || isAbsolute(relativePath)) {
+          return { status: 'not_ready', reason: 'frozen task source path escapes the configured task root' };
+        }
+        resolvedPaths.push(path);
+      } catch {
+        return { status: 'not_ready', reason: 'frozen task source path is unavailable' };
+      }
+    }
+    verifierTaskPaths = resolvedPaths;
+  }
   const identities: string[] = [];
-  for (const taskPath of taskPaths) {
+  for (const taskPath of verifierTaskPaths) {
     let taskToml: string;
     try {
       taskToml = await readFile(resolve(taskPath, 'task.toml'), 'utf8');
@@ -447,6 +480,7 @@ const parseArgs = (): {
   readonly scope: FeedbackPreflightScope;
   readonly outputDirectory: string;
   readonly taskManifestPath?: string;
+  readonly taskSourceRootPath?: string;
   readonly nativeJobPath?: string;
   readonly cbmJobPath?: string;
   readonly treatmentManifestPath?: string;
@@ -457,10 +491,11 @@ const parseArgs = (): {
   type ArgumentHandler =
     | { readonly kind: 'flag'; readonly apply: () => void }
     | { readonly kind: 'value'; readonly apply: (value: string) => void };
-  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--native-job path] [--cbm-job path] [--cbm-treatment-manifest path] [--harbor-runner-manifest path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
+  const usage = 'Usage: tsx scripts/feedback-loop-preflight.ts [--paired-harbor] [--output dir] [--task-manifest path] [--task-source-root path] [--native-job path] [--cbm-job path] [--cbm-treatment-manifest path] [--harbor-runner-manifest path] [--image-digest sha256:<64hex>] [--experiment-manifest path]';
   let scope: FeedbackPreflightScope = 'local-agent-loop';
   let outputDirectory = process.env.ACE_FEEDBACK_OUTPUT?.trim() || 'artifacts/feedback/preflight';
   let taskManifestPath: string | undefined;
+  let taskSourceRootPath: string | undefined;
   let nativeJobPath: string | undefined;
   let cbmJobPath: string | undefined;
   let treatmentManifestPath: string | undefined;
@@ -471,6 +506,7 @@ const parseArgs = (): {
     '--paired-harbor': { kind: 'flag', apply: () => { scope = 'paired-harbor-benchmark'; } },
     '--output': { kind: 'value', apply: (value) => { outputDirectory = value; } },
     '--task-manifest': { kind: 'value', apply: (value) => { taskManifestPath = resolve(value); } },
+    '--task-source-root': { kind: 'value', apply: (value) => { taskSourceRootPath = resolve(value); } },
     '--native-job': { kind: 'value', apply: (value) => { nativeJobPath = resolve(value); } },
     '--cbm-job': { kind: 'value', apply: (value) => { cbmJobPath = resolve(value); } },
     '--cbm-treatment-manifest': { kind: 'value', apply: (value) => { treatmentManifestPath = resolve(value); } },
@@ -492,7 +528,7 @@ const parseArgs = (): {
     handler.apply(value);
   }
   if (scope === 'local-agent-loop'
-    && [taskManifestPath, nativeJobPath, cbmJobPath, treatmentManifestPath, harborRunnerManifestPath, imageDigest, experimentManifestPath]
+    && [taskManifestPath, taskSourceRootPath, nativeJobPath, cbmJobPath, treatmentManifestPath, harborRunnerManifestPath, imageDigest, experimentManifestPath]
       .some((value) => value !== undefined)) {
     throw new Error('Paired Harbor inputs require --paired-harbor (npm run preflight:paired-harbor).');
   }
@@ -500,6 +536,7 @@ const parseArgs = (): {
     scope,
     outputDirectory: resolve(outputDirectory),
     ...(taskManifestPath === undefined ? {} : { taskManifestPath }),
+    ...(taskSourceRootPath === undefined ? {} : { taskSourceRootPath }),
     ...(nativeJobPath === undefined ? {} : { nativeJobPath }),
     ...(cbmJobPath === undefined ? {} : { cbmJobPath }),
     ...(treatmentManifestPath === undefined ? {} : { treatmentManifestPath }),
@@ -606,7 +643,7 @@ const main = async (): Promise<void> => {
     const verifierPrerequisites = ['hermesCodexAuth', 'harborJobs', 'cbmNativeRuntime', 'cbmDatasetBinding', 'harborDatasetPinned', 'harborImageDigest', 'experimentBinding', 'bifrostEndpoint'];
     checks.taskVerifier = harborJobs.identity !== undefined
       && verifierPrerequisites.every((name) => checks[name]?.status === 'ready')
-      ? await taskVerifier(harborJobs.identity.taskPaths)
+      ? await taskVerifier(harborJobs.identity.taskPaths, taskManifest, args.taskSourceRootPath)
       : { status: 'not_ready', reason: 'task verifier probe requires validated paired jobs and frozen experiment inputs' };
   }
   const requiredChecks = feedbackPreflightRequiredChecks(args.scope);
