@@ -198,7 +198,7 @@ if [[ "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --ro
   write_agent_policy
   bao write auth/approle/role/ace-hermes-routing token_policies=ace-hermes-routing-read token_period=24h token_num_uses=0 secret_id_ttl=0 secret_id_num_uses=0 >/dev/null
   # Update the marker only after the agent has rendered and validated the key.
-  release_template="$(dirname -- "$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)")/ace-openbao-release-app-key.ctmpl"
+  release_template="$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
   [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
   sudo -n cat "$config_dir/agent-$operator.hcl" >"$temp_root/agent-$operator.hcl"
   if ! grep -Fq 'ace-openbao-release-app-key.ctmpl' "$temp_root/agent-$operator.hcl"; then
@@ -347,10 +347,9 @@ else
   sudo -n install -o root -g root -m 600 "$temp_root/secret-id.cred" "$agent_secret_id_credential"
 fi
 
-agent_unit="$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)"
-workspace_template="$(dirname -- "$agent_unit")/ace-openbao-workspace-key.ctmpl"
+workspace_template="$(realpath -e /etc/systemd/system/ace-openbao-workspace-key.ctmpl)"
 [[ -f "$workspace_template" && "$(realpath -e -- "$workspace_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao workspace template is missing or outside the Nix store.' >&2; exit 2; }
-release_template="$(dirname -- "$agent_unit")/ace-openbao-release-app-key.ctmpl"
+release_template="$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
 [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
 agent_config="$temp_root/agent-$operator.hcl"
 role_id_path="/run/credentials/ace-openbao-agent@${operator}.service/role-id"
