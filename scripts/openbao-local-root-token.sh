@@ -52,15 +52,17 @@ status_code="$(local_curl --silent --show-error --output "$attempt_status" --wri
 [[ "$status_code" == 200 ]]   && jq -e '.started == false' "$attempt_status" >/dev/null 2>&1   || fail 'An OpenBao root-generation attempt is already active or the endpoint is unavailable.'
 
 request_file="$temp_root/request.json"
+attempt_response="$temp_root/attempt-response.json"
 response_file="$temp_root/response.json"
 jq -n '{}' >"$request_file"
-status_code="$(local_curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+status_code="$(local_curl --silent --show-error --output "$attempt_response" --write-out '%{http_code}' \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$request_file" "$bao_addr/v1/sys/generate-root/attempt" 2>/dev/null)"   || fail 'Could not start local OpenBao root generation.'
 [[ "$status_code" == 200 ]]   || fail 'Could not start local OpenBao root generation.'
 attempt_started=1
-nonce="$(jq -er '.nonce | select(type == "string" and length > 0)' "$response_file" 2>/dev/null)"   || fail 'OpenBao did not return a root-generation nonce.'
-otp="$(jq -er '.otp | select(type == "string" and length > 0)' "$response_file" 2>/dev/null)"   || fail 'OpenBao did not return the one-time token decoder value.'
+nonce="$(jq -er '.nonce | select(type == "string" and length > 0)' "$attempt_response" 2>/dev/null)"   || fail 'OpenBao did not return a root-generation nonce.'
+jq -e '.otp | type == "string" and length > 0' "$attempt_response" >/dev/null 2>&1 \
+  || fail 'OpenBao did not return the one-time token decoder value.'
 
 jq -n --rawfile recovery "$recovery_key_file" --arg nonce "$nonce" \
   '{key:($recovery | rtrimstr("\n")),nonce:$nonce}' >"$request_file"
@@ -70,11 +72,12 @@ status_code="$(local_curl --silent --show-error --output "$response_file" --writ
 [[ "$status_code" == 200 ]] \
   && jq -e '.complete == true' "$response_file" >/dev/null 2>&1 \
   || fail 'OpenBao root generation did not complete with the stored recovery share.'
-encoded_token="$(jq -er '.encoded_token | select(type == "string" and length > 0)' "$response_file" 2>/dev/null)" \
+jq -e '.encoded_token | type == "string" and length > 0' "$response_file" >/dev/null 2>&1 \
   || fail 'OpenBao did not return an encoded root token.'
 
-jq -n --arg otp "$otp" --arg encoded_token "$encoded_token" \
-  '{otp:$otp,encoded_token:$encoded_token}' >"$request_file"
+# Keep both decoder inputs in private files, never together in process argv.
+jq -n --slurpfile attempt "$attempt_response" --slurpfile update "$response_file" \
+  '{otp:$attempt[0].otp,encoded_token:$update[0].encoded_token}' >"$request_file"
 status_code="$(local_curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
   --request POST --header 'Content-Type: application/json' \
   --data-binary "@$request_file" "$bao_addr/v1/sys/decode-token" 2>/dev/null)" \
@@ -87,5 +90,5 @@ root_token="$(jq -er '.data.token | select(type == "string" and length > 0)' "$r
 install -m 600 /dev/null "$output_file"
 output_created=1
 printf '%s\n' "$root_token" >"$output_file"
-unset root_token recovery_key_file nonce otp encoded_token
+unset root_token recovery_key_file nonce
 complete=1

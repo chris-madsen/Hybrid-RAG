@@ -55,7 +55,19 @@ case "$method $url" in
 esac
 printf '%s' 200
 CURL
-chmod 700 "$test_root/bin/sudo" "$test_root/bin/curl"
+real_jq="$(command -v jq)"
+cat >"$test_root/bin/jq" <<'JQ'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    fixture-otp|fixture-encoded|fixture-recovery-share|s.fixture-root-token) exit 93 ;;
+  esac
+done
+exec "$ACE_OPENBAO_TEST_REAL_JQ" "$@"
+JQ
+export ACE_OPENBAO_TEST_REAL_JQ="$real_jq"
+chmod 700 "$test_root/bin/sudo" "$test_root/bin/curl" "$test_root/bin/jq"
 
 output_file="$test_root/root-token"
 output_log="$test_root/output.log"
