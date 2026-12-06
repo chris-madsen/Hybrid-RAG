@@ -18,7 +18,7 @@ Correspondences relate architecture-description elements and support consistency
 
 ## Recorded correspondences and evaluation
 
-The participating architecture description for each CO relation is ACE-AD-001 v1.8. CO identifies the actual relationship between AD elements; CR identifies its governing method. These are documentary/source evaluations, not a fresh live execution. An unproved method is recorded as not satisfied, with its missing evidence.
+The participating architecture description for each CO relation is ACE-AD-001 v1.9. CO identifies the actual relationship between AD elements; CR identifies its governing method. These evaluations combine source checks with retained runtime evidence where available. An unproved method is recorded as not satisfied, with its remaining evidence gap.
 
 | Correspondence | Participating AD elements | Method | Evaluated result and known gap |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ The participating architecture description for each CO relation is ACE-AD-001 v1
 | CO-05 | VC-01A, VC-04A, VC-05A, VC-06A, VC-07A | CR-05 | NOT SATISFIED: source-level Bifröst/ACE unchanged-body admission is implemented, but deployment, final provider bytes, native stream, physical-attempt evidence and source isolation remain open |
 | CO-06 | VC-02A, VC-07A | CR-06 | NOT SATISFIED for full composition: native CBM code composition and independent LSP contracts exist; real provider/agent acceptance remains incomplete |
 | CO-07 | VC-03A, VC-07A, VC-08A | CR-07 | NOT SATISFIED: absolute native retrieval/scale and accepted-task economics remain unproven; no claimed fivefold saving |
-| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED operationally: target-key dispatch, immutable bundle/version code, protected promotion and rollback PR helpers, exact-artifact E2E checks and host App-key rendering are implemented; hosted verification, OpenBao initialization/credential provisioning, authenticated live pulls, cluster adoption, PVC preservation and a passing live E2E remain unverified |
+| CO-08 | VC-05A, VC-06A/B, VC-07A, ADR-022 | CR-08 | NOT SATISFIED overall; local-k3s adoption is verified: host OpenBao was reported active, initialized and unsealed; OpenBao-backed pulls and preservation of existing PVC UIDs were reported by the adopting operator; bundle 0.16.2 passed the then-current Flux, Helm, chart-source, image/containerd and health-smoke checks ([retained evidence](../../infra/deployment/releases/local-k3s/e2e-results/0.16.2-passed-1796588117358.json), source `b0202fd63ef80a49e2f4bc251b1857a36671c03f`, Flux revision `7d5ddc27fa0745d9ed6c6e5ce0f25495577eca00`). The retained JSON does not contain the PVC inventory or the later per-release OCI digest binding evidence. Qualification of subsequent versions, clean-host recovery/backup-restore and another deployment target remain unverified |
 | CO-09 | VC-05B, VC-07B, VC-08A, C-11 | CR-09 | HOLDS for the AD: current/target/acceptance states remain separate; migration does not approve a release or promote tracker status |
 
 Methods with unsatisfied outcomes are recorded rather than silently treated as passed. Such open architecture/evidence findings are distinct from a missing mandatory AD element. Before changing a result, review the method's stated evidence and exact configuration. These methods apply to the AD and the linked viewpoint/model-kind specifications.
