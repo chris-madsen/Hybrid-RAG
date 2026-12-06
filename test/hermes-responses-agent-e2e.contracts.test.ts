@@ -400,12 +400,20 @@ with tempfile.TemporaryDirectory() as temporary:
         assert activation_module._activate(args) == initial_receipt
         assert refresh_calls == [(binary, checkout, checkout, str(cache))]
         assert effective == original_config
-        for change in ("missing server", "wrong cache", "missing hook"):
+        for change in ("missing server", "wrong cache", "missing hook", "disabled server",
+                       "wrong server args", "wrong hook type"):
             effective = copy.deepcopy(original_config)
+            server = effective["mcp_servers"][native_id]
             if change == "missing server":
                 effective["mcp_servers"].clear()
             elif change == "wrong cache":
-                effective["mcp_servers"][native_id]["env"]["CBM_CACHE_DIR"] = str(root / "wrong-cache")
+                server["env"]["CBM_CACHE_DIR"] = str(root / "wrong-cache")
+            elif change == "disabled server":
+                server["enabled"] = False
+            elif change == "wrong server args":
+                server["args"] = ["--version"]
+            elif change == "wrong hook type":
+                effective["hooks"]["pre_llm_call"][0]["type"] = "invalid"
             else:
                 effective["hooks"]["pre_llm_call"].clear()
             try:

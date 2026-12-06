@@ -40,7 +40,7 @@ const nativeHermesReferences = {
   "test/hermes-responses-agent-e2e.contracts.test.ts": [
     '"\u006dcp_servers": {native_id: {',
     'effective["\u006dcp_servers"].clear()',
-    'effective["\u006dcp_servers"][native_id]["env"]["CBM_CACHE_DIR"] = str(root / "wrong-cache")'
+    'server = effective["\u006dcp_servers"][native_id]'
   ],
   "test/hermes_cbm_policy_test.py": [
     "PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\""

@@ -218,6 +218,8 @@ def verify_native_profile_binding(binary, checkout, storage):
     entries = config.get("mcp_servers")
     entry = (entries or {}).get(NATIVE_ID) or {}
     if (entry.get("command") != str(binary) or entry.get("url")
+            or entry.get("enabled", True) is not True
+            or entry.get("args") not in (None, [])
             or entry.get("cwd") != str(checkout)
             or any((entry.get("env") or {}).get(name) != value
                    for name, value in storage.items())
@@ -233,7 +235,8 @@ def verify_native_profile_binding(binary, checkout, storage):
         argv = shlex.split(hooks[0].get("command") or "") if len(hooks) == 1 else []
     except (TypeError, ValueError) as exc:
         raise RuntimeError("Managed native CBM hook binding changed") from exc
-    if argv != [str(binary), "hook-augment", "--dialect", "hermes"]:
+    if (len(hooks) != 1 or hooks[0].get("type") != "command"
+            or argv != [str(binary), "hook-augment", "--dialect", "hermes"]):
         raise RuntimeError("Managed native CBM hook binding changed")
 
 
