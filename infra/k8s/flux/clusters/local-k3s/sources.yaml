@@ -7,8 +7,9 @@ spec:
   interval: 1h
   url: https://github.com/chris-madsen/bifrost
   ref:
+    branch: ace/physical-denial-stream-error
     commit: 039f8964b3b8312170fbeb01d6fcbf7a556cdccd
-  timeout: 2m
+  timeout: 10m
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
@@ -19,8 +20,9 @@ spec:
   interval: 1h
   url: https://github.com/external-secrets/external-secrets
   ref:
+    branch: main
     commit: 54d622f42d4b1b03900d49f8bda05f077d83f2fe
-  timeout: 2m
+  timeout: 10m
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository

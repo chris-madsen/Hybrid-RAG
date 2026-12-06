@@ -229,6 +229,9 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.equal(bundle.images.find((image) => image.name === 'ace').sourceSha, sourceMarker('ACE_IMAGE_SOURCE_SHA'));
   assert.equal(bundle.images.find((image) => image.name === 'bifrost').sourceSha, sourceMarker('BIFROST_IMAGE_SOURCE_SHA'));
   assert.equal(bundle.charts.find((chart) => chart.name === 'bifrost').sourceCommit, '039f8964b3b8312170fbeb01d6fcbf7a556cdccd');
+  const chartSources = readFileSync('infra/k8s/flux/clusters/local-k3s/sources.yaml', 'utf8');
+  assert.match(chartSources, /name: bifrost-chart[\s\S]*?branch: ace\/physical-denial-stream-error[\s\S]*?commit: 039f8964b3b8312170fbeb01d6fcbf7a556cdccd[\s\S]*?timeout: 10m/u);
+  assert.match(chartSources, /name: external-secrets-chart[\s\S]*?branch: main[\s\S]*?commit: 54d622f42d4b1b03900d49f8bda05f077d83f2fe[\s\S]*?timeout: 10m/u);
   assert.equal(bundle.charts.find((chart) => chart.name === 'app-template').reference, 'oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822');
 });
 
