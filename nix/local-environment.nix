@@ -130,6 +130,8 @@ let
       address = "127.0.0.1:8200"
       cluster_address = "127.0.0.1:8201"
       tls_disable = true
+      # Root-token recovery is enabled only on this loopback listener; the recovery share is root-only on the host.
+      disable_unauthed_generate_root_endpoints = false
     }
 
     seal "static" {
