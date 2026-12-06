@@ -128,6 +128,9 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
             raise RuntimeError("native CBM initial activation receipt is unavailable")
         _source_snapshot(root, require_clean=False)
         bootstrap.verify_profile(profile)
+        bootstrap.verify_native_profile_binding(binary, root, {
+            name: environment[name] for name in ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
+        })
         if bootstrap.refresh_workspace(binary, root, root, environment=environment) != args.project_name:
             raise RuntimeError("native CBM resumed a different project")
         return receipt

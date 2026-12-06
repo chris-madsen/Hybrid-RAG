@@ -211,13 +211,9 @@ def activate_managed_profile(binary, profile, checkout):
     return tools
 
 
-def managed_profile_environment(binary, checkout):
-    """Compare native server, hook child environment and exact checkout."""
-    from agent.secret_scope import is_multiplex_active
+def verify_native_profile_binding(binary, checkout, storage):
+    """Verify the existing native registration without rewriting the profile."""
     from hermes_cli.config import load_config_readonly
-    from hermes_constants import get_hermes_home
-    from tools.environments.local import build_subprocess_env
-    storage = managed_storage(get_hermes_home(), checkout)
     config = load_config_readonly()
     entries = config.get("mcp_servers")
     entry = (entries or {}).get(NATIVE_ID) or {}
@@ -239,6 +235,15 @@ def managed_profile_environment(binary, checkout):
         raise RuntimeError("Managed native CBM hook binding changed") from exc
     if argv != [str(binary), "hook-augment", "--dialect", "hermes"]:
         raise RuntimeError("Managed native CBM hook binding changed")
+
+
+def managed_profile_environment(binary, checkout):
+    """Compare native server, hook child environment and exact checkout."""
+    from agent.secret_scope import is_multiplex_active
+    from hermes_constants import get_hermes_home
+    from tools.environments.local import build_subprocess_env
+    storage = managed_storage(get_hermes_home(), checkout)
+    verify_native_profile_binding(binary, checkout, storage)
     hook_env = build_subprocess_env(scrub_secrets=is_multiplex_active())
     if any(hook_env.get(name) != value for name, value in storage.items()):
         raise RuntimeError("Managed native CBM hook environment does not match the profile")
