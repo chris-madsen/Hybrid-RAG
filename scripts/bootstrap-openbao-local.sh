@@ -214,13 +214,15 @@ if [[ "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --ro
   # Update the marker only after the agent has rendered and validated the key.
   release_template="$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
   [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
+  release_template_json="$(jq -rn --arg path "$release_template" '$path | @json')"
+  release_destination_json="$(jq -rn --arg path "$release_app_key" '$path | @json')"
   sudo -n cat "$config_dir/agent-$operator.hcl" >"$temp_root/agent-$operator.hcl"
   if ! grep -Fq 'ace-openbao-release-app-key.ctmpl' "$temp_root/agent-$operator.hcl"; then
     cat >>"$temp_root/agent-$operator.hcl" <<HCL
 
 template {
-  source = "$(jq -rn --arg path "$release_template" '$path | @json')"
-  destination = "$(jq -rn --arg path "$release_app_key" '$path | @json')"
+  source = $release_template_json
+  destination = $release_destination_json
   perms = "0600"
   error_on_missing_key = true
 }

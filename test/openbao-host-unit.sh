@@ -47,6 +47,8 @@ workspace_assignment="workspace_template=\"\$(realpath -e /etc/systemd/system/ac
 grep -Fq "$workspace_assignment" "$bootstrap_script"
 release_assignment="release_template=\"\$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)\""
 grep -Fq "$release_assignment" "$bootstrap_script"
+grep -Fq 'source = $release_template_json' "$bootstrap_script"
+grep -Fq 'destination = $release_destination_json' "$bootstrap_script"
 grep -Fq 'read -r -s -p' "$bootstrap_script"
 grep -Fq 'GitHub classic PAT with read:packages' "$bootstrap_script"
 grep -Fq 'path "kv/data/ace/local/ghcr-pull"' "$bootstrap_script"
