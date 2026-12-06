@@ -18,6 +18,8 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
 
   assert.match(flake, /harbor-kubernetes\s*=\s*pkgs\.mkShell\s*\{[\s\S]*?packages\s*=\s*\[[^\n]*pkgs\.nix/u,
     'the Harbor build shell must include Nix because its runner image builder resolves the pinned CBM binary with nix build');
+  assert.match(flake, /harbor-kubernetes\s*=\s*pkgs\.mkShell\s*\{[\s\S]*?packages\s*=\s*\[[^\n]*pkgs\.k3s_1_37/u,
+    'the Harbor shell must provide the pinned k3s CLI for OCI import');
   assert.match(defaultShell, /pkgs\.nix/u,
     'the default Nix shell must provide Nix to image-build scripts that resolve pinned packages');
   assert.match(nixSource, /pkgs\.kubernetes-helm/u);
@@ -576,8 +578,10 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
 });
 
-test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI import', () => {
-  const result = spawnSync('nix', ['develop', '--ignore-env', '.#harbor-kubernetes', '-c', 'k3s', '--version'], {
+test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI import', {
+  skip: (!nixAvailable || process.env.ACE_TEST_HARBOR_SHELL !== '1') && 'set ACE_TEST_HARBOR_SHELL=1 to build and exercise the real pinned shell',
+}, () => {
+  const result = spawnSync('nix', [...nixFeatures, 'develop', '--no-write-lock-file', '.#harbor-kubernetes', '-c', 'k3s', '--version'], {
     cwd: repositoryRoot,
     encoding: 'utf8',
     timeout: 120_000,

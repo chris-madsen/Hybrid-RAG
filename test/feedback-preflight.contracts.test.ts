@@ -24,6 +24,7 @@ import {
   validateMatchingFeedbackHarborJobs,
 } from '../src/domain/feedback-harbor-config.js';
 import { validateFeedbackExperimentManifest } from '../src/domain/feedback-loop-experiment.js';
+import { runtimeRelevantPath, sourceManifestBytes } from '../src/domain/runtime-provenance.js';
 
 const validAuth = JSON.stringify({
   providers: {
@@ -681,8 +682,38 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     const sourceCommit = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
     const checkedOut = spawnSync('git', ['-C', checkout, 'checkout', '--detach', sourceCommit], { encoding: 'utf8' });
     assert.equal(checkedOut.status, 0, checkedOut.stderr || checkedOut.stdout);
-    const copiedDist = spawnSync('cp', ['-R', join(repositoryRoot, 'dist'), checkout], { encoding: 'utf8' });
-    assert.equal(copiedDist.status, 0, copiedDist.stderr || copiedDist.stdout);
+    // This is a preflight contract fixture, not a compiled-runtime or live-agent test.
+    // Bind synthetic executable bytes to actual fixture checkout files instead of
+    // assuming an unrelated prior build of dist exists (or matches this HEAD).
+    const digest = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
+    const tracked = spawnSync('git', ['-C', checkout, 'ls-files', '-z'], { encoding: 'utf8' });
+    assert.equal(tracked.status, 0, tracked.stderr);
+    const sourceFiles = await Promise.all(tracked.stdout.split('\0').filter(runtimeRelevantPath).map(async (path) => {
+      const bytes = await readFile(join(checkout, path));
+      return { path, sha256: digest(bytes), sizeBytes: bytes.byteLength };
+    }));
+    const pkg = JSON.parse(await readFile(join(checkout, 'package.json'), 'utf8')) as {
+      name: string; version: string; devDependencies: Record<string, string>;
+    };
+    const typescript = /^npm:typescript@(7\.\d+\.\d+)$/u.exec(pkg.devDependencies['typescript-native'] ?? '')?.[1];
+    assert.ok(typescript);
+    const executable = '// Synthetic preflight contract fixture; never executed.\n';
+    const executableSha256 = digest(executable);
+    const sourceManifestSha256 = digest(sourceManifestBytes(sourceFiles));
+    const runtimeId = 'ace-harbor-runtime-v1';
+    const bundleManifestSha256 = digest(JSON.stringify({
+      runtimeId, sourceCommit, sourceManifestSha256, executableSha256,
+      packageLockSha256: digest(await readFile(join(checkout, 'package-lock.json'))),
+    }, null, 2) + '\n');
+    await mkdir(join(checkout, 'dist/bin'), { recursive: true });
+    await writeFile(join(checkout, 'dist/bin/ace-runtime.js'), executable);
+    await writeFile(join(checkout, 'dist/runtime-provenance.json'), JSON.stringify({
+      schemaVersion: 3, runtimeId, executablePath: 'dist/bin/ace-runtime.js',
+      executableSha256, sourceCommit, sourceCleanAtBuild: true, dirtyRelevantPaths: [],
+      sourceManifestSha256, sourceFiles, bundleManifestSha256,
+      buildRuntime: { acePackage: `${pkg.name}@${pkg.version}`, node: process.version, typescript },
+      supportedNodeVersions: [process.version],
+    }));
     const clean = spawnSync('git', ['-C', checkout, 'status', '--porcelain=v1', '--untracked-files=all'], { encoding: 'utf8' });
     assert.equal(clean.status, 0, clean.stderr || clean.stdout);
     assert.equal(clean.stdout.trim(), '');
@@ -807,7 +838,6 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     await writeFile(experimentPath, JSON.stringify(experiment));
     const output = join(temporary, 'output');
     const childEnv: NodeJS.ProcessEnv = {
-      ...process.env,
       PATH: [bin, dirname(process.execPath), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
       ACE_LOCAL_KUBECONFIG: kubeconfig,
       ACE_AGENT_GATEWAY_BASE_URL: endpoint,
@@ -815,9 +845,8 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
       HERMES_AUTH_JSON_PATH: authPath,
       HOME: temporary,
     };
-    delete childEnv.HERMES_CODEX_BASE_URL;
     const preflight = spawnSync(process.execPath, [
-      '--import', 'tsx', join(checkout, 'scripts/feedback-loop-preflight.ts'),
+      '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
       '--paired-harbor', '--output', output,
       '--task-manifest', taskManifestPath,
       '--native-job', baselineJobPath,

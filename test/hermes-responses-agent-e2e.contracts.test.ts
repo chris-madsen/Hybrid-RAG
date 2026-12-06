@@ -104,6 +104,7 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   assert.match(readiness, /agent-loop-evidence\.json/u);
   assert.match(readiness, /Full C07 and C08 live acceptance remains NOT_RUN/u);
   assert.match(readiness, /Owner-authorized local C03–C08 trials/u);
+  assert.match(readiness, /C03-C05 provider\/source-policy evidence, C06 streaming, C07 live agent behavior and C08 Harbor quality\/economics remain distinct acceptance criteria/u);
 });
 
 test('Harbor adapter endpoint guard executes locally without contacting a provider', () => {
