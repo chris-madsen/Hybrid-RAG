@@ -1,0 +1,11 @@
+# Exact Harbor Hermes session export — 2026-12-06
+
+Baseline ACE `b01e11d3dd06a32adc49b2e29b75f98421239e43`; pinned Hermes `5b147ab036d6d19131bff8d20701b5001eab844a`; Harbor `33e3a17b639bdb9b34a07f6418a9fe3d68fe7887`.
+
+The existing Harbor adapter exported every session of a given source, selected the first JSONL row and used it for resume. That row need not be the current physical session after compression or delegation. The collector requires an isolated single session record; a multi-row export cannot meet that contract. A failed export could also leave a previous artifact or in-memory ID.
+
+The pinned quiet CLI has an explicit machine-facing stderr footer: [direct quiet path](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/cli_single_query.py#L209-L215), [final footer](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/cli_single_query.py#L321-L325), [gateway quiet path](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/gateway_chat_view.py#L467-L472). Native [session export](https://github.com/NousResearch/hermes-agent/blob/5b147ab036d6d19131bff8d20701b5001eab844a/hermes_cli/sessions_cmd.py#L389-L413) supports exact ID selection.
+
+Keep the current quiet chat surface, endpoint, OAuth and exit code. Separate stderr from model stdout before reconstructing the existing log; select one unambiguous reported native ID and call the existing export with that ID. Reject a mismatched/multi-record export as unavailable evidence, never turn it into a successful zero or select an unrelated session. Clear old artifacts and the old in-memory ID. A missing footer/export does not introduce a new initial execution gate; the existing pinned-resume guard still requires a real session ID.
+
+The canonical artifact is the current physical session only. It is not complete lineage/subagent/physical-attempt evidence. This change intentionally does not switch the agent to a different CLI surface or claim total billing coverage. The offline adapter regression models the native footer/export seam, including a compression child and ambiguous, stale or absent exports. Actual provider resume and auxiliary/subagent usage remain local E2E work.
