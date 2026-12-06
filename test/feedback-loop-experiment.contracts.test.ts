@@ -925,6 +925,34 @@ test('feedback Harbor identity rejects agent/model/version drift and non-serial 
   )._tag, 'Err');
 });
 
+test('native CBM experiment manifest does not require retired ACE context digests', () => {
+  const checked = validateFeedbackExperimentManifest({
+    schemaVersion: 1,
+    runId: 'native-cbm-smoke-1',
+    sourceCommit: revision,
+    taskManifestSha256: digest('a'),
+    agent: 'hermes',
+    agentVersion: feedbackHermesVersion,
+    model: 'openai-codex/gpt-6-luna',
+    reasoningEffort: 'xhigh',
+    bifrostEndpointSha256: digest('c'),
+    harborVersion: '0.27.0',
+    imageDigest: `sha256:${digest('b')}`,
+    agentAdapterSha256: digest('d'),
+    seed: 'native-cbm-d1-smoke',
+    mode: 'cold',
+    nConcurrentTrials: 1,
+    nAttempts: 1,
+    authenticationRoute: 'Hermes openai-codex OAuth via Bifröst',
+  });
+  assert.equal(checked._tag, 'Ok', checked._tag === 'Err' ? checked.error.message : undefined);
+  if (checked._tag === 'Ok') {
+    assert.equal(checked.value.bifrostEndpointSha256, digest('c'));
+    assert.equal('aceContextBridgeSha256' in checked.value, false);
+    assert.equal('contextPluginSha256' in checked.value, false);
+  }
+});
+
 test('feedback experiment manifest rejects contradictory single-image and task-image digests', () => {
   const checked = validateFeedbackExperimentManifest({
     schemaVersion: 1,

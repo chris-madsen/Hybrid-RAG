@@ -64,6 +64,8 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" \
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,activationHelperSha256:$activationHelperSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
+# git archive and the private umask create root-only directories; the Runner executes as UID 10001.
+chmod -R a+rX "$context/ace"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$root/infra/k8s/harbor-sandbox" \
   --opt filename=Dockerfile.runner --opt platform=linux/amd64 \
@@ -76,7 +78,7 @@ jq -n --arg revision "$revision" --arg python "$python_image" --arg uv "$uv_imag
   --arg aceSourceCommit "$ace_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
-  '{harborRevision:$revision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
+  '{schemaVersion:1,harborRevision:$revision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
     activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256}' > "$output/inputs.json"

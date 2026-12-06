@@ -292,6 +292,7 @@ let
       openbaoHostManager
       pkgs.shellcheck
       pkgs.buildkit
+      pkgs.nix
       manager
       pkgs.jq
       pkgs.yq-go

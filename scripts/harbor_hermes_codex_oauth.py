@@ -71,6 +71,7 @@ class HermesCodexOAuthOptions(HermesOptions):
 
 
 class HermesCodexOAuth(Hermes):
+    capabilities = Hermes.capabilities.model_copy(update={"reasoning_effort": True})
     options_model = HermesCodexOAuthOptions
     options: HermesCodexOAuthOptions
 

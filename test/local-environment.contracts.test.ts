@@ -7,11 +7,21 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
+  const flake = readFileSync(join(repositoryRoot, 'flake.nix'), 'utf8');
   const nixSource = readFileSync(join(repositoryRoot, 'nix', 'local-environment.nix'), 'utf8');
+  const defaultShellStart = nixSource.indexOf('devShell = pkgs.mkShell');
+  const defaultShellEnd = nixSource.indexOf('shellHook =', defaultShellStart);
+  const defaultShell = nixSource.slice(defaultShellStart, defaultShellEnd);
   const makefile = readFileSync(join(repositoryRoot, 'Makefile'), 'utf8');
   const pyproject = readFileSync(join(repositoryRoot, 'pyproject.toml'), 'utf8');
   const lock = readFileSync(join(repositoryRoot, 'uv.lock'), 'utf8');
 
+  assert.match(flake, /harbor-kubernetes\s*=\s*pkgs\.mkShell\s*\{[\s\S]*?packages\s*=\s*\[[^\n]*pkgs\.nix/u,
+    'the Harbor build shell must include Nix because its runner image builder resolves the pinned CBM binary with nix build');
+  assert.match(flake, /harbor-kubernetes\s*=\s*pkgs\.mkShell\s*\{[\s\S]*?packages\s*=\s*\[[^\n]*pkgs\.k3s_1_37/u,
+    'the Harbor shell must provide the pinned k3s CLI for OCI import');
+  assert.match(defaultShell, /pkgs\.nix/u,
+    'the default Nix shell must provide Nix to image-build scripts that resolve pinned packages');
   assert.match(nixSource, /pkgs\.kubernetes-helm/u);
   assert.match(makefile, /uv sync [^\n]*--locked/u);
   assert.match(pyproject, /graphiti-core\[falkordb\]==0\.32\.1/u);
@@ -221,7 +231,7 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
-  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?app\.kubernetes\.io\/name: bifrost[\s\S]*?app\.kubernetes\.io\/instance: bifrost[\s\S]*?app\.kubernetes\.io\/component: server[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules: \{\}/u);
+  assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules:\n\s+ingress:[\s\S]*?ace-harbor-sandbox: candidate[\s\S]*?ace-harbor-run[\s\S]*?port: 8080/u);
   assert.ok(installer.indexOf('upgrade --install ace-local-state') < installer.indexOf('upgrade --install bifrost'),
     'the ingress policy must exist before the gateway is upgraded');
 });
@@ -248,7 +258,10 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(gatewayPolicy, /^  name: ace-local-bifrost-ingress$/mu);
   assert.match(gatewayPolicy, /^  podSelector:\n    matchLabels:\n      app\.kubernetes\.io\/component: server\n      app\.kubernetes\.io\/instance: bifrost\n      app\.kubernetes\.io\/name: bifrost$/mu);
   assert.match(gatewayPolicy, /^  policyTypes:\n {2,4}- Ingress$/mu);
-  assert.doesNotMatch(gatewayPolicy, /^  (ingress|egress):/mu);
+  assert.match(gatewayPolicy, /namespaceSelector:[\s\S]*?ace-harbor-sandbox: candidate/u);
+  assert.match(gatewayPolicy, /podSelector:[\s\S]*?key: ace-harbor-run[\s\S]*?operator: Exists/u);
+  assert.match(gatewayPolicy, /port: 8080[\s\S]*?protocol: TCP/u);
+  assert.doesNotMatch(gatewayPolicy, /^  egress:/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
   assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
@@ -565,6 +578,51 @@ test('application packaging has no Docker fallback and uses the pinned trusted b
   assert.doesNotMatch(ace, /\bdocker (build|save|info|image)\b/u);
 });
 
+test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI import', {
+  skip: (!nixAvailable || process.env.ACE_TEST_HARBOR_SHELL !== '1') && 'set ACE_TEST_HARBOR_SHELL=1 to build and exercise the real pinned shell',
+}, () => {
+  const result = spawnSync('nix', [...nixFeatures, 'develop', '--no-write-lock-file', '.#harbor-kubernetes', '-c', 'k3s', '--version'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'Harbor Kubernetes shell did not expose k3s');
+  assert.match(result.stdout, /k3s version v1\.37\.2\+k3s1/u);
+});
+
+test('Harbor Runner build inputs serialize the versioned OCI manifest consumed by paired preflight', () => {
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
+  const outputMarker = '> "$output/inputs.json"';
+  const outputIndex = builder.indexOf(outputMarker);
+  assert.notEqual(outputIndex, -1, 'Runner image builder must write its input manifest');
+  const writerStart = builder.lastIndexOf('jq -n', outputIndex);
+  assert.notEqual(writerStart, -1, 'Runner input manifest must be generated as JSON');
+  const writer = builder.slice(writerStart, outputIndex);
+  const expressionStart = writer.indexOf("'{");
+  const expressionEnd = writer.lastIndexOf("}'");
+  assert.ok(expressionStart >= 0 && expressionEnd > expressionStart, 'Runner input manifest must have a jq object expression');
+  const expression = writer.slice(expressionStart + 1, expressionEnd + 1);
+  const args = [
+    '-n', '--arg', 'revision', 'a'.repeat(40),
+    '--arg', 'python', 'docker.io/library/python@sha256:' + 'b'.repeat(64),
+    '--arg', 'uv', 'ghcr.io/astral-sh/uv@sha256:' + 'c'.repeat(64),
+    '--arg', 'digest', 'sha256:' + 'd'.repeat(64),
+    '--arg', 'aceSourceCommit', 'e'.repeat(40),
+    '--arg', 'nativeBinarySha256', 'f'.repeat(64),
+    '--arg', 'agentAdapterSha256', '1'.repeat(64),
+    '--arg', 'activationHelperSha256', '2'.repeat(64),
+    '--arg', 'nativeBootstrapSha256', '3'.repeat(64),
+    expression,
+  ];
+  const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });
+  assert.equal(generated.status, 0, generated.stderr || generated.stdout || 'Runner manifest serialization failed');
+  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string };
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.manifestDigest, 'sha256:' + 'd'.repeat(64));
+});
+
 test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
   const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
@@ -575,6 +633,9 @@ test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', 
   assert.match(builder, /nativeBinarySha256/u);
   assert.match(dockerfile, /COPY ace \/opt\/ace/u);
   assert.match(dockerfile, /PYTHONPATH=.*\/opt\/ace/u);
+  assert.ok(builder.includes('chmod -R a+rX "$context/ace"'));
+  const runtimeIdentityCheck = dockerfile.indexOf('RUN test -r /opt/ace/runtime-manifest.json');
+  assert.ok(runtimeIdentityCheck > dockerfile.indexOf('USER 10001:10001'), 'native CBM payload must be readable by the Harbor runtime UID');
 });
 
 test('disposable BuildKit reclaims only its own cache after verified image imports and diagnoses failure before cleanup', () => {

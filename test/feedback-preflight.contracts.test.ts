@@ -24,6 +24,7 @@ import {
   validateMatchingFeedbackHarborJobs,
 } from '../src/domain/feedback-harbor-config.js';
 import { validateFeedbackExperimentManifest } from '../src/domain/feedback-loop-experiment.js';
+import { runtimeRelevantPath, sourceManifestBytes } from '../src/domain/runtime-provenance.js';
 
 const validAuth = JSON.stringify({
   providers: {
@@ -615,7 +616,7 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
       agentAdapterSha256: await fileSha256('scripts/harbor_hermes_codex_oauth.py'),
       activationHelperSha256: await fileSha256('scripts/activate_harbor_native_cbm.py'),
       nativeBootstrapSha256: await fileSha256('integrations/hermes/ace-workspace-routing/native_bootstrap.py'),
-      manifestDigest: 'b'.repeat(64),
+      manifestDigest: `sha256:${'b'.repeat(64)}`,
     }));
     const taskManifestPath = join(temporary, 'cbm-task-manifest.json');
     await writeFile(taskManifestPath, JSON.stringify({
@@ -664,6 +665,204 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
     const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { scripts: Record<string, string> };
     assert.equal(pkg.scripts['preflight:feedback-loop'], 'tsx scripts/feedback-loop-preflight.ts');
     assert.equal(pkg.scripts['preflight:paired-harbor'], 'tsx scripts/feedback-loop-preflight.ts --paired-harbor');
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test('ready paired Harbor preflight publishes the validated native CBM runtime identity', async () => {
+  const repositoryRoot = process.cwd();
+  const cacheRoot = join(repositoryRoot, '.cache');
+  await mkdir(cacheRoot, { recursive: true });
+  const temporary = await mkdtemp(join(cacheRoot, 'ace-feedback-preflight-ready-'));
+  try {
+    const checkout = join(temporary, 'checkout');
+    const cloned = spawnSync('git', ['clone', '--shared', '--no-checkout', repositoryRoot, checkout], { encoding: 'utf8' });
+    assert.equal(cloned.status, 0, cloned.stderr || cloned.stdout);
+    const sourceCommit = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    const checkedOut = spawnSync('git', ['-C', checkout, 'checkout', '--detach', sourceCommit], { encoding: 'utf8' });
+    assert.equal(checkedOut.status, 0, checkedOut.stderr || checkedOut.stdout);
+    // This is a preflight contract fixture, not a compiled-runtime or live-agent test.
+    // Bind synthetic executable bytes to actual fixture checkout files instead of
+    // assuming an unrelated prior build of dist exists (or matches this HEAD).
+    const digest = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
+    const tracked = spawnSync('git', ['-C', checkout, 'ls-files', '-z'], { encoding: 'utf8' });
+    assert.equal(tracked.status, 0, tracked.stderr);
+    const sourceFiles = await Promise.all(tracked.stdout.split('\0').filter(runtimeRelevantPath).map(async (path) => {
+      const bytes = await readFile(join(checkout, path));
+      return { path, sha256: digest(bytes), sizeBytes: bytes.byteLength };
+    }));
+    const pkg = JSON.parse(await readFile(join(checkout, 'package.json'), 'utf8')) as {
+      name: string; version: string; devDependencies: Record<string, string>;
+    };
+    const typescript = /^npm:typescript@(7\.\d+\.\d+)$/u.exec(pkg.devDependencies['typescript-native'] ?? '')?.[1];
+    assert.ok(typescript);
+    const executable = '// Synthetic preflight contract fixture; never executed.\n';
+    const executableSha256 = digest(executable);
+    const sourceManifestSha256 = digest(sourceManifestBytes(sourceFiles));
+    const runtimeId = 'ace-harbor-runtime-v1';
+    const bundleManifestSha256 = digest(JSON.stringify({
+      runtimeId, sourceCommit, sourceManifestSha256, executableSha256,
+      packageLockSha256: digest(await readFile(join(checkout, 'package-lock.json'))),
+    }, null, 2) + '\n');
+    await mkdir(join(checkout, 'dist/bin'), { recursive: true });
+    await writeFile(join(checkout, 'dist/bin/ace-runtime.js'), executable);
+    await writeFile(join(checkout, 'dist/runtime-provenance.json'), JSON.stringify({
+      schemaVersion: 3, runtimeId, executablePath: 'dist/bin/ace-runtime.js',
+      executableSha256, sourceCommit, sourceCleanAtBuild: true, dirtyRelevantPaths: [],
+      sourceManifestSha256, sourceFiles, bundleManifestSha256,
+      buildRuntime: { acePackage: `${pkg.name}@${pkg.version}`, node: process.version, typescript },
+      supportedNodeVersions: [process.version],
+    }));
+    const clean = spawnSync('git', ['-C', checkout, 'status', '--porcelain=v1', '--untracked-files=all'], { encoding: 'utf8' });
+    assert.equal(clean.status, 0, clean.stderr || clean.stdout);
+    assert.equal(clean.stdout.trim(), '');
+
+    const task = join(temporary, 'task');
+    await mkdir(task);
+    await writeFile(join(task, 'task.toml'), '[verifier.env]\n');
+    const authPath = join(temporary, 'auth.json');
+    await writeFile(authPath, validAuth);
+    const kubeconfig = join(temporary, 'kubeconfig');
+    await writeFile(kubeconfig, 'test-only placeholder\n');
+    const bin = join(temporary, 'bin');
+    await mkdir(bin);
+    const kubectl = join(bin, 'kubectl');
+    await writeFile(kubectl, '#!/bin/sh\nprintf "%s" \'{"status":{"phase":"Running","containerStatuses":[{"name":"bifrost","ready":true},{"name":"ace-context","ready":true}]}}\'\n');
+    await chmod(kubectl, 0o755);
+
+    const endpoint = 'http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex';
+    const endpointSha256 = createHash('sha256').update(endpoint).digest('hex');
+    const tRPCRevision = '05ad118fd697c28a596690cb6b071b6d5cb6dbd5';
+    const tRPCDigest = 'b'.repeat(64);
+    const taskDigest = 'c'.repeat(64);
+    const taskManifest = {
+      schemaVersion: 1,
+      selection: 'smoke',
+      dataset: { id: 'upstream/codebase-memory-typescript', revision: 'a7158ac2f48ca646b4527341b76f930f2aeff87e', rawSha256: 'd'.repeat(64) },
+      tasks: [{ id: 'D1', sourceRevision: tRPCRevision, sourceDigest: tRPCDigest, taskDigest }],
+      holdout: [],
+    };
+    const taskManifestBytes = `${JSON.stringify(taskManifest, null, 2)}\n`;
+    const taskManifestPath = join(temporary, 'tasks.json');
+    await writeFile(taskManifestPath, taskManifestBytes);
+    const taskManifestSha256 = createHash('sha256').update(taskManifestBytes).digest('hex');
+    const nativeCbm = {
+      enabled: true,
+      version: '0.12.1',
+      binary_sha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+      project_name: 'workspace-trpc',
+      workspace_root: '/workspace/trpc',
+      source_commit: tRPCRevision,
+      representative_symbol: 'initTRPC',
+    };
+    const commonAgent = {
+      import_path: feedbackHermesAgentImportPath,
+      model_name: 'openai-codex/gpt-6-luna',
+      env: { ACE_AGENT_GATEWAY_BASE_URL: endpoint, ACE_AGENT_GATEWAY_ALLOWED_HOSTS: '127.0.0.1' },
+      kwargs: {
+        version: feedbackHermesVersion,
+        reasoning_effort: 'xhigh',
+        bifrost_endpoint_sha256: endpointSha256,
+        ace_context_enabled: false,
+      },
+    };
+    const commonJob = {
+      tasks: [{ path: task }],
+      n_concurrent_trials: 1,
+      n_attempts: 1,
+      environment: {
+        type: 'kubernetes',
+        force_build: false,
+        delete: true,
+        kwargs: {
+          namespace: 'ace-harbor-cbm-test',
+          image_mode: 'prebuilt',
+          image_builder: 'none',
+          image_pull_policy: 'Never',
+          compose_strategy: 'pods',
+          service_account: 'ace-harbor-task',
+          automount_service_account_token: false,
+        },
+      },
+    };
+    const baselineJob = {
+      ...commonJob,
+      agents: [{ ...commonAgent, kwargs: { ...commonAgent.kwargs, cbm_native: { enabled: false } } }],
+    };
+    const cbmJob = {
+      ...commonJob,
+      agents: [{ ...commonAgent, kwargs: { ...commonAgent.kwargs, cbm_native: nativeCbm } }],
+    };
+    const baselineJobPath = join(temporary, 'baseline-job.json');
+    const cbmJobPath = join(temporary, 'cbm-job.json');
+    await writeFile(baselineJobPath, JSON.stringify(baselineJob));
+    await writeFile(cbmJobPath, JSON.stringify(cbmJob));
+    const sha256File = async (relativePath: string): Promise<string> =>
+      createHash('sha256').update(await readFile(join(checkout, relativePath))).digest('hex');
+    const runnerInputs = JSON.parse(await readFile(join(checkout, 'infra/k8s/harbor-sandbox/runner-image-inputs.json'), 'utf8')) as { harborRevision: string };
+    const runnerManifest = {
+      schemaVersion: 1,
+      aceSourceCommit: sourceCommit,
+      harborRevision: runnerInputs.harborRevision,
+      codebaseMemoryVersion: '0.12.1',
+      nativeBinarySha256: nativeCbm.binary_sha256,
+      agentAdapterSha256: await sha256File('scripts/harbor_hermes_codex_oauth.py'),
+      activationHelperSha256: await sha256File('scripts/activate_harbor_native_cbm.py'),
+      nativeBootstrapSha256: await sha256File('integrations/hermes/ace-workspace-routing/native_bootstrap.py'),
+      manifestDigest: 'sha256:' + 'e'.repeat(64),
+    };
+    const runnerManifestPath = join(temporary, 'runner-manifest.json');
+    await writeFile(runnerManifestPath, JSON.stringify(runnerManifest));
+    const adapterSha256 = await sha256File('scripts/harbor_hermes_codex_oauth.py');
+    const experiment = {
+      schemaVersion: 1,
+      runId: 'preflight-ready-cbm-d1',
+      sourceCommit,
+      taskManifestSha256,
+      agent: 'hermes',
+      agentVersion: feedbackHermesVersion,
+      model: 'openai-codex/gpt-6-luna',
+      reasoningEffort: 'xhigh',
+      bifrostEndpointSha256: endpointSha256,
+      harborVersion: '0.27.0',
+      taskImages: [{ reference: 'docker.io/library/ace-cbm-trpc-task', digest: 'sha256:' + 'f'.repeat(64) }],
+      agentAdapterSha256: adapterSha256,
+      seed: 'preflight-contract',
+      mode: 'cold',
+      nConcurrentTrials: 1,
+      nAttempts: 1,
+      authenticationRoute: hermesCodexAuthenticationRoute,
+    };
+    const experimentPath = join(temporary, 'experiment.json');
+    await writeFile(experimentPath, JSON.stringify(experiment));
+    const output = join(temporary, 'output');
+    const childEnv: NodeJS.ProcessEnv = {
+      PATH: [bin, dirname(process.execPath), process.env.PATH ?? '/usr/bin:/bin'].join(delimiter),
+      ACE_LOCAL_KUBECONFIG: kubeconfig,
+      ACE_AGENT_GATEWAY_BASE_URL: endpoint,
+      ACE_AGENT_GATEWAY_ALLOWED_HOSTS: '127.0.0.1',
+      HERMES_AUTH_JSON_PATH: authPath,
+      HOME: temporary,
+    };
+    const preflight = spawnSync(process.execPath, [
+      '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
+      '--paired-harbor', '--output', output,
+      '--task-manifest', taskManifestPath,
+      '--native-job', baselineJobPath,
+      '--cbm-job', cbmJobPath,
+      '--harbor-runner-manifest', runnerManifestPath,
+      '--experiment-manifest', experimentPath,
+    ], { cwd: checkout, encoding: 'utf8', env: childEnv });
+    assert.equal(preflight.status, 0, preflight.stderr || preflight.stdout);
+    const manifest = JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8')) as {
+      status: string;
+      runtime?: { nativeCbm?: { enabled: boolean }; taskRuntime?: { type: string }; mode?: string };
+    };
+    assert.equal(manifest.status, 'READY');
+    assert.equal(manifest.runtime?.nativeCbm?.enabled, true);
+    assert.equal(manifest.runtime?.taskRuntime?.type, 'kubernetes');
+    assert.equal(manifest.runtime?.mode, 'cold');
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

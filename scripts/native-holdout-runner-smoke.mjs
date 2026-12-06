@@ -96,7 +96,7 @@ try {
     agentAdapterSha256: sha256(readFileSync(join(root, 'scripts/harbor_hermes_codex_oauth.py'))),
     activationHelperSha256: sha256(readFileSync(join(root, 'scripts/activate_harbor_native_cbm.py'))),
     nativeBootstrapSha256: sha256(readFileSync(join(root, 'integrations/hermes/ace-workspace-routing/native_bootstrap.py'))),
-    manifestDigest: 'b'.repeat(64),
+    manifestDigest: `sha256:${'b'.repeat(64)}`,
   }));
   const output = join(scratch, 'preflight');
   const pair = run('scripts/feedback-loop-preflight.ts', [
