@@ -31,7 +31,7 @@ case "$version" in
   *"go1.27.4 "*) ;;
   *) printf 'Expected Go 1.27.4, got %s\n' "$version" >&2; exit 2 ;;
 esac
-bifrost_cgo_cc="${BIFROST_CGO_CC:-}"
+bifrost_cgo_cc="${BIFROST_CGO_CC:-${ACE_BIFROST_CGO_CC:-}}"
 go_environment=()
 local_server_build_flags=()
 common_build_flags=()
