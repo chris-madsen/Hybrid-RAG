@@ -141,8 +141,16 @@ for name in (
 class HermesOptions:
     pass
 
+class AgentCapabilities:
+    def __init__(self, reasoning_effort=False):
+        self.reasoning_effort = reasoning_effort
+
+    def model_copy(self, update):
+        return AgentCapabilities(**{**self.__dict__, **update})
+
 install_state = {"installed": False, "version_probes": 0, "upstream_install": 0}
 class Hermes:
+    capabilities = AgentCapabilities()
     @classmethod
     def preflight(cls, kwargs=None, env=None):
         return None
@@ -186,6 +194,9 @@ sys.modules[context.__name__] = context
 spec = importlib.util.spec_from_file_location("c07_harbor_adapter", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+assert module.HermesCodexOAuth.capabilities.reasoning_effort is True, (
+    "Harbor must recognize reasoning_effort as a supported Hermes option"
+)
 validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 configure = module.HermesCodexOAuth._provider_config
 gateway_environment = module.HermesCodexOAuth._agent_gateway_environment

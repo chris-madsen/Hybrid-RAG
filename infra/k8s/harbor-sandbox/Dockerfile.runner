@@ -23,5 +23,5 @@ RUN test -r /opt/ace/runtime-manifest.json && \
     test -r /opt/ace/scripts/activate_harbor_native_cbm.py && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py && \
     /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
-    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"'
+    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True'
 ENTRYPOINT ["/opt/harbor/bin/harbor"]
