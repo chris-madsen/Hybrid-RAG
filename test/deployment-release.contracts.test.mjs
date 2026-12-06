@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
@@ -23,6 +26,7 @@ import {
   validateDeploymentBootstrapBaseline,
   validateDeployedBundleSnapshot,
   observeOciChartBinding,
+  restoreDeploymentBundleConfiguration,
   canonicalPinnedImageReference,
   requireContainerdInspection,
   DeploymentInspectionBlocked,
@@ -178,6 +182,12 @@ test('PR impact gate checks human source changes and permits only bounded bot pr
     'infra/k8s/flux/clusters/local-k3s/apps.yaml',
     'infra/deployment/releases/local-k3s/state.json',
   ], 'automation/deployment-rollback-0.23.43').operation, 'rollback');
+  assert.equal(validateDeploymentPullRequest(rollbackBody, [
+    'scripts/openbao-local-root-token.sh', 'nix/local-environment.nix', 'infra/deployment/deployment-targets.json',
+  ], 'automation/deployment-rollback-0.23.43').operation, 'rollback');
+  assert.throws(() => validateDeploymentPullRequest(rollbackBody, [
+    'scripts/harbor_hermes_codex_oauth.py',
+  ], 'automation/deployment-rollback-0.23.43'), /only target deployment paths/u);
 
   assert.equal(validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', [
     'infra/deployment/releases/local-k3s/state.json',
@@ -237,6 +247,10 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.ok(readinessProbe);
   assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
   assert.doesNotMatch(readinessProbe, /address:/u);
+  const livenessProbe = externalSecretsValues.match(/livenessProbe:[\s\S]*?(?=\n    readinessProbe:)/u)?.[0];
+  assert.ok(livenessProbe);
+  assert.match(livenessProbe, /address: 127\.0\.0\.1[\s\S]*?httpGet:\s*\n\s*host: 127\.0\.0\.1[\s\S]*?path: \/healthz/u);
+  assert.ok(bundle.configurationFiles.some((file) => file.path === 'scripts/openbao-local-root-token.sh'));
   assert.ok(externalSecretsValues.includes('    strategy:\n      type: RollingUpdate\n      rollingUpdate:\n        maxSurge: 0\n        maxUnavailable: 1'), 'host-networked controller rollout must release its host ports before replacement');
   assert.equal((externalSecretsValues.match(/^[ \t]*rollingUpdate:/gmu) ?? []).length, 1, 'External Secrets must declare one valid rollingUpdate strategy');
   assert.deepEqual(bundle.charts.find((chart) => chart.name === 'bifrost'), { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: 'oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86' });
@@ -311,6 +325,47 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  const checkout = mkdtempSync(join(tmpdir(), 'ace-rollback-contract-'));
+  try {
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: checkout, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const put = (path, contents) => {
+      const destination = join(checkout, path);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, contents);
+    };
+    git('init', '-q');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'user.name', 'rollback fixture');
+    const path = 'scripts/openbao-local-root-token.sh';
+    const appsPath = 'infra/k8s/flux/clusters/local-k3s/apps.yaml';
+    const apps = ['ACE_DEPLOYMENT_VERSION: "0.23.44"', 'ACE_ACE_IMAGE_REPOSITORY: ghcr.io/ace/ace',
+      'ACE_BIFROST_IMAGE_REPOSITORY: ghcr.io/ace/bifrost', 'ACE_IMAGE_DIGEST: "' + digest('1') + '"',
+      'BIFROST_IMAGE_DIGEST: "' + digest('2') + '"', 'ACE_IMAGE_SOURCE_SHA: "' + sha('2') + '"',
+      'BIFROST_IMAGE_SOURCE_SHA: "' + sha('3') + '"'].join('\n') + '\n';
+    const contents = 'stable recovery helper\n';
+    const files = [{ path, sha256: createHash('sha256').update(contents).digest('hex') }];
+    const stable = { ...bundle, configurationFiles: files, gitopsConfigSha256: deploymentConfigDigestForFiles(files) };
+    put(path, contents); put(appsPath, apps);
+    git('add', '.'); git('commit', '-qm', 'stable bundle');
+    const manifestCommit = git('rev-parse', 'HEAD');
+    put(path, 'failed helper\n'); put(appsPath, apps.replace('0.23.44', '0.23.45'));
+    const added = 'infra/k8s/flux/infrastructure/local-k3s/new.yaml';
+    put(added, 'new configuration\n'); git('add', '.'); git('commit', '-qm', 'failed bundle');
+    const badFiles = [{ path, sha256: 'f'.repeat(64) }];
+    assert.throws(() => restoreDeploymentBundleConfiguration({ checkout, manifestCommit, bundle: {
+      ...stable, configurationFiles: badFiles, gitopsConfigSha256: deploymentConfigDigestForFiles(badFiles),
+    } }), /stable configuration evidence does not match/u);
+    assert.equal(readFileSync(join(checkout, path), 'utf8'), 'failed helper\n');
+    restoreDeploymentBundleConfiguration({ checkout, manifestCommit, bundle: stable });
+    assert.equal(readFileSync(join(checkout, path), 'utf8'), contents);
+    assert.equal(readFileSync(join(checkout, appsPath), 'utf8'), apps);
+    assert.equal(existsSync(join(checkout, added)), false);
+    assert.match(git('diff', '--cached', '--name-only'), /apps\.yaml/u);
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
   // Actual #535 evidence: Helm preserves a tag while containerd expands
   // Docker Hub to docker.io. Both still identify the exact same digest.
   const hubBundle = { ...bundle, images: bundle.images.map((item) => item.name === 'falkordb'

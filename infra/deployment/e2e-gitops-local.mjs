@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -35,8 +35,9 @@ const identitySnapshot = (snapshot) => ({
   fluxRevision: snapshot.fluxGitRepository.revision,
   chartArtifacts: [...snapshot.chartArtifacts].sort((a, b) => a.name.localeCompare(b.name)),
   platform: snapshot.platform,
-  containers: snapshot.containers.map(({ name, ready, imageRef, imageID, repoDigests }) => ({ name, ready, imageRef, imageID, repoDigests: [...repoDigests].sort() }))
-    .sort((a, b) => `${a.name}\0${a.imageRef}`.localeCompare(`${b.name}\0${b.imageRef}`)),
+  containers: snapshot.containers.map(({ name, namespace, pod, container, ready, imageRef, imageID, repoDigests, phase, restartCount, reason }) => ({
+    name, namespace, pod, container, ready, imageRef, imageID, repoDigests: [...repoDigests].sort(), phase, restartCount, reason }))
+    .sort((a, b) => `${a.namespace}/${a.pod}/${a.container}`.localeCompare(`${b.namespace}/${b.pod}/${b.container}`)),
   fluxControllers: [...snapshot.fluxControllers].sort((a, b) => a.name.localeCompare(b.name)),
 });
 
@@ -74,10 +75,9 @@ const targetSnapshot = (bundle) => {
   const releaseNames = new Set(target.releaseBundle.requiredHelmReleases);
   const workloadPods = resources.filter((pod) => releaseNames.has(pod.metadata?.labels?.['app.kubernetes.io/instance'])
     && ['ace-local', 'external-secrets'].includes(pod.metadata?.namespace));
-  const containers = workloadPods.flatMap((pod) => (pod.status?.containerStatuses ?? []).map((status) => {
-    const spec = pod.spec?.containers?.find((container) => container.name === status.name);
-    if (!spec) fail(`pod container spec missing for ${pod.metadata.name}/${status.name}`);
-    const imageId = status.imageID?.replace(/^containerd:\/\//u, '');
+  const containers = workloadPods.flatMap((pod) => (pod.spec?.containers ?? []).map((spec) => {
+    const status = pod.status?.containerStatuses?.find((container) => container.name === spec.name);
+    const imageId = status?.imageID?.replace(/^containerd:\/\//u, '');
     let repoDigests = [];
     if (imageId) {
       const inspected = requireContainerdInspection(() => {
@@ -92,7 +92,10 @@ const targetSnapshot = (bundle) => {
         : spec.image.includes('falkordb') ? 'falkordb'
           : spec.image.includes('external-secrets') ? 'external-secrets' : null;
     if (semanticName === null) fail(`unregistered runtime container image: ${spec.image}`);
-    return { name: semanticName, ready: status.ready === true, imageRef: spec.image, imageID: status.imageID, repoDigests };
+    return { name: semanticName, namespace: pod.metadata.namespace, pod: pod.metadata.name, container: spec.name,
+      ready: status?.ready === true && !pod.metadata.deletionTimestamp, imageRef: spec.image, imageID: status?.imageID ?? '', repoDigests,
+      phase: pod.status?.phase ?? 'Unknown', restartCount: status?.restartCount ?? 0,
+      reason: status?.state?.waiting?.reason ?? status?.state?.terminated?.reason ?? (status ? null : 'MissingContainerStatus') };
   }));
   const chartBindings = [
     { name: 'app-template', sourceName: 'app-template', releases: ['ace-local-state', 'falkordb'] },
@@ -160,25 +163,21 @@ const publishStateChange = async ({ state, priorState = state, bundle, result, r
     let updatedState = state;
     if (rollback) {
       updatedState = rollbackStateToStable(updatedState, result.version);
-      const stableBundlePath = resolve(root, target.releaseBundle.manifestDirectory, `${updatedState.stableVersion}.json`);
-      const stableBundle = JSON.parse(readFileSync(stableBundlePath, 'utf8'));
-      const stableManifest = `${target.releaseBundle.manifestDirectory}/${stableBundle.version}.json`;
-      const manifestCommit = run('git', ['log', '--all', '--diff-filter=A', '-1', '--format=%H', '--', stableManifest]);
-      if (!/^[a-f0-9]{40}$/u.test(manifestCommit)) fail('stable bundle manifest commit is not available in local Git history');
-      for (const file of stableBundle.configurationFiles) {
-        const bytes = runBytes('git', ['show', `${manifestCommit}:${file.path}`]);
-        if (sha256(bytes) !== file.sha256) fail(`stable configuration evidence does not match ${file.path}`);
-        const destination = resolve(checkout, file.path);
-        mkdirSync(dirname(destination), { recursive: true });
-        writeFileSync(destination, bytes);
-      }
+      const stableManifest = `${target.releaseBundle.manifestDirectory}/${updatedState.stableVersion}.json`;
+      const stableBundle = JSON.parse(readFileSync(resolve(checkout, stableManifest), 'utf8'));
+      const manifestCommit = run('git', ['-C', checkout, 'log', '--first-parent', '--diff-filter=A', '-1', '--format=%H', baseSha, '--', stableManifest]);
+      if (!/^[a-f0-9]{40}$/u.test(manifestCommit)) fail('stable bundle manifest commit is not available on protected main history');
+      const committedBundle = JSON.parse(run('git', ['-C', checkout, 'show', `${manifestCommit}:${stableManifest}`]));
+      if (JSON.stringify(committedBundle) !== JSON.stringify(stableBundle)) fail('stable bundle manifest changed after promotion');
+      restoreDeploymentBundleConfiguration({ checkout, bundle: stableBundle, manifestCommit });
     }
     const resultDirectory = resolve(checkout, target.releaseBundle.resultDirectory);
     mkdirSync(resultDirectory, { recursive: true });
     const resultFile = `${result.version}-${result.result}-${Date.now()}.json`;
     writeFileSync(resolve(resultDirectory, resultFile), `${JSON.stringify(result, null, 2)}\n`, { flag: 'wx' });
     writeFileSync(resolve(checkout, target.releaseBundle.stateFile), `${JSON.stringify(updatedState, null, 2)}\n`);
-    run('git', ['-C', checkout, 'add', '--all', target.releaseBundle.stateFile, target.releaseBundle.resultDirectory, ...(rollback ? target.releaseBundle.configurationPaths : [])]);
+    if (rollback) run(process.execPath, [resolve(checkout, 'infra/deployment/deployment-release.mjs'), 'validate-active', targetKey], { cwd: checkout });
+    run('git', ['-C', checkout, 'add', '--all', target.releaseBundle.stateFile, target.releaseBundle.resultDirectory]);
     run('git', ['-C', checkout, 'diff', '--cached', '--check']);
     run('git', ['-C', checkout, '-c', 'user.name=ace-cicd[bot]', '-c', 'user.email=ace-cicd[bot]@users.noreply.github.com', 'commit', '-m', rollback ? `chore(deploy): roll back failed bundle ${result.version}` : `chore(deploy): record deployment E2E ${result.result} ${result.version}`]);
     const headSha = run('git', ['-C', checkout, 'rev-parse', 'HEAD']);

@@ -242,8 +242,11 @@ const isGeneratedReleasePath = (path, targetKey) => {
   return (path === release.digestFile || path === release.state || path.startsWith(`${release.manifestDirectory}/`))
     || path.startsWith(`${resolveTarget(targetKey).releaseBundle.resultDirectory}/`);
 };
+const isRollbackConfigurationPath = (path, targetKey) => resolveTarget(targetKey).releaseBundle.configurationPaths
+  .some((targetPath) => matchesTargetReleasePath(path, targetPath));
 const isRollbackPath = (path, targetKey) => targetReleasePaths(targetKey).paths.has(path)
-  || [...targetReleasePaths(targetKey).paths].some((targetPath) => matchesTargetReleasePath(path, targetPath));
+  || [...targetReleasePaths(targetKey).paths].some((targetPath) => matchesTargetReleasePath(path, targetPath))
+  || isRollbackConfigurationPath(path, targetKey);
 
 export const validateDeploymentPullRequest = (body, changedPaths, headRef, { targetKey = 'local-k3s', baseMajor, headMajor } = {}) => {
   if (!Array.isArray(changedPaths) || changedPaths.length === 0 || typeof headRef !== 'string') {
@@ -413,9 +416,11 @@ export const calculateDeploymentConfigSnapshot = (targetKey) => {
 
 export const calculateDeploymentConfigSnapshotAtCommit = (targetKey, sourceCommit) => {
   if (!isGitSha(sourceCommit)) throw new TypeError('configuration source must be an exact Git SHA');
-  const target = resolveTarget(targetKey);
-  const paths = target.releaseBundle.configurationPaths;
-  if (!Array.isArray(paths) || paths.length === 0) throw new Error(`deployment target ${targetKey} has no configuration paths`);
+  // Historical fingerprints use the policy committed with that source,
+  // not today's allowlist (which may have gained new host inputs).
+  const historical = JSON.parse(execFileSync('git', ['show', `${sourceCommit}:infra/deployment/deployment-targets.json`], { cwd: root, encoding: 'utf8' }));
+  const paths = historical.targets?.[targetKey]?.releaseBundle?.configurationPaths;
+  if (!Array.isArray(paths) || paths.length === 0) throw new Error(`deployment target ${targetKey} has no configuration paths at source commit`);
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', sourceCommit, '--', ...paths], { cwd: root })
     .toString('utf8').split('\0').filter(Boolean).sort();
   if (tracked.length === 0) throw new Error(`deployment target ${targetKey} has no configuration files at baseline commit`);
@@ -709,24 +714,53 @@ export const prepareDeploymentBundle = ({ targetKey, sourceMainSha, impact, sele
   return { version: allocation.version, impact, bundle, state: finalState, manifestPath };
 };
 
+// Restore the exact stable configuration and the separately generated image
+// markers. Stage only the target's declared configuration paths; git restore
+// also removes files added since the stable commit and preserves executable mode.
+export const restoreDeploymentBundleConfiguration = ({ checkout, bundle, manifestCommit }) => {
+  validateDeploymentBundle(bundle);
+  if (!isGitSha(manifestCommit)) throw new TypeError('stable manifest commit must be exact');
+  const target = resolveTarget(bundle.targetKey);
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, maxBuffer: 8 * 1024 * 1024 });
+  const stableFiles = bundle.configurationFiles.map((file) => file.path);
+  for (const file of bundle.configurationFiles) {
+    if (!isRollbackConfigurationPath(file.path, bundle.targetKey)) throw new Error('stable configuration path is outside the current rollback policy: ' + file.path);
+    if (sha256(normalizeDeploymentConfigBytes(git('show', manifestCommit + ':' + file.path))) !== file.sha256) {
+      throw new Error('stable configuration evidence does not match ' + file.path);
+    }
+  }
+  const apps = git('show', manifestCommit + ':' + target.digestFile).toString('utf8');
+  assertBundleAppMarkers(target, bundle, apps);
+  const tracked = git('ls-files', '-z', '--', ...target.releaseBundle.configurationPaths).toString('utf8').split('\0').filter(Boolean);
+  const paths = [...new Set([...tracked, ...stableFiles, target.digestFile])].sort();
+  git('--literal-pathspecs', 'restore', '--source=' + manifestCommit, '--staged', '--worktree', '--', ...paths);
+  return paths;
+};
+
+const assertBundleAppMarkers = (target, bundle, apps) => {
+  if (uniqueYamlScalar(apps, target.releaseBundle.versionVariable) !== bundle.version) {
+    throw new Error('active deployment version marker does not match release state');
+  }
+  for (const image of bundle.images.filter((entry) => ['ace', 'bifrost'].includes(entry.name))) {
+    const sourceVariable = target.imageDigestVariables[image.name].replace('_DIGEST', '_SOURCE_SHA');
+    const repositoryVariable = image.name === 'ace' ? 'ACE_ACE_IMAGE_REPOSITORY' : 'ACE_BIFROST_IMAGE_REPOSITORY';
+    if (uniqueYamlScalar(apps, repositoryVariable) !== image.reference.slice(0, image.reference.lastIndexOf('@'))
+      || uniqueYamlScalar(apps, target.imageDigestVariables[image.name]) !== image.reference.slice(image.reference.lastIndexOf('@') + 1)
+      || uniqueSourceSha(apps, sourceVariable) !== image.sourceSha) {
+      throw new Error(`active ${image.name} digest/source marker differs from its release bundle`);
+    }
+  }
+};
+
 export const validateActiveDeploymentBundle = (targetKey) => {
   const target = resolveTarget(targetKey);
   const state = readDeploymentReleaseState(targetKey);
   if (state.activeVersion === null) throw new Error('deployment target has no promoted active release bundle');
   const bundle = activeBundle(target, state.activeVersion);
   const apps = fileAtWorkspace(target.digestFile).toString('utf8');
-  if (uniqueYamlScalar(apps, target.releaseBundle.versionVariable) !== bundle.version) {
-    throw new Error('active deployment version marker does not match release state');
-  }
+  assertBundleAppMarkers(target, bundle, apps);
   if (calculateDeploymentConfigDigest(targetKey) !== bundle.gitopsConfigSha256) {
     throw new Error('active deployment configuration has drifted from its bundle');
-  }
-  for (const image of bundle.images.filter((entry) => ['ace', 'bifrost'].includes(entry.name))) {
-    const sourceVariable = target.imageDigestVariables[image.name].replace('_DIGEST', '_SOURCE_SHA');
-    if (`${uniqueYamlScalar(apps, target.imageDigestVariables[image.name])}` !== image.reference.slice(image.reference.lastIndexOf('@') + 1)
-      || uniqueSourceSha(apps, sourceVariable) !== image.sourceSha) {
-      throw new Error(`active ${image.name} digest/source marker differs from its release bundle`);
-    }
   }
   return { state, bundle };
 };
