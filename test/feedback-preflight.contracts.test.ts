@@ -869,6 +869,30 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     const outsideTask = join(temporary, 'outside-task');
     await mkdir(outsideTask);
     await writeFile(join(outsideTask, 'task.toml'), '[verifier.env]\n');
+    // A canonical in-root task directory can still contain an escaping leaf.
+    const taskTomlPath = join(task, 'task.toml');
+    await rm(taskTomlPath);
+    await symlink(join(outsideTask, 'task.toml'), taskTomlPath);
+    const leafOutput = join(temporary, 'output-leaf-escape');
+    const leafPreflight = spawnSync(process.execPath, [
+      '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
+      '--paired-harbor', '--output', leafOutput,
+      '--task-manifest', taskManifestPath,
+      '--task-source-root', taskSourceRoot,
+      '--native-job', baselineJobPath,
+      '--cbm-job', cbmJobPath,
+      '--harbor-runner-manifest', runnerManifestPath,
+      '--experiment-manifest', experimentPath,
+    ], { cwd: checkout, encoding: 'utf8', env: childEnv });
+    assert.equal(leafPreflight.status, 2, leafPreflight.stderr || leafPreflight.stdout);
+    const leafResult = JSON.parse(await readFile(join(leafOutput, 'manifest.json'), 'utf8')) as {
+      checks?: Record<string, { status?: string; reason?: string }>;
+    };
+    assert.equal(leafResult.checks?.taskVerifier?.status, 'not_ready');
+    assert.match(leafResult.checks?.taskVerifier?.reason ?? '', /regular task\.toml/u);
+    await rm(taskTomlPath);
+    await writeFile(taskTomlPath, '[verifier.env]\n');
+
     await symlink(outsideTask, join(taskSourceRoot, 'escape'), 'dir');
     const escapedTaskManifest = {
       ...taskManifest,

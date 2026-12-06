@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
@@ -143,7 +143,11 @@ const taskVerifier = async (
   for (const taskPath of verifierTaskPaths) {
     let taskToml: string;
     try {
-      taskToml = await readFile(resolve(taskPath, 'task.toml'), 'utf8');
+      const taskTomlPath = resolve(taskPath, 'task.toml');
+      if (!(await lstat(taskTomlPath)).isFile()) {
+        return { status: 'not_ready', reason: 'task verifier requires a regular task.toml file, not a symlink' };
+      }
+      taskToml = await readFile(taskTomlPath, 'utf8');
     } catch {
       return { status: 'not_ready', reason: 'task verifier probe could not read task.toml' };
     }
