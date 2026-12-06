@@ -113,7 +113,7 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     Shared worktrees intentionally reuse the account cache. An indexing root
     and native project identity are not a confidentiality boundary.
     """
-    from hermes_cli.config import load_config_readonly, save_config
+    from hermes_cli.config import load_config_readonly, load_env, save_config, save_env_value
     binary = verify_binary(binary)
     profile = verify_profile(profile)
     root = Path(root).resolve(strict=True)
@@ -150,17 +150,18 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     # supported configuration, never a handwritten request/response transport.
     env = dict(entry.get("env") or {})
     if shared_worktrees:
+        profile_env = load_env()
         for name in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
-            inherited = os.environ.get(name)
-            registered = env.get(name)
-            if inherited and registered and inherited != registered:
+            values = {value for value in (os.environ.get(name), env.get(name), profile_env.get(name)) if value}
+            if len(values) > 1:
                 raise RuntimeError("Native hook and client storage configuration disagree")
-            value = inherited or registered
-            if value:
-                storage[name] = value
+            if values:
+                storage[name] = values.pop()
     env.update(storage)
     env["CBM_ALLOWED_ROOT"] = str(root)
     entry.update({
+        "enabled": True,
+        "args": [],
         "cwd": str(root),
         "env": env,
         "sampling": {"enabled": False}, "elicitation": {"enabled": False},
@@ -170,7 +171,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
     effective = load_config_readonly()
     selected = effective["mcp_servers"][NATIVE_ID]
-    if (selected["sampling"]["enabled"] is not False or selected["elicitation"]["enabled"] is not False
+    if (selected.get("enabled") is not True or selected.get("args") != []
+            or selected["sampling"]["enabled"] is not False or selected["elicitation"]["enabled"] is not False
             or selected["tools"]["resources"] is not False or selected["tools"]["prompts"] is not False
             or set(selected["tools"]["include"]) != tools
             or selected["env"]["CBM_ALLOWED_ROOT"] != str(root)
@@ -183,6 +185,15 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if [hook for hook in effective.get("hooks", {}).get("pre_llm_call", [])
         if hook.get("id") == NATIVE_ID] != original_hook:
         raise RuntimeError("Original native hook configuration changed")
+    if shared_worktrees:
+        # The original hook and turn-boundary CLI do not inherit the MCP
+        # server entry's child environment. Persist the same selected storage
+        # through Hermes' existing profile environment for subsequent launches.
+        for name, value in storage.items():
+            if profile_env.get(name) != value:
+                save_env_value(name, value)
+        if any(load_env().get(name) != value for name, value in storage.items()):
+            raise RuntimeError("Native shared storage was not retained in the Hermes profile")
     return tools
 
 def activate_shared_profile(binary, profile, root):

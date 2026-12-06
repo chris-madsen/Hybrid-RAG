@@ -1124,6 +1124,9 @@ def main():
         finally:
             os.environ.update(storage)
         assert load_config_readonly() == configured
+        from hermes_cli.config import load_env
+        for name, value in storage.items():
+            assert load_env().get(name) == value, (name, "shared profile environment missing")
         bootstrap.install_original(binary, profile, root)
         assert load_config_readonly() == configured
         assert hashlib.sha256(binary.read_bytes()).hexdigest() == before_binary
