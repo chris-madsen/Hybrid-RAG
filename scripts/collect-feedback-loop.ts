@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { readHarborFeedbackTrialObservations, resolveHarborFeedbackTask } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import { observeNativeAttemptUsage, readHarborFeedbackTrialObservations, resolveHarborFeedbackTask } from '../src/adapters/harbor-feedback-trial-evidence.js';
 import { readHermesContextEvidenceJsonl } from '../src/adapters/hermes-context-evidence.js';
 import { assessHarborAcceptance } from '../src/domain/harbor-evaluation-policy.js';
 import { evaluateNativeResponsesFinalWireEvidence } from '../src/domain/provider-trace-receipt.js';
@@ -448,6 +448,7 @@ const observationsFor = async (
       // Do not replace Harbor's trial usage with a single native session's counters.
       hermesReportedUsage: sessionSummary?.hermesReportedUsage ?? null,
       harborReportedUsage: rawUsage(result),
+      nativeAttemptUsage: observeNativeAttemptUsage(nativeAdmission, trial.nativeResponsesStreamReceipts),
       nativeVisibility,
       ...(diagnosticAdmission !== undefined ? { nativeAdmissionAudit: diagnosticAdmission } : {}),
     });
