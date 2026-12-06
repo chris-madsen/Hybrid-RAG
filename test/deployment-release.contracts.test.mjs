@@ -270,6 +270,7 @@ test('bootstrap baseline records immutable deployment configuration at its exact
   const recorded = JSON.parse(readFileSync('infra/deployment/releases/local-k3s/bootstrap-baseline.json', 'utf8'));
   assert.equal(baseline.gitopsConfigSha256, recorded.gitopsConfigSha256);
   assert.deepEqual(baseline.configurationFiles, recorded.configurationFiles);
+  assert.ok(!baseline.configurationFiles.some((file) => file.path === 'scripts/openbao-local-root-token.sh'));
 });
 
 test('candidate planning reflects the exact active state without inventing a stable release', () => {
