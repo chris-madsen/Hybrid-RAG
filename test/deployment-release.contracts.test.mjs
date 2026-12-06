@@ -267,6 +267,9 @@ test('bootstrap baseline records immutable deployment configuration at its exact
   assert.equal(validateDeploymentBootstrapBaseline(baseline), true);
   assert.equal(baseline.sourceCommit, 'd474ec70e33978276de32ada2523337b4300238c');
   assert.ok(baseline.configurationFiles.length > 10);
+  const recorded = JSON.parse(readFileSync('infra/deployment/releases/local-k3s/bootstrap-baseline.json', 'utf8'));
+  assert.equal(baseline.gitopsConfigSha256, recorded.gitopsConfigSha256);
+  assert.deepEqual(baseline.configurationFiles, recorded.configurationFiles);
 });
 
 test('candidate planning reflects the exact active state without inventing a stable release', () => {

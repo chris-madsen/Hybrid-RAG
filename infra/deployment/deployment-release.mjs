@@ -244,11 +244,11 @@ const isGeneratedReleasePath = (path, targetKey) => {
 };
 const isRollbackConfigurationPath = (path, targetKey) => resolveTarget(targetKey).releaseBundle.configurationPaths
   .some((targetPath) => matchesTargetReleasePath(path, targetPath));
-const isRollbackPath = (path, targetKey) => targetReleasePaths(targetKey).paths.has(path)
+const isRollbackPath = (path, targetKey, configurationPaths) => targetReleasePaths(targetKey).paths.has(path)
   || [...targetReleasePaths(targetKey).paths].some((targetPath) => matchesTargetReleasePath(path, targetPath))
-  || isRollbackConfigurationPath(path, targetKey);
+  || configurationPaths.some((targetPath) => matchesTargetReleasePath(path, targetPath));
 
-export const validateDeploymentPullRequest = (body, changedPaths, headRef, { targetKey = 'local-k3s', baseMajor, headMajor } = {}) => {
+export const validateDeploymentPullRequest = (body, changedPaths, headRef, { targetKey = 'local-k3s', baseMajor, headMajor, rollbackConfigurationPaths } = {}) => {
   if (!Array.isArray(changedPaths) || changedPaths.length === 0 || typeof headRef !== 'string') {
     throw new TypeError('pull request path and branch identity are required');
   }
@@ -263,7 +263,8 @@ export const validateDeploymentPullRequest = (body, changedPaths, headRef, { tar
   }
   if (headRef.startsWith('automation/deployment-rollback-')) {
     if (declaration.impact !== 'rollback' || declaration.majorVersion !== null
-      || changedPaths.some((path) => !isRollbackPath(path, targetKey))) {
+      || changedPaths.some((path) => !isRollbackPath(path, targetKey,
+        rollbackConfigurationPaths ?? resolveTarget(targetKey).releaseBundle.configurationPaths))) {
       throw new Error('rollback PR must declare rollback and change only target deployment paths');
     }
     return { operation: 'rollback', ...declaration };
@@ -323,7 +324,13 @@ export const validatePullRequestImpactFromGit = ({ body, baseSha, headSha, headR
   if (changedPaths.length === 0) throw new Error('PR has no changed paths');
   const majorChanged = changedPaths.includes(targetReleasePaths(targetKey).policy);
   const majors = majorChanged ? { baseMajor: readMajorAtCommit(targetKey, baseSha), headMajor: readMajorAtCommit(targetKey, headSha) } : {};
-  return validateDeploymentPullRequest(body, changedPaths, headRef, { ...majors, targetKey });
+  // A rollback may restore an older policy that predates a newly tracked
+  // config file. Scope its changes using the trusted base policy.
+  const rollbackConfigurationPaths = headRef.startsWith('automation/deployment-rollback-')
+    ? JSON.parse(execFileSync('git', ['show', `${baseSha}:infra/deployment/deployment-targets.json`], { cwd: root, encoding: 'utf8' }))
+      .targets[targetKey].releaseBundle.configurationPaths
+    : undefined;
+  return validateDeploymentPullRequest(body, changedPaths, headRef, { ...majors, targetKey, rollbackConfigurationPaths });
 };
 
 const isGitSha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
@@ -419,8 +426,16 @@ export const calculateDeploymentConfigSnapshotAtCommit = (targetKey, sourceCommi
   // Historical fingerprints use the policy committed with that source,
   // not today's allowlist (which may have gained new host inputs).
   const historical = JSON.parse(execFileSync('git', ['show', `${sourceCommit}:infra/deployment/deployment-targets.json`], { cwd: root, encoding: 'utf8' }));
-  const paths = historical.targets?.[targetKey]?.releaseBundle?.configurationPaths;
-  if (!Array.isArray(paths) || paths.length === 0) throw new Error(`deployment target ${targetKey} has no configuration paths at source commit`);
+  let paths = historical.targets?.[targetKey]?.releaseBundle?.configurationPaths;
+  if (!Array.isArray(paths) || paths.length === 0) {
+    // The initial bootstrap source predates the policy itself. Reuse its
+    // immutable recorded path manifest, never the expanded current policy.
+    const target = resolveTarget(targetKey);
+    const baseline = readJson(target.releaseBundle.bootstrapBaselineFile);
+    validateDeploymentBootstrapBaseline(baseline, targetKey);
+    if (baseline.sourceCommit !== sourceCommit) throw new Error('historical configuration policy is unavailable');
+    paths = baseline.configurationFiles.map((file) => file.path);
+  }
   const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', sourceCommit, '--', ...paths], { cwd: root })
     .toString('utf8').split('\0').filter(Boolean).sort();
   if (tracked.length === 0) throw new Error(`deployment target ${targetKey} has no configuration files at baseline commit`);
