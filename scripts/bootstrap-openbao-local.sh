@@ -32,7 +32,15 @@ readonly ghcr_username='chris-madsen'
 readonly agent_ready="$operator_config/.openbao-agent-render-ready"
 temp_root="$(mktemp -d /tmp/ace-openbao-bootstrap.XXXXXX)"
 readonly temp_root
-trap 'rm -rf -- "$temp_root"; unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path' EXIT
+root_token_generated=0
+cleanup() {
+  if [[ "$root_token_generated" == 1 && -n "${BAO_TOKEN:-}" ]]; then
+    bao token revoke -self >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$temp_root"
+  unset BAO_TOKEN GHCR_READ_PACKAGES_TOKEN ghcr_read_packages_token ACE_GITHUB_APP_KEY_PATH ace_github_app_key_path
+}
+trap cleanup EXIT
 chmod 700 "$temp_root"
 
 if [[ -f "$completion_marker" && ! -L "$completion_marker" ]]; then
@@ -71,12 +79,18 @@ jq -e '.initialized == true and .sealed == false' "$status_file" >/dev/null \
   || { printf '%s\n' 'Initialize OpenBao once and securely retain the returned recovery keys before bootstrap.' >&2; exit 2; }
 
 if [[ -z "${BAO_TOKEN:-}" ]]; then
-  if [[ ! -t 0 ]]; then
-    printf '%s\n' 'Provide BAO_TOKEN for the one-time OpenBao setup; the value is not logged or persisted.' >&2
-    exit 2
+  if [[ "$bootstrap_mode" != initial && -f "$config_dir/recovery-key" && ! -L "$config_dir/recovery-key" ]]; then
+    "$repository_root/scripts/openbao-local-root-token.sh" "$temp_root/root-token"
+    BAO_TOKEN="$(<"$temp_root/root-token")"
+    root_token_generated=1
+  else
+    if [[ ! -t 0 ]]; then
+      printf '%s\n' 'Provide BAO_TOKEN for the initial OpenBao bootstrap through a protected local environment.' >&2
+      exit 2
+    fi
+    read -r -s -p 'OpenBao setup token (initialization only; hidden input): ' BAO_TOKEN
+    printf '\n'
   fi
-  read -r -s -p 'OpenBao setup token (one-time; hidden input): ' BAO_TOKEN
-  printf '\n'
 fi
 [[ -n "$BAO_TOKEN" ]] || { printf '%s\n' 'OpenBao setup token is required.' >&2; exit 2; }
 export BAO_ADDR="$bao_addr" BAO_TOKEN
@@ -198,15 +212,17 @@ if [[ "$bootstrap_mode" == --add-e2e-app-credential || "$bootstrap_mode" == --ro
   write_agent_policy
   bao write auth/approle/role/ace-hermes-routing token_policies=ace-hermes-routing-read token_period=24h token_num_uses=0 secret_id_ttl=0 secret_id_num_uses=0 >/dev/null
   # Update the marker only after the agent has rendered and validated the key.
-  release_template="$(dirname -- "$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)")/ace-openbao-release-app-key.ctmpl"
+  release_template="$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
   [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
+  release_template_json="$(jq -rn --arg path "$release_template" '$path | @json')"
+  release_destination_json="$(jq -rn --arg path "$release_app_key" '$path | @json')"
   sudo -n cat "$config_dir/agent-$operator.hcl" >"$temp_root/agent-$operator.hcl"
   if ! grep -Fq 'ace-openbao-release-app-key.ctmpl' "$temp_root/agent-$operator.hcl"; then
     cat >>"$temp_root/agent-$operator.hcl" <<HCL
 
 template {
-  source = "$(jq -rn --arg path "$release_template" '$path | @json')"
-  destination = "$(jq -rn --arg path "$release_app_key" '$path | @json')"
+  source = $release_template_json
+  destination = $release_destination_json
   perms = "0600"
   error_on_missing_key = true
 }
@@ -347,10 +363,9 @@ else
   sudo -n install -o root -g root -m 600 "$temp_root/secret-id.cred" "$agent_secret_id_credential"
 fi
 
-agent_unit="$(realpath -e /etc/systemd/system/ace-openbao-agent@.service)"
-workspace_template="$(dirname -- "$agent_unit")/ace-openbao-workspace-key.ctmpl"
+workspace_template="$(realpath -e /etc/systemd/system/ace-openbao-workspace-key.ctmpl)"
 [[ -f "$workspace_template" && "$(realpath -e -- "$workspace_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao workspace template is missing or outside the Nix store.' >&2; exit 2; }
-release_template="$(dirname -- "$agent_unit")/ace-openbao-release-app-key.ctmpl"
+release_template="$(realpath -e /etc/systemd/system/ace-openbao-release-app-key.ctmpl)"
 [[ -f "$release_template" && "$(realpath -e -- "$release_template")" == /nix/store/* ]] || { printf '%s\n' 'Pinned OpenBao release App-key template is missing or outside the Nix store.' >&2; exit 2; }
 agent_config="$temp_root/agent-$operator.hcl"
 role_id_path="/run/credentials/ace-openbao-agent@${operator}.service/role-id"

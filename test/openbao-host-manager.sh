@@ -25,7 +25,7 @@ set -euo pipefail
 root="$ACE_OPENBAO_TEST_ROOT"
 printf '%s\n' "$*" >>"$root/systemctl.log"
 case "$*" in
-  *'show --property=Version --value'*) printf '%s\n' 259 ;;
+  *'show --property=Version --value'*) printf '%s\n' "${ACE_OPENBAO_TEST_SYSTEMD_VERSION:-259.5-0ubuntu3.4}" ;;
   *'is-enabled --quiet ace-openbao.service'*) [[ -f "$root/enabled" ]] ;;
   *'is-active --quiet ace-openbao.service'*) [[ -f "$root/active" ]] ;;
   *'is-enabled --quiet ace-openbao-agent@'* ) [[ -f "$root/agent-enabled" ]] ;;
@@ -94,6 +94,11 @@ export ACE_OPENBAO_TEST_NIX_ENV="$test_root/bin/nix-env"
 export ACE_OPENBAO_TEST_OPERATOR=rdpadminuser
 
 bash "$manager" install
+if ACE_OPENBAO_TEST_SYSTEMD_VERSION=249.5-0ubuntu3.4 bash "$manager" install >"$test_root/old-systemd.stdout" 2>"$test_root/old-systemd.stderr"; then
+  printf '%s\n' 'OpenBao accepted a systemd version below the encrypted-credential minimum.' >&2
+  exit 1
+fi
+grep -Fq 'systemd 250 or newer' "$test_root/old-systemd.stderr"
 unit_link="$test_root/etc/systemd/system/ace-openbao.service"
 agent_unit_link="$test_root/etc/systemd/system/ace-openbao-agent@.service"
 profile="$test_root/nix/var/nix/profiles/ace-openbao"
@@ -103,7 +108,10 @@ credential="$test_root/etc/ace/openbao/seal-key.cred"
 [[ -L "$agent_unit_link" && "$(realpath -e -- "$agent_unit_link")" == "$ACE_OPENBAO_TEST_AGENT_UNIT" ]]
 [[ -L "$service_profile" && "$(realpath -e -- "$service_profile")" == "$ACE_OPENBAO_TEST_BUNDLE" ]]
 [[ -f "$credential" && "$(stat -c '%a' "$credential")" == '600' ]]
-! grep -q 'credential' "$credential"
+if grep -q 'credential' "$credential"; then
+  printf '%s\n' 'The static seal credential must not be stored in the Nix store.' >&2
+  exit 1
+fi
 grep -q -- '--with-key=host --name=seal-key' "$test_root/systemd-creds.log"
 
 bash "$manager" install

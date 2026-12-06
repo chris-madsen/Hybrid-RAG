@@ -130,6 +130,8 @@ let
       address = "127.0.0.1:8200"
       cluster_address = "127.0.0.1:8201"
       tls_disable = true
+      # Root-token recovery is enabled only on this loopback listener; the recovery share is root-only on the host.
+      disable_unauthed_generate_root_endpoints = false
     }
 
     seal "static" {
@@ -186,7 +188,7 @@ let
     [Service]
     Type=simple
     User=%i
-    Environment=HOME=%h
+    Environment=HOME=/home/%i
     RuntimeDirectory=ace-openbao-agent-%i
     RuntimeDirectoryMode=0700
     LoadCredentialEncrypted=role-id:/etc/ace/openbao/agent-role-id.cred
@@ -198,7 +200,7 @@ let
     NoNewPrivileges=true
     ProtectSystem=strict
     ProtectHome=read-only
-    ReadWritePaths=%h/.config/ace /run/ace-openbao-agent-%i
+    ReadWritePaths=/home/%i/.config/ace /run/ace-openbao-agent-%i
     PrivateTmp=true
     ProtectKernelTunables=true
     ProtectKernelModules=true

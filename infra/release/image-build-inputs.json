@@ -94,9 +94,7 @@
       ".github/workflows/ace-gitops-images.yml",
       ".gitattributes",
       "nix/pnpm.nix",
-      "nix/riftri-source.nix",
-      "scripts/local-environment-root.sh",
-      "scripts/openbao-host-manager.sh"
+      "nix/riftri-source.nix"
     ]
   },
   "imageExclusions": {
