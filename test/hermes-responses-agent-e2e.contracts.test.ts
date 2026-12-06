@@ -372,10 +372,57 @@ with tempfile.TemporaryDirectory() as temporary:
     def refresh(binary_path, allowed_root, cwd, *, environment):
         refresh_calls.append((binary_path, allowed_root, cwd, environment["CBM_CACHE_DIR"]))
         return "fixture-repo"
+    import copy
+    native_id = native_bootstrap.NATIVE_ID
+    storage = {"CBM_ALLOWED_ROOT": str(checkout), "CBM_CACHE_DIR": str(cache),
+               "CBM_RUNTIME_DIR": str(runtime)}
+    original_config = {
+        "mcp_servers": {native_id: {
+            "command": str(binary), "cwd": str(checkout), "env": storage,
+            "sampling": {"enabled": False}, "elicitation": {"enabled": False},
+            "tools": {"include": sorted(native_bootstrap.READ_TOOLS),
+                      "resources": False, "prompts": False},
+        }},
+        "hooks": {"pre_llm_call": [{
+            "id": native_id, "type": "command",
+            "command": shlex.join([str(binary), "hook-augment", "--dialect", "hermes"]),
+        }]},
+    }
+    effective = copy.deepcopy(original_config)
+    config_module = types.ModuleType("hermes_cli.config")
+    config_module.load_config_readonly = lambda: effective
     bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
-        verify_profile=lambda path: path, refresh_workspace=refresh)
-    with patch.object(activation_module, "_load_native_bootstrap", return_value=bootstrap):
+        verify_profile=lambda path: path, refresh_workspace=refresh,
+        verify_native_profile_binding=native_bootstrap.verify_native_profile_binding)
+    with patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"),
+                                 "hermes_cli.config": config_module}), patch.object(
+            activation_module, "_load_native_bootstrap", return_value=bootstrap):
         assert activation_module._activate(args) == initial_receipt
+        assert refresh_calls == [(binary, checkout, checkout, str(cache))]
+        assert effective == original_config
+        for change in ("missing server", "wrong cache", "missing hook", "disabled server",
+                       "wrong server args", "wrong hook type"):
+            effective = copy.deepcopy(original_config)
+            server = effective["mcp_servers"][native_id]
+            if change == "missing server":
+                effective["mcp_servers"].clear()
+            elif change == "wrong cache":
+                server["env"]["CBM_CACHE_DIR"] = str(root / "wrong-cache")
+            elif change == "disabled server":
+                server["enabled"] = False
+            elif change == "wrong server args":
+                server["args"] = ["--version"]
+            elif change == "wrong hook type":
+                effective["hooks"]["pre_llm_call"][0]["type"] = "invalid"
+            else:
+                effective["hooks"]["pre_llm_call"].clear()
+            try:
+                activation_module._activate(args)
+            except RuntimeError as error:
+                assert "binding changed" in str(error), error
+            else:
+                raise AssertionError("resume accepted changed native binding: " + change)
+            assert len(refresh_calls) == 1, "invalid profile refreshed the index"
     assert refresh_calls == [(binary, checkout, checkout, str(cache))]
     assert receipt_path.read_bytes() == receipt_bytes
     assert source_file.read_text() == "def unsaved_symbol(): pass\n"
