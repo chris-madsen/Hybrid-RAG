@@ -254,6 +254,28 @@ class HermesCodexOAuth(Hermes):
             raise RuntimeError("Native CBM binary version or digest does not match the Harbor job")
         return binary, activation, bootstrap
 
+    async def _native_runtime_program(
+        self, environment: BaseEnvironment, env: dict[str, str], program: str, args: list[str],
+    ) -> str:
+        # The pinned POSIX Hermes launcher is a shell wrapper, not a Python
+        # entry point. Ask Hermes for its installation-bound command (including
+        # native bootstrap and dependency generation selection). Its CLI
+        # exposes a module entry, so replace only that exact terminal expression
+        # with our trusted external-file/read-only diagnostic entry.
+        resolved = await self.exec_as_agent(
+            environment,
+            command='export PATH="$HOME/.local/bin:$PATH"; hermes --print-runtime-command',
+            env=env, timeout_sec=30,
+        )
+        argv = json.loads(resolved.stdout)
+        entry = "runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)"
+        if (not isinstance(argv, list) or len(argv) != 4
+                or not all(isinstance(value, str) for value in argv)
+                or not Path(argv[0]).is_absolute() or argv[1:3] != ["-I", "-c"]
+                or not argv[3].endswith(entry)):
+            raise RuntimeError("Unrecognized pinned Hermes runtime command")
+        return shlex.join([*argv[:3], argv[3][:-len(entry)] + program, *args])
+
     async def _activate_native_cbm(
         self, environment: BaseEnvironment, agent_environment: dict[str, str],
     ) -> dict[str, str]:
@@ -288,32 +310,26 @@ class HermesCodexOAuth(Hermes):
                 env=agent_environment,
                 timeout_sec=10,
             )
-        command = (
-            'set -eu; launcher=$(readlink -f "$(command -v hermes)"); '
-            'shebang=$(sed -n "1{s/^#!//;p;}" "$launcher"); '
-            '[ -n "$shebang" ] || { printf "%s\\n" "Hermes Python interpreter is unavailable" >&2; exit 2; }; '
-            'set -f; set -- $shebang; '
-            f'"$@" {remote_activation} --binary {remote_binary} --profile /tmp/hermes '
-            '--cache /tmp/cbm-cache --runtime /tmp/cbm-run '
-            f'--workspace-root {shlex.quote(config["workspace_root"])} '
-            f'--project-name {shlex.quote(config["project_name"])} '
-            f'--source-commit {config["source_commit"]} '
-            f'--representative-symbol {shlex.quote(config["representative_symbol"])} '
-            f'--expected-version {config["version"]} '
-            f'--expected-binary-sha256 {config["binary_sha256"]}'
-            + (" --resume" if self._resume else "")
+        native_env = {
+            **agent_environment,
+            "CBM_ALLOWED_ROOT": config["workspace_root"],
+            "CBM_CACHE_DIR": "/tmp/cbm-cache",
+            "CBM_RUNTIME_DIR": "/tmp/cbm-run",
+        }
+        args = [
+            remote_activation, "--binary", remote_binary, "--profile", "/tmp/hermes",
+            "--cache", "/tmp/cbm-cache", "--runtime", "/tmp/cbm-run",
+            "--workspace-root", config["workspace_root"], "--project-name", config["project_name"],
+            "--source-commit", config["source_commit"], "--representative-symbol", config["representative_symbol"],
+            "--expected-version", config["version"], "--expected-binary-sha256", config["binary_sha256"],
+        ]
+        if self._resume:
+            args.append("--resume")
+        command = await self._native_runtime_program(
+            environment, native_env,
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')", args,
         )
-        await self.exec_as_agent(
-            environment,
-            command=command,
-            env={
-                **agent_environment,
-                "CBM_ALLOWED_ROOT": config["workspace_root"],
-                "CBM_CACHE_DIR": "/tmp/cbm-cache",
-                "CBM_RUNTIME_DIR": "/tmp/cbm-run",
-            },
-            timeout_sec=600,
-        )
+        await self.exec_as_agent(environment, command=command, env=native_env, timeout_sec=600)
         receipt_result = await self.exec_as_agent(
             environment,
             command="cat /logs/agent/cbm-native-activation.json",
@@ -539,7 +555,7 @@ class HermesCodexOAuth(Hermes):
         # native compression). Keep stderr separate until the session export has
         # its own identity, rather than parsing model text on stdout.
         run_cmd = (
-            'rm -f /logs/agent/hermes-session.jsonl /tmp/hermes/harbor-turn.stderr && '
+            'rm -f /logs/agent/hermes-session.jsonl /logs/agent/hermes-auxiliary-usage.json /tmp/hermes/harbor-turn.stderr && '
             f"{cli_parts[0]} && {' '.join(cli_parts[1:])} > /logs/agent/hermes.txt "
             '2> /tmp/hermes/harbor-turn.stderr; status=$?; '
             'cat /tmp/hermes/harbor-turn.stderr >> /logs/agent/hermes.txt; '
@@ -612,3 +628,46 @@ class HermesCodexOAuth(Hermes):
             )
             return
         self._native_session_id = session_id
+        await self._archive_auxiliary_usage(environment, env, session_id)
+
+    async def _archive_auxiliary_usage(
+        self, environment: BaseEnvironment, env: dict[str, str], session_id: str,
+    ) -> None:
+        # Native oneshot uses this same lineage-aware SessionDB API. Keep the
+        # quiet chat surface unchanged; this is a cumulative post-run snapshot,
+        # not a per-turn delta or a complete provider/child-session ledger.
+        program = """
+import hashlib, json, os, re, sys
+from pathlib import Path
+from hermes_state import SessionDB
+sid = sys.argv[1]
+db = SessionDB(read_only=True)
+try:
+    if db.get_session(sid) is None:
+        raise RuntimeError("native session unavailable")
+    by_task = db.auxiliary_usage_by_task(sid)
+finally:
+    db.close()
+fields = ("api_calls", "input_tokens", "output_tokens", "cache_read_tokens",
+          "cache_write_tokens", "reasoning_tokens", "estimated_cost_usd")
+rows = [{ "task": task, **{key: counters.get(key) for key in fields} }
+        for task, counters in sorted(by_task.items())]
+if any(not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", row["task"]) for row in rows):
+    raise RuntimeError("unexpected auxiliary task identity")
+path = Path("/logs/agent/hermes-auxiliary-usage.json")
+temp = path.with_suffix(".tmp")
+os.umask(0o077)
+temp.write_text(json.dumps({
+    "schemaVersion": 1, "scope": "native-compression-lineage-cumulative",
+    "sessionIdSha256": hashlib.sha256(sid.encode("utf-8")).hexdigest(),
+    "byTask": rows,
+}, allow_nan=False) + "\\n", encoding="utf-8")
+temp.replace(path)
+"""
+        try:
+            command = await self._native_runtime_program(environment, env, f"exec({program!r})", [session_id])
+            await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
+        except Exception:
+            # Telemetry is optional in local R&D. A native DB or launcher error
+            # must not replace the completed agent's result or resume identity.
+            return
