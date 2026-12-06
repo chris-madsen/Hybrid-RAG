@@ -5,6 +5,8 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readNativeAdmissionAudit } from '../src/adapters/harbor-four-arm-trial-evidence.js';
+import { observeNativeAttemptUsage } from '../src/adapters/harbor-feedback-trial-evidence.js';
+import type { NativeResponsesStreamReceipt } from '../src/domain/native-responses-stream-receipt.js';
 import { summarizeHermesSessionExport, observeNativeToolVisibility } from '../scripts/real-provider-evidence.mjs';
 import type { NativeAdmissionAudit, NativeAdmissionAttemptObservation } from '../src/adapters/harbor-four-arm-trial-evidence.js';
 
@@ -118,4 +120,46 @@ test('historical audit is not a native-mode marker; mixed and unbound journals a
     const unknown = await readNativeAdmissionAudit(root);
     assert.equal(unknown?.status, 'UNKNOWN');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('native attempt usage is coverage diagnostic, not logical request or session accounting', () => {
+  const first = attempt('root', 'a');
+  const retry = { ...attempt('root', 'b'), requestId: first.requestId };
+  const child = attempt('child', 'c');
+  const missing = attempt('root', 'd');
+  const receipt = (item: NativeAdmissionAttemptObservation, overrides: Partial<NativeResponsesStreamReceipt> = {}): NativeResponsesStreamReceipt => ({
+    evidenceStatus: 'NOT_CERTIFIED', trustLimitation: 'unsigned_local_summary', streamStatus: 'completed',
+    requestId: item.requestId, attemptId: item.attemptId, sourceCommit: 'a'.repeat(40),
+    bifrostCommit: 'b'.repeat(40), aceRuntimeSha256: hash('ace'), bifrostPluginSha256: hash('plugin'),
+    pluginOrderSha256: hash('order'), provider: item.provider, model: item.model,
+    destinationSha256: item.destinationSha256, finalWireBodySha256: item.bodySha256,
+    serializedRequestSha256: item.bodySha256, eventCount: 0, eventSequence: [], reasonCodes: [],
+    usage: { status: 'observed', inputTokens: 100, outputTokens: 20, totalTokens: 120,
+      cachedInputTokens: 80, reasoningOutputTokens: 5 }, ...overrides,
+  });
+  const observed = audit([first, retry, child, missing]);
+  const result = observeNativeAttemptUsage(observed, [
+    receipt(first), receipt(retry, { streamStatus: 'failed' }), receipt(child),
+  ]);
+  assert.equal(result.matchedReceiptAttempts, 3);
+  assert.equal(result.allowedAttemptsWithoutMatchedReceipt, 1);
+  assert.equal(result.matchedNonCompletedAttempts, 1);
+  assert.equal(result.providerCompleteness, 'unknown');
+  assert.deepEqual(result.matchedReceiptUsage, { inputTokens: 300, outputTokens: 60, totalTokens: 360,
+    cachedInputTokens: 240, reasoningOutputTokens: 15 });
+  const partial = observeNativeAttemptUsage(observed, [
+    receipt(first), receipt(first), // Duplicate must not be summed.
+    receipt(retry, { usage: { status: 'unknown', reason: 'usage_not_reported' } }),
+    receipt(child, { finalWireBodySha256: hash('different') }),
+  ]);
+  assert.equal(partial.matchedReceiptAttempts, 1);
+  assert.equal(partial.ambiguousReceiptAttempts, 1);
+  assert.equal(partial.receiptAttemptsNotMatched, 2);
+  assert.equal(partial.allowedAttemptsWithoutMatchedReceipt, 3);
+  assert.equal(partial.matchedAttemptsWithInputAndOutput, 0);
+  assert.equal(partial.matchedReceiptUsage.totalTokens, null);
+  const noAudit = observeNativeAttemptUsage(undefined, [receipt(first)]);
+  assert.equal(noAudit.allowedAuthorizationAttempts, null);
+  assert.equal(noAudit.receiptAttemptsNotMatched, 1);
+  assert.equal(noAudit.matchedReceiptUsage.totalTokens, null);
 });

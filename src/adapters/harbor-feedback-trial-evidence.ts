@@ -3,6 +3,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import {
   readHarborFourArmTrialDirectories,
   readHarborFourArmTrialObservations,
+  type NativeAdmissionAudit,
 } from './harbor-four-arm-trial-evidence.js';
 import type { HarborFourArmTrialObservation } from '../domain/harbor-four-arm-evidence.js';
 import type { FeedbackQuality, FeedbackTaskIdentity, FeedbackTaskManifest } from '../domain/feedback-loop-experiment.js';
@@ -105,6 +106,62 @@ const readStreamReceipts = async (path: string): Promise<readonly NativeResponse
     receipts.push(checked.value);
   }
   return receipts;
+};
+
+/**
+ * Compare the existing unsigned stream receipts with the native authorization
+ * journal. One logical request can have several physical attempts. This is
+ * diagnostic coverage, not proof that all authorized attempts were sent or
+ * that every provider charge was observed.
+ */
+export const observeNativeAttemptUsage = (
+  audit: NativeAdmissionAudit | undefined,
+  receipts: readonly NativeResponsesStreamReceipt[],
+) => {
+  const visible = audit?.status === 'DIAGNOSTIC_ONLY' ? audit.allowedVisibleAttempts : [];
+  const allowed = audit?.status === 'DIAGNOSTIC_ONLY' ? audit.allowedAuthorizationAttempts : null;
+  const byAttempt = new Map<string, NativeResponsesStreamReceipt[]>();
+  for (const receipt of receipts) {
+    const group = byAttempt.get(receipt.attemptId) ?? [];
+    group.push(receipt);
+    byAttempt.set(receipt.attemptId, group);
+  }
+  const matched: NativeResponsesStreamReceipt[] = [];
+  for (const attempt of visible) {
+    const group = byAttempt.get(attempt.attemptId);
+    if (group?.length !== 1) continue; // Ambiguous replay must not double count.
+    const receipt = group[0]!;
+    if (receipt.requestId !== attempt.requestId || receipt.finalWireBodySha256 !== attempt.bodySha256
+      || receipt.provider !== attempt.provider || receipt.model !== attempt.model
+      || receipt.destinationSha256 !== attempt.destinationSha256) continue;
+    matched.push(receipt);
+  }
+  const sum = (field: 'inputTokens' | 'outputTokens' | 'totalTokens' | 'cachedInputTokens' | 'reasoningOutputTokens'): number | null => {
+    if (matched.length === 0) return null;
+    let total = 0;
+    for (const receipt of matched) {
+      const value = receipt.usage.status === 'observed' ? receipt.usage[field] : null;
+      if (value === undefined || value === null || !Number.isSafeInteger(total + value)) return null;
+      total += value;
+    }
+    return total;
+  };
+  return {
+    evidenceStatus: 'DIAGNOSTIC_ONLY' as const,
+    providerCompleteness: 'unknown' as const,
+    allowedAuthorizationAttempts: allowed,
+    matchedReceiptAttempts: matched.length,
+    allowedAttemptsWithoutMatchedReceipt: allowed === null ? null : allowed - matched.length,
+    receiptAttemptsNotMatched: byAttempt.size - matched.length,
+    ambiguousReceiptAttempts: [...byAttempt.values()].filter((group) => group.length > 1).length,
+    matchedAttemptsWithInputAndOutput: matched.filter((receipt) => receipt.usage.status === 'observed'
+      && receipt.usage.inputTokens !== null && receipt.usage.outputTokens !== null).length,
+    matchedNonCompletedAttempts: matched.filter((receipt) => receipt.streamStatus !== 'completed').length,
+    matchedReceiptUsage: {
+      inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens'), totalTokens: sum('totalTokens'),
+      cachedInputTokens: sum('cachedInputTokens'), reasoningOutputTokens: sum('reasoningOutputTokens'),
+    },
+  };
 };
 
 /**
