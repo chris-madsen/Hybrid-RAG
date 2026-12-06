@@ -783,6 +783,53 @@ export const validateDeploymentBundle = (bundle) => {
   return true;
 };
 
+// Flux helm-controller v1.7.1 retains the OCI digest in both the last
+// attempted revision and the deployed release history. A Ready source alone
+// cannot prove that each consumer has reconciled that artifact.
+export const observeOciChartBinding = ({ name, sourceName, releases }, repositories, helmReleases) => {
+  const sources = repositories.filter((entry) => entry.kind === 'OCIRepository'
+    && entry.metadata?.name === sourceName && entry.metadata?.namespace === 'flux-system');
+  if (sources.length !== 1) throw new Error('OCI chart source is missing or ambiguous: ' + sourceName);
+  const repository = sources[0];
+  const version = repository.metadata.annotations?.['ace.local/chart-version'];
+  const digest = repository.spec?.ref?.digest;
+  const artifactRevision = repository.status?.artifact?.revision;
+  if (typeof version !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version)
+    || typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(digest)
+    || artifactRevision !== digest || typeof repository.spec?.url !== 'string') {
+    throw new Error('OCI chart digest or version is not ready: ' + name);
+  }
+  const currentReady = (resource) => Number.isSafeInteger(resource.metadata?.generation)
+    && resource.status?.observedGeneration === resource.metadata.generation
+    && resource.status?.conditions?.some((condition) => condition.type === 'Ready'
+      && condition.status === 'True' && condition.observedGeneration === resource.metadata.generation) === true;
+  if (!currentReady(repository)) throw new Error('OCI chart source has not reconciled its current generation: ' + name);
+  const boundReleases = releases.map((releaseName) => {
+    const namespace = releaseName === 'external-secrets' ? 'external-secrets' : 'ace-local';
+    const matches = helmReleases.filter((release) => release.metadata?.name === releaseName
+      && release.metadata?.namespace === namespace);
+    if (matches.length !== 1) throw new Error('HelmRelease chart binding is missing or ambiguous: ' + releaseName);
+    const release = matches[0];
+    const chart = release.spec?.chartRef;
+    if (chart?.kind !== 'OCIRepository' || chart.name !== sourceName || chart.namespace !== 'flux-system') {
+      throw new Error('HelmRelease does not use the pinned OCI source: ' + releaseName);
+    }
+    const status = release.status;
+    const attempted = status?.lastAttemptedRevision;
+    const deployed = status?.history?.filter((item) => item.status === 'deployed') ?? [];
+    if (!currentReady(release) || status.lastAttemptedGeneration !== release.metadata.generation
+      || status.lastAttemptedRevisionDigest !== digest
+      || typeof attempted !== 'string' || attempted.split('+')[0] !== version
+      || deployed.length !== 1 || deployed[0].ociDigest !== digest
+      || deployed[0].chartVersion !== attempted) {
+      throw new Error('HelmRelease has not deployed the pinned OCI artifact: ' + releaseName);
+    }
+    return { name: releaseName, namespace, revision: attempted, digest: deployed[0].ociDigest };
+  });
+  return { name, sourceName, version, reference: repository.spec.url + '@' + digest,
+    artifactRevision, boundReleases };
+};
+
 const requireReadyNames = (entries, names, description) => {
   if (!Array.isArray(entries)) throw new TypeError(`${description} snapshot must be an array`);
   const readyNames = new Set(entries.filter((entry) => entry?.ready === true && typeof entry.name === 'string').map((entry) => entry.name));

@@ -22,6 +22,7 @@ import {
   validateDeploymentBundle,
   validateDeploymentBootstrapBaseline,
   validateDeployedBundleSnapshot,
+  observeOciChartBinding,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
 
@@ -316,4 +317,39 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'ace' ? { ...item, repoDigests: [] } : item) }), /containerd image digest mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, gitopsConfigSha256: '0'.repeat(64) }), /GitOps configuration digest mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, platform: { ...snapshot.platform, nixFlakeLockSha256: '0'.repeat(64) } }), /target platform version mismatch/u);
+});
+
+test('OCI chart evidence requires every namespaced HelmRelease to have deployed the exact digest', () => {
+  const chartDigest = digest('c');
+  const binding = { name: 'app-template', sourceName: 'app-template', releases: ['ace-local-state', 'falkordb'] };
+  const ready = { observedGeneration: 2, conditions: [{ type: 'Ready', status: 'True', observedGeneration: 2 }] };
+  const source = { kind: 'OCIRepository', metadata: { name: 'app-template', namespace: 'flux-system', generation: 2,
+    annotations: { 'ace.local/chart-version': '4.5.0' } },
+    spec: { url: 'oci://ghcr.io/bjw-s-labs/helm/app-template', ref: { digest: chartDigest } },
+    status: { ...ready, artifact: { revision: chartDigest } } };
+  const revision = '4.5.0+cccccccccccc';
+  const releases = binding.releases.map((name) => ({
+    metadata: { name, namespace: 'ace-local', generation: 2 },
+    spec: { chartRef: { kind: 'OCIRepository', name: 'app-template', namespace: 'flux-system' } },
+    status: { ...ready, lastAttemptedGeneration: 2, lastAttemptedRevision: revision,
+      lastAttemptedRevisionDigest: chartDigest, history: [{ status: 'deployed', chartVersion: revision, ociDigest: chartDigest }] },
+  }));
+  assert.equal(observeOciChartBinding(binding, [source], releases).boundReleases.length, 2);
+  for (const mutate of [
+    (release) => { delete release.status.lastAttemptedRevision; },
+    (release) => { release.status.lastAttemptedRevisionDigest = digest('d'); },
+    (release) => { release.status.history[0].ociDigest = digest('d'); },
+    (release) => { release.status.observedGeneration = 1; },
+    (release) => { release.status.history[0].status = 'superseded'; },
+  ]) {
+    const changed = structuredClone(releases);
+    mutate(changed[1]);
+    assert.throws(() => observeOciChartBinding(binding, [source], changed), /has not deployed the pinned OCI artifact/u);
+  }
+  const wrongNamespace = structuredClone(releases);
+  wrongNamespace[1].metadata.namespace = 'other';
+  assert.throws(() => observeOciChartBinding(binding, [source], wrongNamespace), /binding is missing or ambiguous/u);
+  const staleSource = structuredClone(source);
+  staleSource.status.observedGeneration = 1;
+  assert.throws(() => observeOciChartBinding(binding, [staleSource], releases), /not reconciled its current generation/u);
 });
