@@ -159,6 +159,7 @@ export const recordDeploymentE2ePass = (state, version) => {
   validateReleaseState(state);
   parseVersion(version);
   if (state.activeVersion !== version) throw new Error('E2E result does not match the active deployment version');
+  if (state.failedVersions.includes(version)) throw new Error('failed deployment version cannot become stable; promote a new bundle');
   return { ...state, stableVersion: version };
 };
 
@@ -183,7 +184,9 @@ export const rollbackStateToStable = (state, failedVersion) => {
   if (state.activeVersion !== failedVersion || !state.failedVersions.includes(failedVersion)) {
     throw new Error('rollback requires the active failed deployment version');
   }
-  if (state.stableVersion === null) throw new Error('no stable deployment version exists; refusing an unverified rollback');
+  if (state.stableVersion === null || state.failedVersions.includes(state.stableVersion)) {
+    throw new Error('no stable deployment version exists that has not failed; refusing an unverified rollback');
+  }
   return { ...state, activeVersion: state.stableVersion };
 };
 

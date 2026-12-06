@@ -99,6 +99,9 @@ test('release state advances stable only on E2E pass and never reuses a failed c
   const failed = recordDeploymentE2eFailure(candidate.state, candidate.version, { ace: sha('c') });
   assert.deepEqual(failed.failedVersions, ['0.23.44']);
   assert.deepEqual(failed.rejectedSources, { ace: sha('c') });
+  assert.throws(() => recordDeploymentE2ePass(failed, candidate.version), /failed deployment version cannot become stable/u);
+  const failedStable = recordDeploymentE2eFailure(baseline, baseline.activeVersion);
+  assert.throws(() => rollbackStateToStable(failedStable, baseline.activeVersion), /no stable deployment version exists/u);
   const rolledBack = rollbackStateToStable(failed, '0.23.44');
   assert.equal(rolledBack.activeVersion, '0.23.43');
   assert.equal(rolledBack.highestAssignedVersion, '0.23.44');

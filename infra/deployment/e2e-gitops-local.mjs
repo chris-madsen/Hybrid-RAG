@@ -320,9 +320,9 @@ const main = async () => {
   const failedSources = Object.fromEntries(bundle.images.filter((image) => bundle.selectedImages.includes(image.name)).map((image) => [image.name, image.sourceSha]));
   const failedState = recordDeploymentE2eFailure(state, version, failedSources);
   const result = { schemaVersion: 1, result: 'failed', version, sourceMainSha: bundle.sourceMainSha, gitopsConfigSha256: bundle.gitopsConfigSha256, startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), suite, failure: e2eFailure.message, failedSources, ...(observedBefore === undefined ? {} : { observedBefore }), ...(observedAfter === undefined ? {} : { observedAfter }) };
-  if (failedState.stableVersion === null) {
+  if (failedState.stableVersion === null || failedState.failedVersions.includes(failedState.stableVersion)) {
     await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha });
-    fail(`E2E failed and no stable bundle exists; recorded failure without changing workloads: ${e2eFailure.message}`);
+    fail(`E2E failed and no eligible stable bundle exists; recorded failure without changing workloads: ${e2eFailure.message}`);
   }
   const rollback = await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha, rollback: true });
   const stableBundle = JSON.parse(readFileSync(resolve(root, target.releaseBundle.manifestDirectory, `${failedState.stableVersion}.json`), 'utf8'));
