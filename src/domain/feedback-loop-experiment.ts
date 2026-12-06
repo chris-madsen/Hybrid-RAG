@@ -56,8 +56,8 @@ export interface FeedbackExperimentManifest {
     readonly digest: string;
   }[];
   readonly agentAdapterSha256: string;
-  readonly aceContextBridgeSha256: string;
-  readonly contextPluginSha256: string;
+  readonly aceContextBridgeSha256?: string;
+  readonly contextPluginSha256?: string;
   readonly aceRuntimeBundleSha256?: string;
   readonly seed: string | 'unknown';
   readonly mode: FeedbackMode;
@@ -424,6 +424,8 @@ export const validateFeedbackExperimentManifest = (value: unknown): Result<Feedb
   const effort = root.reasoningEffort;
   const seed = root.seed;
   const imageDigest = root.imageDigest;
+  const aceContextBridgeSha256 = root.aceContextBridgeSha256;
+  const contextPluginSha256 = root.contextPluginSha256;
   const taskImagesValue = root.taskImages;
   const taskImages: { readonly reference: string; readonly digest: string }[] = [];
   if (taskImagesValue !== undefined) {
@@ -455,6 +457,12 @@ export const validateFeedbackExperimentManifest = (value: unknown): Result<Feedb
   if (imageDigest !== undefined && !hasSingleImage) {
     return invalid('experiment_manifest.imageDigest', 'imageDigest must be a Docker sha256 digest');
   }
+  if (aceContextBridgeSha256 !== undefined && !sha256Hex(aceContextBridgeSha256)) {
+    return invalid('experiment_manifest.aceContextBridgeSha256', 'ACE context bridge digest must be a SHA-256 digest when supplied');
+  }
+  if (contextPluginSha256 !== undefined && !sha256Hex(contextPluginSha256)) {
+    return invalid('experiment_manifest.contextPluginSha256', 'context plugin digest must be a SHA-256 digest when supplied');
+  }
   if (root.aceRuntimeBundleSha256 !== undefined && !sha256Hex(root.aceRuntimeBundleSha256)) {
     return invalid('experiment_manifest.aceRuntimeBundleSha256', 'ACE runtime bundle must be a SHA-256 digest');
   }
@@ -465,7 +473,7 @@ export const validateFeedbackExperimentManifest = (value: unknown): Result<Feedb
     || root.agent !== 'hermes' || !nonEmpty(root.agentVersion)
     || !sha256Hex(root.taskManifestSha256) || !nonEmpty(root.model) || !root.model.startsWith('openai-codex/')
     || !isFeedbackReasoningEffort(effort) || !nonEmpty(root.harborVersion)
-    || !sha256Hex(root.agentAdapterSha256) || !sha256Hex(root.aceContextBridgeSha256) || !sha256Hex(root.contextPluginSha256)
+    || !sha256Hex(root.agentAdapterSha256)
     || !(seed === 'unknown' || nonEmpty(seed))
     || (root.mode !== 'cold' && root.mode !== 'warm') || root.nConcurrentTrials !== 1 || root.nAttempts !== 1
     || !nonEmpty(root.authenticationRoute)) {
@@ -488,8 +496,8 @@ export const validateFeedbackExperimentManifest = (value: unknown): Result<Feedb
     ...(hasSingleImage ? { imageDigest } : {}),
     taskImages,
     agentAdapterSha256: root.agentAdapterSha256,
-    aceContextBridgeSha256: root.aceContextBridgeSha256,
-    contextPluginSha256: root.contextPluginSha256,
+    ...(aceContextBridgeSha256 === undefined ? {} : { aceContextBridgeSha256 }),
+    ...(contextPluginSha256 === undefined ? {} : { contextPluginSha256 }),
     ...(root.aceRuntimeBundleSha256 === undefined ? {} : { aceRuntimeBundleSha256: root.aceRuntimeBundleSha256 }),
     seed,
     mode: root.mode,
