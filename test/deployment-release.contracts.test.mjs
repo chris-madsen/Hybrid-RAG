@@ -234,6 +234,7 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
   assert.doesNotMatch(readinessProbe, /address:/u);
   assert.ok(externalSecretsValues.includes('    strategy:\n      type: RollingUpdate\n      rollingUpdate:\n        maxSurge: 0\n        maxUnavailable: 1'), 'host-networked controller rollout must release its host ports before replacement');
+  assert.equal((externalSecretsValues.match(/^[ \t]*rollingUpdate:/gmu) ?? []).length, 1, 'External Secrets must declare one valid rollingUpdate strategy');
   assert.deepEqual(bundle.charts.find((chart) => chart.name === 'bifrost'), { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: 'oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86' });
   assert.deepEqual(bundle.charts.find((chart) => chart.name === 'app-template'), { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: 'oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822' });
   const chartSources = readFileSync('infra/k8s/flux/clusters/local-k3s/sources.yaml', 'utf8');
