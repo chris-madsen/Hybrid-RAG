@@ -462,7 +462,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         observations.append(observe("branch_switch_back"))
 
         # Separate experiment: never call refresh/index in the observation
-        # window. The connected native MCP session owns this checkout's watch.
+        # window. The connected native client owns this checkout's watch.
         # Record the immediate and eventual graph answers, not just watch flags.
         watched = observe("watcher_before_edit")
         watch = watched["watch"]
