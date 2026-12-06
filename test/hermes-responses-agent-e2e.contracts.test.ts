@@ -257,6 +257,11 @@ async def exercise_native_activation_layout():
         uploads[target] = source
     async def execute(environment, command, **kwargs):
         commands.append(command)
+        if "hermes --print-runtime-command" in command:
+            return types.SimpleNamespace(stdout=json.dumps([
+                str(Path(shutil.which("python3") or sys.executable).resolve()), "-I", "-c",
+                "import os, sys, runpy; runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)",
+            ]))
         if command.startswith("cat "):
             return types.SimpleNamespace(stdout=json.dumps({
                 "schemaVersion": 1, "status": "READY", "integration": "upstream-native-hermes",
@@ -296,9 +301,33 @@ async def exercise_native_activation_layout():
     agent._resume = True
     resumed = await agent._activate_native_cbm(None, {})
     assert not uploads
-    assert len(commands) == 2 and "--resume" in commands[0] and commands[1].startswith("cat "), commands
+    assert len(commands) == 3 and "--print-runtime-command" in commands[0]
+    assert "--resume" in commands[1] and commands[2].startswith("cat "), commands
     assert resumed["CBM_CACHE_DIR"] == "/tmp/cbm-cache"
 asyncio.run(exercise_native_activation_layout())
+
+# Execute the actual resolved command with an external path and arguments.
+# The fixture models the pinned native command shape, not a native installation.
+import subprocess
+import shlex
+async def exercise_runtime_program():
+    runner = module.HermesCodexOAuth()
+    async def resolve_runtime(environment, command, **kwargs):
+        assert "hermes --print-runtime-command" in command
+        return types.SimpleNamespace(stdout=json.dumps([
+            str(Path(shutil.which("python3") or sys.executable).resolve()), "-I", "-c",
+            "import os, sys, runpy; runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)",
+        ]))
+    runner.exec_as_agent = resolve_runtime
+    with tempfile.TemporaryDirectory() as temporary:
+        helper = Path(temporary) / "external helper.py"
+        helper.write_text("import json, sys; print(json.dumps(sys.argv))")
+        command = await runner._native_runtime_program(None, {},
+            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')",
+            [str(helper), "value with spaces", "literal; dollar $"])
+        result = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True)
+        assert json.loads(result.stdout) == [str(helper), "value with spaces", "literal; dollar $"]
+asyncio.run(exercise_runtime_program())
 
 # Real Git state with an edited/removed representative symbol. Stub only the
 # native CBM process boundary; the original checkout assertion runs unchanged.
@@ -519,8 +548,13 @@ async def exercise_exact_export(footer, rows, expected):
         assert command == "rm -f /logs/agent/hermes-session.jsonl", command
         return types.SimpleNamespace(stdout="")
     runner.exec_as_agent = execute
+    auxiliary_sessions = []
+    async def archive(environment, env, session_id):
+        auxiliary_sessions.append(session_id)
+    runner._archive_auxiliary_usage = archive
     await runner._export_session(None)
     assert runner._native_session_id == expected
+    assert auxiliary_sessions == ([expected] if expected is not None else [])
     assert "rm -f /logs/agent/hermes-session.jsonl" in commands[0]
     if expected is not None:
         assert len(commands) == 2, commands
@@ -833,6 +867,12 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
         })}\n`);
         await writeFile(join(trial, 'agent', 'ace-final-wire-evidence.jsonl'), `${JSON.stringify(signedFinalWire.envelope)}\n`);
         await writeFile(join(trial, 'agent', 'hermes-session.jsonl'), sessionExport());
+        await writeFile(join(trial, 'agent', 'hermes-auxiliary-usage.json'), JSON.stringify({
+          schemaVersion: 1, scope: 'native-compression-lineage-cumulative',
+          sessionIdSha256: createHash('sha256').update('private-session-id').digest('hex'),
+          byTask: [{ task: 'compression', api_calls: 2, input_tokens: 100, output_tokens: 20,
+            cache_read_tokens: 0, reasoning_tokens: 5, estimated_cost_usd: 0, private: 'do not retain' }],
+        }));
         await writeFile(join(trial, 'agent', 'hermes.txt'), 'private transcript log');
       }
     };
@@ -904,7 +944,16 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
     assert.equal(metrics.rows[0]?.aceCalled, true);
     assert.equal(metrics.rows[0]?.aceCorrelation, 'UNKNOWN');
 
+    const auxiliarySummary = await readFile(join(outputRoot, 'hermes-session-usage.json'), 'utf8');
+    const usageTrials = JSON.parse(auxiliarySummary) as { trials: { arm: string; hermesAuxiliaryUsage: unknown }[] };
+    assert.equal(usageTrials.trials.find((trial) => trial.arm === 'native')?.hermesAuxiliaryUsage, null);
+    const aux = usageTrials.trials.find((trial) => trial.arm === 'ace_optional')?.hermesAuxiliaryUsage;
+    assert.ok(aux);
+    assert.match(JSON.stringify(aux), /"cacheReadTokens":0/u);
+    assert.match(JSON.stringify(aux), /"cacheWriteTokens":null/u);
+    assert.doesNotMatch(auxiliarySummary, /do not retain|private-session-id/u);
     const copiedAgentDirectory = join(outputRoot, 'raw-agent-ace', Buffer.from('task-1').toString('base64url'), 'agent');
+    await assert.rejects(readFile(join(copiedAgentDirectory, 'hermes-auxiliary-usage.json')));
     await assert.rejects(readFile(join(copiedAgentDirectory, 'hermes-session.jsonl')));
     await assert.rejects(readFile(join(copiedAgentDirectory, 'hermes.txt')));
     await assert.rejects(readFile(join(copiedAgentDirectory, 'ace-responses-projection.jsonl')));

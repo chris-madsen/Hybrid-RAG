@@ -33,6 +33,7 @@ const nonEmpty = (value: unknown): value is string => typeof value === 'string' 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const privateAgentArtifactBasenames = new Set([
   'hermes-session.jsonl',
+  'hermes-auxiliary-usage.json',
   'hermes.txt',
   'ace-responses-projection.jsonl',
   'hermes-context-receipts.jsonl',
@@ -142,6 +143,36 @@ const hermesSessionSummaryFor = async (
     return summarizeHermesSessionExport(await readFile(matches[0]!));
   } catch {
     return undefined;
+  }
+};
+
+const auxiliaryUsageFor = async (directory: string, sessionIdSha256: string | undefined) => {
+  if (sessionIdSha256 === undefined) return null;
+  try {
+    const bytes = await readFile(join(directory, 'agent', 'hermes-auxiliary-usage.json'));
+    const record = object(JSON.parse(bytes.toString('utf8')));
+    if (record?.schemaVersion !== 1 || record.scope !== 'native-compression-lineage-cumulative'
+      || record.sessionIdSha256 !== sessionIdSha256 || !Array.isArray(record.byTask)) return null;
+    const seen = new Set<string>();
+    const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+    const byTask = record.byTask.map((value: unknown) => {
+      const row = object(value);
+      if (typeof row?.task !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/u.test(row.task) || seen.has(row.task)) {
+        throw new Error('invalid native auxiliary task');
+      }
+      seen.add(row.task);
+      return {
+        task: row.task, apiCalls: count(row.api_calls), inputTokens: count(row.input_tokens),
+        outputTokens: count(row.output_tokens), cacheReadTokens: count(row.cache_read_tokens),
+        cacheWriteTokens: count(row.cache_write_tokens), reasoningTokens: count(row.reasoning_tokens),
+        estimatedCostUsd: typeof row.estimated_cost_usd === 'number' && Number.isFinite(row.estimated_cost_usd)
+          && row.estimated_cost_usd >= 0 ? row.estimated_cost_usd : null,
+      };
+    });
+    return { source: 'hermes-native-session-db', scope: record.scope, providerCompleteness: 'unknown',
+      rawArtifactSha256: sha256(bytes), byTask };
+  } catch {
+    return null; // Missing or malformed optional telemetry is not measured zero.
   }
 };
 
@@ -447,6 +478,7 @@ const observationsFor = async (
       sessionIdSha256: sessionSummary?.sessionIdSha256 ?? null,
       // Do not replace Harbor's trial usage with a single native session's counters.
       hermesReportedUsage: sessionSummary?.hermesReportedUsage ?? null,
+      hermesAuxiliaryUsage: await auxiliaryUsageFor(directory, sessionSummary?.nativeVisibility.sessionIdSha256),
       harborReportedUsage: rawUsage(result),
       nativeAttemptUsage: observeNativeAttemptUsage(nativeAdmission, trial.nativeResponsesStreamReceipts),
       nativeVisibility,
