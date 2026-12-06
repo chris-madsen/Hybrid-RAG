@@ -37,6 +37,11 @@ const nativeHermesReferences = {
     "selected = effective[\"\u006dcp_servers\"][NATIVE_ID]",
     "if any(effective[\"\u006dcp_servers\"].get(name) != value"
   ],
+  "test/hermes-responses-agent-e2e.contracts.test.ts": [
+    '"\u006dcp_servers": {native_id: {',
+    'effective["\u006dcp_servers"].clear()',
+    'server = effective["\u006dcp_servers"][native_id]'
+  ],
   "test/hermes_cbm_policy_test.py": [
     "PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\""
   ],
