@@ -3,7 +3,7 @@
   "targetKey": "local-k3s",
   "highestAssignedVersion": "0.17.3",
   "activeVersion": "0.17.3",
-  "stableVersion": "0.16.2",
+  "stableVersion": "0.17.3",
   "failedVersions": [
     "0.15.2"
   ],
