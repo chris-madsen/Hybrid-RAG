@@ -228,6 +228,11 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(bundle.images.find((image) => image.name === 'ace').sourceSha, sourceMarker('ACE_IMAGE_SOURCE_SHA'));
   assert.equal(bundle.images.find((image) => image.name === 'bifrost').sourceSha, sourceMarker('BIFROST_IMAGE_SOURCE_SHA'));
+  const externalSecretsValues = readFileSync('infra/k8s/flux/infrastructure/local-k3s/external-secrets.yaml', 'utf8');
+  const readinessProbe = externalSecretsValues.match(/readinessProbe:[\s\S]*?(?=\n  postRenderers:)/u)?.[0];
+  assert.ok(readinessProbe);
+  assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
+  assert.doesNotMatch(readinessProbe, /address:/u);
   assert.equal(bundle.charts.find((chart) => chart.name === 'bifrost').sourceCommit, '039f8964b3b8312170fbeb01d6fcbf7a556cdccd');
   const chartSources = readFileSync('infra/k8s/flux/clusters/local-k3s/sources.yaml', 'utf8');
   assert.match(chartSources, /name: bifrost-chart[\s\S]*?branch: ace\/physical-denial-stream-error[\s\S]*?commit: 039f8964b3b8312170fbeb01d6fcbf7a556cdccd[\s\S]*?timeout: 10m/u);
