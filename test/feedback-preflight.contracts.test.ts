@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -25,6 +25,7 @@ import {
 } from '../src/domain/feedback-harbor-config.js';
 import { validateFeedbackExperimentManifest } from '../src/domain/feedback-loop-experiment.js';
 import { runtimeRelevantPath, sourceManifestBytes } from '../src/domain/runtime-provenance.js';
+import { readTaskTomlNoFollow } from '../scripts/feedback-task-source.js';
 
 const validAuth = JSON.stringify({
   providers: {
@@ -37,6 +38,20 @@ const validAuth = JSON.stringify({
       last_refresh: '2026-10-22T16:00:00Z',
     },
   },
+});
+
+test('task.toml reader rejects a symlink without opening its target', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'ace-task-toml-nofollow-'));
+  try {
+    const outside = join(temporary, 'outside.toml');
+    const leaf = join(temporary, 'task.toml');
+    await writeFile(outside, '[verifier.env]\n');
+    await symlink(outside, leaf);
+    await assert.rejects(readTaskTomlNoFollow(leaf), (error: unknown) =>
+      typeof error === 'object' && error !== null && 'code' in error && error.code === 'ELOOP');
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
 });
 
 test('Hermes ChatGPT/Codex OAuth is ready without a manually supplied API key', () => {
@@ -718,8 +733,9 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     assert.equal(clean.status, 0, clean.stderr || clean.stdout);
     assert.equal(clean.stdout.trim(), '');
 
-    const task = join(temporary, 'task');
-    await mkdir(task);
+    const taskSourceRoot = join(temporary, 'task-source-root');
+    const task = join(taskSourceRoot, 'task');
+    await mkdir(task, { recursive: true });
     await writeFile(join(task, 'task.toml'), '[verifier.env]\n');
     const authPath = join(temporary, 'auth.json');
     await writeFile(authPath, validAuth);
@@ -740,7 +756,7 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
       schemaVersion: 1,
       selection: 'smoke',
       dataset: { id: 'upstream/codebase-memory-typescript', revision: 'a7158ac2f48ca646b4527341b76f930f2aeff87e', rawSha256: 'd'.repeat(64) },
-      tasks: [{ id: 'D1', sourceRevision: tRPCRevision, sourceDigest: tRPCDigest, taskDigest }],
+      tasks: [{ id: 'D1', sourceRevision: tRPCRevision, sourceDigest: tRPCDigest, taskDigest, taskPath: 'task' }],
       holdout: [],
     };
     const taskManifestBytes = `${JSON.stringify(taskManifest, null, 2)}\n`;
@@ -768,7 +784,7 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
       },
     };
     const commonJob = {
-      tasks: [{ path: task }],
+      tasks: [{ path: '/work/task' }],
       n_concurrent_trials: 1,
       n_attempts: 1,
       environment: {
@@ -849,6 +865,7 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
       '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
       '--paired-harbor', '--output', output,
       '--task-manifest', taskManifestPath,
+      '--task-source-root', taskSourceRoot,
       '--native-job', baselineJobPath,
       '--cbm-job', cbmJobPath,
       '--harbor-runner-manifest', runnerManifestPath,
@@ -863,6 +880,64 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     assert.equal(manifest.runtime?.nativeCbm?.enabled, true);
     assert.equal(manifest.runtime?.taskRuntime?.type, 'kubernetes');
     assert.equal(manifest.runtime?.mode, 'cold');
+
+    const outsideTask = join(temporary, 'outside-task');
+    await mkdir(outsideTask);
+    await writeFile(join(outsideTask, 'task.toml'), '[verifier.env]\n');
+    // A canonical in-root task directory can still contain an escaping leaf.
+    const taskTomlPath = join(task, 'task.toml');
+    await rm(taskTomlPath);
+    await symlink(join(outsideTask, 'task.toml'), taskTomlPath);
+    const leafOutput = join(temporary, 'output-leaf-escape');
+    const leafPreflight = spawnSync(process.execPath, [
+      '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
+      '--paired-harbor', '--output', leafOutput,
+      '--task-manifest', taskManifestPath,
+      '--task-source-root', taskSourceRoot,
+      '--native-job', baselineJobPath,
+      '--cbm-job', cbmJobPath,
+      '--harbor-runner-manifest', runnerManifestPath,
+      '--experiment-manifest', experimentPath,
+    ], { cwd: checkout, encoding: 'utf8', env: childEnv });
+    assert.equal(leafPreflight.status, 2, leafPreflight.stderr || leafPreflight.stdout);
+    const leafResult = JSON.parse(await readFile(join(leafOutput, 'manifest.json'), 'utf8')) as {
+      checks?: Record<string, { status?: string; reason?: string }>;
+    };
+    assert.equal(leafResult.checks?.taskVerifier?.status, 'not_ready');
+    assert.match(leafResult.checks?.taskVerifier?.reason ?? '', /regular task\.toml/u);
+    await rm(taskTomlPath);
+    await writeFile(taskTomlPath, '[verifier.env]\n');
+
+    await symlink(outsideTask, join(taskSourceRoot, 'escape'), 'dir');
+    const escapedTaskManifest = {
+      ...taskManifest,
+      tasks: [{ ...taskManifest.tasks[0], taskPath: 'escape' }],
+    };
+    const escapedTaskManifestBytes = JSON.stringify(escapedTaskManifest, null, 2);
+    const escapedTaskManifestPath = join(temporary, 'tasks-escape.json');
+    await writeFile(escapedTaskManifestPath, escapedTaskManifestBytes);
+    const escapedExperimentPath = join(temporary, 'experiment-escape.json');
+    await writeFile(escapedExperimentPath, JSON.stringify({
+      ...experiment,
+      taskManifestSha256: createHash('sha256').update(escapedTaskManifestBytes).digest('hex'),
+    }));
+    const escapedOutput = join(temporary, 'output-escape');
+    const escapedPreflight = spawnSync(process.execPath, [
+      '--import', 'tsx', join(repositoryRoot, 'scripts/feedback-loop-preflight.ts'),
+      '--paired-harbor', '--output', escapedOutput,
+      '--task-manifest', escapedTaskManifestPath,
+      '--task-source-root', taskSourceRoot,
+      '--native-job', baselineJobPath,
+      '--cbm-job', cbmJobPath,
+      '--harbor-runner-manifest', runnerManifestPath,
+      '--experiment-manifest', escapedExperimentPath,
+    ], { cwd: checkout, encoding: 'utf8', env: childEnv });
+    assert.equal(escapedPreflight.status, 2, escapedPreflight.stderr || escapedPreflight.stdout);
+    const escapedResult = JSON.parse(await readFile(join(escapedOutput, 'manifest.json'), 'utf8')) as {
+      checks?: Record<string, { status?: string; reason?: string }>;
+    };
+    assert.equal(escapedResult.checks?.taskVerifier?.status, 'not_ready');
+    assert.match(escapedResult.checks?.taskVerifier?.reason ?? '', /escapes the configured task root/u);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
