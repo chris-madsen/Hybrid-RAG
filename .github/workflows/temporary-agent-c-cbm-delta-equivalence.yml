@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 5975d32394f67eac270f851582436f868035cd8d
+          ref: e52c64faa21fefd711a70b465dcc4fa10908b6ad
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DeusData/codebase-memory-mcp
