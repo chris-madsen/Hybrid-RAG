@@ -1,4 +1,4 @@
-name: Temporary Agent B physical attempt replay validation
+name: Temporary Agent B fixed question cohort validation
 on:
   push:
     branches:
@@ -14,26 +14,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 33d91d4ae9db00aee6f7ccaa1d7f445c81a0afed
+          ref: 443d0f8a418ac289e7f2504eb4f1b27860c5abe1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
           cache: npm
       - name: Install existing locked test dependencies
         run: npm ci --ignore-scripts
-      - name: Reproduce physical attempt replay RED
+      - name: Reproduce fixed main cohort RED
         run: |
           set -eu
-          git switch --detach 20fc362d1315fc440f5e20d912df6222ce9fe1f9
+          git switch --detach 0f4ec8967e8d4288113f7f0a5a565df1c42deba8
           set +e
-          node --import tsx --test --test-name-pattern='physical attempt replay across trials and arms' test/feedback-loop-experiment.contracts.test.ts > "$RUNNER_TEMP/usage-red.log" 2>&1
+          node --import tsx --test --test-name-pattern='freeze CLI expands the fixed five-question main cohort' test/feedback-loop-experiment.contracts.test.ts > "$RUNNER_TEMP/usage-red.log" 2>&1
           rc=$?
           set -e
           cat "$RUNNER_TEMP/usage-red.log"
           test "$rc" -ne 0
-          grep -F 'stream receipt physical attempt replay across arms must fail closed' "$RUNNER_TEMP/usage-red.log"
-          git switch --detach 33d91d4ae9db00aee6f7ccaa1d7f445c81a0afed
+          grep -F 'Usage: tsx scripts/freeze-feedback-task-manifest.ts' "$RUNNER_TEMP/usage-red.log"
+          git switch --detach 443d0f8a418ac289e7f2504eb4f1b27860c5abe1
       - name: Verify GREEN usage and existing paired job contracts
         run: |
-          node --import tsx --test --test-name-pattern='the same request ID may appear|physical attempt replay across trials and arms|one trial can retain overlapping|observed zero tokens|observed accepted-task economics|feedback report validator|paired native CBM jobs differ|failed trial evidence' test/feedback-loop-experiment.contracts.test.ts
+          node --import tsx --test --test-name-pattern='freeze CLI|main task manifest|holdout mutation|repetitions reject|three frozen repeats|paired native CBM jobs differ' test/feedback-loop-experiment.contracts.test.ts
           node --import tsx --test test/harbor-evaluation-policy.contracts.test.ts
+          node --import tsx --test test/harbor-four-arm-trial-evidence-adapter.contracts.test.ts
