@@ -12,7 +12,7 @@
 - [ ] 2.2 Move Hermes setup/chat/session export into the trusted Runner process; remove task-pod OAuth upload/download/delete code and preserve Harbor?s native session/ATIF behavior.
 - [ ] 2.3 Implement OpenBao Kubernetes-auth login, one bounded renewable refresh Lease, memory-only OAuth staging, KV version CAS writeback, token revocation and cleanup on every exit path.
 - [ ] 2.4 Bind the UDS broker to the exact Harbor environment/task Pod UID; carry timeout, working directory, stdin and cancellation through Harbor?s existing Kubernetes `exec` API.
-- [ ] 2.5 Preserve native CBM MCP and hook behavior for Harbor by routing native CBM subprocesses to the same task workspace without exposing OAuth to the task pod.
+- [ ] 2.5 Preserve the original native CBM tools and hook behavior for Harbor by routing native CBM subprocesses to the same task workspace without exposing OAuth to the task pod.
 
 ## Phase 3 ? Task boundary and acceptance
 

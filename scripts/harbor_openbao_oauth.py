@@ -44,14 +44,16 @@ def validate_auth_store(raw: bytes | str) -> None:
         entries = pool.get("openai-codex") if isinstance(pool, dict) else None
         current = entries[0] if isinstance(entries, list) and entries and isinstance(entries[0], dict) else None
         legacy_valid = (isinstance(legacy, dict) and legacy.get("auth_mode") == "chatgpt"
-                        and isinstance(tokens, dict) and tokens.get("access_token")
-                        and tokens.get("refresh_token"))
+                        and isinstance(tokens, dict) and all(
+                            isinstance(tokens.get(key), str) and tokens[key].strip()
+                            for key in ("access_token", "refresh_token")))
         current_valid = (isinstance(current, dict) and current.get("auth_type") == "oauth"
-                         and current.get("access_token") and current.get("refresh_token"))
+                         and all(isinstance(current.get(key), str) and current[key].strip()
+                                 for key in ("access_token", "refresh_token")))
         if not (legacy_valid or current_valid):
             raise ValueError
-    except Exception as exc:
-        raise ValueError("Hermes OAuth store is malformed") from exc
+    except (ValueError, TypeError, UnicodeError):
+        raise ValueError("Hermes OAuth store is malformed") from None
 
 
 class OpenBaoClient:
@@ -85,6 +87,9 @@ class OpenBaoClient:
         request = Request(self.address + "/v1/" + path.lstrip("/"), data=body, headers=headers, method=method)
         try:
             with build_opener(ProxyHandler({}), _RejectRedirects()).open(request, timeout=self.timeout_seconds) as response:
+                # The documented revoke-self success may have no body (HTTP 204).
+                if path == "auth/token/revoke-self" and response.status == 204:
+                    return {}
                 decoded = json.loads(response.read())
         except HTTPError as exc:
             raise OpenBaoError(f"OpenBao request failed with HTTP {exc.code}") from None
@@ -110,7 +115,7 @@ class OpenBaoClient:
         token = auth.get("client_token") if isinstance(auth, dict) else None
         lease = auth.get("lease_duration", 0) if isinstance(auth, dict) else 0
         renewable = auth.get("renewable", False) if isinstance(auth, dict) else False
-        if not isinstance(token, str) or not token or not isinstance(lease, int) or lease <= 0 or not isinstance(renewable, bool):
+        if not isinstance(token, str) or not token or type(lease) is not int or lease <= 0 or not isinstance(renewable, bool):
             raise OpenBaoError("OpenBao Kubernetes login returned an invalid lease")
         return OpenBaoLogin(token=token, lease_duration=lease, renewable=renewable)
 
@@ -122,7 +127,7 @@ class OpenBaoClient:
         metadata = metadata.get("metadata") if isinstance(metadata, dict) else None
         raw = data.get("auth_json") if isinstance(data, dict) else None
         version = metadata.get("version") if isinstance(metadata, dict) else None
-        if not isinstance(raw, str) or not isinstance(version, int) or version < 1:
+        if not isinstance(raw, str) or type(version) is not int or version < 1:
             raise OpenBaoError("OpenBao Hermes OAuth record is incomplete")
         try:
             encoded = raw.encode("utf-8")
@@ -132,13 +137,13 @@ class OpenBaoClient:
         return encoded, version
 
     def write_auth_store(self, token: str, expected_version: int, raw: bytes) -> int:
-        if not isinstance(expected_version, int) or expected_version < 1:
+        if type(expected_version) is not int or expected_version < 1:
             raise ValueError("OpenBao CAS version must be positive")
         validate_auth_store(raw)
         response = self._request("POST", f"kv/data/{self.kv_path}", token=token, payload={"data": {"auth_json": raw.decode("utf-8")}, "options": {"cas": expected_version}})
         data = response.get("data")
         version = data.get("version") if isinstance(data, dict) else None
-        if not isinstance(version, int) or version != expected_version + 1:
+        if type(version) is not int or version != expected_version + 1:
             raise OpenBaoError("OpenBao did not confirm the OAuth CAS update")
         return version
 
@@ -147,7 +152,7 @@ class OpenBaoClient:
         auth = response.get("auth")
         lease = auth.get("lease_duration", 0) if isinstance(auth, dict) else 0
         renewable = auth.get("renewable", False) if isinstance(auth, dict) else False
-        if not isinstance(lease, int) or lease <= 0 or not isinstance(renewable, bool):
+        if type(lease) is not int or lease <= 0 or not isinstance(renewable, bool):
             raise OpenBaoError("OpenBao token renewal returned an invalid lease")
         return OpenBaoLogin(token=token, lease_duration=lease, renewable=renewable)
 

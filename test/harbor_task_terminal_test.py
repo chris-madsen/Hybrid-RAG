@@ -44,6 +44,7 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         for extra in [
             {"env": {"HERMES_AUTH_JSON_PATH": "/tmp/auth.json"}},
             {"cwd": "/workspace/../tmp"},
+            {"cwd": "/workspace/bad\x00path"},
         ]:
             request = {"version": 1, "command": "pwd", "cwd": "/workspace", "timeoutSec": 20, "stdinData": None, **extra}
             with self.subTest(extra=extra), self.assertRaises((ValueError, RuntimeError)):

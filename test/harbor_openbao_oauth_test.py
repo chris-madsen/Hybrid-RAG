@@ -43,7 +43,8 @@ class OpenBaoFixture(BaseHTTPRequestHandler):
             else:
                 self._respond(200, {"data": {"version": 8}})
         elif self.path == "/v1/auth/token/revoke-self":
-            self._respond(200, {"data": {}})
+            self.send_response(204)
+            self.end_headers()
         else:
             self._respond(404, {"errors": ["not found"]})
 
@@ -113,6 +114,9 @@ class OpenBaoOAuthTests(unittest.TestCase):
         self.assertEqual(writes[0][2], "fixture-openbao-token")
         self.assertEqual(writes[0][3]["options"], {"cas": 7})
         self.assertNotIn("fixture-openbao-token", repr(self.client))
+        self.assertEqual(OpenBaoFixture.requests[-1][1], "/v1/auth/token/revoke-self")
+        with self.assertRaises(ValueError):
+            self.client.write_auth_store(login.token, True, updated)
 
     def test_cas_conflict_fails_closed_without_echoing_openbao_response(self):
         OpenBaoFixture.conflict = True
@@ -123,7 +127,9 @@ class OpenBaoOAuthTests(unittest.TestCase):
         self.assertNotIn("fixture-openbao-token", str(caught.exception))
 
     def test_malformed_auth_store_is_rejected_without_fallback(self):
-        for value in [b"{}", b"not-json", b"[]"]:
+        malformed = {"credential_pool": {"openai-codex": [{"auth_type": "oauth",
+            "access_token": {"not": "a token"}, "refresh_token": "fixture"}]}}
+        for value in [b"{}", b"not-json", b"[]", json.dumps(malformed)]:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_auth_store(value)
 
