@@ -14,7 +14,7 @@ const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const original = verifyCbmCohort(root).prereg;
 const corrected = original.oracle.path.endsWith('-v3.json');
 
-function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true } = {}) {
+function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
   const tasks = original.trialOrder.map(({ taskId, repetitionIndex }) => ({
     id: taskId + '-r' + repetitionIndex,
@@ -37,7 +37,7 @@ function writeCollection({ native = 5000, cbm = 400, regression = false, missing
     rows, nativeTotalTokens: total('nativeTotalTokens'), aceTotalTokens: total('aceTotalTokens'),
   };
   const task = {
-    schemaVersion: 1, selection: 'holdout', repetitions: 3,
+    schemaVersion: 1, selection, repetitions: 3, holdout: [],
     dataset: { id: 'upstream/codebase-memory-typescript', revision: original.repository.commit,
       rawSha256: original.repository.archiveSha256 }, tasks,
   };
@@ -72,6 +72,14 @@ test('benchmark without real Harbor results is BLOCKED, never fabricated PASS', 
   const result = gradeCollectedCbm({ root, sourceCommit });
   assert.equal(result.status, 'BLOCKED');
   assert.match(result.reason, /No real paired Harbor results/u);
+});
+
+test('public D1-D5 cannot be mislabeled as an unseen holdout', () => {
+  const result = gradeCollectedCbm({ root, sourceCommit,
+    resultDirectory: writeCollection({ selection: 'holdout' }) });
+  assert.equal(result.status, 'FAIL',
+    'known upstream questions must not acquire unseen-holdout acceptance status');
+  assert.match(result.reason, /public.*D1-D5.*main/u);
 });
 
 test('5x is assessed from all attempted tokens divided by accepted tasks', () => {
