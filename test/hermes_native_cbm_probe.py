@@ -923,6 +923,10 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     from agent.turn_context import _collect_pre_llm_call_context
     from hermes_cli.config import load_config_readonly
     from hermes_cli.plugins import discover_plugins
+    from model_tools import handle_function_call
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    from tools.registry import registry
     from tools.subagent_worktree import create_subagent_worktree
     from tools.terminal_tool import record_session_cwd, clear_session_cwd
 
@@ -952,6 +956,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     bootstrap.configure_native_profile(binary, profile, source,
         include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
     discover_plugins()
+    assert "mcp__codebase_memory_mcp__search_graph" in discover_mcp_tools([NATIVE_ID])
     shell_hooks.register_from_config(load_config_readonly())
     spec = importlib.util.spec_from_file_location(
         "ace_runtime_binding_fixture",
@@ -977,6 +982,35 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             agent, effective_task_id=task_id, turn_id="turn-" + task_id,
             original_user_message=user_message, messages=[], conversation_history=None,
         )
+        # No explicit refresh in the fixture after this actual native edit.
+        # The installed registry binding must reuse the bound native project
+        # on the following read, even after the session identity rotated.
+        checkout = next(path for task, path, _ in cases if task == task_id)
+        project = by_path[checkout.resolve()]
+        marker = "runtime_base" if task_id == "root-runtime" else task_id.replace("-", "_")
+        renamed = marker + "_fresh"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + marker + "(", "new_string": "def " + renamed + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="freshness-" + task_id))
+        assert "error" not in result, result
+
+        def exact_graph(symbol):
+            envelope = json.loads(registry.dispatch("mcp__codebase_memory_mcp__search_graph", {
+                "project": project, "name_pattern": "^" + symbol + "$",
+                "label": "Function", "format": "json",
+            }, task_id=task_id, session_id=agent.session_id))
+            assert "error" not in envelope, envelope
+            payload = envelope.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict) and "error" not in payload, envelope
+            assert payload.get("truncated") is False and payload.get("has_more") is False, payload
+            assert payload.get("returned") == payload.get("total"), payload
+            return payload
+        assert contains_symbol(exact_graph(renamed), renamed)
+        assert exact_graph(marker)["total"] == 0
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
@@ -1014,7 +1048,9 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert 'graph project="' + project + '"' in context, (task, context)
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
+                      "native_bound_read_after_edit": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
+    shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted
     # upstream functions used by the synthetic relay.
     conversation_loop.run_conversation = original_turn

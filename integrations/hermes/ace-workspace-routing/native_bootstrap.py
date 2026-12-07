@@ -14,6 +14,7 @@ import shlex
 from pathlib import Path
 import stat
 import subprocess
+import threading
 
 NATIVE_ID = "codebase-memory-mcp"
 # The upstream v0.12.1 portable Linux amd64 executable observed in hosted CI.
@@ -336,6 +337,85 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
         # The old parent project must not be presented as the child graph.
         # No raw source, command output or credential data in the diagnostic.
         raise RuntimeError("ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE") from exc
+
+
+# Only graph-dependent reads for the explicit bound project need this repair.
+# Native coverage/status/list remain diagnostics; foreign shared-trust queries
+# retain upstream behavior and are not certified by this turn's refresh.
+_GRAPH_READS = READ_TOOLS - {"index_status", "list_projects", "check_index_coverage"}
+_MCP_PREFIX = "mcp__codebase_memory_mcp__"
+
+
+class NativeTurnFreshness:
+    """One turn's completed-effect -> bound graph read synchronization.
+
+    Reuse the native effect classifier and incremental index. This is not a
+    watcher, source authorization, or guarantee against external/background
+    writers. Never hold the state lock across native tool execution/delegation.
+    """
+
+    def __init__(self, project, refresh):
+        self.project = project
+        self.refresh = refresh
+        self.dirty = False
+        self.active_effects = 0
+        self.lock = threading.RLock()
+        self.closed = threading.Event()
+
+    def invoke(self, name, args, dispatch, may_have_side_effect, tool_error):
+        native_name = name.removeprefix(_MCP_PREFIX) if name.startswith(_MCP_PREFIX) else None
+        if native_name in _GRAPH_READS and isinstance(args, dict) and args.get("project") == self.project:
+            with self.lock:
+                if self.closed.is_set():
+                    return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                if self.active_effects:
+                    return tool_error("Bound CBM graph may be stale while another tool is running; retry after it completes.")
+                if self.dirty:
+                    try:
+                        if self.refresh() != self.project:
+                            raise RuntimeError("Native CBM project changed")
+                    except Exception:
+                        # Keep dirty on failure. Do not execute a stale graph
+                        # read or disclose raw native errors/source paths.
+                        return tool_error("Native CBM refresh unavailable; use exact source or retry the graph query.")
+                    if self.closed.is_set():
+                        return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                    self.dirty = False
+            return dispatch()
+        if native_name in READ_TOOLS or not may_have_side_effect(name):
+            return dispatch()
+        # Even a failed/partial effect can have changed source. Do not parse
+        # terminal commands or assume tool errors mean no writes occurred.
+        with self.lock:
+            self.active_effects += 1
+            self.dirty = True
+        try:
+            return dispatch()
+        finally:
+            with self.lock:
+                self.active_effects -= 1
+                self.dirty = True
+
+
+def bind_native_freshness_dispatch(current):
+    """Wrap the existing approved registry dispatch, retaining native handler execution."""
+    from agent.tool_result_classification import tool_may_have_side_effect
+    from tools.registry import registry, tool_error
+    original = registry.dispatch
+    if getattr(original, "_ace_native_graph_freshness", False):
+        raise RuntimeError("Native graph freshness binding already installed")
+
+    @functools.wraps(original)
+    def dispatch(name, args, **kwargs):
+        state = current(kwargs)
+        if state is None:
+            return original(name, args, **kwargs)
+        return state.invoke(name, args, lambda: original(name, args, **kwargs),
+                            tool_may_have_side_effect, tool_error)
+
+    dispatch._ace_native_graph_freshness = True
+    registry.dispatch = dispatch
+    return original
 
 
 def bind_task_hook_cwd(resolve_checkout):
