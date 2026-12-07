@@ -113,7 +113,7 @@ def _stdio(ws: Any, mode: str) -> int:
                     raise ValueError("Native CBM request exceeds limit")
                 ws.write_stdin(data + b"\n")
             else:
-                while data := sys.stdin.buffer.read(65536):
+                while data := sys.stdin.buffer.read1(65536):
                     ws.write_stdin(data)
         except BaseException as error:
             input_error.append(error)
