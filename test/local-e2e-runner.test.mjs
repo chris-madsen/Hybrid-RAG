@@ -26,6 +26,7 @@ function fixture(mode = 'smoke') {
 
 test('CLI rejects unsupported options/modes', () => {
   assert.equal(parseArgs(['--mode', 'full']).mode, 'full');
+  assert.equal(parseArgs(['--', '--mode', 'full']).mode, 'full');
   assert.throws(() => parseArgs(['--mode', 'pay-provider']), /Unsupported/);
   assert.throws(() => parseArgs(['--arbitrary', 'yes']), /Usage/);
 });
