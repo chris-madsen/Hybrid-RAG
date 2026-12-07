@@ -1,8 +1,19 @@
 # Design: Versioned GitOps deployment bundles and artifact-bound E2E
 
-## Current state
+## State at initial proposal
 
 `ace-gitops-images` selects image inputs, builds only selected ACE/Bifröst components from exact commits, records immutable digests/source SHAs in the digest PR, and merges only after protected checks. Flux references `main`; Bifröst and app-template charts are pinned. The local k3s node is Ready, but Flux is absent, the OpenBao host unit is not installed, and the active workloads still use locally imported image tags. The ACE container smoke already binds a native bundle to an exact source commit and image digest; the Harbor acceptance checks immutable image references. There is no equivalent live GitOps release check.
+
+## Current operational follow-up (2026-12-07)
+
+Flux and OpenBao have since been adopted on local k3s and bundle `0.17.3` was
+qualified as recorded in task 4.4. A later source-controller failure showed
+that its default 1 GiB limit and matching `GOMEMLIMIT` were insufficient for
+this chart/source workload. Two old chart GitRepositories also remained outside
+the root reconciliation inventory because the root Kustomization intentionally
+uses `prune: false`. Follow-up requirements and explicit live soak acceptance
+are recorded below and in the deployment-release-e2e spec; the initial-proposal
+state above is historical.
 
 ## Owner-approved model
 

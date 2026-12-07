@@ -92,3 +92,38 @@ The change-aware publisher SHALL remember the exact source SHA of a component wh
 
 - **WHEN** the component has a newer image input commit or an owner manually retries publication
 - **THEN** the newer artifact can be published as a new deployment version and the old rejection is cleared only after that promotion
+
+
+### Requirement: Flux source-controller remains within a recoverable memory budget
+
+The local GitOps target SHALL declare a memory request and limit for
+`source-controller`, set Go's memory target below the container limit, and apply
+the policy during both bootstrap and ongoing Git reconciliation. A one-time
+migration SHALL delete only the exact obsolete chart `GitRepository` objects
+when their OCI replacements are Ready and no `HelmRelease` references those Git
+sources. It SHALL preserve the root Kustomization's `prune: false` behavior.
+
+#### Scenario: Flux controller policy is reconciled
+
+- **WHEN** the local Flux target is rendered or bootstrapped
+- **THEN** the source-controller requests 256 MiB and is limited to 2 GiB
+- **AND** `GOMEMLIMIT` is 1610612736 bytes
+- **AND** CPU settings and workload image pull policies are unchanged
+
+#### Scenario: Legacy chart source cleanup is safe
+
+- **WHEN** all configured OCI chart sources are Ready, no HelmRelease refers to
+  either legacy GitRepository, and each target object matches its expected name,
+  namespace, Flux ownership labels, and URL
+- **THEN** only `GitRepository/flux-system/bifrost-chart` and
+  `GitRepository/flux-system/external-secrets-chart` may be deleted
+- **AND** cleanup stops without deleting anything if a precondition fails
+- **AND** the root Flux Kustomization remains `prune: false`
+
+#### Scenario: Controller reliability is qualified
+
+- **WHEN** the exact deployment is observed for 24 hours after reconciliation
+- **THEN** no source-controller OOM termination or restart is observed
+- **AND** all target Kustomizations and HelmReleases remain Ready
+- **AND** the observation is recorded against the exact source SHA and bundle
+  version

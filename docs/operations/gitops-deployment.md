@@ -96,6 +96,23 @@ nix develop .#default --command make install-gitops-local
 
 The bootstrap checks target `local-k3s`, a loopback-only ACE kubeconfig, existing release ownership, OpenBao readiness and non-placeholder image digests. It validates the same explicit external-LLM policy inputs as the imperative Helm installer, defaults to opt-in false and empty allowlists, and stores the escaped local policy in the target ConfigMap. If previously authorized, supply the existing explicit policy again during adoption; no permission is inferred from the previous release. It installs pinned Flux controllers and creates the owner marker, then applies the root Flux sync. The Bifröst and External Secrets charts use published OCI artifacts pinned by immutable digest, with the exact chart version recorded alongside each source. The Bifröst OCI chart was compared with the pinned source chart before adoption; the External Secrets OCI package includes generated CRD templates that are absent from its source checkout. External Secrets uses a RollingUpdate strategy with zero surge and one unavailable replica because its host-networked controller binds host ports on the single local k3s node; Kubernetes terminates the old pod before scheduling its replacement. Its health server binds to loopback, so the host-networked liveness and readiness probes both target `127.0.0.1`. The E2E runner verifies each HelmRelease source name and attempted version against the pinned OCI artifact digest. The secrets Kustomization waits until the GHCR `ExternalSecret` is Ready before the apps Kustomization installs Bifröst, which references `ace-ghcr-pull`. Review the `OCIRepository` sources and the `flux-system`, infrastructure, secrets and apps Kustomizations. Once adopted, do not run the imperative Helm install/uninstall path for those releases; the local lifecycle guard rejects it.
 
+
+The Flux source-controller requests 256 MiB, has a 2 GiB limit, and sets
+`GOMEMLIMIT=1610612736`. During bootstrap, the pinned Flux export is patched
+before installation and the full source-controller Deployment is then adopted
+by the `kustomize-controller` server-side field manager. This preserves the
+pinned image, CPU policy, probes, security context, volumes and other fields.
+The root `flux-system` Kustomization continuously reconciles that complete
+Deployment.
+
+Bootstrap runs `scripts/cleanup-legacy-flux-chart-gitrepositories.sh` after all
+target Kustomizations are Ready. That idempotent migration verifies the OCI chart
+sources, checks that no HelmRelease references the old Git sources, validates
+the exact legacy objects and ownership labels, and deletes only those two
+GitRepository resources with UID/resourceVersion preconditions. The root
+Kustomization intentionally remains `prune: false`; do not enable broad pruning
+to remove unrelated resources.
+
 Flux and the k3s Helm controller use separate API groups and can coexist. Use fully qualified resource types when inspecting similarly named Helm releases/charts:
 
 ```bash

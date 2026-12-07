@@ -26,6 +26,15 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 10. A local GitOps E2E run must name the exact active version. It checks the Flux source revision, target Kustomizations and HelmReleases, chart source/OCI revisions, pod image references, and containerd repo digests before and after the provider-free deployment smoke suite. It records exact runtime evidence and advances `stableVersion` only through a normal protected PR after PASS. Failure records rejected image source SHAs and creates a protected rollback PR to the last stable configuration. If no stable bundle exists, the failed candidate is recorded and workloads are left untouched for operator recovery.
 11. The local OpenBao host AppRole may read the release automation App private key only for the local protected E2E PR flow. OpenBao Agent renders it into the operator-owned mode-0600 systemd runtime directory. The key is also configured as a GitHub Actions secret for hosted promotion; it is never committed, rendered into Kubernetes, or made available to External Secrets Operator. Key replacement is an explicit local rotation operation after updating the GitHub Actions secret.
 12. For this trusted local host, the legacy unauthenticated root-generation endpoint is enabled only on OpenBao's `127.0.0.1:8200` listener. The 1-of-1 recovery share remains root-owned and mode 0600. This preserves a no-password recovery path after the one-time root token is revoked; any local process can start or cancel a recovery attempt, so this setting must not be used on a remotely reachable listener. Owner-approved 2026-12-06.
+13. The local Flux source-controller memory budget is declarative: request 256
+MiB, limit 2 GiB, and set `GOMEMLIMIT` to 1610612736 bytes. Bootstrap applies
+the policy to the pinned Flux export before installation and transfers the full
+source-controller Deployment to Flux's server-side field manager. The root Flux
+Kustomization continuously reconciles the same Deployment. The one-time migration removes only the legacy Bifröst and External Secrets chart
+GitRepositories after their OCI replacements are Ready and after checking
+all HelmReleases and exact object identities. Deletion uses UID and resource
+version preconditions. The root Kustomization remains `prune: false` to avoid
+removing unrelated resources.
 
 ## Consequences
 
@@ -51,5 +60,12 @@ The operator selected OpenBao for secrets, host-level Nix/systemd management, st
 Revisit this ADR before adding a deployment strategy, changing the trust boundary, changing retention bounds or protected references, moving OpenBao into Kubernetes, granting CI cluster access, or changing the protected-branch merge path.
 
 ## Implementation and evidence
+
+The Flux controller memory budget, bootstrap export override, guarded one-time legacy
+source cleanup and regression fixtures are implemented in the local target.
+Static render and guard tests do not establish that the current live source-
+controller remains free of OOM termination after reconciliation. Record the
+24-hour observation against the exact merged commit and deployment bundle
+before claiming controller reliability.
 
 The target registry, image selector, Flux manifests, Nix OpenBao units, bootstrap scripts and runbook are linked from the [deployment view](../architecture/views/deployment.md) and [GitOps operations runbook](../operations/gitops-deployment.md). CI checks and static manifest rendering are implementation evidence only; live host initialization and cluster reconciliation remain separate acceptance evidence.

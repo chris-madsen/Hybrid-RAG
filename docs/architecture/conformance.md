@@ -38,3 +38,8 @@ All reviewed mandatory AD element categories have corresponding documentary evid
 ## Maintenance
 
 For architecture-affecting changes, update affected concerns, versioned viewpoint/model-kind/component identities, current versus target views, decisions, correspondence outcomes and this matrix where evidence changes. Retain original decision/evidence status and the canonical OpenSpec acceptance records. Use the existing SDLC and applicable verification scope; documentation is not a substitute for real-system acceptance.
+
+Version 1.11 updates the deployment view with the declarative Flux source-controller
+memory budget and the preconditioned cleanup of two verified orphaned chart sources.
+The controller's 24-hour live soak remains unverified, so this configuration change
+does not upgrade deployment correspondence or production acceptance status.

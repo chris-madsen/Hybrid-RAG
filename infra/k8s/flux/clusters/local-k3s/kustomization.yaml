@@ -4,5 +4,6 @@ resources:
   - namespace.yaml
   - deployment-owner.yaml
   - sources.yaml
+  - source-controller-memory.yaml
   - kustomizations.yaml
   - apps.yaml

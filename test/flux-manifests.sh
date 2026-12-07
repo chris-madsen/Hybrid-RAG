@@ -8,6 +8,7 @@ cluster_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/clusters/
 grep -Fq 'kind: GitRepository' <<<"$cluster_manifest"
 grep -Fq 'kind: Kustomization' <<<"$cluster_manifest"
 grep -Fq 'path: ./infra/k8s/ace-local' <<<"$cluster_manifest"
+grep -Fq 'ACE_IMAGE_PULL_POLICY: IfNotPresent' <<<"$cluster_manifest"
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
 [[ "$(grep -c '^kind: HelmRelease$' <<<"$application_manifest")" -eq 3 ]]
@@ -21,6 +22,7 @@ grep -Fq 'name: ace-ghcr-pull' <<<"$secret_manifest"
 grep -Fq 'conditions:' <<<"$secret_manifest"
 grep -Fq 'namespaces:' <<<"$secret_manifest"
 grep -Fq -- '- ace-local' <<<"$secret_manifest"
+grep -Fq "c.imagePullPolicy == 'Never'" "$repository_root/infra/k8s/harbor-sandbox/candidate-admission.yaml"
 grep -Fq 'type: kubernetes.io/dockerconfigjson' <<<"$secret_manifest"
 grep -Fq 'key: ace/local/ghcr-pull' <<<"$secret_manifest"
 grep -Fq '.dockerconfigjson:' <<<"$secret_manifest"
@@ -28,5 +30,43 @@ grep -Fq 'imagePullSecrets:' <<<"$application_manifest"
 ! grep -Fq 'imagePullSecrets:' "$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in"
 grep -Fq 'name: ace-ghcr-pull' <<<"$application_manifest"
 ! grep -Eq 'token:[[:space:]]+[[:alnum:]]{20,}' <<<"$secret_manifest"
+
+source_controller_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/clusters/local-k3s")"
+grep -Fq 'name: source-controller' <<<"$source_controller_manifest"
+grep -Fq 'memory: 256Mi' <<<"$source_controller_manifest"
+grep -Fq 'memory: 2Gi' <<<"$source_controller_manifest"
+grep -Fq 'name: GOMEMLIMIT' <<<"$source_controller_manifest"
+grep -Fq 'value: "1610612736"' <<<"$source_controller_manifest"
+grep -Fq 'cpu: 1000m' <<<"$source_controller_manifest"
+grep -Fq 'cpu: 50m' <<<"$source_controller_manifest"
+grep -Fq -- '--field-manager=kustomize-controller --force-conflicts' \
+  "$repository_root/scripts/bootstrap-flux-local.sh"
+grep -Fq -- 'apply --server-side' \
+  "$repository_root/scripts/bootstrap-flux-local.sh"
+
+flux_components_baseline="$(mktemp)"
+flux_components_bootstrap="$(mktemp)"
+source_controller_bootstrap="$(mktemp)"
+trap 'rm -f -- "$flux_components_baseline" "$flux_components_bootstrap" "$source_controller_bootstrap"' EXIT
+flux install --export --namespace=flux-system >"$flux_components_baseline"
+cp "$flux_components_baseline" "$flux_components_bootstrap"
+"$repository_root/scripts/apply-source-controller-memory-policy.sh" \
+  "$flux_components_bootstrap"
+[[ "$(grep -c '^apiVersion:' "$flux_components_baseline")" == \
+  "$(grep -c '^apiVersion:' "$flux_components_bootstrap")" ]]
+yq 'select(.kind == "Deployment" and .metadata.name == "source-controller")' \
+  "$flux_components_bootstrap" >"$source_controller_bootstrap"
+diff -u "$source_controller_bootstrap" \
+  "$repository_root/infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml"
+while IFS= read -r controller; do
+  diff -u \
+    <(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" \
+      "$flux_components_baseline") \
+    <(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" \
+      "$flux_components_bootstrap")
+done < <(yq -r 'select(.kind == "Deployment" and .metadata.name != "source-controller") | .metadata.name' "$flux_components_baseline")
+grep -Fq 'prune: false' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
+[[ "$(grep -c '^kind: GitRepository$' <<<"$cluster_manifest")" -eq 0 ]]
+grep -Fq 'kind: GitRepository' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
