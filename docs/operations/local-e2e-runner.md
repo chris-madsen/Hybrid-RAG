@@ -19,7 +19,7 @@ export ACE_E2E_LIVE_RUNNER=/absolute/path/to/your/existing-approved-local-e2e-co
 pnpm run e2e:local -- --mode smoke
 ```
 
-The executable is invoked without a shell with `--mode smoke|full --result /private/run/live-result.json`. It must execute the real allowed task, not replay fixtures, and create its own evidence files **inside the private run directory** next to `live-result.json`. It writes a JSON report only after the actual independent verifier has run:
+The executable is invoked without a shell with `--mode smoke|full --result /private/run/live-result.json`. It must execute the real allowed task, not replay fixtures, and create its own evidence files **inside the private run directory** next to `live-result.json`. Evidence paths must be flat regular filenames (no directories or symlinks). It writes a JSON report only after the actual independent verifier has run:
 
 ```json
 {
