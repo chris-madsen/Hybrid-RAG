@@ -265,6 +265,8 @@ def activate_managed_profile(binary, profile, checkout):
 
 def verify_native_profile_binding(binary, checkout, storage):
     """Verify the existing native registration without rewriting the profile."""
+    from agent import shell_hooks
+    from hermes_constants import get_hermes_home
     from hermes_cli.config import load_config_readonly
     config = load_config_readonly()
     entries = config.get("mcp_servers")
@@ -290,6 +292,13 @@ def verify_native_profile_binding(binary, checkout, storage):
     if (len(hooks) != 1 or hooks[0].get("type") != "command"
             or argv != [str(binary), "hook-augment", "--dialect", "hermes"]):
         raise RuntimeError("Managed native CBM hook binding changed")
+    # A historical activation receipt cannot prove that the skill or the
+    # user's consent still exists. Do not repair or re-approve on resume.
+    skill = get_hermes_home() / "skills" / "codebase-memory" / "SKILL.md"
+    if not skill.is_file() or skill.is_symlink():
+        raise RuntimeError("Managed native CBM skill binding changed")
+    if ("pre_llm_call", hooks[0]["command"]) not in shell_hooks.allowlisted_pairs():
+        raise RuntimeError("Managed native CBM hook consent binding changed")
 
 
 def managed_profile_environment(binary, checkout):
