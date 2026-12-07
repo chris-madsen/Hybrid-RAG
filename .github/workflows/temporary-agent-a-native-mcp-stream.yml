@@ -1,0 +1,20 @@
+name: Temporary Agent A native MCP stream regression
+on:
+  push:
+    branches:
+      - agent-a/temporary-native-mcp-stream-20261207
+permissions:
+  contents: read
+jobs:
+  native-mcp-stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 0499c01c3d144314e74f9ddb0a323728e3e69428
+          persist-credentials: false
+      - name: Run exact-head native MCP stream regression in isolated Python
+        run: |
+          set -euo pipefail
+          python3 test/harbor_kubernetes_exec_proxy_test.py -v
