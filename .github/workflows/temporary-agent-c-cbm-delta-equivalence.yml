@@ -1,4 +1,4 @@
-name: Temporary native staged semantic repair (Agent C)
+name: Temporary native staged migration (Agent C)
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: temporary-cbm-staged-semantic-repair
+  group: temporary-cbm-staged-migration
   cancel-in-progress: true
 jobs:
   source-candidate:
@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 468b29f375481c47b35064ebf1a3c0a4f941f578
+          ref: d3f6c4cf907f9e6c05258096f616c8dad134f3d9
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DeusData/codebase-memory-mcp
@@ -27,6 +27,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned released CBM
+        run: | # zizmor: ignore[adhoc-packages] isolated legacy release experiment
+          npm install --global codebase-memory-mcp@0.12.1
+          released="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
+          test -x "$released"
+          "$released" --version
+          printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$released" >> "$GITHUB_ENV"
       - name: Install native upstream build dependency
         run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
       - name: Apply exact research patch and build original upstream
@@ -44,4 +54,4 @@ jobs:
             runuser -u "$(id -un)" -- \
             python3 -I -B \
             "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$native" \
-            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --repetitions 3
+            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --migration-from-released "$ACE_CBM_NATIVE_PROBE_BINARY" --repetitions 1
