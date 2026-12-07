@@ -135,7 +135,15 @@ async function main() {
     const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
     if (git.status === 0 && HEAD.test(git.stdout.trim())) report.sourceCommit = git.stdout.trim();
     else add({ id: 'source_identity', status: 'BLOCKED', reason: 'Not a valid Git checkout' });
-    if (config.mode === 'benchmark') {
+    if (config.mode !== 'offline' && report.sourceCommit !== 'UNKNOWN') {
+      const status = spawnSync('git', ['status', '--porcelain=v1', '--untracked-files=all'],
+        { cwd: ROOT, encoding: 'utf8' });
+      if (status.status !== 0 || status.stdout.trim().length > 0) {
+        add({ id: 'source_cleanliness', status: 'BLOCKED',
+          reason: 'Live/benchmark E2E requires a clean exact Git worktree' });
+      }
+    }
+    if (config.mode === 'benchmark' && outcome(report.steps) === 'PASS') {
       const fixture = verifyCbmCohort(ROOT);
       add({ id: 'cbm_upstream_questions', status: fixture.status,
         reason: fixture.status === 'PASS' ? 'Original CBM v0.12.1 TypeScript D1-D5, 15 frozen pairs' : fixture.reason,
@@ -164,7 +172,7 @@ async function main() {
         add({ id: 'cbm_savings', ...graded });
       }
     } else if (!commandExists('pnpm')) add({ id: 'pnpm', status: 'BLOCKED', reason: 'Install the repository-pinned pnpm and dependencies' });
-    else if (report.sourceCommit !== 'UNKNOWN') {
+    else if (report.sourceCommit !== 'UNKNOWN' && outcome(report.steps) === 'PASS') {
       add(await runCommand('responses_contracts', 'pnpm', ['exec', 'tsx', '--test',
         'test/hermes-responses-agent-e2e.contracts.test.ts',
         'test/hermes-task-runtime-probe.contracts.test.ts',
