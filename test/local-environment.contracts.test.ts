@@ -112,10 +112,34 @@ test('candidate Harbor namespace limits fit a 2Gi task alongside its Runner', ()
   const resources = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'candidate-namespace-resources.yaml'), 'utf8');
   const limitRange = resources.slice(resources.indexOf('kind: LimitRange'), resources.indexOf('kind: ResourceQuota'));
   const quota = resources.slice(resources.indexOf('kind: ResourceQuota'));
-  const newline = String.fromCharCode(10);
-  assert.ok(limitRange.includes('default:' + newline + '        cpu: "1"' + newline + '        memory: 2Gi' + newline + '        ephemeral-storage: 2Gi'));
-  assert.ok(limitRange.includes('max:' + newline + '        cpu: "1"' + newline + '        memory: 2Gi' + newline + '        ephemeral-storage: 2Gi'));
-  for (const resource of ['requests.memory: 3Gi', 'limits.memory: 3Gi', 'requests.ephemeral-storage: 4Gi', 'limits.ephemeral-storage: 4Gi']) assert.ok(quota.includes(resource), resource);
+  const runner = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'runner-values.yaml'), 'utf8');
+  const acceptance = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  const quantityMi = (value: string): number => {
+    const match = /^(\d+)(Gi|Mi)$/u.exec(value);
+    assert.ok(match, 'expected binary memory/storage quantity: ' + value);
+    return Number(match[1]) * (match[2] === 'Gi' ? 1024 : 1);
+  };
+  const quantity = (source: string, key: string): number => {
+    const line = source.split('\n').find((entry) => entry.trimStart().startsWith(key + ':'));
+    assert.ok(line, key);
+    return quantityMi(line.slice(line.indexOf(':') + 1).trim());
+  };
+  const defaults = limitRange.slice(limitRange.indexOf('default:'), limitRange.indexOf('defaultRequest:'));
+  const maxima = limitRange.slice(limitRange.indexOf('max:'));
+  const runnerRequests = runner.slice(runner.indexOf('requests:'), runner.indexOf('limits:'));
+  const runnerLimits = runner.slice(runner.indexOf('limits:'), runner.indexOf('persistence:'));
+  const taskStorage = Number(/storage_mb = (\d+)/u.exec(acceptance)?.[1]);
+  assert.equal(taskStorage, 2048, 'live acceptance must exercise D1 storage request');
+  for (const resource of ['memory', 'ephemeral-storage']) {
+    const maximum = quantity(maxima, resource);
+    const taskLimit = quantity(defaults, resource);
+    assert.ok(taskLimit <= maximum, resource);
+    const taskRequest = resource === 'memory' ? Number(/memory_mb = (\d+)/u.exec(acceptance)?.[1]) : taskStorage;
+    assert.ok(taskRequest <= taskLimit, resource);
+    assert.ok(quantity(runnerRequests, resource) + taskRequest <= quantity(quota, 'requests.' + resource), resource);
+    assert.ok(quantity(runnerLimits, resource) + taskLimit <= quantity(quota, 'limits.' + resource), resource);
+  }
+  assert.match(acceptance, /\.resources\.requests\["ephemeral-storage"\] == "2Gi" and \.resources\.limits\["ephemeral-storage"\] == "2Gi"/u);
 });
 
 test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID limits before mutation', () => {
