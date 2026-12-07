@@ -82,6 +82,17 @@ class OpenBaoOAuthTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_openbao_origin_is_loopback_only(self):
+        with self.assertRaises(ValueError):
+            OpenBaoClient("https://attacker.example", "ace-harbor-hermes-oauth", self.jwt)
+
+    def test_projected_service_account_token_symlink_is_readable(self):
+        target = Path(self.temp.name) / "rotated-token"
+        target.write_text(self.jwt.read_text(encoding="utf-8"), encoding="utf-8")
+        self.jwt.unlink()
+        self.jwt.symlink_to(target)
+        self.assertEqual(self.client.login().lease_duration, 60)
+
     def test_auth_json_validation_accepts_both_upstream_store_shapes(self):
         validate_auth_store(json.dumps(VALID_AUTH).encode())
         legacy = {"providers": {"openai-codex": {"auth_mode": "chatgpt", "tokens": {"access_token": "a", "refresh_token": "r"}}}}

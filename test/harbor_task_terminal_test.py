@@ -66,5 +66,27 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [])
 
 
+    async def test_timeout_cancels_the_bound_harbor_exec(self):
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        await self.broker.close()
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+        response = await asyncio.to_thread(request_once, self.socket, {
+            "version": 1, "command": "sleep 10", "cwd": "/workspace",
+            "timeoutSec": 0.05, "stdinData": None,
+        }, 2)
+        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(cancelled.wait(), 1)
+        self.assertEqual(response["returnCode"], 124)
+
 if __name__ == "__main__":
     unittest.main()

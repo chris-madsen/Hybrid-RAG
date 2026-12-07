@@ -8,7 +8,13 @@ import stat
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.parse import urlsplit
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class OpenBaoError(RuntimeError):
@@ -53,6 +59,8 @@ class OpenBaoClient:
 
     def __init__(self, address: str, role: str, service_account_jwt_path: str | Path, *, timeout_seconds: float = 10.0, kv_path: str = "ace/local/harbor-hermes-oauth") -> None:
         normalized = address.rstrip("/")
+        if urlsplit(normalized).hostname not in {"127.0.0.1", "localhost"}:
+            raise ValueError("OpenBao address must use the trusted host loopback")
         if not re.fullmatch(r"https?://[^/?#\s]+", normalized):
             raise ValueError("OpenBao address must be an explicit HTTP(S) origin")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", role):
@@ -76,7 +84,7 @@ class OpenBaoClient:
             headers["X-Vault-Token"] = token
         request = Request(self.address + "/v1/" + path.lstrip("/"), data=body, headers=headers, method=method)
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
+            with build_opener(ProxyHandler({}), _RejectRedirects()).open(request, timeout=self.timeout_seconds) as response:
                 decoded = json.loads(response.read())
         except HTTPError as exc:
             raise OpenBaoError(f"OpenBao request failed with HTTP {exc.code}") from None
@@ -89,7 +97,7 @@ class OpenBaoClient:
     def login(self) -> OpenBaoLogin:
         path = self.service_account_jwt_path
         try:
-            info = path.lstat()
+            info = path.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size < 32 or info.st_size > 65536:
                 raise ValueError
             jwt = path.read_text(encoding="utf-8").strip()
