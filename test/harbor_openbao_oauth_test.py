@@ -84,8 +84,13 @@ class OpenBaoOAuthTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_openbao_origin_is_loopback_only(self):
-        with self.assertRaises(ValueError):
-            OpenBaoClient("https://attacker.example", "ace-harbor-hermes-oauth", self.jwt)
+        for address in (
+            "https://attacker.example",
+            f"http://user:secret@127.0.0.1:{self.server.server_port}",
+            f"http://user@localhost:{self.server.server_port}",
+        ):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                OpenBaoClient(address, "ace-harbor-hermes-oauth", self.jwt)
 
     def test_projected_service_account_token_symlink_is_readable(self):
         target = Path(self.temp.name) / "rotated-token"
