@@ -44,6 +44,16 @@ replace_exact("    /* Importance, in SQL, over the now-complete staging graph.",
     }
     cbm_log_info("delta.semantic_rebuilt", "elapsed_ms", itoa_buf((int)elapsed_ms(t)));
 
+    /* Contentless FTS retains purged rowids and their BM25 statistics.
+     * Reuse the wholesale native FTS writer on the unpublished stage, after
+     * all node purges. A failed rebuild must never publish stale statistics. */
+    cbm_clock_gettime(CLOCK_MONOTONIC, &t);
+    if (cbm_store_fts_rebuild(staging, NULL, 0) != CBM_STORE_OK) {
+        cbm_log_error("delta.err", "phase", "fts_rebuild");
+        goto out;
+    }
+    cbm_log_info("delta.fts_rebuilt", "elapsed_ms", itoa_buf((int)elapsed_ms(t)));
+
     /* Importance, in SQL, over the now-complete staging graph.""")
 replace_exact("            .doc_candidates_in_place = cbm_pipeline_doc_candidates_enabled(p),",
               """            .doc_candidates = cbm_pipeline_doc_candidates(p, NULL),

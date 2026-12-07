@@ -218,6 +218,21 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         "FROM edges e JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id "
                         "WHERE e.project=? AND e.type IN ('SIMILAR_TO','SEMANTICALLY_RELATED')",
                         (project,)))
+            if args.ranked_search:
+                # The contentless FTS index's document-size table retains
+                # every indexed rowid, including deleted graph nodes. The
+                # stable-key join detects ghost documents that affect BM25.
+                fts_rows = Counter()
+                fts_orphans = 0
+                for row in db.execute(
+                    "SELECT n.qualified_name,n.label,n.file_path,hex(f.sz) "
+                    "FROM nodes_fts_docsize f LEFT JOIN nodes n ON n.id=f.id"
+                ):
+                    if row[0] is None:
+                        fts_orphans += 1
+                    else:
+                        fts_rows[row] += 1
+                artifacts["fts_documents"] = (fts_rows, fts_orphans)
             if args.doc_candidates:
                 artifacts["doc_link_candidates"] = Counter(db.execute(
                     "SELECT section_qn,target_qn,rank,score,p,evidence "
@@ -258,12 +273,35 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             assert len({row[0] for row in table["rows"]}) == len(table["rows"]), (name, result)
             marker_rank = next((i + 1 for i, row in enumerate(table["rows"])
                                 if row[0].endswith("." + symbol)), None)
+            # Follow the native continuation for all unsaturated BM25 pages.
+            # Do not sort the response or accept a repeated/missing row.
+            if not semantic:
+                all_rows = list(table["rows"])
+                next_page = result
+                while next_page["has_more"]:
+                    offset = next_page["next_offset"]
+                    assert offset == len(all_rows), (name, offset, len(all_rows))
+                    next_page = invoke("search_graph", {
+                        "project": project, "format": "json", **query, "offset": offset})
+                    assert not next_page.get("error") and not next_page.get("isError"), (name, next_page)
+                    assert next_page["cols"] == expected, (name, next_page)
+                    assert next_page["total_relation"] == "eq" and next_page["total"] == result["total"], (name, next_page)
+                    assert not next_page.get("candidate_window_saturated"), (name, next_page)
+                    assert next_page.get("truncation_reason") != "output_budget", (name, next_page)
+                    assert 0 < next_page["returned"] == len(next_page["rows"]) <= 20, (name, next_page)
+                    all_rows.extend(next_page["rows"])
+                    assert len(all_rows) <= result["total"], (name, len(all_rows))
+                assert len(all_rows) == result["total"], (name, len(all_rows), result["total"])
+                assert len({row[0] for row in all_rows}) == len(all_rows), (name, "duplicate across pages")
+                assert all(x[-1] <= y[-1] for x, y in zip(all_rows, all_rows[1:])), (name, "rank order")
             pages[name] = {"cols": table["cols"], "rows": table["rows"],
                 "marker_rank": marker_rank, "positive_required": positive,
                 **{key: result[key] for key in ("total", "total_relation", "returned",
                     "has_more", "next_offset", "truncated", "truncation_reason",
                     "semantic_total", "semantic_total_relation", "semantic_returned",
                     "semantic_has_more", "semantic_next_offset") if key in result}}
+            if not semantic:
+                pages[name]["all_rows"] = all_rows
             if semantic and "semantic_query" in query:
                 pages[name]["query_token_membership"] = {
                     token: (token,) in vocabulary for token in query["semantic_query"]}
@@ -358,6 +396,16 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         "cold_rows": sum(c.values()), "warm_only_rows": sum((w-c).values()),
                         "cold_only_rows": sum((c-w).values()), "equal": w == c}
                 if args.ranked_search:
+                    w, wo = warm_artifacts["fts_documents"]
+                    c, co = cold_artifacts["fts_documents"]
+                    assert sum(c.values()) > 0 and co == 0, "Invalid cold FTS oracle"
+                    report["fts_documents"] = {
+                        "warm_rows": sum(w.values()), "cold_rows": sum(c.values()),
+                        "warm_orphans": wo, "cold_orphans": co,
+                        "warm_only_rows": sum((w-c).values()),
+                        "cold_only_rows": sum((c-w).values()),
+                        "equal": wo == 0 and w == c,
+                    }
                     for name, warm_page in warm_artifacts["ranked_search"].items():
                         cold_page = cold_artifacts["ranked_search"][name]
                         positive_ok = (not cold_page["positive_required"] or
