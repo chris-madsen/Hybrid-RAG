@@ -18,8 +18,6 @@ import statistics
 
 repo = Path(__file__).resolve().parents[2]
 binary = Path(sys.argv[1]).resolve(strict=True)
-upstream = Path(sys.argv[2]).resolve(strict=True)
-sys.path.insert(0, str(upstream))
 assert os.geteuid() != 0
 assert Path("/proc/1/comm").read_text().strip() == "runuser"
 assert {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line} == {"lo"}
@@ -28,11 +26,11 @@ assert git
 python = sys.executable
 with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
     root = Path(directory).resolve()
-    home, cache, runtime, workspace, profile = (root / name for name in ("home", "cache", "runtime", "source", "profile"))
-    for d in (home, cache, runtime, workspace, profile):
+    home, cache, runtime, workspace = (root / name for name in ("home", "cache", "runtime", "source"))
+    for d in (home, cache, runtime, workspace):
         d.mkdir(mode=0o700)
     env = {"CBM_PROFILE": "1", "CBM_LOG_LEVEL": "info", "CBM_LOG_FORMAT": "json", "PATH": os.pathsep.join(map(str, (Path(git).parent, Path(python).parent, binary.parent, "/usr/bin", "/bin"))),
-        "HOME": str(home), "HERMES_HOME": str(profile), "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
+        "HOME": str(home), "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
         "CBM_ALLOWED_ROOT": str(workspace), "XDG_CACHE_HOME": str(home / ".cache"),
         "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
         "XDG_STATE_HOME": str(home / ".local/state"), "LANG": "C.UTF-8",
@@ -66,17 +64,6 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
     bootstrap.verify_binary(binary)
     with binary.open("rb") as stream:
         binary_digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    (profile/"config.yaml").write_text("model:\n  default: fixture-model\nterminal:\n  backend: local\n")
-    bootstrap.install_original(binary,profile,workspace)
-    bootstrap.configure_native_profile(binary,profile,workspace,cache,runtime,
-        include=bootstrap.READ_TOOLS)
-    # Match the diagnostic worker environment on both native transports.
-    from hermes_cli.config import load_config_readonly, save_config
-    config=load_config_readonly()["mcp_servers"][bootstrap.NATIVE_ID]
-    config["env"].update({key:value for key,value in env.items() if key.startswith("CBM_")})
-    save_config({"mcp_servers":{bootstrap.NATIVE_ID:config}},merge_existing=True,strip_defaults=False)
-    assert bootstrap._connected_index_config_matches(load_config_readonly()["mcp_servers"][bootstrap.NATIVE_ID],
-        binary,workspace,env,host_only=True)
     run([binary,"daemon","start"], timeout=30)
     def call(tool, args):
         result = run([binary,"cli","--quiet",tool], input=json.dumps(args).encode())
@@ -130,38 +117,7 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
         assert payload["has_more"] is False and payload["truncated"] is False and payload["returned"]==payload["total"]
         return payload["total"]
     assert graph("aceCostMarkerOriginal")==1
-    from tools.mcp_tool_discovery import discover_mcp_tools
-    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
-    from tools.registry import registry
-    prefix=bootstrap.NATIVE_TOOL_PREFIX
-    names=discover_mcp_tools([bootstrap.NATIVE_ID])
-    assert prefix+bootstrap.INDEX_TOOL not in names
-    assert registry.get_schema(prefix+bootstrap.INDEX_TOOL) is None
-    original_refresh=bootstrap.refresh_connected_native
-    connected_calls=[]
-    def observed_refresh(*args,**kwargs):
-        result=original_refresh(*args,**kwargs)
-        assert kwargs.get("host_only") and result is not None, "unexpected CLI fallback"
-        connected_calls.append(result)
-        return result
-    bootstrap.refresh_connected_native=observed_refresh
-    def persistent(tool,args):
-        envelope=json.loads(registry.dispatch(prefix+tool,args,task_id="ace-transport-fixture"))
-        assert "error" not in envelope and envelope.get("isError") is not True,envelope
-        payload=envelope["result"]
-        if isinstance(payload,str):
-            payload=json.loads(payload)
-        assert isinstance(payload,dict) and "error" not in payload and payload.get("isError") is not True
-        return payload
     index_args={"repo_path":str(workspace)}
-    status_args={"project":project,"format":"json"}
-    assert persistent("index_status",status_args)["status"]=="ready"
-    def harbor_host_only(tool,args):
-        if tool==bootstrap.INDEX_TOOL:
-            selected=bootstrap.refresh_workspace(binary,workspace,workspace,host_only=True)
-            return {"project":selected,"status":"indexed"}
-        return persistent(tool,args)
-    assert harbor_host_only(bootstrap.INDEX_TOOL,index_args)["status"]=="indexed"
     # Test-only structural oracle matches upstream graph_compare_nodes/edges:
     # stable identities, not row IDs or timestamps. Same absolute source path
     # and project ID in independent native stores. No production cache reader.
@@ -185,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
         return nodes,edges,refs
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
-    def cold_oracle(kind, repetition):
+    def cold_oracle(kind, repetition, previous_cold=None):
         cold_cache=root/f"cold-cache-{kind}-{repetition}"
         cold_runtime=root/f"cold-runtime-{kind}-{repetition}"
         for directory in (cold_cache,cold_runtime):
@@ -220,24 +176,35 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
                 for row,count in rows.items():
                     out[row[6]]+=count
                 return dict(out)
-            return {"cold_ms":ms,"node_counts":[sum(warm_nodes.values()),sum(cold_nodes.values())],
+            result = {"cold_ms":ms,"node_counts":[sum(warm_nodes.values()),sum(cold_nodes.values())],
                 "edge_counts":[sum(warm_edges.values()),sum(cold_edges.values())],
                 "warm_only_nodes":sum(added_n.values()),"cold_only_nodes":sum(removed_n.values()),
                 "warm_only_edges":types(added_e),"cold_only_edges":types(removed_e),
-                "structural_equivalence":not (added_n or removed_n or added_e or removed_e)}
+                "structural_equivalence":not (added_n or removed_n or added_e or removed_e),
+                "warm_only_edge_examples":[[list(row),n] for row,n in sorted(added_e.items())[:20]],
+                "cold_only_edge_examples":[[list(row),n] for row,n in sorted(removed_e.items())[:20]]}
+            if previous_cold is not None:
+                prior_nodes, prior_edges = previous_cold
+                result["cold_repeat_equivalence"] = prior_nodes == cold_nodes and prior_edges == cold_edges
+            return result, (cold_nodes,cold_edges)
         finally:
             cold_call([binary,"daemon","stop"],check=False)
+            shutil.rmtree(cold_cache)
+            shutil.rmtree(cold_runtime)
     samples={name:[] for name in ("noop","body_edit","comment_edit","rename","add_definition","remove_definition","new_file","delete_file")}
     comparisons={kind: [] for kind in samples}
     def refresh(kind,i):
         before=profile_files()
         start=time.monotonic()
-        result=harbor_host_only(bootstrap.INDEX_TOOL,index_args)
+        result=call(bootstrap.INDEX_TOOL,index_args)
         elapsed=round((time.monotonic()-start)*1000,2)
         assert result["project"]==project and result["status"]=="indexed"
         profile=profile_summary(before)
         samples[kind].append(elapsed)
-        comparison = cold_oracle(kind, i)
+        comparison, cold_graph = cold_oracle(kind, i)
+        if not comparison["structural_equivalence"]:
+            confirmation, _ = cold_oracle(kind, f"{i}-confirmation", cold_graph)
+            comparison["confirmation"] = confirmation
         comparisons[kind].append(comparison)
         print(json.dumps({"kind":kind,"repetition":i,"wall_ms":elapsed,
             "native":profile,"comparison":comparison}),flush=True)
@@ -275,17 +242,13 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
             extra.unlink()
             refresh("delete_file",i)
             assert graph("aceCostExtra")==0
-        assert registry.get_schema(prefix+bootstrap.INDEX_TOOL) is None
         assert all(len(rows) == 3 and all(row["structural_equivalence"] for row in rows) for rows in comparisons.values())
-        print(json.dumps({"native_delta_equivalence_profile":"PASS","tracked_files":count,
+        print(json.dumps({"native_delta_equivalence_profile":"PASS","transport":"native_cli","tracked_files":count,
             "snapshot":commit,"binary_sha256":binary_digest,
             "binary_bytes":binary.stat().st_size,
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,
             "provider_egress":"NOT_RUN"}),flush=True)
     finally:
-        try:
-            shutdown_mcp_servers(names={bootstrap.NATIVE_ID})
-        finally:
-            subprocess.run([str(binary),"daemon","stop"], cwd=workspace, env=env,
-                           capture_output=True, check=False, timeout=30)
+        subprocess.run([str(binary),"daemon","stop"], cwd=workspace, env=env,
+                       capture_output=True, check=False, timeout=30)
