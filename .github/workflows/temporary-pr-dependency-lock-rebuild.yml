@@ -1,0 +1,69 @@
+name: Temporary exact-head Dependabot lock reproducibility
+on:
+  push:
+    branches:
+      - agent-b/temporary-pr-dependency-lock-rebuild-20261208
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {pr: 615, sha: "08d7174736421ee522f77fc86237091fc941f67e", mode: uv-http}
+          - {pr: 616, sha: "5eb50d06eb9a0db60a3e3ad391c8e360462bc358", mode: uv-harbor}
+          - {pr: 617, sha: "4e93ceee2453974760fbdff6cc4d1fec74302083", mode: npm}
+          - {pr: 620, sha: "994fc368598440ba41aaa4fbde434c6bee6ea9b7", mode: npm}
+          - {pr: 623, sha: "0e2543176fa330631bb462e2ef7c46e10a7bbcc4", mode: npm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: matrix.mode == 'npm'
+        with:
+          node-version: '22.23.5'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: matrix.mode != 'npm'
+        with:
+          python-version: '3.13'
+      - name: Regenerate only the existing required lock with original tooling
+        env:
+          MATRIX_MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          if [[ "$MATRIX_MODE" == npm ]]; then
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            npm ci --ignore-scripts --no-audit --no-fund
+          else
+            python -m pip install --disable-pip-version-check uv==0.12.3
+            if [[ "$MATRIX_MODE" == uv-http ]]; then
+              uv lock --upgrade-package httpcore2 --upgrade-package httpx2
+            else
+              uv lock --upgrade-package harbor
+            fi
+            uv sync --locked --no-dev --python "$(command -v python)"
+          fi
+      - name: Emit verified lock payload without GitHub-write credentials
+        env:
+          MATRIX_MODE: ${{ matrix.mode }}
+          MATRIX_PR: ${{ matrix.pr }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, os, pathlib, subprocess
+          path = pathlib.Path("package-lock.json" if os.environ["MATRIX_MODE"] == "npm" else "uv.lock")
+          raw = path.read_bytes()
+          sha = hashlib.sha256(raw).hexdigest()
+          encoded = base64.b64encode(raw).decode("ascii")
+          chunks = [encoded[i:i+2000] for i in range(0, len(encoded), 2000)]
+          print(f"ACE_LOCK_BEGIN:{os.environ['MATRIX_PR']}:{path.name}:{sha}:{len(raw)}:{len(chunks)}")
+          for i, piece in enumerate(chunks):
+              print(f"ACE_LOCK_CHUNK:{i:05d}:{piece}")
+          print(f"ACE_LOCK_END:{os.environ['MATRIX_PR']}:{sha}")
+          result = subprocess.run(["git", "diff", "--numstat", "--", str(path)], capture_output=True, text=True, check=True)
+          print("ACE_LOCK_DIFFSTAT:" + result.stdout.strip())
+          PY
