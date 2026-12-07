@@ -35,7 +35,7 @@ export const isAdvisoryDocumentation = (path) => {
 const git = (...args) => execFileSync('git', args, {encoding: 'utf8'});
 // Classify both sides of renames and all Git modes. In PR CI inspect the
 // checked-out merge tree, but only after binding both of its parents.
-export const documentationOnlyPaths = (base, head) => {
+export const resolveAuditComparison = (base, head) => {
   if (![base, head].every((sha) => /^[0-9a-f]{40}$/u.test(sha ?? ''))) {
     throw new Error('Missing or invalid PR commit identity for audit scope');
   }
@@ -49,9 +49,21 @@ export const documentationOnlyPaths = (base, head) => {
   if (parents.length === 2 && parents[1] === head) {
     target = checkout;
     diffBase = parents[0];
+    if (diffBase !== base) {
+      try {
+        git('merge-base', '--is-ancestor', base, diffBase);
+      } catch {
+        throw new Error('Audit merge base is not a verified descendant of the PR event base');
+      }
+    }
   } else if (checkout === head) target = head;
   else throw new Error('Audit checkout does not match PR head or bound merge tree');
-  const records = git('diff', '--raw', '--no-renames', '-z', diffBase, target).split('\0');
+  return { base: diffBase, target };
+};
+
+export const documentationOnlyPaths = (base, head) => {
+  const comparison = resolveAuditComparison(base, head);
+  const records = git('diff', '--raw', '--no-renames', '-z', comparison.base, comparison.target).split('\0');
   if (records.pop() !== '' || records.length % 2 !== 0) throw new Error('Invalid Git diff records');
   const docs = [];
   for (let i = 0; i < records.length; i += 2) {

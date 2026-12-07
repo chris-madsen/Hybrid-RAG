@@ -328,5 +328,17 @@ test('PR audit scope remains bound to its head when the merge base advances afte
     });
     assert.equal(wrongHead.status, 1);
     assert.match(wrongHead.stderr, /Audit checkout does not match PR head/u);
+
+    // A merge with the expected second parent alone is insufficient:
+    // an unrelated first parent can absorb arbitrary source differences.
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    const unrelated = git('commit-tree', tree, '-m', 'unrelated root');
+    const forgedMerge = git('commit-tree', tree, '-p', unrelated, '-p', prHead, '-m', 'unbound merge');
+    git('checkout', '--detach', forgedMerge);
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, auditEnv);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /Audit merge base is not a verified descendant/u);
+    }
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
