@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from integrations.hermes.harbor_task_terminal.transport import (
+    HarborTaskExecBroker,
+    request_once,
+)
+
+
+class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.socket = Path(self.temp.name) / "task.sock"
+        self.calls = []
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            self.calls.append((command, cwd, timeout_sec, stdin_data))
+            return {"stdout": "remote output\n", "stderr": "", "return_code": 0}
+
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+
+    async def asyncTearDown(self):
+        await self.broker.close()
+        self.temp.cleanup()
+
+    async def test_v1_request_executes_only_through_bound_harbor_environment(self):
+        response = await asyncio.to_thread(request_once, self.socket, {
+            "version": 1, "command": "pwd", "cwd": "/workspace",
+            "timeoutSec": 20, "stdinData": None,
+        }, 5)
+        self.assertEqual(response, {"version": 1, "stdout": "remote output\n", "stderr": "", "returnCode": 0})
+        self.assertEqual(self.calls, [("pwd", "/workspace", 20, None)])
+        self.assertEqual(self.socket.stat().st_mode & 0o777, 0o600)
+
+    async def test_rejects_environment_injection_and_path_escape(self):
+        for extra in [
+            {"env": {"HERMES_AUTH_JSON_PATH": "/tmp/auth.json"}},
+            {"cwd": "/workspace/../tmp"},
+        ]:
+            request = {"version": 1, "command": "pwd", "cwd": "/workspace", "timeoutSec": 20, "stdinData": None, **extra}
+            with self.subTest(extra=extra), self.assertRaises((ValueError, RuntimeError)):
+                await asyncio.to_thread(request_once, self.socket, request, 5)
+        self.assertEqual(self.calls, [])
+
+    async def test_rejects_oversized_request_without_dispatch(self):
+        request = {"version": 1, "command": "x" * (2 * 1024 * 1024), "cwd": "/workspace", "timeoutSec": 20, "stdinData": None}
+        with self.assertRaises((ValueError, RuntimeError)):
+            await asyncio.to_thread(request_once, self.socket, request, 5)
+        self.assertEqual(self.calls, [])
+
+    async def test_client_rejects_an_unavailable_socket_without_local_fallback(self):
+        missing = Path(self.temp.name) / "missing.sock"
+        with self.assertRaises((FileNotFoundError, ConnectionError, OSError)):
+            await asyncio.to_thread(request_once, missing, {
+                "version": 1, "command": "touch /tmp/should-not-run",
+                "cwd": "/workspace", "timeoutSec": 20, "stdinData": None,
+            }, 1)
+        self.assertEqual(self.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
