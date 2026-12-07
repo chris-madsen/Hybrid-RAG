@@ -224,7 +224,6 @@ const feedbackQuality = (value: unknown): value is FeedbackQuality => value === 
 const feedbackDatasetId = (value: unknown): value is FeedbackDatasetId => value === 'scale-ai/swe-atlas-qna'
   || value === 'local/ace-suite' || value === 'upstream/codebase-memory-typescript'
   || value === 'princeton-nlp/SWE-bench_Verified';
-const nullablePositiveInteger = (value: unknown): value is number | null => value === null || positiveInteger(value);
 const nullableNonNegativeInteger = (value: unknown): value is number | null => value === null || nonNegativeInteger(value);
 const nullableNonNegativeNumber = (value: unknown): value is number | null => value === null || nonNegativeNumber(value);
 const totalMatches = (input: number | null, output: number | null, total: number | null): boolean =>
@@ -239,12 +238,12 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
     || !['pass', 'unknown', 'regression'].includes(String(report.qualityGate))
     || !Array.isArray(report.rows) || report.rows.length === 0
     || !Array.isArray(report.qualityRegressionTaskIds) || !uniqueStrings(report.qualityRegressionTaskIds)
-    || !nullablePositiveInteger(report.nativeInputTokens) || !nullablePositiveInteger(report.aceInputTokens)
+    || !nullableNonNegativeInteger(report.nativeInputTokens) || !nullableNonNegativeInteger(report.aceInputTokens)
     || !nullableNonNegativeInteger(report.nativeCachedInputTokens) || !nullableNonNegativeInteger(report.aceCachedInputTokens)
-    || !nullablePositiveInteger(report.nativeOutputTokens) || !nullablePositiveInteger(report.aceOutputTokens)
+    || !nullableNonNegativeInteger(report.nativeOutputTokens) || !nullableNonNegativeInteger(report.aceOutputTokens)
     || report.nativeReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(report.nativeReasoningOutputTokens)
     || report.aceReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(report.aceReasoningOutputTokens)
-    || !nullablePositiveInteger(report.nativeTotalTokens) || !nullablePositiveInteger(report.aceTotalTokens)
+    || !nullableNonNegativeInteger(report.nativeTotalTokens) || !nullableNonNegativeInteger(report.aceTotalTokens)
     || !(report.tokenRatio === null || typeof report.tokenRatio === 'number' && Number.isFinite(report.tokenRatio) && report.tokenRatio > 0)
     || report.observedTokenRatio !== undefined && !(report.observedTokenRatio === null || typeof report.observedTokenRatio === 'number' && Number.isFinite(report.observedTokenRatio) && report.observedTokenRatio > 0)
     || report.nativeToolCalls !== undefined && !nullableNonNegativeInteger(report.nativeToolCalls)
@@ -276,14 +275,14 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
       || row.aceToolResults !== undefined && !nullableNonNegativeInteger(row.aceToolResults)
       || !(row.aceCalled === null || typeof row.aceCalled === 'boolean')
       || !['correlated', 'ACE_NOT_USED', 'UNKNOWN'].includes(String(row.aceCorrelation))
-      || !nullablePositiveInteger(row.nativeInputTokens) || !nullableNonNegativeInteger(row.nativeCachedInputTokens)
-      || !nullablePositiveInteger(row.nativeOutputTokens)
+      || !nullableNonNegativeInteger(row.nativeInputTokens) || !nullableNonNegativeInteger(row.nativeCachedInputTokens)
+      || !nullableNonNegativeInteger(row.nativeOutputTokens)
       || row.nativeReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(row.nativeReasoningOutputTokens)
-      || !nullablePositiveInteger(row.nativeTotalTokens)
-      || !nullablePositiveInteger(row.aceInputTokens) || !nullableNonNegativeInteger(row.aceCachedInputTokens)
-      || !nullablePositiveInteger(row.aceOutputTokens)
+      || !nullableNonNegativeInteger(row.nativeTotalTokens)
+      || !nullableNonNegativeInteger(row.aceInputTokens) || !nullableNonNegativeInteger(row.aceCachedInputTokens)
+      || !nullableNonNegativeInteger(row.aceOutputTokens)
       || row.aceReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(row.aceReasoningOutputTokens)
-      || !nullablePositiveInteger(row.aceTotalTokens)
+      || !nullableNonNegativeInteger(row.aceTotalTokens)
       || !nullableNonNegativeNumber(row.nativeCostUsd) || !nullableNonNegativeNumber(row.aceCostUsd)
       || !['no_regression', 'regression', 'unknown'].includes(String(row.qualityDelta))
       || !(row.tokenRatio === null || typeof row.tokenRatio === 'number' && Number.isFinite(row.tokenRatio) && row.tokenRatio > 0)
@@ -843,6 +842,29 @@ export const reconcileFeedbackTrials = (input: {
     aceCorrelatedCalls: 0,
     aceNotUsed,
   });
+};
+
+/** Descriptive Harbor counters only: physical provider coverage is not established by this report. */
+export const observeFeedbackAcceptedTaskEconomics = (rows: readonly FeedbackTaskRow[]) => {
+  const arm = (quality: 'nativeQuality' | 'aceQuality', tokens: 'nativeTotalTokens' | 'aceTotalTokens') => {
+    const accepted = rows.filter((row) => row[quality] === 'pass').length;
+    const unknownQuality = rows.filter((row) => row[quality] === 'unknown').length;
+    const total = sumKnown(rows.map((row) => row[tokens]));
+    const allObservedTokens = total !== null && Number.isSafeInteger(total) ? total : null;
+    return {
+      attemptedTasks: rows.length, acceptedTasks: accepted, unknownQuality,
+      allObservedTokens,
+      observedTokensPerAcceptedTask: allObservedTokens !== null && accepted > 0 && unknownQuality === 0
+        ? allObservedTokens / accepted : null,
+    };
+  };
+  const native = arm('nativeQuality', 'nativeTotalTokens');
+  const ace = arm('aceQuality', 'aceTotalTokens');
+  return {
+    native, ace,
+    observedRatio: feedbackTokenRatio(native.observedTokensPerAcceptedTask, ace.observedTokensPerAcceptedTask),
+    providerCompleteness: 'unknown' as const,
+  };
 };
 
 export const feedbackTokenRatio = (nativeTotalTokens: number | null, aceTotalTokens: number | null): number | null =>

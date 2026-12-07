@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import {
+  observeFeedbackAcceptedTaskEconomics,
   validateFeedbackArtifactHashes,
   validateFeedbackExperimentManifest,
   validateFeedbackReport,
@@ -146,6 +147,7 @@ const main = async (): Promise<void> => {
   const aceFailures = report.value.rows.filter((row) => row.aceQuality === 'fail').length;
   const nativePartials = report.value.rows.filter((row) => row.nativeQuality === 'partial').length;
   const acePartials = report.value.rows.filter((row) => row.aceQuality === 'partial').length;
+  const observedEconomics = observeFeedbackAcceptedTaskEconomics(report.value.rows);
   const lines = [
     '# ACE Harbor feedback summary',
     '',
@@ -160,6 +162,9 @@ const main = async (): Promise<void> => {
     `- Non-model external/infrastructure cost: ${costLabel(nonModelCosts)}`,
     `- Total external cost: ${costLabel(totalExternalCosts)}`,
     `- Paired trial denominator: ${trialCount}`,
+    `- Independently graded PASS counts as recorded: native=${observedEconomics.native.acceptedTasks}; ACE=${observedEconomics.ace.acceptedTasks}`,
+    `- Harbor-reported tokens per recorded PASS, including failed/partial trials: native=${observedEconomics.native.observedTokensPerAcceptedTask ?? 'UNKNOWN'}; ACE=${observedEconomics.ace.observedTokensPerAcceptedTask ?? 'UNKNOWN'}`,
+    `- Observed accepted-task ratio: ${observedEconomics.observedRatio ?? 'UNKNOWN'} (diagnostic only; complete physical provider coverage UNKNOWN)`,
     `- Failed trials: native=${nativeFailures}; ACE=${aceFailures}`,
     `- Partial-quality trials: native=${nativePartials}; ACE=${acePartials}`,
     `- Full-session Hermes tool calls: native=${report.value.nativeToolCalls ?? 'UNKNOWN'}; ACE=${report.value.aceToolCalls ?? 'UNKNOWN'}`,
