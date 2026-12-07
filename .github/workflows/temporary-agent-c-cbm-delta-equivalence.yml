@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  profile:
+  released-baseline:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 181d979b4f71c936c4bf10578abb7e3b892bfb5b
+          ref: 79cc0affb195d13cbf9bf6150a8e993c020947e4
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
@@ -36,9 +36,46 @@ jobs:
           test -x "$native"
           "$native" --version
           printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
-      - name: Qualify strict native delta/full oracle on the exact PR head
+      - name: Compare released native vectors with an independent full index
         run: |
           sudo unshare --net --pid --fork --mount-proc --kill-child -- \
             runuser -u "$(id -un)" -- \
             python3 -I -B \
-            "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$ACE_CBM_NATIVE_PROBE_BINARY"
+            "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$ACE_CBM_NATIVE_PROBE_BINARY" --semantic-artifacts --repetitions 1
+
+  source-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: 79cc0affb195d13cbf9bf6150a8e993c020947e4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DeusData/codebase-memory-mcp
+          ref: a7158ac2f48ca646b4527341b76f930f2aeff87e
+          path: .cache/cbm-experiment
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install native upstream build dependency
+        run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Apply exact research patch and build original upstream
+        run: |
+          python3 -I -B benchmarks/cbm-savings/apply-native-semantic-fallback-experiment.py .cache/cbm-experiment
+          cd .cache/cbm-experiment
+          scripts/build.sh --version v0.12.1 CC=gcc CXX=g++
+          test -x build/c/codebase-memory-mcp
+          build/c/codebase-memory-mcp --version
+      - name: Compare source candidate vectors and prove native routing
+        run: |
+          native="$PWD/.cache/cbm-experiment/build/c/codebase-memory-mcp"
+          digest="$(sha256sum "$native" | cut -d ' ' -f1)"
+          sudo unshare --net --pid --fork --mount-proc --kill-child -- \
+            runuser -u "$(id -un)" -- \
+            python3 -I -B \
+            "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$native" \
+            --semantic-artifacts --experimental-sha256 "$digest" --expect-full-on-change --repetitions 1
