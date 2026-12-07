@@ -95,6 +95,12 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
   const p = cohort.prereg;
   const m = report.value;
   const t = task.value;
+  // D1-D5 are published working-plan questions, never unseen holdout.
+  // A forged holdout label must not upgrade public tasks to measured acceptance.
+  if (!t || typeof t !== 'object' || Array.isArray(t)
+    || t.selection !== 'main' || !Array.isArray(t.holdout) || t.holdout.length !== 0) {
+    return fail('public D1-D5 requires the fixed main cohort with no unseen holdout');
+  }
   const e = manifest.experiment;
   if (!HEAD.test(sourceCommit || '') || e?.sourceCommit !== sourceCommit ||
       e?.model !== p.model || e?.reasoningEffort !== p.reasoningEffort ||
