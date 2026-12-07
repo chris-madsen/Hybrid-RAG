@@ -71,6 +71,33 @@ test('overall verdict preserves failures ahead of missing prerequisites', () => 
   assert.equal(outcome([{ status: 'NOT_RUN' }]), 'BLOCKED');
 });
 
+test('live E2E refuses dirty Git worktrees even when HEAD is a valid commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-e2e-dirty-checkout-'));
+  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'bin'));
+  const entry = resolve(fileURLToPath(new URL('../scripts/run-local-e2e.mjs', import.meta.url)));
+  copyFileSync(entry, join(root, 'scripts', 'run-local-e2e.mjs'));
+  writeFileSync(join(root, 'bin', 'pnpm'), '#!/bin/sh\\nexit 0\\n', { mode: 0o755 });
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  assert.equal(git('init').status, 0);
+  assert.equal(git('add', '.').status, 0);
+  assert.equal(git('-c', 'user.name=E2E Test', '-c', 'user.email=e2e@example.invalid', 'commit', '-m', 'fixture').status, 0);
+  writeFileSync(join(root, 'untracked-task-source.ts'), 'export const materialChange = true;\\n');
+  const output = mkdtempSync(join(tmpdir(), 'ace-e2e-private-reports-'));
+  const result = spawnSync(process.execPath, [join(root, 'scripts', 'run-local-e2e.mjs'),
+    '--mode', 'smoke', '--output', output], {
+    cwd: root, encoding: 'utf8',
+    env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` }, timeout: 15000,
+  });
+  assert.equal(result.status, 2, result.stderr || result.stdout);
+  const reportPath = /Report: (.+report\\.json)/u.exec(result.stdout)?.[1];
+  assert.ok(reportPath);
+  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  assert.equal(report.status, 'BLOCKED');
+  assert.equal(report.steps.find((step) => step.id === 'source_cleanliness')?.status, 'BLOCKED',
+    'never bind an operator live result to HEAD when uncommitted source was used');
+});
+
 test('actual CLI writes private report and returns PASS or FAIL from subprocesses', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-e2e-cli-'));
   mkdirSync(join(root, 'scripts'));
