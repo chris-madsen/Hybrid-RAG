@@ -162,7 +162,7 @@ const main = async (): Promise<void> => {
     `- Non-model external/infrastructure cost: ${costLabel(nonModelCosts)}`,
     `- Total external cost: ${costLabel(totalExternalCosts)}`,
     `- Paired trial denominator: ${trialCount}`,
-    `- Independently graded PASS counts as recorded: native=${observedEconomics.native.acceptedTasks}; ACE=${observedEconomics.ace.acceptedTasks}`,
+    `- Recorded PASS counts (not independent grading attestation): native=${observedEconomics.native.acceptedTasks}; ACE=${observedEconomics.ace.acceptedTasks}`,
     `- Harbor-reported tokens per recorded PASS, including failed/partial trials: native=${observedEconomics.native.observedTokensPerAcceptedTask ?? 'UNKNOWN'}; ACE=${observedEconomics.ace.observedTokensPerAcceptedTask ?? 'UNKNOWN'}`,
     `- Observed accepted-task ratio: ${observedEconomics.observedRatio ?? 'UNKNOWN'} (diagnostic only; complete physical provider coverage UNKNOWN)`,
     `- Failed trials: native=${nativeFailures}; ACE=${aceFailures}`,

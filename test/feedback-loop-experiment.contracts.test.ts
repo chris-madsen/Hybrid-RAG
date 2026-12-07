@@ -525,6 +525,12 @@ test('feedback report validator rejects malformed rows and inconsistent economic
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: 0 })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, qualityRegressionTaskIds: [7] })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: (reconciled.value.nativeTotalTokens ?? 0) + 1 })._tag, 'Err');
+  // A fabricated internally consistent aggregate or ratio must not override the trial rows.
+  assert.equal(validateFeedbackReport({ ...reconciled.value, nativeInputTokens: 1000, nativeTotalTokens: 1020 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, tokenRatio: 500 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, rows: reconciled.value.rows.map((row) => ({
+    ...row, tokenRatio: 500,
+  })) })._tag, 'Err');
 });
 
 

@@ -300,7 +300,24 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
       return invalid(`${path}.rows[${index}]`, 'task token totals must equal input plus output; cached and reasoning counters are subsets');
     }
   }
-  return ok(value as FeedbackReport);
+  const checked = value as FeedbackReport;
+  // A self-consistent summary is not enough: its token totals and any claimed
+  // ratios must agree with the retained trial rows.
+  for (const field of ['nativeInputTokens', 'nativeOutputTokens', 'nativeTotalTokens',
+    'aceInputTokens', 'aceOutputTokens', 'aceTotalTokens'] as const) {
+    if (checked[field] !== sumKnown(checked.rows.map((row) => row[field]))) {
+      return invalid(`${path}.${field}`, 'feedback aggregate must equal the retained trial counters');
+    }
+  }
+  const ratioMatches = (item: Pick<FeedbackTaskRow, 'nativeTotalTokens' | 'aceTotalTokens' | 'observedTokenRatio' | 'tokenRatio'>): boolean => {
+    const ratio = feedbackTokenRatio(item.nativeTotalTokens, item.aceTotalTokens);
+    return (item.observedTokenRatio === undefined || item.observedTokenRatio === ratio)
+      && (item.tokenRatio === null || item.tokenRatio === ratio);
+  };
+  if (!ratioMatches(checked) || checked.rows.some((row) => !ratioMatches(row))) {
+    return invalid(path, 'feedback token ratios must agree with input plus output counters');
+  }
+  return ok(checked);
 };
 
 const validateTask = (value: unknown, path: string): Result<FeedbackTaskIdentity, DomainError> => {
