@@ -12,12 +12,12 @@ def validate_request(value: Any, workspace_root: str = "/workspace"):
     if not isinstance(value, dict) or set(value) != {"version","command","cwd","timeoutSec","stdinData"}: raise ValueError("invalid request schema")
     if type(value["version"]) is not int or value["version"] != 1: raise ValueError("unsupported protocol")
     command, cwd, timeout, stdin = value["command"], value["cwd"], value["timeoutSec"], value["stdinData"]
-    if not isinstance(command,str) or not command or len(command.encode()) > 65536: raise ValueError("invalid command")
-    if (not isinstance(workspace_root,str) or not workspace_root.startswith("/")
+    if not isinstance(command,str) or not command or "\x00" in command or len(command.encode()) > 65536: raise ValueError("invalid command")
+    if (not isinstance(workspace_root,str) or "\x00" in workspace_root or not workspace_root.startswith("/")
             or posixpath.normpath(workspace_root) != workspace_root
             or any(part in {"", ".", ".."} for part in workspace_root.split("/")[1:])):
         raise ValueError("invalid task workspace root")
-    if not isinstance(cwd,str) or not cwd.startswith("/") or posixpath.normpath(cwd) != cwd:
+    if not isinstance(cwd,str) or "\x00" in cwd or not cwd.startswith("/") or posixpath.normpath(cwd) != cwd:
         raise ValueError("invalid task working directory")
     if cwd != workspace_root and not cwd.startswith(workspace_root.rstrip("/") + "/"):
         raise ValueError("working directory is outside task workspace")
@@ -30,7 +30,9 @@ def validate_result(value: Any):
     if not isinstance(value,dict): raise ValueError("invalid Harbor result")
     out,err,code=value.get("stdout",""),value.get("stderr",""),value.get("return_code")
     if not isinstance(out,str) or not isinstance(err,str) or type(code) is not int: raise ValueError("invalid Harbor result")
-    out=out.encode()[:MAX_OUTPUT_BYTES].decode(errors="ignore"); err=err.encode()[:MAX_OUTPUT_BYTES].decode(errors="ignore")
+    if (len(out) > MAX_OUTPUT_BYTES or len(err) > MAX_OUTPUT_BYTES
+            or len(out.encode()) > MAX_OUTPUT_BYTES or len(err.encode()) > MAX_OUTPUT_BYTES):
+        return {"version": 1, "stdout": "", "stderr": "task output exceeds limit", "returnCode": 125}
     return {"version":1,"stdout":out,"stderr":err,"returnCode":code}
 
 class HarborTaskExecBroker:
@@ -60,7 +62,13 @@ class HarborTaskExecBroker:
         except (ValueError,TypeError,json.JSONDecodeError,asyncio.LimitOverrunError):
             response={"version":1,"stdout":"","stderr":"invalid task request","returnCode":2}
         except Exception: response={"version":1,"stdout":"","stderr":"task execution failed","returnCode":1}
-        try: writer.write(json.dumps(response,separators=(",",":")).encode()+b"\n"); await writer.drain()
+        try:
+            wire = json.dumps(response, separators=(",", ":")).encode() + b"\n"
+            # JSON escaping can exceed the raw stdout/stderr limit.
+            if len(wire) > MAX_OUTPUT_BYTES * 2 + 1024:
+                wire = b'{"version":1,"stdout":"","stderr":"task output exceeds limit","returnCode":125}\n'
+            writer.write(wire)
+            await writer.drain()
         except (ConnectionError,OSError): pass
         finally:
             writer.close()
