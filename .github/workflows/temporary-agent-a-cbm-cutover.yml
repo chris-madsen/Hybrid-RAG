@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 56215c355951ca56a75a81ab16f3032686b100fa
+          ref: bddf2d8417da6f52c0b30c2c03022baae115bf88
           fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -eu
           fixture="$RUNNER_TEMP/ace-agent-a-candidate"
-          git worktree add --detach "$fixture" "56215c355951ca56a75a81ab16f3032686b100fa"
+          git worktree add --detach "$fixture" "bddf2d8417da6f52c0b30c2c03022baae115bf88"
           trap 'git worktree remove --force "$fixture"' EXIT
           python3 -I -B - "$fixture" "$CANDIDATE_DIGEST" <<'PY'
           import pathlib, re, sys
