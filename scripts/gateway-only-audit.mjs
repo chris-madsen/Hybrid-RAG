@@ -79,7 +79,7 @@ const nativeHermesReferences = {
   'test/harbor_kubernetes_exec_proxy_test.py': [
     'def test_native_\u006dcp_runs_the_original_binary_in_the_workspace_with_only_cbm_environment(self):',
     'command = remote_command("\u006dcp", self.environment)',
-    'remote_command("\u006dcp", {**self.environment, **mutation})'
+    'remote_command("\u006dcp", {**self.environment, **mutation})',
     'def test_native_\u006dcp_does_not_wait_for_a_full_stdin_buffer(self):',
     'raise AssertionError("\u004dCP must not buffer until EOF or 64 KiB")',
     'self.assertEqual(_stdio(remote, "\u006dcp"), 0)',
