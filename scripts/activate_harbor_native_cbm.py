@@ -141,7 +141,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("native CBM workspace SHA does not match the frozen task")
     bootstrap.install_original(binary, profile, root)
     selected_tools = bootstrap.configure_native_profile(
-        binary, profile, root, cache, runtime, include=bootstrap.READ_TOOLS,
+        binary, profile, root, cache, runtime, include=bootstrap.READ_TOOLS, diagnostics=True,
     )
     bootstrap.approve_original_hook(binary)
 
