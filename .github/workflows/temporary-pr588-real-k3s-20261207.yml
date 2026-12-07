@@ -1,0 +1,181 @@
+name: Temporary PR588 real k3s Runner image and Harbor acceptance
+on:
+  push:
+    branches:
+      - agent-a/temporary-pr588-real-k3s-20261207
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  real-harbor-k3s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [helm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stop Docker before Kubernetes acceptance
+        run: |
+          sudo systemctl stop docker.service docker.socket
+          if docker info >/dev/null 2>&1; then exit 1; fi
+      - name: Bootstrap pinned Nix
+        run: bash scripts/bootstrap-local-nix.sh
+      - name: Fetch exact Harbor source for the OCI build, no host installation
+        if: matrix.mode == 'helm'
+        run: |
+          bash scripts/fetch-harbor-kubernetes-source.sh "$RUNNER_TEMP/harbor-source"
+          bash scripts/fetch-hermes-runtime-source.sh "$RUNNER_TEMP/hermes-source"
+      - name: Start exact standalone k3s on this disposable runner
+        run: |
+          set -eu
+          test ! -e /usr/local/bin/k3s
+          curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error --output "$RUNNER_TEMP/k3s" 'https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s'
+          printf '%s  %s\n' '265b3ee6a3198ef14033c63ef46cbb32370d83795199fb6d1b01f21575eddbda' "$RUNNER_TEMP/k3s" | sha256sum --check --status
+          sudo install -m 755 "$RUNNER_TEMP/k3s" /usr/local/bin/k3s
+          # k3s reads native KubeletConfiguration drop-ins. The local Nix
+          # service uses the equivalent pod-max-pids flag; verify the
+          # effective configuration through configz, not the flag spelling.
+          sudo install -d -m 755 /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+          printf '%s\n' 'apiVersion: kubelet.config.k8s.io/v1beta1' 'kind: KubeletConfiguration' 'podPidsLimit: 256' | sudo tee /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/90-harbor-pids.conf >/dev/null
+          sudo systemd-run --unit=ace-harbor-ci-k3s --property=Type=exec --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity /usr/local/bin/k3s server --disable traefik --disable servicelb --disable metrics-server --write-kubeconfig "$RUNNER_TEMP/k3s-admin.yaml" --write-kubeconfig-mode 0600
+          diagnose() {
+            sudo systemctl show ace-harbor-ci-k3s.service --property=ActiveState,SubState,Result,ExecMainStatus
+            sudo journalctl -u ace-harbor-ci-k3s.service --no-pager -n 120 | sed -E 's/K10[[:alnum:]:_-]+/[redacted]/g; s/(token=)[^ ]+/\1[redacted]/Ig'
+          }
+          trap 'diagnose' ERR
+          for _ in $(seq 1 60); do
+            sudo systemctl is-active --quiet ace-harbor-ci-k3s.service
+            if sudo test -s "$RUNNER_TEMP/k3s-admin.yaml"; then break; fi
+            sleep 2
+          done
+          sudo install -o "$(id -u)" -g "$(id -g)" -m 600 "$RUNNER_TEMP/k3s-admin.yaml" "$RUNNER_TEMP/harbor-admin.yaml"
+          # The kubeconfig can appear before the first node registers.
+          for _ in $(seq 1 90); do
+            sudo systemctl is-active --quiet ace-harbor-ci-k3s.service
+            if k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" --request-timeout=5s get nodes -o name | grep -q '^node/'; then break; fi
+            sleep 2
+          done
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" wait --for=condition=Ready node --all --timeout=180s
+          node="$(k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get nodes -o jsonpath='{.items[0].metadata.name}')"
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get --raw "/api/v1/nodes/$node/proxy/configz" | jq -e '.kubeletconfig.podPidsLimit == 256'
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
+      - name: Preload the synthetic task image through containerd alone
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'PRELOAD'
+          set -euo pipefail
+          image="$(bash scripts/resolve-harbor-kubernetes-task-image.sh)"
+          printf '%s\n' "$image" | grep -Eq '^public\.ecr\.aws/docker/library/ubuntu@sha256:[a-f0-9]{64}$'
+          sudo k3s ctr images pull --platform linux/amd64 "$image"
+          printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-image.txt"
+          PRELOAD
+      - name: Build and import Harbor Runner OCI image without Docker
+        if: matrix.mode == 'helm'
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'BUILD'
+            set -euo pipefail
+            if docker info >/dev/null 2>&1; then exit 1; fi
+            # Trusted CI-only builder; no Docker socket or builder credential is
+            # mounted into the runner or the task. Reuse native BuildKit.
+            export BUILDKIT_HOST="unix://$RUNNER_TEMP/ace-buildkit.sock"
+            sudo systemd-run --unit=ace-harbor-ci-buildkit --property=Delegate=yes --setenv="PATH=$PATH" --setenv="SSL_CERT_FILE=${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" "$(command -v buildkitd)" --addr "$BUILDKIT_HOST" --group "$(id -g)" --root "$RUNNER_TEMP/ace-buildkit-state" --oci-worker=true --oci-worker-binary="$(command -v runc)" --oci-worker-snapshotter=native --containerd-worker=false
+            for _ in $(seq 1 60); do
+              if buildctl debug workers >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            buildctl debug workers
+            # Build from the reviewed, immutable base-image input manifest.
+            bash scripts/build-harbor-runner-image.sh "$RUNNER_TEMP/harbor-source" "$RUNNER_TEMP/hermes-source" "$RUNNER_TEMP/harbor-runner-oci"
+            cat "$RUNNER_TEMP/harbor-runner-oci/inputs.json"
+            image="$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
+            sudo k3s ctr images import --digests "$RUNNER_TEMP/harbor-runner-oci/runner.oci.tar"
+            if ! sudo k3s ctr images ls -q | grep -Fxq "$image"; then
+              sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab "$image"
+            fi
+            sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+          BUILD
+      - name: Build direct and Compose task images through upstream Harbor and native BuildKit
+        if: matrix.mode == 'helm'
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'TASKBUILD'
+          set -euo pipefail
+          # Disposable CI-only registry; loopback port-forward, never a public Service.
+          export KUBECONFIG="$RUNNER_TEMP/harbor-admin.yaml"
+          export BUILDKIT_HOST="unix://$RUNNER_TEMP/ace-buildkit.sock"
+          export HARBOR_TEST_REGISTRY=127.0.0.1:5000/ace-ci
+          namespace=ace-harbor-registry-ci
+          kubectl create namespace "$namespace"
+          digest="$(skopeo inspect --format '{{.Digest}}' docker://docker.io/library/registry:3)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          registry="docker.io/library/registry@$digest"
+          printf 'Registry image: %s\n' "$registry"
+          sudo k3s ctr images pull --platform linux/amd64 "$registry"
+          kubectl -n "$namespace" run registry --image="$registry" --image-pull-policy=Never --restart=Never --port=5000
+          kubectl -n "$namespace" wait --for=condition=Ready pod/registry --timeout=90s
+          kubectl -n "$namespace" port-forward --address 127.0.0.1 pod/registry 5000:5000 > "$RUNNER_TEMP/registry-forward.log" 2>&1 &
+          forward_pid=$!
+          trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:5000/v2/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:5000/v2/ >/dev/null
+          # Separate, explicitly scoped host-side upstream build conformance;
+          # the subsequent Helm Runner still executes without a host CLI.
+          checkout="$RUNNER_TEMP/harbor-source"
+          UV_PROJECT_ENVIRONMENT="$checkout/.venv" uv sync --project "$checkout" --locked --no-dev --extra kubernetes --python "$(command -v python3.13)"
+          "$checkout/.venv/bin/python" test/harbor-native-task-build.py "$RUNNER_TEMP/native-task-build" "$(cat "$RUNNER_TEMP/harbor-image.txt")"
+          direct="$(cat "$RUNNER_TEMP/native-task-build/direct-reference.txt")"
+          digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$direct")"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="${direct%:*}@$digest"
+          sudo k3s ctr images pull --plain-http --platform linux/amd64 "$image"
+          sudo k3s ctr images ls | awk -v ref="$image" -v digest="$digest" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+          printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-built-image.txt"
+          # The node now holds the immutable image; no registry access is
+          # granted to a task or to the Helm Runner.
+          kill "$forward_pid"
+          wait "$forward_pid" || true
+          trap - EXIT
+          kubectl delete namespace "$namespace" --wait=true --timeout=90s
+          TASKBUILD
+      - name: Build all local OCI images using automatic rootless BuildKit provisioning
+        if: matrix.mode == 'helm-rootless-builder'
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/harbor-admin.yaml"
+          unset BUILDKIT_HOST
+          # Exercise the actual install-local packaging path once, including
+          # its Harbor build. Run the exact imported Runner below, rather than
+          # building a redundant second Runner in a separate namespace.
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --no-write-lock-file --command bash -ec 'npm ci --no-audit --no-fund; ACE_TEST_HELM_RENDER=1 node --import tsx --test --test-name-pattern="render the real pinned OCI chart" test/local-environment.contracts.test.ts; ACE_LOCAL_WITH_HARBOR=1 bash scripts/build-local-images.sh' | tee "$RUNNER_TEMP/local-oci-build.log"
+          image="$(awk '/^Harbor Runner: / {print $3}' "$RUNNER_TEMP/local-oci-build.log")"
+          [[ "$image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+          sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+          mkdir -- "$RUNNER_TEMP/harbor-runner-oci"
+          printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-runner-oci/image.txt"
+          test -z "$(k3s kubectl --kubeconfig "$KUBECONFIG" get namespaces -l ace.local/managed-by=ace-local-image-build -o name)"
+          if docker info >/dev/null 2>&1; then exit 1; fi
+      - name: Execute Helm-managed Harbor Runner Job without Docker or host Harbor
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-image.txt")" "$RUNNER_TEMP/harbor-helm-job" "$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
+      - name: Execute the BuildKit-built task image in the Helm Runner
+        if: matrix.mode == 'helm'
+        run: |
+          /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#harbor-kubernetes --no-write-lock-file --command bash test/harbor-kubernetes-acceptance.sh "$RUNNER_TEMP/harbor-admin.yaml" "$(cat "$RUNNER_TEMP/harbor-built-image.txt")" "$RUNNER_TEMP/harbor-built-task-job" "$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
+      - name: Stop disposable k3s
+        if: always()
+        run: |
+          sudo systemctl stop ace-harbor-ci-buildkit.service || true
+          sudo systemctl stop ace-harbor-ci-k3s.service || true
+          sudo rm -f -- "$RUNNER_TEMP/k3s-admin.yaml" "$RUNNER_TEMP/harbor-admin.yaml"
