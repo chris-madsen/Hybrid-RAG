@@ -1,9 +1,9 @@
-name: Hermes actual task runtime probe
+name: Temporary Agent A actual Hermes baseline
 
 on:
-  schedule:
-    - cron: "47 0 * * *"
-  workflow_dispatch:
+  push:
+    branches:
+      - agent-a/temporary-runtime-baseline-20261207
 
 permissions:
   contents: read
@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: c732e314285eb72ca33d7b7432e7bf60e3fc71b1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
