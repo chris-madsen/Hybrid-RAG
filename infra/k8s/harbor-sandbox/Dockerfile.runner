@@ -14,9 +14,8 @@ COPY . .
 RUN uv sync --locked --no-dev --no-editable --extra kubernetes --python /usr/local/bin/python3 && \
     /opt/harbor/bin/python -c 'from importlib.metadata import version; from harbor.environments.kubernetes import KubernetesEnvironment; assert version("harbor") == "0.27.0"; assert KubernetesEnvironment.type().value == "kubernetes"'
 RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --no-dev --python /usr/local/bin/python3 && \
-    site_packages="$(/opt/hermes/bin/python -c 'import site; print(site.getsitepackages()[0])')" && \
     /opt/hermes/bin/python /src/hermes/scripts/write_install_stamp.py \
-      --output "$site_packages/install-stamp.json" --commit "$HERMES_REVISION" \
+      --output /src/hermes/install-stamp.json --commit "$HERMES_REVISION" \
       --source docker --distribution docker --update-mechanism external && \
     /opt/hermes/bin/python -c 'import hermes_cli.main; from agent.terminal_env_provider import TerminalEnvironmentProvider; assert TerminalEnvironmentProvider.is_remote'
 FROM ${PYTHON_IMAGE}
@@ -51,5 +50,6 @@ RUN set -eux; test -r /src/hermes/hermes_cli/main.py && \
     /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
     /opt/hermes/bin/hermes --version >/dev/null && \
     /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; HermesCodexOAuth.verify_runner_image(); from scripts.harbor_oauth_lease import KubernetesLeaseLock; from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession; assert OpenBaoOAuthStoreSession.__name__ == "OpenBaoOAuthStoreSession"; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True; assert KubernetesLeaseLock.__name__ == "KubernetesLeaseLock"' && \
-    /opt/hermes/bin/python -c 'from integrations.hermes.harbor_task_terminal import register; class_context = type("Context", (), {"register_terminal_environment_provider": lambda self, provider: setattr(self, "provider", provider)})(); register(class_context); assert class_context.provider.name == "ace_harbor_task"'
+    /opt/hermes/bin/python -c 'from integrations.hermes.harbor_task_terminal import register; class_context = type("Context", (), {"register_terminal_environment_provider": lambda self, provider: setattr(self, "provider", provider)})(); register(class_context); assert class_context.provider.name == "ace_harbor_task"' && \
+    /opt/hermes/bin/python -c "from hermes_cli.version_info import get_version_info; assert get_version_info().commit == '$HERMES_REVISION'"
 ENTRYPOINT ["/opt/harbor/bin/harbor"]

@@ -642,6 +642,15 @@ test('Harbor Runner Python pin satisfies the pinned Hermes runtime requirement',
   assert.match(builder, /PYTHON_VERSION=\$python_version/u);
   assert.match(dockerfile, /ARG PYTHON_VERSION/u);
   assert.match(dockerfile, /sys\.version_info\.minor/u);
+  const hermesInstall = dockerfile.match(/RUN UV_PROJECT_ENVIRONMENT=\/opt\/hermes([\s\S]*?)\nFROM/u)?.[1] ?? '';
+  assert.doesNotMatch(hermesInstall, /--no-editable/u,
+    'the pinned Hermes source rejects wheel builds; keep the supported editable source install');
+  assert.match(dockerfile, /COPY --from=build \/src\/hermes \/src\/hermes/u,
+    'the final image must retain the exact source tree targeted by Hermes editable metadata');
+  assert.match(dockerfile, /\/src\/hermes\/install-stamp\.json/u,
+    'Hermes install provenance belongs beside its executing source tree');
+  assert.match(dockerfile, /get_version_info\(\)\.commit == '\$HERMES_REVISION'/u,
+    'the unprivileged final image smoke must confirm the pinned Hermes commit is actually resolved');
 });
 
 test('Harbor Runner build inputs serialize the versioned OCI manifest consumed by paired preflight', () => {
@@ -711,11 +720,12 @@ test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', 
   assert.match(builder, /terminalPluginManifestSha256/u);
   assert.match(dockerfile, /COPY ace \/opt\/ace/u);
   assert.match(dockerfile, /PYTHONPATH=.*\/opt\/ace/u);
-  assert.ok(builder.includes('chmod -R a+rX "$context/ace"'));
+  assert.ok(builder.includes('chmod -R a+rX "$context/ace" "$context/hermes"'),
+    'the pinned editable Hermes source must be readable by the runtime UID');
   assert.ok(dockerfile.includes('COPY --from=build /opt/hermes /opt/hermes'));
   assert.ok(dockerfile.includes('/opt/hermes/bin/hermes --version'));
   assert.match(dockerfile, /write_install_stamp.py/u);
-  const runtimeIdentityCheck = dockerfile.indexOf('RUN test -r /opt/ace/runtime-manifest.json');
+  const runtimeIdentityCheck = dockerfile.indexOf('test -r /opt/ace/runtime-manifest.json');
   assert.ok(runtimeIdentityCheck > dockerfile.indexOf('USER 10001:10001'), 'native CBM payload must be readable by the Harbor runtime UID');
 });
 
