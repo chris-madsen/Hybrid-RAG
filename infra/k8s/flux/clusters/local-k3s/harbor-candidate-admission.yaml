@@ -18,7 +18,7 @@ spec:
         ace-harbor-sandbox: candidate
   matchConditions:
     - name: harbor-controller
-      expression: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':ace-harbor-controller'"
+      expression: "request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"
   validations:
     - expression: >-
         request.operation != 'DELETE' ||
@@ -33,6 +33,9 @@ spec:
         object.metadata.labels['ace-harbor-run'] == request.namespace &&
         !('ace-harbor-runner' in object.metadata.labels) &&
         object.spec.serviceAccountName == 'ace-harbor-task' &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
         has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
         size(object.spec.containers) == 1 &&

@@ -1,0 +1,4 @@
+name: ace_harbor_task
+version: 0.1.0
+description: Hermes terminal commands delegated to the Harbor task pod
+kind: backend

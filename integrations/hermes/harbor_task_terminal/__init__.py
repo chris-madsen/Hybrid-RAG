@@ -1,0 +1,83 @@
+"""Hermes terminal provider that delegates commands to Harbor's bound task pod."""
+from __future__ import annotations
+
+import os
+import stat
+from pathlib import Path
+from typing import Any
+
+from integrations.hermes.harbor_task_terminal.transport import request_once
+
+SOCKET_ENV = "ACE_HARBOR_TASK_SOCKET"
+
+
+class HarborTaskEnvironment:
+    def __init__(self, cwd: str, timeout: int) -> None:
+        self.cwd = cwd
+        self.timeout = timeout
+        self.socket_path = Path(os.environ.get(SOCKET_ENV, ""))
+
+    def execute(
+        self,
+        command: str,
+        cwd: str = "",
+        *,
+        timeout: int | None = None,
+        stdin_data: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        if kwargs:
+            raise ValueError("Harbor task terminal does not accept local execution options")
+        effective_timeout = timeout or self.timeout
+        result = request_once(
+            self.socket_path,
+            {"version": 1, "command": command, "cwd": cwd or self.cwd,
+             "timeoutSec": effective_timeout, "stdinData": stdin_data},
+            timeout_seconds=effective_timeout + 10,
+        )
+        self.cwd = cwd or self.cwd
+        return {"output": result["stdout"] + result["stderr"], "exit_code": result["returnCode"]}
+
+    def cleanup(self) -> None:
+        return None
+
+
+def register(ctx: Any) -> None:
+    from agent.terminal_env_provider import TerminalEnvironmentProvider
+
+    class HarborTaskTerminalProvider(TerminalEnvironmentProvider):
+        name = "ace_harbor_task"
+        display_name = "ACE Harbor task"
+        is_remote = True
+        is_container = True
+
+        @property
+        def default_cwd(self) -> str:
+            return "/workspace"
+
+        @property
+        def strip_env_keys(self) -> frozenset[str]:
+            return frozenset({
+                "OPENAI_API_KEY", "HERMES_AUTH_JSON_PATH", "BAO_ADDR", "BAO_TOKEN",
+                "VAULT_TOKEN", "KUBECONFIG", SOCKET_ENV,
+            })
+
+        def is_available(self) -> bool:
+            try:
+                return stat.S_ISSOCK(Path(os.environ[SOCKET_ENV]).stat().st_mode)
+            except (KeyError, OSError):
+                return False
+
+        def create_environment(
+            self,
+            *,
+            cwd: str,
+            timeout: int,
+            task_id: str = "default",
+            image: str | None = None,
+            container_config: dict[str, Any] | None = None,
+            **kwargs: Any,
+        ) -> HarborTaskEnvironment:
+            return HarborTaskEnvironment(cwd=cwd or self.default_cwd, timeout=timeout)
+
+    ctx.register_terminal_environment_provider(HarborTaskTerminalProvider())

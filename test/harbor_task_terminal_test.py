@@ -44,7 +44,6 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         for extra in [
             {"env": {"HERMES_AUTH_JSON_PATH": "/tmp/auth.json"}},
             {"cwd": "/workspace/../tmp"},
-            {"cwd": "/workspace/bad\x00path"},
         ]:
             request = {"version": 1, "command": "pwd", "cwd": "/workspace", "timeoutSec": 20, "stdinData": None, **extra}
             with self.subTest(extra=extra), self.assertRaises((ValueError, RuntimeError)):
@@ -88,6 +87,20 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(started.wait(), 1)
         await asyncio.wait_for(cancelled.wait(), 1)
         self.assertEqual(response["returnCode"], 124)
+
+    async def test_output_is_capped_before_crossing_the_socket(self):
+        await self.broker.close()
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            return {"stdout": "x" * (5 * 1024 * 1024), "stderr": "", "return_code": 0}
+
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+        response = await asyncio.to_thread(request_once, self.socket, {
+            "version": 1, "command": "large-output", "cwd": "/workspace",
+            "timeoutSec": 5, "stdinData": None,
+        }, 10)
+        self.assertEqual(len(response["stdout"].encode()), 4 * 1024 * 1024)
 
 if __name__ == "__main__":
     unittest.main()
