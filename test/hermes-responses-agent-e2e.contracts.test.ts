@@ -554,6 +554,8 @@ async def exercise_run(failure, arm=None, resume=False):
         if arm and arm["enabled"]:
             events.append("activate")
         return env
+    from contextlib import nullcontext
+    runner._auth_store_lease = nullcontext
     runner._activate_native_cbm = activate
     runner._stage_hermes_auth = stage
     runner._export_session = export
@@ -578,6 +580,39 @@ for arm in (None, {"enabled": False}, valid_cbm):
     for failure in ("config", "stage", "run", "export", "sync", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
+
+# Real kernel lock, with the same lock path and flock contract as pinned Hermes.
+# No OAuth token, native model or task pod is needed for this regression.
+import fcntl
+with tempfile.TemporaryDirectory() as auth_lock_dir:
+    store = Path(auth_lock_dir) / "auth.json"
+    store.write_text("{}")
+    runner = module.HermesCodexOAuth()
+    runner._extra_env = {"HERMES_AUTH_JSON_PATH": str(store)}
+    lock = store.with_suffix(".lock")
+    probe = (
+        "import fcntl, sys; f = open(sys.argv[1], 'a+'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    )
+    with runner._auth_store_lease():
+        contender = subprocess.run([sys.executable, "-c", probe, str(lock)],
+                                   capture_output=True, text=True)
+        assert contender.returncode != 0
+        assert "BlockingIOError" in contender.stderr
+        try:
+            with runner._auth_store_lease():
+                raise AssertionError("parallel task acquired the same OAuth store")
+        except RuntimeError as error:
+            assert "already in use" in str(error)
+    assert lock.is_file(), "shared native lock inode must not be deleted"
+    subprocess.run([sys.executable, "-c", probe, str(lock)], check=True)
+    try:
+        with runner._auth_store_lease():
+            raise ValueError("fixture task failed")
+    except ValueError:
+        pass
+    subprocess.run([sys.executable, "-c", probe, str(lock)], check=True)
+    assert store.read_text() == "{}"
 
 # Test the actual export method against the pinned quiet CLI stderr seam.
 # Bulk session ordering is intentionally not an identity oracle.

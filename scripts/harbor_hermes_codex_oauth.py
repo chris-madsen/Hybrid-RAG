@@ -14,13 +14,16 @@ Harbor logs or artifacts.
 from __future__ import annotations
 
 import json
+import fcntl
 import hashlib
 import os
 import re
 import shlex
 import subprocess
+import stat
 import tempfile
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, override
 from urllib.parse import urlsplit
@@ -374,6 +377,32 @@ class HermesCodexOAuth(Hermes):
         configured = self._extra_env.get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
         return Path(configured).expanduser() if configured else self._default_auth_path()
 
+    @contextmanager
+    def _auth_store_lease(self):
+        """Hold Hermes' existing cross-process auth lock across the delegated turn.
+
+        Hermes locks auth_path.with_suffix(".lock") using exclusive flock on
+        Linux. Staging a copy extends the transaction across the task boundary:
+        an atomic copy-back alone cannot serialize refresh-token rotation.
+        Never wait in the asyncio event loop or unlink the shared lock inode.
+        """
+        source = self._host_auth_path()
+        if source.is_symlink() or not source.is_file():
+            raise RuntimeError("Dedicated Hermes OAuth store is not a regular file")
+        lock_path = source.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise RuntimeError("Dedicated Hermes OAuth lock is not a regular file")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("Dedicated Hermes OAuth store is already in use") from exc
+            yield
+        finally:
+            # Closing the descriptor releases the kernel lock even after failure.
+            os.close(fd)
+
     @staticmethod
     def _validate_auth_store(path: Path) -> None:
         try:
@@ -567,28 +596,29 @@ class HermesCodexOAuth(Hermes):
         # Stage credentials only after all profile and command validation. A
         # failed upload/chmod can already have created auth.json; cleanup must
         # cover staging itself, and an incomplete store must never sync back.
-        staged = False
-        try:
-            await self._stage_hermes_auth(environment)
-            staged = True
-            await self.exec_as_agent(environment, command=run_cmd, env=env)
-        finally:
+        with self._auth_store_lease():
+            staged = False
             try:
-                if self._native_cbm_config(getattr(self.options, "cbm_native", None)) is not None:
-                    await self._archive_native_cbm_diagnostics(environment, env)
+                await self._stage_hermes_auth(environment)
+                staged = True
+                await self.exec_as_agent(environment, command=run_cmd, env=env)
             finally:
                 try:
-                    if staged:
-                        try:
-                            await self._export_session(environment)
-                        finally:
-                            await self._sync_hermes_auth(environment)
+                    if self._native_cbm_config(getattr(self.options, "cbm_native", None)) is not None:
+                        await self._archive_native_cbm_diagnostics(environment, env)
                 finally:
-                    await self.exec_as_agent(
-                        environment,
-                        command="rm -f /tmp/hermes/auth.json",
-                        timeout_sec=10,
-                    )
+                    try:
+                        if staged:
+                            try:
+                                await self._export_session(environment)
+                            finally:
+                                await self._sync_hermes_auth(environment)
+                    finally:
+                        await self.exec_as_agent(
+                            environment,
+                            command="rm -f /tmp/hermes/auth.json",
+                            timeout_sec=10,
+                        )
 
     async def _export_session(self, environment: BaseEnvironment) -> None:
         # The pinned native quiet CLI reports the live ID on stderr, not
