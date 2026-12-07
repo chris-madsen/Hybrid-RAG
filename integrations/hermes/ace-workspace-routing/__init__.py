@@ -46,6 +46,13 @@ PINNED_BLOBS = {
     "tools/terminal_tool_background.py": "dda1a5dd4601e68c2f92e7bc32e00a0b6eb12517",
     "tools/process_registry.py": "af1257ac88cb047155bfda010f8c1ba5bdd4b78b",
     "tools/registry.py": "bc6e1ab7688a17e11d70e1ef992dbf7fb42418c4",
+    "tools/mcp_tool.py": "bd29e0f88dda93c35725323d228c1005aeefd89c",
+    "tools/mcp_tool_common.py": "8104ee628cc4658d164cd5a39c2a52e6f69e4ddc",
+    "tools/mcp_tool_scope.py": "8f8bf395396a1789f877b7263e88d398e6831206",
+    "tools/mcp_tool_discovery.py": "3eb3657d9979c84eb4aa261c2e9d8239b8fc8066",
+    "tools/mcp_tool_registration.py": "862a6964aa2a3a3b51e0aee58345169719350930",
+    "tools/mcp_tool_handlers.py": "b93fb3b03ea54d564cc17a2efb30d34a36c913e3",
+    "tools/mcp_tool_server_run.py": "10141145c39a3cc9f0c262e9db0485e71e4106dd",
     "model_tools.py": "011d32dc90c4bb24ac10d722aa98bba897177b17",
     "agent/tool_result_classification.py": "77aac93c8bc768100eb26e74e6564641bfcda4a3",
     "agent/tool_executor.py": "cb58137a2aced3a76da570c0eb9f3a0aab625bf7",
@@ -722,7 +729,9 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
                     if _KANBAN_SCOPE.get() is not None:
                         environment = native.managed_profile_environment(native_binary, checkout)
                         return native.refresh_workspace(native_binary, checkout, checkout, environment=environment)
-                    return native.refresh_workspace(native_binary, root, checkout)
+                    return native.refresh_workspace(native_binary, root, checkout,
+                        connected_dispatch=original_registry_dispatch, task_id=task,
+                        session_id=live_session)
 
                 # The task-owned registry (already pinned for workspace
                 # routing) survives individual turns. Observe before refresh
@@ -806,7 +815,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
     install_docker_worktree_binding(root)
     if native is not None:
         native.bind_task_hook_cwd(bound_checkout)
-        native.bind_native_freshness_dispatch(current_freshness)
+        original_registry_dispatch = native.bind_native_freshness_dispatch(current_freshness)
     conversation_loop.run_conversation = turn
     conversation_loop.perform_api_call = call
     turn_api_call.perform_api_call = call

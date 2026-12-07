@@ -1156,9 +1156,19 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
     conversation_loop.run_conversation = turn
     auxiliary_client._relay_sync_completion = relay
-    routing.install_execution_binding(source,
-        "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
-        native_binary=binary)
+    # Observe the real host maintenance route; never substitute native dispatch.
+    connected_refreshes = []
+    actual_connected_refresh = bootstrap.refresh_connected_native
+    def observed_connected_refresh(*args, **kwargs):
+        project = actual_connected_refresh(*args, **kwargs)
+        if project is not None:
+            connected_refreshes.append((kwargs["task_id"], project))
+        return project
+    bootstrap.refresh_connected_native = observed_connected_refresh
+    with patch.object(routing, "load_native_bootstrap", return_value=bootstrap):
+        routing.install_execution_binding(source,
+            "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
+            native_binary=binary)
 
     def invoke(case):
         task, checkout, child = case
@@ -1186,7 +1196,13 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         # Match the entire quoted project identifier rather than a substring of
         # a nested project's native name.
         assert 'graph project="' + project + '"' in context, (task, context)
+    for task, checkout, _ in cases:
+        project = by_path[checkout.resolve()]
+        # Turn boundary, first edit, and completed tracked background edit.
+        # The explicit native index must not be duplicated.
+        assert connected_refreshes.count((task, project)) == 3, connected_refreshes
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
+                      "native_connected_refresh_reuse": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
                       "native_bound_read_after_edit": "PASS",
                       "native_explicit_index_reuse": "PASS",

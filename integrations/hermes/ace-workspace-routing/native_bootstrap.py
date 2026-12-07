@@ -334,7 +334,101 @@ def managed_profile_environment(binary, checkout):
     return build_subprocess_env(scrub_secrets=True, extra=storage)
 
 
-def refresh_workspace(binary, root, checkout, *, environment=None):
+def _indexed_project(payload):
+    if (not isinstance(payload, dict) or payload.get("isError") or payload.get("is_error")
+            or "error" in payload or not isinstance(payload.get("project"), str)
+            or not payload["project"] or payload.get("status") != "indexed"):
+        raise ValueError("Native index did not complete successfully")
+    return payload["project"]
+
+
+def _native_index_payload(result):
+    envelope = json.loads(result) if isinstance(result, str) else result
+    if (not isinstance(envelope, dict) or "error" in envelope
+            or envelope.get("isError") or envelope.get("is_error")):
+        raise ValueError("Native index tool failed")
+    payload = envelope.get("result")
+    return json.loads(payload) if isinstance(payload, str) else payload
+
+
+def _connected_index_config_matches(config, binary, root, environment):
+    """Only reuse the same original, explicitly bound local server."""
+    if not isinstance(config, dict):
+        return False
+    try:
+        if (config.get("enabled") is not True or config.get("url")
+                or config.get("args") != [] or config.get("cwd") != str(root)
+                or Path(config["command"]).resolve(strict=True) != binary
+                or config.get("lazy") is not False
+                or config.get("sampling", {}).get("enabled") is not False
+                or config.get("elicitation", {}).get("enabled") is not False
+                or INDEX_TOOL not in config.get("tools", {}).get("include", [])):
+            return False
+        env = config.get("env")
+        if not isinstance(env, dict) or env.get("CBM_ALLOWED_ROOT") != str(root):
+            return False
+        # The CLI and live client must share the same explicit account cache
+        # and rendezvous. Unknown defaults or additional environment overrides
+        # are not grounds for assuming a shared native index.
+        for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
+            if not env.get(key) or env[key] != environment.get(key):
+                return False
+            if str(_private_directory(env[key])) != env[key]:
+                return False
+        expected = {key: value for key, value in environment.items()
+                    if key.startswith("CBM_") and key != "CBM_ALLOWED_ROOT"}
+        return {key: value for key, value in env.items()
+                if key != "CBM_ALLOWED_ROOT"} == expected
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+        return False
+
+
+def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, session_id):
+    """Reuse the pinned Hermes registry's already connected shared CBM client.
+
+    Return None only before dispatch when no equivalent live binding exists.
+    A failed or ambiguous dispatched operation is not repeated through CLI.
+    Managed profiles and multiplexed profile scopes remain on their existing
+    private CLI path; this does not register or expose any new agent tool.
+    """
+    from agent.secret_scope import is_multiplex_active
+    from hermes_cli.config import load_config_readonly
+    from tools import mcp_tool
+    from tools.registry import registry
+    if is_multiplex_active() or mcp_tool._mcp_registry_scope() is not None:
+        return None
+    name = NATIVE_TOOL_PREFIX + INDEX_TOOL
+    environment = dict(os.environ)
+    config = load_config_readonly().get("mcp_servers", {}).get(NATIVE_ID)
+    if not _connected_index_config_matches(config, binary, root, environment):
+        return None
+    with mcp_tool._lock:
+        server = mcp_tool._servers.get(NATIVE_ID)
+        if (server is None or server.session is None
+                or name not in server._registered_tool_names
+                or server.tool_timeout != 300
+                or not _connected_index_config_matches(server._config, binary, root, environment)):
+            return None
+    if registry.get_schema(name) is None:
+        return None
+    # Native registry handler owns transport, timeout, serialization and
+    # reconnect. This is the existing host maintenance index operation,
+    # never a synthetic model tool call or alternative transport.
+    try:
+        result = dispatch(name, {"repo_path": str(checkout)},
+                          task_id=task_id, session_id=session_id)
+        project = _indexed_project(_native_index_payload(result))
+        with mcp_tool._lock:
+            if (mcp_tool._servers.get(NATIVE_ID) is not server
+                    or not _connected_index_config_matches(server._config, binary, root, environment)):
+                raise ValueError("Native connection binding changed")
+        return project
+    except Exception as exc:
+        raise RuntimeError("ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE") from exc
+
+
+def refresh_workspace(binary, root, checkout, *, environment=None, connected_dispatch=None,
+                      task_id=None, session_id=None):
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
@@ -344,6 +438,11 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
     root, checkout = Path(root).resolve(strict=True), Path(checkout).resolve(strict=True)
     if not checkout.is_relative_to(root):
         raise RuntimeError("Native CBM workspace is outside the configured repository")
+    if connected_dispatch is not None and environment is None:
+        project = refresh_connected_native(binary, root, checkout, connected_dispatch,
+                                           task_id=task_id, session_id=session_id)
+        if project is not None:
+            return project
     try:
         result = subprocess.run(
             [str(binary), "cli", "--quiet", INDEX_TOOL],
@@ -352,13 +451,7 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
             input=json.dumps({"repo_path": str(checkout)}), text=True,
             capture_output=True, check=True, timeout=300,
         )
-        payload = json.loads(result.stdout)
-        if (not isinstance(payload, dict) or payload.get("isError") or payload.get("error")
-                or not isinstance(payload.get("project"), str) or not payload["project"]):
-            raise ValueError("Native index did not return a project")
-        if payload.get("status") != "indexed":
-            raise ValueError("Native index did not complete successfully")
-        return payload["project"]
+        return _indexed_project(json.loads(result.stdout))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         # The old parent project must not be presented as the child graph.
         # No raw source, command output or credential data in the diagnostic.
@@ -418,18 +511,7 @@ class NativeTurnFreshness:
         # Hermes' original registry returns a JSON envelope; its native
         # index result is JSON (possibly nested as a string). Preserve bytes.
         try:
-            envelope = json.loads(result) if isinstance(result, str) else result
-            if (not isinstance(envelope, dict) or "error" in envelope
-                    or envelope.get("isError") is True or envelope.get("is_error") is True):
-                return False
-            payload = envelope.get("result")
-            if isinstance(payload, str):
-                payload = json.loads(payload)
-            return (isinstance(payload, dict) and "error" not in payload
-                    and payload.get("isError") is not True
-                    and payload.get("is_error") is not True
-                    and payload.get("status") == "indexed"
-                    and payload.get("project") == self.project)
+            return _indexed_project(_native_index_payload(result)) == self.project
         except (ValueError, TypeError):
             return False
 

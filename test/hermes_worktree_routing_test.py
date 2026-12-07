@@ -379,6 +379,32 @@ class WorktreeRouting(unittest.TestCase):
             lambda message: {"error": message}), "fresh")
         self.assertEqual(len(refreshes), 4)
 
+    def test_connected_native_refresh_binding_requires_exact_local_storage(self):
+        native = routing.load_native_bootstrap()
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root, cache, runtime = (base / name for name in ("source", "cache", "runtime"))
+            for path in (root, cache, runtime):
+                path.mkdir(mode=0o700)
+            binary = base / "binary"
+            binary.touch()
+            environment = {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime)}
+            config = {"enabled": True, "args": [], "command": str(binary), "cwd": str(root),
+                      "lazy": False, "sampling": {"enabled": False}, "elicitation": {"enabled": False},
+                      "tools": {"include": [native.INDEX_TOOL]},
+                      "env": {**environment, "CBM_ALLOWED_ROOT": str(root)}}
+            self.assertTrue(native._connected_index_config_matches(config, binary, root, environment))
+            for drift in ({"url": "https://example.invalid"}, {"cwd": str(base)}, {"lazy": True},
+                          {"tools": {"include": []}}, {"command": str(base / "missing")},
+                          {"env": {**config["env"], "CBM_WORKERS": "1"}},
+                          {"env": {**config["env"], "CBM_CACHE_DIR": str(runtime)}},
+                          {"env": {"CBM_ALLOWED_ROOT": str(root)}}):
+                self.assertFalse(native._connected_index_config_matches(
+                    {**config, **drift}, binary, root, environment))
+            self.assertFalse(native._connected_index_config_matches(config, binary, root, {}))
+            cache.chmod(0o755)
+            self.assertFalse(native._connected_index_config_matches(config, binary, root, environment))
+
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(
             "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
