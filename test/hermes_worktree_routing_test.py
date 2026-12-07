@@ -324,6 +324,61 @@ class WorktreeRouting(unittest.TestCase):
         invoke(graph, bound)
         self.assertEqual(len(refreshes), 11)
 
+    def test_native_task_background_work_keeps_graph_dirty(self):
+        native = routing.load_native_bootstrap()
+        project, checkout = "fixture", "/authorized/source"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        index = native.NATIVE_TOOL_PREFIX + native.INDEX_TOOL
+        refreshes = []
+        active = [True]
+
+        def pending():
+            if isinstance(active[0], Exception):
+                raise active[0]
+            return active[0]
+
+        def refresh():
+            refreshes.append(project)
+            return project
+
+        state = native.NativeTurnFreshness(project, refresh, checkout=checkout,
+            background_active=pending, initially_dirty=True)
+        def invoke(name, args, action=lambda: "native bytes"):
+            return state.invoke(name, args, action, lambda _: True,
+                                lambda message: {"error": message})
+        bound = {"project": project}
+        args = {"repo_path": checkout}
+        result = json.dumps({"result": {"status": "indexed", "project": project}})
+        self.assertIn("background", invoke(graph, bound)["error"])
+        self.assertEqual(refreshes, [])
+        self.assertEqual(invoke(index, args, lambda: result), result)
+        self.assertTrue(state.dirty)
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 1)
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 1)
+        active[0] = RuntimeError("native registry unavailable")
+        self.assertIn("background", invoke(graph, bound)["error"])
+        self.assertTrue(state.dirty)
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 2)
+        def raced_read():
+            active[0] = True
+            return "old bytes"
+        self.assertIn("raced", invoke(graph, bound, raced_read)["error"])
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 3)
+        # Completion during the initial turn refresh must also force one
+        # later refresh even if no graph call observed the running process.
+        next_turn = native.NativeTurnFreshness(project, refresh,
+            background_active=pending, initially_dirty=True)
+        self.assertEqual(next_turn.invoke(graph, bound, lambda: "fresh", lambda _: True,
+            lambda message: {"error": message}), "fresh")
+        self.assertEqual(len(refreshes), 4)
+
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(
             "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")

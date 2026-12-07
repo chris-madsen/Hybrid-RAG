@@ -1011,6 +1011,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     from tools.mcp_tool_lifecycle import shutdown_mcp_servers
     from tools.registry import registry
     from tools.subagent_worktree import create_subagent_worktree
+    from tools.process_registry import process_registry
     from tools.terminal_tool import record_session_cwd, clear_session_cwd
 
     source = workspaces / "runtime"
@@ -1118,6 +1119,37 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert contains_symbol(exact_graph(next_marker), next_marker)
         assert exact_graph(renamed)["total"] == 0
         assert not refresh_calls, "successful explicit native index was redundantly refreshed"
+
+        # Native tracked background process, deliberately held at a gate until
+        # the graph refusal has been observed. No arbitrary sleep as oracle.
+        import shlex
+        gate = checkout / ".ace-background-fixture-gate"
+        background_marker = next_marker + "_background"
+        command = shlex.join([sys.executable, "-c",
+            "import pathlib,time; p=pathlib.Path('.ace-background-fixture-gate'); "
+            "deadline=time.monotonic()+15; "
+            "exec('while not p.exists():\\n if time.monotonic()>deadline: raise TimeoutError()\\n time.sleep(.02)'); "
+            "f=pathlib.Path('fixture.py'); f.write_text(f.read_text().replace("
+            + repr(next_marker) + "," + repr(background_marker) + "))"])
+        proc = process_registry.spawn_local(command, cwd=str(checkout),
+            task_id=task_id, owner_task_id=task_id)
+        try:
+            assert process_registry.has_active_processes(task_id)
+            blocked = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+                {"project": project, "name_pattern": "^" + next_marker + "$", "format": "json"},
+                task_id=task_id, session_id=agent.session_id))
+            assert "background" in blocked.get("error", ""), blocked
+        finally:
+            gate.touch()
+            deadline = time.monotonic() + 20
+            while process_registry.has_active_processes(task_id) and time.monotonic() < deadline:
+                time.sleep(.02)
+            gate.unlink(missing_ok=True)
+        assert not process_registry.has_active_processes(task_id)
+        assert background_marker in (checkout / "fixture.py").read_text()
+        assert contains_symbol(exact_graph(background_marker), background_marker)
+        assert exact_graph(next_marker)["total"] == 0
+        assert len(refresh_calls) == 1, refresh_calls
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
@@ -1157,6 +1189,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
                       "actual_native_pre_llm_dispatch": "PASS",
                       "native_bound_read_after_edit": "PASS",
                       "native_explicit_index_reuse": "PASS",
+                      "native_tracked_background_freshness": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
     shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted

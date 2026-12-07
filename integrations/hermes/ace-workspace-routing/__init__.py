@@ -724,9 +724,23 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
                         return native.refresh_workspace(native_binary, checkout, checkout, environment=environment)
                     return native.refresh_workspace(native_binary, root, checkout)
 
+                # The task-owned registry (already pinned for workspace
+                # routing) survives individual turns. Observe before refresh
+                # so completion during that operation cannot clear dirty.
+                from tools.process_registry import process_registry
+
+                def background_active():
+                    return process_registry.has_active_processes(task)
+
+                try:
+                    pending_before_refresh = background_active()
+                except Exception:
+                    pending_before_refresh = True
                 project = refresh_bound()
                 checkout = bound_checkout({"task_id": task, "session_id": scope_session(agent, session)})
-                freshness = native.NativeTurnFreshness(project, refresh_bound, checkout=checkout)
+                freshness = native.NativeTurnFreshness(
+                    project, refresh_bound, checkout=checkout, background_active=background_active,
+                    initially_dirty=pending_before_refresh)
                 _FRESHNESS_SCOPE.set(freshness)
             return native_turn(*args, **kwargs)
         finally:

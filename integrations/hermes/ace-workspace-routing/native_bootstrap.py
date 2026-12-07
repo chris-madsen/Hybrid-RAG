@@ -376,19 +376,34 @@ class NativeTurnFreshness:
     """One turn's completed-effect -> bound graph read synchronization.
 
     Reuse the native effect classifier and incremental index. This is not a
-    watcher, source authorization, or guarantee against external/background
-    writers. Never hold the state lock across native tool execution/delegation.
+    watcher or source authorization. Native task-owned tracked processes
+    are checked separately; external/untracked writers are not certified.
+    Never hold the state lock across native tool execution/delegation.
     """
 
-    def __init__(self, project, refresh, *, checkout=None):
+    def __init__(self, project, refresh, *, checkout=None, background_active=None,
+                 initially_dirty=False):
         self.project = project
         self.refresh = refresh
         self.checkout = str(checkout) if checkout is not None else None
-        self.dirty = False
+        self.background_active = background_active or (lambda: False)
+        self.dirty = initially_dirty
         self.active_effects = 0
         self.effect_epoch = 0
         self.lock = threading.RLock()
         self.closed = threading.Event()
+
+    def _background_pending(self):
+        # Native ProcessRegistry owns process lifecycle. An unavailable
+        # observation must not certify a graph. Keep dirty until a subsequent
+        # successful refresh after all tracked task-owned work has finished.
+        try:
+            active = self.background_active()
+        except Exception:
+            active = True
+        if active:
+            self.dirty = True
+        return active
 
     def _same_native_index(self, native_name, args):
         # The pinned native schema's default is full, synchronous indexing.
@@ -426,6 +441,8 @@ class NativeTurnFreshness:
                     return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
                 if self.active_effects:
                     return tool_error("Bound CBM graph may be stale while another tool is running; retry after it completes.")
+                if self._background_pending():
+                    return tool_error("Bound CBM graph may be stale while task background work is active; use exact source or retry after it completes.")
                 if self.dirty:
                     try:
                         if self.refresh() != self.project:
@@ -436,15 +453,17 @@ class NativeTurnFreshness:
                         return tool_error("Native CBM refresh unavailable; use exact source or retry the graph query.")
                     if self.closed.is_set():
                         return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                    if self._background_pending():
+                        return tool_error("Bound CBM graph may be stale while task background work is active; retry after it completes.")
                     self.dirty = False
                 epoch = self.effect_epoch
             result = dispatch()
             with self.lock:
                 if self.closed.is_set():
                     return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
-                if self.active_effects or self.effect_epoch != epoch:
+                if self.active_effects or self.effect_epoch != epoch or self._background_pending():
                     self.dirty = True
-                    return tool_error("Bound CBM graph read raced with another tool; retry after it completes.")
+                    return tool_error("Bound CBM graph read raced with another tool or background work; retry after it completes.")
             return result
         if native_name in READ_TOOLS or not may_have_side_effect(name):
             return dispatch()
@@ -454,7 +473,7 @@ class NativeTurnFreshness:
         # Credit it only when no other effect was in flight or started.
         exact_index = self._same_native_index(native_name, args)
         with self.lock:
-            alone = self.active_effects == 0
+            alone = self.active_effects == 0 and not self._background_pending() if exact_index else False
             self.active_effects += 1
             self.effect_epoch += 1
             epoch = self.effect_epoch
@@ -468,7 +487,8 @@ class NativeTurnFreshness:
             with self.lock:
                 self.active_effects -= 1
                 self.dirty = not (indexed and alone and not self.active_effects
-                                  and self.effect_epoch == epoch and not self.closed.is_set())
+                                  and self.effect_epoch == epoch and not self.closed.is_set()
+                                  and not self._background_pending())
 
 
 def bind_native_freshness_dispatch(current):
