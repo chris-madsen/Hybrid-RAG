@@ -96,7 +96,8 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
     activationHelperSha256:$activationHelperSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
-chmod -R a+rX "$context/ace"
+# Retain the pinned Hermes source for its supported editable installation.
+chmod -R a+rX "$context/ace" "$context/hermes"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$root/infra/k8s/harbor-sandbox" \
   --opt filename=Dockerfile.runner --opt platform=linux/amd64 \
