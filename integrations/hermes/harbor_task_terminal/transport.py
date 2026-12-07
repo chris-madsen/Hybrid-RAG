@@ -49,13 +49,17 @@ class HarborTaskExecBroker:
     def active_requests(self) -> int:
         return len(self._active)
     async def close(self):
-        if self.server is not None: self.server.close(); await self.server.wait_closed(); self.server=None
+        server = self.server
+        if server is not None: server.close(); self.server=None
+        # wait_closed can itself await accepted connections on Python 3.13.
+        # Cancel and drain request handlers before awaiting server shutdown.
         # Closing the listening socket does not cancel requests already accepted.
         # Do not let an in-flight task continue after the trusted Runner closes.
         current = asyncio.current_task()
         pending = [task for task in self._active if task is not current]
         for task in pending: task.cancel()
         if pending: await asyncio.gather(*pending, return_exceptions=True)
+        if server is not None: await server.wait_closed()
         try: info=self.socket_path.lstat()
         except FileNotFoundError: return
         if stat.S_ISSOCK(info.st_mode) and self.identity==(info.st_dev,info.st_ino): self.socket_path.unlink()
