@@ -61,6 +61,15 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(JSON.parse(nativeCliAllowed.stdout).matchingFiles, 0);
 
     mkdirSync(join(root, 'benchmarks', 'cbm-savings'), { recursive: true });
+    const candidatePatch = join(root, 'benchmarks', 'cbm-savings', 'apply-native-staged-semantic-repair-experiment.py');
+    const exactNativeSearchSource = 'NATIVE_SEARCH_RELATIVE = "src/' + retiredToken + '/' + retiredToken + '.c"';
+    writeFileSync(candidatePatch, exactNativeSearchSource + '\n');
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+    assert.equal(exec(process.execPath, [script], root).status, 0);
+    writeFileSync(candidatePatch, exactNativeSearchSource + '\n# ' + retiredToken + ' server\n');
+    assert.equal(exec(process.execPath, [script], root).status, 1);
+    rmSync(candidatePatch);
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
     const cbmEvaluation = join(root, 'benchmarks', 'cbm-savings', 'typescript-d1-d5.json');
     const nativeHermesDelivery = '  "delivery": "Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio '
       + String.fromCharCode(77, 67, 80) + '; local pre-indexed project"\n';
