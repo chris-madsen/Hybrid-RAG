@@ -716,6 +716,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
         try:
             if native is not None:
                 def refresh_bound():
+                    current_scope()
                     live_session = scope_session(agent, session)
                     checkout = bound_checkout({"task_id": task, "session_id": live_session})
                     if _KANBAN_SCOPE.get() is not None:

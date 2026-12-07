@@ -343,7 +343,7 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
 # Native coverage/status/list remain diagnostics; foreign shared-trust queries
 # retain upstream behavior and are not certified by this turn's refresh.
 _GRAPH_READS = READ_TOOLS - {"index_status", "list_projects", "check_index_coverage"}
-_MCP_PREFIX = "mcp__codebase_memory_mcp__"
+NATIVE_TOOL_PREFIX = "mcp__codebase_memory_mcp__"
 
 
 class NativeTurnFreshness:
@@ -363,7 +363,7 @@ class NativeTurnFreshness:
         self.closed = threading.Event()
 
     def invoke(self, name, args, dispatch, may_have_side_effect, tool_error):
-        native_name = name.removeprefix(_MCP_PREFIX) if name.startswith(_MCP_PREFIX) else None
+        native_name = name.removeprefix(NATIVE_TOOL_PREFIX) if name.startswith(NATIVE_TOOL_PREFIX) else None
         if native_name in _GRAPH_READS and isinstance(args, dict) and args.get("project") == self.project:
             with self.lock:
                 if self.closed.is_set():
