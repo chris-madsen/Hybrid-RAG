@@ -129,6 +129,35 @@ def contains_symbol(payload, marker):
     )
 
 
+def complete_graph_symbol_present(payload, marker):
+    """Only a complete structural result can establish symbol absence."""
+    assert isinstance(payload, dict), payload
+    assert "error" not in payload and payload.get("isError") is not True, payload
+    returned, total = payload.get("returned"), payload.get("total")
+    assert type(returned) is int and type(total) is int and returned == total >= 0, payload
+    assert payload.get("has_more") is False and payload.get("truncated") is False, payload
+    if returned == 0:
+        assert not payload.get("rows") and not payload.get("groups"), payload
+        return False
+    cols = payload.get("cols")
+    assert isinstance(cols, list) and "name" in cols, payload
+    if "rows" in payload:
+        assert isinstance(payload["rows"], list) and not payload.get("groups"), payload
+        rows = payload["rows"]
+    else:
+        groups = payload.get("groups")
+        assert isinstance(groups, list), payload
+        rows = []
+        for group in groups:
+            assert isinstance(group, dict) and isinstance(group.get("rows"), list), payload
+            rows.extend(group["rows"])
+    assert len(rows) == returned, payload
+    ni = cols.index("name")
+    assert all(isinstance(row, list) and len(row) == len(cols)
+               and isinstance(row[ni], str) for row in rows), payload
+    return contains_symbol(payload, marker)
+
+
 def verify_search_table_oracle():
     # Reproduce the actual grouped response that failed at 5a1863b.
     marker = "ace_fixture_left_only"
@@ -146,6 +175,20 @@ def verify_search_table_oracle():
         {"qn_prefix": marker, "rows": [["other"]]},
     ]}, marker)
     assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
+    complete = {**grouped, "total": 1, "returned": 1, "has_more": False, "truncated": False}
+    assert complete_graph_symbol_present(complete, marker)
+    assert not complete_graph_symbol_present(complete, "other")
+    empty = {"total": 0, "returned": 0, "has_more": False, "truncated": False}
+    assert not complete_graph_symbol_present(empty, marker)
+    for invalid in ({}, {**complete, "has_more": True}, {**complete, "truncated": True},
+                    {**complete, "total": 2}, {**complete, "groups": []},
+                    {**empty, "error": "failed"}, {**complete, "isError": True}):
+        try:
+            complete_graph_symbol_present(invalid, marker)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Incomplete native graph cannot establish freshness")
 
 
 def direct_callee_names(payload):
@@ -372,6 +415,58 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         })
         return direct_callee_names(result)
 
+    def graph_current(old, new):
+        try:
+            new_found = complete_graph_symbol_present(graph(new), new)
+            old_found = complete_graph_symbol_present(graph(old), old)
+            edges = callees()
+            return new_found and not old_found and new in edges and old not in edges
+        except AssertionError:
+            # Unknown or incomplete results are never evidence of absence.
+            return None
+
+    def observe_read_diagnostics(stage, old, new):
+        # Observe rather than promote these read operations into a sync gate.
+        # The graph may change independently via the native watcher between
+        # calls. No explicit index request occurs within this observation.
+        before = graph_current(old, new)
+        started = time.monotonic()
+        coverage = None
+        changed = None
+        try:
+            result = dispatch("check_index_coverage", {
+                "project": project, "paths": ["fixture.py"], "format": "json",
+            })
+            rows = result.get("paths")
+            assert isinstance(rows, list) and len(rows) == 1, result
+            row = rows[0]
+            assert isinstance(row, dict) and row.get("path") == "fixture.py", result
+            assert isinstance(row.get("freshness"), str) and isinstance(row.get("status"), str), result
+            coverage = {key: row.get(key) for key in ("freshness", "status", "recommended_action")}
+        except AssertionError:
+            pass
+        try:
+            result = dispatch("detect_changes", {
+                "project": project, "scope": "files", "base_branch": "HEAD", "format": "json",
+            })
+            paths = result.get("changed_files")
+            assert isinstance(paths, list) and all(isinstance(path, str) for path in paths), result
+            assert result.get("changed_has_more") is False, result
+            assert result.get("changed_total") == result.get("changed_returned") == len(paths), result
+            changed = "fixture.py" in paths
+        except AssertionError:
+            pass
+        observations.append({
+            "stage": stage,
+            "graph_current_before_read_diagnostics": before,
+            "coverage": coverage,
+            "detect_changes_fixture_changed": changed,
+            "graph_current_after_read_diagnostics": graph_current(old, new),
+            "read_diagnostics_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+            "explicit_refresh_in_window": False,
+            "graph_barrier_certified": False,
+        })
+
     def observe(stage):
         status = dispatch("index_status", {"project": project, "format": "json"})
         watch = status.get("watch")
@@ -385,8 +480,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         }
 
     observations = [observe("initial")]
-    assert contains_symbol(graph(marker), marker)
-    assert not contains_symbol(graph(renamed), renamed)
+    assert complete_graph_symbol_present(graph(marker), marker)
+    assert not complete_graph_symbol_present(graph(renamed), renamed)
     record_session_cwd(task, str(checkout))
     try:
         refresh("no_op_before_edit")
@@ -398,13 +493,15 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert old_function in source and old_call in source
         patch_source(old_function, new_function)
         patch_source(old_call, new_call)
+        observe_read_diagnostics("rename_before_explicit_refresh", marker, renamed)
         refresh("patch_rename")
-        assert not contains_symbol(graph(marker), marker)
-        assert contains_symbol(graph(renamed), renamed)
+        assert not complete_graph_symbol_present(graph(marker), marker)
+        assert complete_graph_symbol_present(graph(renamed), renamed)
         current = callees()
         assert renamed in current and marker not in current, current
         exact_source(renamed, new_function)
         observations.append(observe("rename_and_edit_without_head_change"))
+        observe_read_diagnostics("rename_after_explicit_refresh", marker, renamed)
 
         terminal_function = new_function.replace("return 2", "return 5")
         terminal_result = json.loads(terminal_tool(
@@ -421,7 +518,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         patch_source(terminal_function, "")
         patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
         refresh("delete_and_update_caller")
-        assert not contains_symbol(graph(renamed), renamed)
+        assert not complete_graph_symbol_present(graph(renamed), renamed)
         assert renamed not in callees()
         exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
         observations.append(observe("delete_and_update_caller"))
@@ -429,8 +526,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         patch_source("def ace_fixture_caller():\n    return 3\n",
                      old_function + old_call)
         refresh("edit_then_revert")
-        assert contains_symbol(graph(marker), marker)
-        assert not contains_symbol(graph(renamed), renamed)
+        assert complete_graph_symbol_present(graph(marker), marker)
+        assert not complete_graph_symbol_present(graph(renamed), renamed)
         assert marker in callees()
         exact_source(marker, old_function)
         observations.append(observe("edit_then_revert"))
@@ -445,8 +542,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
              "commit", "-qm", "alternate fixture branch"], cwd=checkout)
         refresh("branch_switch_to_alternate")
-        assert not contains_symbol(graph(marker), marker)
-        assert contains_symbol(graph(branched), branched)
+        assert not complete_graph_symbol_present(graph(marker), marker)
+        assert complete_graph_symbol_present(graph(branched), branched)
         current = callees()
         assert branched in current and marker not in current, current
         exact_source(branched, branch_function)
@@ -454,8 +551,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
 
         run(["git", "switch", "--detach", original_head], cwd=checkout)
         refresh("branch_switch_back")
-        assert contains_symbol(graph(marker), marker)
-        assert not contains_symbol(graph(branched), branched)
+        assert complete_graph_symbol_present(graph(marker), marker)
+        assert not complete_graph_symbol_present(graph(branched), branched)
         current = callees()
         assert marker in current and branched not in current, current
         exact_source(marker, old_function)
@@ -478,26 +575,12 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             patch_source(old_function, watcher_function)
             patch_source(old_call, watcher_call)
 
-            def watcher_graph_current():
-                # Exact symbol and direct edge oracles. Errors must not count
-                # as successful absence. Reading current source bytes alone
-                # cannot prove graph freshness.
-                try:
-                    new_found = contains_symbol(graph(watcher_marker), watcher_marker)
-                    old_found = contains_symbol(graph(marker), marker)
-                    edges = callees()
-                    return new_found and not old_found and watcher_marker in edges and marker not in edges
-                except AssertionError:
-                    # During native reindex a query may be unavailable.
-                    # Unknown is not evidence that a symbol or edge is absent.
-                    return None
-
-            immediate = watcher_graph_current()
+            immediate = graph_current(marker, watcher_marker)
             eventual = immediate
             unknown_queries = int(immediate is None)
             while eventual is not True and time.monotonic() - started < budget:
                 time.sleep(0.5)
-                eventual = watcher_graph_current()
+                eventual = graph_current(marker, watcher_marker)
                 unknown_queries += int(eventual is None)
             observations.append({
                 **observe("watcher_only_rename"),
@@ -513,8 +596,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             patch_source(watcher_function, old_function)
             patch_source(watcher_call, old_call)
             refresh("restore_after_watcher_observation")
-            assert contains_symbol(graph(marker), marker)
-            assert not contains_symbol(graph(watcher_marker), watcher_marker)
+            assert complete_graph_symbol_present(graph(marker), marker)
+            assert not complete_graph_symbol_present(graph(watcher_marker), watcher_marker)
             assert marker in callees()
         else:
             observations.append({"stage": "watcher_only_rename", "status": "NOT_RUN",
