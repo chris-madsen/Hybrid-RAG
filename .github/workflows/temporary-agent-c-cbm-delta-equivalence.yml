@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: 3062dee25f5e3fa3bcb9e826efb99e58b8d1b5d7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
@@ -46,9 +47,9 @@ jobs:
           test -x "$native"
           "$native" --version
           printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
-      - name: Compare original CLI and persistent native client on one daemon
+      - name: Qualify strict native delta/full oracle on the exact PR head
         run: |
           sudo unshare --net --pid --fork --mount-proc --kill-child -- \
             runuser -u "$(id -un)" -- \
             "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
-            "$PWD/test/temporary_agent_c_cbm_delta_equivalence.py" "$ACE_CBM_NATIVE_PROBE_BINARY" "$PWD/.cache/hermes-probe"
+            "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$ACE_CBM_NATIVE_PROBE_BINARY" "$PWD/.cache/hermes-probe"
