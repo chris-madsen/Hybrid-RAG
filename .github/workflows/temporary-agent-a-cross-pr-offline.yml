@@ -18,11 +18,13 @@ jobs:
       - name: Run trusted Runner and OpenBao contracts without OAuth or Kubernetes
         run: |
           set -euo pipefail
-          python3 -m unittest -v \
-            test.harbor_openbao_oauth_test \
-            test.harbor_oauth_lease_test \
-            test.harbor_task_terminal_test \
-            test.harbor_kubernetes_exec_proxy_test
+          for suite in \
+            test/harbor_openbao_oauth_test.py \
+            test/harbor_oauth_lease_test.py \
+            test/harbor_task_terminal_test.py \
+            test/harbor_kubernetes_exec_proxy_test.py; do
+            python3 "$suite" -v
+          done
       - name: Compile Python and check bootstrap syntax
         if: always()
         run: |
@@ -41,7 +43,7 @@ jobs:
       - name: Verify B2 immutable question/oracle/order binding
         run: |
           set -euo pipefail
-          python3 -m unittest -v test.freeze_swebench_harbor_tasks_test
+          python3 test/freeze_swebench_harbor_tasks_test.py -v
 
   b4-b5-usage-roundtrip:
     runs-on: ubuntu-latest
