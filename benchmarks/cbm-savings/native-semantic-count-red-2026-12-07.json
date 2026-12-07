@@ -1,0 +1,606 @@
+{
+  "run_id": 47834185199,
+  "job_id": 146680579657,
+  "head": "7b380f3466853ee7a54cb36a9a4fa3c695133c7a",
+  "conclusion": "failure",
+  "records": [
+    {
+      "warm_profile_setup": "PASS",
+      "snapshot": "aced757ddf9e2e5ebc4cdc373217ed94e9a6d601",
+      "tracked_files": 1315,
+      "cold_ms": 6589.41,
+      "profile": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "full",
+            "reason": "no_existing_db"
+          },
+          {
+            "event": "pipeline.route",
+            "path": "full"
+          },
+          {
+            "event": "pipeline.done",
+            "elapsed_ms": "5820"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "TOTAL",
+            "ms": 5820
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "2_extraction_total",
+            "ms": 3719
+          },
+          {
+            "event": "pass.timing",
+            "phase": "parallel_extract",
+            "sub": "",
+            "ms": 2893
+          },
+          {
+            "event": "prof",
+            "phase": "parallel_extract",
+            "sub": "3_dispatch_workers_parallel",
+            "ms": 2863
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "3_predump_passes_total",
+            "ms": 1634
+          },
+          {
+            "event": "pass.timing",
+            "phase": "semantic_edges",
+            "sub": "",
+            "ms": 1541
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "3b_corpus_finalize_seq",
+            "ms": 976
+          },
+          {
+            "event": "pass.timing",
+            "phase": "parallel_resolve",
+            "sub": "",
+            "ms": 638
+          },
+          {
+            "event": "prof",
+            "phase": "parallel_resolve",
+            "sub": "1_dispatch_workers_parallel",
+            "ms": 611
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "4_dump_and_persist",
+            "ms": 381
+          },
+          {
+            "event": "pass.timing",
+            "phase": "dump_and_persist",
+            "sub": "",
+            "ms": 376
+          },
+          {
+            "event": "publish.timing",
+            "phase": "fts",
+            "sub": "",
+            "ms": 114
+          },
+          {
+            "event": "prof",
+            "phase": "dump",
+            "sub": "6_write_db_finalize",
+            "ms": 91
+          },
+          {
+            "event": "pass.timing",
+            "phase": "k8s",
+            "sub": "",
+            "ms": 86
+          }
+        ]
+      }
+    },
+    {
+      "surface_rows": 1262,
+      "populated_reference_blooms": 0,
+      "scope": "stable native baseline"
+    },
+    {
+      "kind": "noop",
+      "repetition": 0,
+      "wall_ms": 833.39,
+      "native": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "incremental_manifest",
+            "generation": "live"
+          },
+          {
+            "event": "incremental.noop",
+            "reason": "semantic_manifest_equal",
+            "generation": "live"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "pipeline.discover",
+            "phase": "",
+            "sub": "",
+            "ms": 40
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "1_discover",
+            "ms": 25
+          },
+          {
+            "event": "pass.timing",
+            "phase": "semantic_manifest_hash",
+            "sub": "",
+            "ms": 13
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "0_userconfig_load",
+            "ms": 0
+          }
+        ]
+      },
+      "comparison": {
+        "cold_ms": 5328.86,
+        "node_counts": [
+          18976,
+          18976
+        ],
+        "edge_counts": [
+          42284,
+          42284
+        ],
+        "warm_only_nodes": 0,
+        "cold_only_nodes": 0,
+        "warm_only_edges": {},
+        "cold_only_edges": {},
+        "structural_equivalence": true,
+        "warm_only_edge_examples": [],
+        "cold_only_edge_examples": [],
+        "semantic_artifacts": {
+          "node_vectors": {
+            "warm_rows": 2838,
+            "warm_orphan_rows": 0,
+            "cold_orphan_rows": 0,
+            "cold_rows": 2838,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          },
+          "token_vectors": {
+            "warm_rows": 3455,
+            "warm_orphan_rows": 0,
+            "cold_orphan_rows": 0,
+            "cold_rows": 3455,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          }
+        },
+        "semantic_equivalence": true
+      }
+    },
+    {
+      "kind": "body_edit",
+      "repetition": 0,
+      "wall_ms": 1819.72,
+      "native": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "incremental_manifest"
+          },
+          {
+            "event": "incremental.closure_plan_done",
+            "closure": "1",
+            "elapsed_ms": "32"
+          },
+          {
+            "event": "incremental.route",
+            "route": "closure_repair",
+            "files": "1"
+          },
+          {
+            "event": "incremental.done_delta",
+            "elapsed_ms": "803"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "delta.repair",
+            "phase": "",
+            "sub": "",
+            "ms": 463
+          },
+          {
+            "event": "pass.timing",
+            "phase": "incr_semantic_edges",
+            "sub": "",
+            "ms": 393
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "3b_corpus_finalize_seq",
+            "ms": 203
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "5_lsh_build",
+            "ms": 69
+          },
+          {
+            "event": "pass.timing",
+            "phase": "delta_importance_store",
+            "sub": "",
+            "ms": 53
+          },
+          {
+            "event": "delta.preseed_done",
+            "phase": "",
+            "sub": "",
+            "ms": 45
+          },
+          {
+            "event": "pipeline.discover",
+            "phase": "",
+            "sub": "",
+            "ms": 39
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "6a_score_parallel",
+            "ms": 34
+          },
+          {
+            "event": "pass.timing",
+            "phase": "incr_doclinks",
+            "sub": "",
+            "ms": 33
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "1b_decode_build_parallel",
+            "ms": 32
+          },
+          {
+            "event": "pass.timing",
+            "phase": "delta_complexity_store",
+            "sub": "",
+            "ms": 26
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "1_discover",
+            "ms": 25
+          },
+          {
+            "event": "delta.clone",
+            "phase": "",
+            "sub": "",
+            "ms": 25
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "4_build_and_store_vec",
+            "ms": 19
+          }
+        ]
+      },
+      "comparison": {
+        "cold_ms": 5325.13,
+        "node_counts": [
+          18976,
+          18976
+        ],
+        "edge_counts": [
+          42284,
+          42284
+        ],
+        "warm_only_nodes": 0,
+        "cold_only_nodes": 0,
+        "warm_only_edges": {},
+        "cold_only_edges": {},
+        "structural_equivalence": true,
+        "warm_only_edge_examples": [],
+        "cold_only_edge_examples": [],
+        "semantic_artifacts": {
+          "node_vectors": {
+            "warm_rows": 2838,
+            "warm_orphan_rows": 1,
+            "cold_orphan_rows": 0,
+            "cold_rows": 2838,
+            "missing_keys": 1,
+            "extra_keys": 0,
+            "missing_key_examples": [
+              [
+                "tmp-cbm-26nj_qpf-source.src.ace_native_refresh_cost_fixture.aceCostMarkerOriginal",
+                "Function",
+                "src/ace_native_refresh_cost_fixture.ts"
+              ]
+            ],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 1,
+            "equal": false
+          },
+          "token_vectors": {
+            "warm_rows": 3455,
+            "warm_orphan_rows": 0,
+            "cold_orphan_rows": 0,
+            "cold_rows": 3455,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          }
+        },
+        "semantic_equivalence": false
+      },
+      "stage": "primary_red"
+    },
+    {
+      "kind": "body_edit",
+      "repetition": 0,
+      "wall_ms": 1819.72,
+      "native": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "incremental_manifest"
+          },
+          {
+            "event": "incremental.closure_plan_done",
+            "closure": "1",
+            "elapsed_ms": "32"
+          },
+          {
+            "event": "incremental.route",
+            "route": "closure_repair",
+            "files": "1"
+          },
+          {
+            "event": "incremental.done_delta",
+            "elapsed_ms": "803"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "delta.repair",
+            "phase": "",
+            "sub": "",
+            "ms": 463
+          },
+          {
+            "event": "pass.timing",
+            "phase": "incr_semantic_edges",
+            "sub": "",
+            "ms": 393
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "3b_corpus_finalize_seq",
+            "ms": 203
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "5_lsh_build",
+            "ms": 69
+          },
+          {
+            "event": "pass.timing",
+            "phase": "delta_importance_store",
+            "sub": "",
+            "ms": 53
+          },
+          {
+            "event": "delta.preseed_done",
+            "phase": "",
+            "sub": "",
+            "ms": 45
+          },
+          {
+            "event": "pipeline.discover",
+            "phase": "",
+            "sub": "",
+            "ms": 39
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "6a_score_parallel",
+            "ms": 34
+          },
+          {
+            "event": "pass.timing",
+            "phase": "incr_doclinks",
+            "sub": "",
+            "ms": 33
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "1b_decode_build_parallel",
+            "ms": 32
+          },
+          {
+            "event": "pass.timing",
+            "phase": "delta_complexity_store",
+            "sub": "",
+            "ms": 26
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "1_discover",
+            "ms": 25
+          },
+          {
+            "event": "delta.clone",
+            "phase": "",
+            "sub": "",
+            "ms": 25
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "4_build_and_store_vec",
+            "ms": 19
+          }
+        ]
+      },
+      "comparison": {
+        "cold_ms": 5325.13,
+        "node_counts": [
+          18976,
+          18976
+        ],
+        "edge_counts": [
+          42284,
+          42284
+        ],
+        "warm_only_nodes": 0,
+        "cold_only_nodes": 0,
+        "warm_only_edges": {},
+        "cold_only_edges": {},
+        "structural_equivalence": true,
+        "warm_only_edge_examples": [],
+        "cold_only_edge_examples": [],
+        "semantic_artifacts": {
+          "node_vectors": {
+            "warm_rows": 2838,
+            "warm_orphan_rows": 1,
+            "cold_orphan_rows": 0,
+            "cold_rows": 2838,
+            "missing_keys": 1,
+            "extra_keys": 0,
+            "missing_key_examples": [
+              [
+                "tmp-cbm-26nj_qpf-source.src.ace_native_refresh_cost_fixture.aceCostMarkerOriginal",
+                "Function",
+                "src/ace_native_refresh_cost_fixture.ts"
+              ]
+            ],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 1,
+            "equal": false
+          },
+          "token_vectors": {
+            "warm_rows": 3455,
+            "warm_orphan_rows": 0,
+            "cold_orphan_rows": 0,
+            "cold_rows": 3455,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          }
+        },
+        "semantic_equivalence": false,
+        "confirmation": {
+          "cold_ms": 5326.63,
+          "node_counts": [
+            18976,
+            18976
+          ],
+          "edge_counts": [
+            42284,
+            42284
+          ],
+          "warm_only_nodes": 0,
+          "cold_only_nodes": 0,
+          "warm_only_edges": {},
+          "cold_only_edges": {},
+          "structural_equivalence": true,
+          "warm_only_edge_examples": [],
+          "cold_only_edge_examples": [],
+          "semantic_artifacts": {
+            "node_vectors": {
+              "warm_rows": 2838,
+              "warm_orphan_rows": 1,
+              "cold_orphan_rows": 0,
+              "cold_rows": 2838,
+              "missing_keys": 1,
+              "extra_keys": 0,
+              "missing_key_examples": [
+                [
+                  "tmp-cbm-26nj_qpf-source.src.ace_native_refresh_cost_fixture.aceCostMarkerOriginal",
+                  "Function",
+                  "src/ace_native_refresh_cost_fixture.ts"
+                ]
+              ],
+              "extra_key_examples": [],
+              "warm_only_payloads": 0,
+              "cold_only_payloads": 1,
+              "equal": false
+            },
+            "token_vectors": {
+              "warm_rows": 3455,
+              "warm_orphan_rows": 0,
+              "cold_orphan_rows": 0,
+              "cold_rows": 3455,
+              "missing_keys": 0,
+              "extra_keys": 0,
+              "missing_key_examples": [],
+              "extra_key_examples": [],
+              "warm_only_payloads": 0,
+              "cold_only_payloads": 0,
+              "equal": true
+            }
+          },
+          "semantic_equivalence": false,
+          "cold_repeat_equivalence": true,
+          "cold_repeat_semantic_equivalence": true
+        }
+      }
+    }
+  ]
+}
