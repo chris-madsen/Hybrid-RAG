@@ -239,7 +239,7 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         queries = [
             ("bm25_symbol", {"query": symbol, "label": "Function", "limit": 20}, False, True),
             ("semantic_raw_identifier", {"semantic_query": [symbol], "semantic_limit": 20}, True, False),
-            ("semantic_symbol_keywords", {"semantic_query": keywords, "semantic_limit": 20}, True, True),
+            ("semantic_symbol_keywords", {"semantic_query": keywords, "semantic_limit": 20}, True, False),
             ("bm25_workspace", {"query": "workspace", "label": "Function", "limit": 20}, False, False),
             ("semantic_workspace_refresh", {"semantic_query": ["workspace", "refresh"],
                                             "semantic_limit": 20}, True, False),
@@ -252,6 +252,8 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             expected = ["qn", "label", "file", "score"] if semantic else ["qn", "label", "file", "lines", "rank"]
             assert table["cols"] == expected, (name, table["cols"])
             assert result.get("truncation_reason") != "output_budget", (name, result)
+            if not semantic:
+                assert result["total_relation"] == "eq" and not result.get("candidate_window_saturated"), (name, result)
             assert result["returned"] == len(table["rows"]) and 0 < len(table["rows"]) <= 20, (name, result)
             assert len({row[0] for row in table["rows"]}) == len(table["rows"]), (name, result)
             marker_rank = next((i + 1 for i, row in enumerate(table["rows"])
@@ -368,7 +370,12 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                             "positive_oracle": positive_ok,
                             "ordered_page_equivalence": warm_page == cold_page,
                             "equal": warm_page == cold_page and positive_ok}
-                        if not report[name]["equal"]:
+                        if name == "semantic_symbol_keywords":
+                            # Exact identifier recall is independent of generation equivalence.
+                            report[name]["identifier_top20_status"] = ("PASS" if
+                                warm_page["marker_rank"] is not None and cold_page["marker_rank"] is not None
+                                else "FAIL")
+                        if not report[name]["equal"] or report[name].get("identifier_top20_status") == "FAIL":
                             report[name]["warm_page"] = warm_page
                             report[name]["cold_page"] = cold_page
                 result["semantic_artifacts"] = report
@@ -492,6 +499,10 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             "experimental_candidate":bool(args.experimental_sha256),
             "document_candidates_required":args.doc_candidates,
             "ranked_search_required":args.ranked_search,
+            "semantic_identifier_top20_status": ("PASS" if all(
+                row["semantic_artifacts"]["semantic_symbol_keywords"]["identifier_top20_status"] == "PASS"
+                for group in comparisons.values() for row in group) else "FAIL") if args.ranked_search else "NOT_RUN",
+            "semantic_quality_acceptance":"NOT_ESTABLISHED",
             "expected_semantic_repair":args.expect_semantic_repair,
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,

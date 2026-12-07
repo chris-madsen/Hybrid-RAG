@@ -97,4 +97,32 @@ replace_exact("    if (!cbm_index_supervisor_capture_build_fingerprint()) {",
     CBM_PROF_END("index_startup", "build_fingerprint", t_build_fingerprint);
     if (!fingerprint_ok) {""")
 source.write_text(data)
-print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h", "src/main.c"))
+# Stable native ranking across physical row-ID reassignment. The FTS index
+# is contentless, so its inner bounded candidate window still uses row IDs.
+# Qualify only unsaturated BM25 windows here; do not change its performance cap.
+NATIVE_SEARCH_RELATIVE = "src/mcp/mcp.c"
+source = root / NATIVE_SEARCH_RELATIVE
+if git("hash-object", NATIVE_SEARCH_RELATIVE) != "1d1489e7fc59e0eccc6aab76e8e4c2f79be7a639":
+    raise SystemExit("Unexpected native BM25 source")
+data = source.read_text()
+replace_exact('        "ORDER BY rank, n.id "',
+              '        "ORDER BY rank, n.qualified_name COLLATE BINARY, n.id "')
+replace_exact("/* rank ties are common (boosted floats) — the id tie-break makes\n         * offset pages contractually stable across calls. */",
+              "/* Stable qualified names preserve tied rank order across generations. */")
+replace_exact('            "        ORDER BY " BM25_WEIGHTS " LIMIT ?3"',
+              '            "        ORDER BY " BM25_WEIGHTS ", rowid LIMIT ?3"')
+source.write_text(data)
+
+source = root / "src/store/store.c"
+if git("hash-object", "src/store/store.c") != "d19e528908fceb0fe10651d1817bf07dd319e8b6":
+    raise SystemExit("Unexpected native vector-search source")
+data = source.read_text()
+replace_exact("    return (a->node_id > b->node_id) - (a->node_id < b->node_id);\n}\n\nint cbm_store_vector_search(",
+              "    int stable = strcmp(a->qualified_name, b->qualified_name);\n"
+              "    return stable ? stable : (a->node_id > b->node_id) - (a->node_id < b->node_id);\n"
+              "}\n\nint cbm_store_vector_search(")
+replace_exact('                      " ORDER BY score DESC, n.id ASC"',
+              '                      " ORDER BY score DESC, n.qualified_name COLLATE BINARY ASC, n.id ASC"')
+source.write_text(data)
+print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h", "src/main.c", NATIVE_SEARCH_RELATIVE, "src/store/store.c"))
+
