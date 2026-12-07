@@ -108,6 +108,16 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
   assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 
+test('candidate Harbor namespace limits fit a 2Gi task alongside its Runner', () => {
+  const resources = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'candidate-namespace-resources.yaml'), 'utf8');
+  const limitRange = resources.slice(resources.indexOf('kind: LimitRange'), resources.indexOf('kind: ResourceQuota'));
+  const quota = resources.slice(resources.indexOf('kind: ResourceQuota'));
+  const newline = String.fromCharCode(10);
+  assert.ok(limitRange.includes('default:' + newline + '        cpu: "1"' + newline + '        memory: 2Gi' + newline + '        ephemeral-storage: 2Gi'));
+  assert.ok(limitRange.includes('max:' + newline + '        cpu: "1"' + newline + '        memory: 2Gi' + newline + '        ephemeral-storage: 2Gi'));
+  for (const resource of ['requests.memory: 3Gi', 'limits.memory: 3Gi', 'requests.ephemeral-storage: 4Gi', 'limits.ephemeral-storage: 4Gi']) assert.ok(quota.includes(resource), resource);
+});
+
 test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID limits before mutation', () => {
   const script = join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh');
   const root = mkdtempSync(join(tmpdir(), 'ace-harbor-admission-'));
