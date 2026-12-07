@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 462d5d76b129a5d66fb5a330a43fae661f4e98e1
+          ref: 468b29f375481c47b35064ebf1a3c0a4f941f578
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DeusData/codebase-memory-mcp
@@ -44,4 +44,4 @@ jobs:
             runuser -u "$(id -un)" -- \
             python3 -I -B \
             "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$native" \
-            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --repetitions 1
+            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --repetitions 3
