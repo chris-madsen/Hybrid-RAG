@@ -2,9 +2,9 @@
 /** A thin local verdict over existing ACE checks and an approved live runner. */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, createWriteStream, fstatSync, mkdtempSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,12 +56,17 @@ export function gradeLiveResult(raw, { mode, sourceHead, runDirectory }) {
     }
     try {
       // Evidence is created by the approved runner inside this private run.
-      const folder = realpathSync(runDirectory);
-      const path = resolve(folder, item.path);
-      const rel = relative(folder, path);
-      if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || lstatSync(path).isSymbolicLink() ||
-          !realpathSync(path).startsWith(`${folder}${sep}`)) throw new Error('Evidence escapes private run');
-      const bytes = readFileSync(path);
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(item.path) || item.path === '..') {
+        throw new Error('Evidence path must be a flat filename');
+      }
+      const fd = openSync(join(runDirectory, item.path), constants.O_RDONLY | constants.O_NOFOLLOW);
+      let bytes;
+      try {
+        if (!fstatSync(fd).isFile()) throw new Error('Evidence is not a regular file');
+        bytes = readFileSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       if (bytes.length === 0 || digest(bytes) !== item.sha256) throw new Error('Evidence hash mismatch');
       checks.push({ id, status: 'PASS', evidenceSha256: item.sha256 });
     } catch {
@@ -153,7 +158,7 @@ async function main() {
       } else {
         add(preflight);
         const executable = config.liveRunner || process.env.ACE_E2E_LIVE_RUNNER;
-        if (!executable || !isAbsolute(executable) || !existsSync(executable) || !lstatSync(executable).isFile()) {
+        if (!executable || !isAbsolute(executable)) {
           add({ id: 'live_runner', status: 'BLOCKED', reason: 'Set an absolute executable ACE_E2E_LIVE_RUNNER for the approved local Hermes/k3s run' });
         } else {
           const resultFile = join(runDirectory, 'live-result.json');
