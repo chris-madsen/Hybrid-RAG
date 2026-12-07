@@ -1609,10 +1609,14 @@ def verify_cutover_rollback(released, candidate, candidate_digest, root, bootstr
             start(candidate)
             index(candidate)
             inspect(candidate)
-            _, new_format = database(cache)
+            migrated_db, new_format = database(cache)
             assert new_format == 4, new_format
+            # A successful CLI response alone cannot establish a native no-op.
+            unchanged_generation = (digest(migrated_db), migrated_db.stat().st_mtime_ns)
             index(candidate)
             inspect(candidate)
+            assert (digest(migrated_db), migrated_db.stat().st_mtime_ns) == unchanged_generation, (
+                "Unchanged candidate index rewrote its persisted generation")
             stop()
             assert digest(backup / old_relative) == old_digest, "Original generation changed"
             # Never open the migrated v4 cache using the released v3 executable.
