@@ -166,23 +166,26 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
                     if table == "node_vectors":
                         # Left join preserves orphan vectors rather than hiding them.
                         query = ("SELECT n.qualified_name,n.label,n.file_path,v.vector "
-                                 "FROM node_vectors v LEFT JOIN nodes n ON n.id=v.node_id "
+                                 "FROM node_vectors v LEFT JOIN nodes n ON n.id=v.node_id AND n.project=v.project "
                                  "WHERE v.project=?")
                     else:
                         query = "SELECT token,idf,vector FROM token_vectors WHERE project=?"
                     records = Counter()
                     keys = Counter()
+                    orphan_count = 0
                     for row in db.execute(query, (project,)):
                         if table == "node_vectors":
                             key = tuple(row[:3])
-                            assert key[0] is not None, "orphan node vector"
+                            if key[0] is None:
+                                orphan_count += 1
+                                continue
                             payload = hashlib.sha256(row[3]).hexdigest()
                         else:
                             key = (row[0],)
                             payload = (row[1], hashlib.sha256(row[2]).hexdigest())
                         keys[key] += 1
                         records[(key, payload)] += 1
-                    artifacts[table] = (keys, records)
+                    artifacts[table] = (keys, records, orphan_count)
             db.rollback()
         return nodes,edges,refs,artifacts
     initial=snapshot(cache)
@@ -236,12 +239,15 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
                     cold = cold_artifacts[table]
                     assert cold is not None and sum(cold[0].values()) > 0, (
                         "Full-mode cold oracle must contain vectors", table)
-                    warm_keys, warm_rows = warm if warm is not None else (Counter(), Counter())
-                    cold_keys, cold_rows = cold
+                    warm_keys, warm_rows, warm_orphans = warm if warm is not None else (Counter(), Counter(), 0)
+                    cold_keys, cold_rows, cold_orphans = cold
+                    assert cold_orphans == 0, ("Independent full-mode oracle has orphan vectors", table, cold_orphans)
                     missing = cold_keys - warm_keys
                     extra = warm_keys - cold_keys
                     report[table] = {
-                        "warm_rows": sum(warm_keys.values()),
+                        "warm_rows": sum(warm_keys.values()) + warm_orphans,
+                        "warm_orphan_rows": warm_orphans,
+                        "cold_orphan_rows": cold_orphans,
                         "cold_rows": sum(cold_keys.values()),
                         "missing_keys": sum(missing.values()),
                         "extra_keys": sum(extra.values()),
@@ -249,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
                         "extra_key_examples": [list(k) for k in list(extra)[:10]],
                         "warm_only_payloads": sum((warm_rows-cold_rows).values()),
                         "cold_only_payloads": sum((cold_rows-warm_rows).values()),
-                        "equal": warm is not None and warm_rows == cold_rows,
+                        "equal": warm is not None and not warm_orphans and warm_rows == cold_rows,
                     }
                 result["semantic_artifacts"] = report
                 result["semantic_equivalence"] = all(row["equal"] for row in report.values())
