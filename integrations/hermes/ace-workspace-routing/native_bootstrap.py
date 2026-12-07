@@ -497,9 +497,11 @@ class NativeTurnFreshness:
             value = args.get(key)
             if isinstance(value, str):
                 # Non-ASCII names and path selectors have upstream-only
-                # normalization. Conservatively allow for the bound target.
+                # normalization. Native C string copies also truncate embedded NUL.
+                # Conservatively allow for the bound target without rewriting.
                 return (value == self.project or self.project.endswith("-" + value)
-                        or "/" in value or "\\" in value or not value.isascii())
+                        or "/" in value or "\\" in value or "\0" in value
+                        or not value.isascii())
         return False
 
     def _background_pending(self):
