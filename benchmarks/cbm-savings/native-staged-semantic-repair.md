@@ -9,3 +9,7 @@ Source: pinned MIT upstream commit `a7158ac2f48ca646b4527341b76f930f2aeff87e`, o
 Qualification: require graph identity, vector membership and payload equality, no orphan vectors, doc candidate row equality, and actual closure route (no full fallback) for body/comment/definition removal; retain existing full fallback on uncertain structural changes. A single observed PASS is insufficient for general production correctness. Need migration evidence for already-corrupted generations, failure/cancellation tests, broader corpus, native ranking checks and comparable timing before any installation. The existing pinned production verifier is unchanged. No model egress.
 
 Status: source experiment authored; build and tests pending.
+
+## First candidate execution: route RED
+
+[Run 47835111563](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47835111563) built the candidate at `67ca37568af43b474c666e657521c44a3062b031`. No-op passed graph, vector and document candidate checks. Body-only edit returned equivalent artifacts only because native closure repair fell back to full extraction. It failed the required closure route assertion. Wall time 6493.42 ms, cold 4996.20 ms. No speed claim. Worker summaries omitted the actual failing phase; retain diagnostics from native delta errors and staged load/copy checks in the next run. Do not remove the required route assertion. Evidence: native-staged-semantic-route-red-2026-12-07.json.

@@ -129,7 +129,8 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                     except (ValueError,TypeError):
                         pass
         assert logs and routing, {"worker_log_count":len(logs),"parsed_records":len(events)}
-        return {"worker_logs":len(logs),"routing":routing,"top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
+        diagnostics = [e for e in events if str(e.get("event","")).startswith(("delta.", "gbuf.dump_failed", "pipeline.stage")) and ("err" in e or "phase" in e or e.get("event") in {"delta.err", "delta.semantic_check", "delta.patch_done", "delta.semantic_sql_failed", "delta.semantic_copy_counts", "gbuf.dump_failed"})]
+        return {"worker_logs":len(logs),"routing":routing,"diagnostics":diagnostics,"top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
     before=profile_files()
     start=time.monotonic()
     index=call("index_repository",{"repo_path":str(workspace),"mode":"full"})
