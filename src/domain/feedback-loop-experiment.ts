@@ -628,7 +628,6 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
   const result = new Map<string, FeedbackTrialObservation>();
   const trialIds = new Set<string>();
   const requestIds = new Set<string>();
-  const attemptIds = new Set<string>();
   for (const [index, observation] of observations.entries()) {
     const checked = validateObservation(observation, `${arm}.observations[${index}]`);
     if (checked._tag === 'Err') return checked;
@@ -647,12 +646,6 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
     for (const requestId of trialRequestIds) {
       if (requestIds.has(requestId)) return invalid(`${arm}.observations[${index}].requestIds`, 'ACE request IDs must not be reused across trials');
       requestIds.add(requestId);
-    }
-    for (const attempt of observation.finalWireAttemptBindings ?? []) {
-      if (attemptIds.has(attempt.attemptId)) {
-        return invalid(`${arm}.observations[${index}].attemptIds`, 'final-wire attempt IDs must be unique across trials');
-      }
-      attemptIds.add(attempt.attemptId);
     }
     trialIds.add(observation.trialId);
     result.set(observation.taskId, observation);
@@ -778,15 +771,25 @@ export const reconcileFeedbackTrials = (input: {
   for (const observation of [...input.native, ...input.ace]) {
     if (globalTrialIds.has(observation.trialId)) return invalid('trials.trialId', 'trial IDs must be unique across both arms');
     globalTrialIds.add(observation.trialId);
-    for (const attempt of observation.finalWireAttemptBindings ?? []) {
-      if (globalAttemptIds.has(attempt.attemptId)) return invalid('trials.attemptId', 'final-wire attempt IDs must be unique across both arms');
-      globalAttemptIds.add(attempt.attemptId);
+    const trialAttempts = new Map<string, string>();
+    for (const attempt of [...(observation.finalWireAttemptBindings ?? []), ...(observation.nativeResponsesStreamReceipts ?? [])]) {
+      const prior = trialAttempts.get(attempt.attemptId);
+      if (prior !== undefined && prior !== attempt.requestId) {
+        return invalid('trials.attemptId', 'one physical attempt must not bind different request IDs');
+      }
+      trialAttempts.set(attempt.attemptId, attempt.requestId);
+    }
+    // Same-trial overlap is diagnostic correlation, not an additional send.
+    for (const attemptId of trialAttempts.keys()) {
+      if (globalAttemptIds.has(attemptId)) return invalid('trials.attemptId', 'physical attempt IDs must be unique across trials and arms');
+      globalAttemptIds.add(attemptId);
     }
   }
   const globalRequestIds = new Set<string>();
   for (const observation of [...input.native, ...input.ace]) {
     const trialRequestIds = new Set([
       ...observation.observedAceRequestIds,
+      ...observation.providerTraceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
       ...(observation.nativeAdmissionRequestIds ?? []),

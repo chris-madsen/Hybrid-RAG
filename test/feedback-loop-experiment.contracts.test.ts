@@ -14,6 +14,7 @@ import {
   type FeedbackTaskManifest,
   type FeedbackTrialObservation,
 } from '../src/domain/feedback-loop-experiment.js';
+import { evaluateNativeResponsesStreamEvidence } from '../src/domain/native-responses-stream-receipt.js';
 import { feedbackPreflightBlockedChecks, feedbackPreflightRequiredChecks } from '../src/domain/feedback-preflight.js';
 import {
   feedbackHermesAgentImportPath,
@@ -31,12 +32,34 @@ const finalWireCandidate = (requestId: string) => ({
   attemptId: `bf-attempt-${'b'.repeat(32)}`,
 } as const);
 
+const streamReceipt = (requestId: string, attemptId = finalWireCandidate(requestId).attemptId) => {
+  const result = evaluateNativeResponsesStreamEvidence({
+    schemaVersion: 1, requestId, attemptId, sourceCommit: revision, bifrostCommit: revision,
+    aceRuntimeSha256: digest('1'), bifrostPluginSha256: digest('2'), pluginOrderSha256: digest('3'),
+    provider: 'openai', model: 'gpt-test', destinationSha256: digest('4'),
+    finalWireBodySha256: digest('5'), serializedRequestSha256: digest('6'),
+    streamTrueVerified: true, storeFalseVerified: true, protectedItemsVerified: true,
+    events: [{ sequenceNumber: 1, type: 'response.completed' }],
+    transportOutcome: 'terminal', usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 },
+  });
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  return result.value;
+};
+
 const manifest: FeedbackTaskManifest = {
   schemaVersion: 1,
   selection: 'smoke',
   dataset: { id: 'scale-ai/swe-atlas-qna', revision, rawSha256: digest('b') },
   tasks: [{ id: 'task-1', sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d') }],
   holdout: [],
+};
+
+const twoRepeats: FeedbackTaskManifest = {
+  ...manifest, repetitions: 2,
+  tasks: [
+    { ...manifest.tasks[0]!, baseTaskId: 'task-1', repetitionIndex: 1 },
+    { ...manifest.tasks[0]!, id: 'task-2', baseTaskId: 'task-1', repetitionIndex: 2 },
+  ],
 };
 
 const observation = (
@@ -204,13 +227,9 @@ test('the same request ID may appear in several evidence channels of one trial, 
     assert.equal(joined.value.rows[0]?.aceCorrelation, 'UNKNOWN',
       'cross-channel identity overlap is not signed proof of delivery');
   }
-  const twoTasks = {
-    ...manifest, tasks: [...manifest.tasks, {
-      id: 'task-2', sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d'),
-    }],
-  };
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
   const repeated = reconcileFeedbackTrials({
-    taskManifest: twoTasks,
+    taskManifest: twoRepeats,
     native: [observation('native'), observation('native', { taskId: 'task-2', trialId: 'native-trial-2' })],
     ace: [
       observation('ace_optional'),
@@ -219,6 +238,80 @@ test('the same request ID may appear in several evidence channels of one trial, 
     ],
   });
   assert.equal(repeated._tag, 'Err', 'request identity replay across trials must fail closed');
+  if (repeated._tag === 'Err') assert.match(repeated.error.message, /request IDs/u);
+});
+
+test('provider trace IDs may correlate within one trial but cannot replay across frozen repeats', () => {
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
+  const joined = reconcileFeedbackTrials({
+    taskManifest: twoRepeats,
+    native: [
+      observation('native'),
+      observation('native', { taskId: 'task-2', trialId: 'native-trial-2' }),
+    ],
+    ace: [
+      observation('ace_optional', {
+        observedAceRequestIds: ['request-1'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+      observation('ace_optional', {
+        taskId: 'task-2', trialId: 'ace-trial-2',
+        observedAceRequestIds: ['request-2'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+    ],
+  });
+  assert.equal(joined._tag, 'Err', 'one ACE provider trace request cannot belong to two independent trials');
+  if (joined._tag === 'Err') assert.match(joined.error.message, /request IDs/u);
+});
+
+test('physical attempt replay across trials and arms is rejected across evidence channels', () => {
+  const requestA = `ace-${'a'.repeat(32)}`;
+  const requestB = `ace-${'c'.repeat(32)}`;
+  const native = observation('native', {
+    nativeAdmissionRequestIds: [requestA], nativeResponsesStreamReceipts: [streamReceipt(requestA)],
+  });
+  const ace = observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    nativeAdmissionRequestIds: [requestB], nativeResponsesStreamReceipts: [streamReceipt(requestB)],
+  });
+  const crossArm = reconcile(native, ace);
+  assert.equal(crossArm._tag, 'Err', 'stream receipt physical attempt replay across arms must fail closed');
+  if (crossArm._tag === 'Err') assert.match(crossArm.error.message, /attempt IDs/u);
+  const crossChannel = reconcile(native, observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    gatewayProjectionRequestIds: [requestB], finalWireAttemptBindings: [finalWireCandidate(requestB)],
+  }));
+  assert.equal(crossChannel._tag, 'Err', 'stream and final-wire identity replay across arms must fail closed');
+  if (crossChannel._tag === 'Err') assert.match(crossChannel.error.message, /attempt IDs/u);
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
+  const sameArm = reconcileFeedbackTrials({
+    taskManifest: twoRepeats,
+    native: [native, { ...native, taskId: 'task-2', trialId: 'native-trial-2',
+      nativeAdmissionRequestIds: [requestB], nativeResponsesStreamReceipts: [streamReceipt(requestB)] }],
+    ace: [observation('ace_optional'), observation('ace_optional', {
+      taskId: 'task-2', trialId: 'ace-trial-2', observedAceRequestIds: ['request-2'],
+    })],
+  });
+  assert.equal(sameArm._tag, 'Err', 'stream receipt replay across tasks must fail closed');
+  if (sameArm._tag === 'Err') assert.match(sameArm.error.message, /attempt IDs/u);
+});
+
+test('one trial can retain overlapping receipt channels and distinct retries, not conflicting attempt bindings', () => {
+  const requestA = `ace-${'a'.repeat(32)}`;
+  const requestB = `ace-${'c'.repeat(32)}`;
+  const receipt = streamReceipt(requestA);
+  const retry = streamReceipt(requestA, `bf-attempt-${'d'.repeat(32)}`);
+  const ace = observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    gatewayProjectionRequestIds: [requestA, requestB],
+    finalWireAttemptBindings: [finalWireCandidate(requestA)],
+    nativeResponsesStreamReceipts: [receipt, receipt, retry],
+  });
+  assert.equal(reconcile(undefined, ace)._tag, 'Ok', 'retain same-trial ambiguity and unique retries for diagnostics');
+  const conflicting = reconcile(undefined, { ...ace, nativeResponsesStreamReceipts: [streamReceipt(requestB)] });
+  assert.equal(conflicting._tag, 'Err', 'one attempt cannot bind two logical requests within a trial');
+  if (conflicting._tag === 'Err') assert.match(conflicting.error.message, /attempt.*request/u);
 });
 
 test('multiple ACE calls remain uncorrelated without model-bound final-wire evidence', () => {
