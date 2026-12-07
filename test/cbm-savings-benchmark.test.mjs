@@ -12,6 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceCommit = 'a'.repeat(40);
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const original = verifyCbmCohort(root).prereg;
+const corrected = original.oracle.path.endsWith('-v3.json');
 
 function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
@@ -76,18 +77,20 @@ test('benchmark without real Harbor results is BLOCKED, never fabricated PASS', 
 test('5x is assessed from all attempted tokens divided by accepted tasks', () => {
   const resultDirectory = writeCollection({ native: 5000, cbm: 400 });
   const result = gradeCollectedCbm({ root, sourceCommit, resultDirectory });
-  assert.equal(result.status, 'PASS', result.reason);
+  assert.equal(result.status, corrected ? 'PASS' : 'BLOCKED', result.reason);
   assert.equal(result.baselineAccepted, 15);
   assert.equal(result.cbmAccepted, 15);
   assert.equal(result.observedFactor, 12.5);
-  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({ native: 1000, cbm: 800 }) }).status, 'FAIL');
+  const underTarget = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({ native: 1000, cbm: 800 }) });
+  assert.equal(underTarget.observedFactor, 1.25);
+  assert.equal(underTarget.status, corrected ? 'FAIL' : 'BLOCKED');
 });
 
 test('quality degradation fails even with a large token reduction', () => {
   const result = gradeCollectedCbm({ root, sourceCommit,
     resultDirectory: writeCollection({ native: 5000, cbm: 400, regression: true }) });
-  assert.equal(result.status, 'FAIL');
-  assert.match(result.reason, /quality regression/u);
+  assert.equal(result.status, corrected ? 'FAIL' : 'BLOCKED');
+  assert.match(result.reason, corrected ? /quality regression/u : /D5 oracle v3/u);
 });
 
 test('unknown physical attempt coverage or tokens cannot certify a savings claim', () => {
