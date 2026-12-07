@@ -32,6 +32,19 @@ const nativeHermesReferences = {
     "\"tools/\u006dcp_tool_handlers.py\": \"b93fb3b03ea54d564cc17a2efb30d34a36c913e3\",",
     "\"tools/\u006dcp_tool_server_run.py\": \"10141145c39a3cc9f0c262e9db0485e71e4106dd\",",
   ],
+  // The trusted Runner forwards only the original CBM stdio process to its task pod.
+  // These are exact source lines, not permission for an ACE model-facing tool protocol.
+  'scripts/harbor_kubernetes_exec_proxy.py': [
+    'if mode not in {"\u006dcp", "hook", "cli", "snapshot"}:',
+    'if mode == "\u006dcp":',
+    'if mode == "\u006dcp" and input_done.is_set():',
+    'parser.add_argument("mode", choices=("\u006dcp", "hook", "cli", "snapshot"))',
+  ],
+  'test/harbor_kubernetes_exec_proxy_test.py': [
+    'def test_native_\u006dcp_runs_the_original_binary_in_the_workspace_with_only_cbm_environment(self):',
+    'command = remote_command("\u006dcp", self.environment)',
+    'remote_command("\u006dcp", {**self.environment, **mutation})',
+  ],
   'scripts/real-provider-evidence.mjs': ["const nativeNames = '\u006dcp__codebase_memory_\u006dcp__';"],
   'test/native-execution-attribution.contracts.test.ts': ["const name = '\u006dcp__codebase_memory_\u006dcp__search_graph';"],
   ".github/workflows/ace-hermes-task-runtime.yml": [
@@ -57,7 +70,7 @@ const nativeHermesReferences = {
     'return python, [proxy, "\u006dcp"], shlex.join([python, proxy, "hook"])',
     'save_config({"\u006dcp_servers": {NATIVE_ID: entry}, "hooks": hooks_config},'
   ],
-  // Exact native CBM stdio process lines only; never allow a model-facing protocol.\n  'scripts/harbor_kubernetes_exec_proxy.py': [
+  'scripts/harbor_kubernetes_exec_proxy.py': [
     'if mode not in {"\u006dcp", "hook", "cli", "snapshot"}:',
     'if mode == "\u006dcp":',
     'if mode == "\u006dcp" and input_done.is_set():',
