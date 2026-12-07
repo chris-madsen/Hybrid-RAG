@@ -21,3 +21,8 @@ jobs:
           echo "PINNED_OFFICIAL_PYTHON_314_IMAGE=docker.io/library/python@$manifest_digest"
           docker pull --platform linux/amd64 "docker.io/library/python@$manifest_digest"
           docker run --rm --platform linux/amd64 "docker.io/library/python@$manifest_digest" python3 -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version; print(sys.version)'
+          # Independent verification of PR 588 owner's newer Python-base pin.
+          owner_pin=docker.io/library/python@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
+          docker pull --platform linux/amd64 "$owner_pin"
+          docker run --rm --platform linux/amd64 "$owner_pin" python3 -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version; print("OWNER_PIN_PYTHON=" + sys.version)'
+
