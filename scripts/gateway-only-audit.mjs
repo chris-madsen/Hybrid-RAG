@@ -23,6 +23,15 @@ const approvedNativeRelease = new RegExp(
 // separate syntax; never exempt the entire YAML document.
 // Exact reviewed upstream integration references only. No path-wide exception.
 const nativeHermesReferences = {
+  "integrations/hermes/ace-workspace-routing/__init__.py": [
+    "\"tools/\u006dcp_tool.py\": \"bd29e0f88dda93c35725323d228c1005aeefd89c\",",
+    "\"tools/\u006dcp_tool_common.py\": \"8104ee628cc4658d164cd5a39c2a52e6f69e4ddc\",",
+    "\"tools/\u006dcp_tool_scope.py\": \"8f8bf395396a1789f877b7263e88d398e6831206\",",
+    "\"tools/\u006dcp_tool_discovery.py\": \"3eb3657d9979c84eb4aa261c2e9d8239b8fc8066\",",
+    "\"tools/\u006dcp_tool_registration.py\": \"862a6964aa2a3a3b51e0aee58345169719350930\",",
+    "\"tools/\u006dcp_tool_handlers.py\": \"b93fb3b03ea54d564cc17a2efb30d34a36c913e3\",",
+    "\"tools/\u006dcp_tool_server_run.py\": \"10141145c39a3cc9f0c262e9db0485e71e4106dd\",",
+  ],
   'scripts/real-provider-evidence.mjs': ["const nativeNames = '\u006dcp__codebase_memory_\u006dcp__';"],
   'test/native-execution-attribution.contracts.test.ts': ["const name = '\u006dcp__codebase_memory_\u006dcp__search_graph';"],
   ".github/workflows/ace-hermes-task-runtime.yml": [
@@ -32,6 +41,13 @@ const nativeHermesReferences = {
     "_PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\""
   ],
   "integrations/hermes/ace-workspace-routing/native_bootstrap.py": [
+    "from tools import \u006dcp_tool",
+    "if is_multiplex_active() or \u006dcp_tool._\u006dcp_registry_scope() is not None:",
+    "config = load_config_readonly().get(\"\u006dcp_servers\", {}).get(NATIVE_ID)",
+    "with \u006dcp_tool._lock:",
+    "server = \u006dcp_tool._servers.get(NATIVE_ID)",
+    "with \u006dcp_tool._lock:",
+    "if (\u006dcp_tool._servers.get(NATIVE_ID) is not server",
     "NATIVE_TOOL_PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "entries = config.get(\"\u006dcp_servers\")",
     "save_config({\"\u006dcp_servers\": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)",
