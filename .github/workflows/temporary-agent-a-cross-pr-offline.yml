@@ -1,0 +1,105 @@
+name: Temporary cross-PR offline qualification (Agent A)
+on:
+  push:
+    branches:
+      - agent-a/temporary-cross-pr-offline-20261207
+permissions:
+  contents: read
+  actions: read
+jobs:
+  harbor-trusted-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 3e74f559fca83dbe0934a624aec2a3acdc53117e
+          persist-credentials: false
+      - name: Run trusted Runner and OpenBao contracts without OAuth or Kubernetes
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v \
+            test.harbor_openbao_oauth_test \
+            test.harbor_oauth_lease_test \
+            test.harbor_task_terminal_test \
+            test.harbor_kubernetes_exec_proxy_test
+      - name: Compile Python and check bootstrap syntax
+        if: always()
+        run: |
+          python3 -m py_compile scripts/harbor_openbao_oauth.py scripts/harbor_oauth_lease.py \
+            scripts/harbor_kubernetes_exec_proxy.py integrations/hermes/harbor_task_terminal/transport.py
+          bash -n scripts/bootstrap-harbor-oauth-local.sh
+
+  d1-d5-frozen-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 022198a580895e6ff8b18b29049a46c4cf76c417
+          persist-credentials: false
+      - name: Verify B2 immutable question/oracle/order binding
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v test.freeze_swebench_harbor_tasks_test
+
+  b4-b5-usage-roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: c04066754b53ecf4951e7ef5622708ce157760f8
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.4'
+      - name: Install exact pinned pnpm without global package changes
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+            https://registry.npmjs.org/pnpm/-/pnpm-11.29.0.tgz -o "$RUNNER_TEMP/pnpm.tgz"
+          test "$(openssl dgst -sha256 -binary "$RUNNER_TEMP/pnpm.tgz" | openssl base64 -A)" = 'KRC2QNZQT2gqEbSzvKlmj/gS1B3XojzRWWlExEIU23E='
+          tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP"
+          node "$RUNNER_TEMP/package/bin/pnpm.cjs" install --frozen-lockfile --ignore-scripts
+      - name: Run focused B4-B5 source/quality/usage contracts
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/package/bin/pnpm.cjs" exec tsx --test \
+            test/feedback-loop-experiment.contracts.test.ts
+          node "$RUNNER_TEMP/package/bin/pnpm.cjs" exec tsc --noEmit -p tsconfig.json
+
+  native-candidate-artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact Agent A reviewed artifact using read-only GitHub token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/chris-madsen/Hybrid-RAG/actions/artifacts/16083305987/zip' \
+            -o "$RUNNER_TEMP/cbm.zip"
+          echo '8b2650efa98bd5d3f4993b9fd466c3a72667e84f3a66d27012fbff8c2caaf2f4  '"$RUNNER_TEMP/cbm.zip" | sha256sum --check
+      - name: Verify binary and provenance without modifying the host runtime
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/cbm.zip" "$RUNNER_TEMP/cbm-reviewed" <<'PY'
+          import hashlib, json, pathlib, shutil, sys, zipfile
+          archive, destination = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          expected = "941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3"
+          with zipfile.ZipFile(archive) as z:
+              binaries = [e for e in z.infolist() if e.filename.split("/")[-1] == "codebase-memory-mcp"]
+              assert len(binaries) == 1, [(e.filename, e.file_size) for e in binaries]
+              assert binaries[0].file_size == 303320320, binaries[0].file_size
+              with z.open(binaries[0]) as source, destination.open("wb") as target:
+                  shutil.copyfileobj(source, target, 1048576)
+              assert "manifest.json" in z.namelist(), z.namelist()
+              manifest = json.loads(z.read("manifest.json"))
+          actual = hashlib.file_digest(destination.open("rb"), "sha256").hexdigest()
+          assert actual == expected, actual
+          print(json.dumps({"artifact_archive": "PASS", "candidate_sha256": actual, "bytes": destination.stat().st_size, "manifest_keys": sorted(manifest), "provider_egress": "NOT_RUN"}))
+          PY
