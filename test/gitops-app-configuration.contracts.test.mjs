@@ -135,6 +135,10 @@ test('exhaustive verification is explicitly limited to scheduled and manual even
     const start = verification.indexOf('- name: ' + name);
     assert.ok(start >= 0, name);
     const line = verification.slice(start).split('\n')[1].trim();
-    assert.equal(line, "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
+    if (name === 'Render Flux target manifests without applying them to a cluster') {
+      assert.equal(line, "if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
+    } else {
+      assert.equal(line, "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
+    }
   }
 });
