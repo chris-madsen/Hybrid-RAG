@@ -316,7 +316,7 @@ class HermesCodexOAuth(Hermes):
         """Check effective native routing without resolving or transmitting OAuth."""
         program = """
 import os
-from agent.auxiliary_client import _codex_base_url_override
+from agent.auxiliary_client import _codex_base_url_override, _resolve_task_provider_model
 from hermes_cli.auth_codex import _codex_base_url, _codex_pool_route_base_url
 from hermes_cli.config import load_config_readonly, load_env
 from hermes_cli.fallback_config import get_fallback_chain
@@ -353,8 +353,21 @@ for task in auxiliary.values():
         continue
     if (task.get("provider") not in (None, "", "auto", "openai-codex")
             or task.get("base_url") not in (None, "", expected)
-            or task.get("api_key") or task.get("fallback_chain")):
+            or task.get("api_key") or task.get("key_env") or task.get("api_key_env")
+            or task.get("api_mode") not in (None, "", "auto", "codex_responses", "responses")
+            or task.get("fallback_chain")):
         raise RuntimeError("Hermes auxiliary route binding changed")
+# Unlike text auto-routing, native vision can discover unrelated providers
+# even with a selected main provider. Its unavailable-client rescue also
+# falls back to auto unless an explicit endpoint is present.
+vision = auxiliary.get("vision")
+if (not isinstance(vision, dict) or vision.get("provider") != "openai-codex"
+        or vision.get("base_url") != expected):
+    raise RuntimeError("Hermes vision route binding changed")
+vision_provider, _, vision_base, vision_key, vision_mode = _resolve_task_provider_model("vision")
+if (vision_provider != "openai-codex" or vision_base != expected
+        or vision_key or vision_mode != "codex_responses"):
+    raise RuntimeError("Hermes native vision route does not match the pin")
 """
         command = await self._native_runtime_program(environment, env, program, [])
         await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
@@ -586,6 +599,20 @@ for task in auxiliary.values():
             "codex_responses_native": False,
             "codex_app_server_auto": "off",
         }
+        # The pinned native vision resolver has an independent discovery
+        # chain. An explicit provider AND endpoint prevent its auto rescue.
+        # Apply the same native configuration in both Harbor arms.
+        auxiliary = config.get("auxiliary", {})
+        if not isinstance(auxiliary, dict):
+            raise ValueError("Hermes auxiliary configuration must be a mapping")
+        vision = auxiliary.get("vision", {})
+        if not isinstance(vision, dict):
+            raise ValueError("Hermes vision configuration must be a mapping")
+        auxiliary["vision"] = {
+            **vision, "provider": "openai-codex", "base_url": gateway_endpoint,
+            "api_mode": "codex_responses",
+        }
+        config["auxiliary"] = auxiliary
         if ace_context_enabled:
             raise ValueError("Retired direct ACE context injection is prohibited; configure the Bifrost LLM Gateway")
         return yaml.dump(config, default_flow_style=False)

@@ -499,6 +499,9 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert result["model"]["provider"] == "openai-codex"
     assert result["model"]["base_url"] == endpoint
     assert result["model"]["context_length"] == 196000
+    assert result["auxiliary"]["vision"] == {
+        "provider": "openai-codex", "base_url": endpoint, "api_mode": "codex_responses",
+    }
     # No historical ACE threshold or pruning overrides in either arm.
     assert result["compression"] == {
         "codex_responses_native": False,
@@ -618,17 +621,21 @@ async def exercise_native_gateway_guard():
     import copy
     runner = module.HermesCodexOAuth()
     expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
-                       "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"}}
+                       "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"},
+                       "auxiliary": {"vision": {"provider": "openai-codex", "base_url": endpoint,
+                                                "api_mode": "codex_responses"}}}
     effective = copy.deepcopy(expected_config)
     profile_env = {}
     native_route = endpoint
+    vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
     def stub(name, **values):
         target = types.ModuleType(name)
         target.__dict__.update(values)
         return target
     modules = {
         "agent": stub("agent"),
-        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route),
+        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route,
+                                       _resolve_task_provider_model=lambda task: vision_route),
         "hermes_cli": stub("hermes_cli"),
         "hermes_cli.auth_codex": stub("hermes_cli.auth_codex", _codex_base_url=lambda: native_route,
                                       _codex_pool_route_base_url=lambda base: native_route),
@@ -647,10 +654,13 @@ async def exercise_native_gateway_guard():
     runner.exec_as_agent = execute
     env = gateway_environment(endpoint)
     await runner._verify_native_gateway_profile(None, env)
-    for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary"):
+    for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary",
+                  "vision auto", "vision missing", "vision no endpoint", "vision native route",
+                  "auxiliary key env", "auxiliary api mode"):
         effective = copy.deepcopy(expected_config)
         profile_env = {}
         native_route = endpoint
+        vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
         if drift == "model endpoint":
             effective["model"]["base_url"] = "https://chatgpt.com/backend-api/codex"
         elif drift == "profile override":
@@ -659,8 +669,20 @@ async def exercise_native_gateway_guard():
             native_route = "https://chatgpt.com/backend-api/codex"
         elif drift == "fallback":
             effective["fallback_providers"] = [{"provider": "openrouter", "model": "fixture"}]
-        else:
-            effective["auxiliary"] = {"compression": {"provider": "openrouter"}}
+        elif drift == "auxiliary":
+            effective["auxiliary"]["compression"] = {"provider": "openrouter"}
+        elif drift == "vision auto":
+            effective["auxiliary"]["vision"]["provider"] = "auto"
+        elif drift == "vision missing":
+            del effective["auxiliary"]["vision"]
+        elif drift == "vision no endpoint":
+            del effective["auxiliary"]["vision"]["base_url"]
+        elif drift == "vision native route":
+            vision_route = ("custom", None, endpoint, None, "chat_completions")
+        elif drift == "auxiliary key env":
+            effective["auxiliary"]["compression"] = {"provider": "auto", "key_env": "OTHER_API_KEY"}
+        elif drift == "auxiliary api mode":
+            effective["auxiliary"]["compression"] = {"provider": "auto", "api_mode": "chat_completions"}
         try:
             await runner._verify_native_gateway_profile(None, env)
         except RuntimeError:
