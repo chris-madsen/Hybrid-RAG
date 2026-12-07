@@ -14,7 +14,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: b07d99c4b41eca8534f29a24419653090432011c
+          ref: 33d91d4ae9db00aee6f7ccaa1d7f445c81a0afed
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
@@ -32,8 +32,8 @@ jobs:
           cat "$RUNNER_TEMP/usage-red.log"
           test "$rc" -ne 0
           grep -F 'stream receipt physical attempt replay across arms must fail closed' "$RUNNER_TEMP/usage-red.log"
-          git switch --detach b07d99c4b41eca8534f29a24419653090432011c
+          git switch --detach 33d91d4ae9db00aee6f7ccaa1d7f445c81a0afed
       - name: Verify GREEN usage and existing paired job contracts
         run: |
-          node --import tsx --test --test-name-pattern='physical attempt replay across trials and arms|one trial can retain overlapping|observed zero tokens|observed accepted-task economics|feedback report validator|paired native CBM jobs differ|failed trial evidence' test/feedback-loop-experiment.contracts.test.ts
+          node --import tsx --test --test-name-pattern='the same request ID may appear|physical attempt replay across trials and arms|one trial can retain overlapping|observed zero tokens|observed accepted-task economics|feedback report validator|paired native CBM jobs differ|failed trial evidence' test/feedback-loop-experiment.contracts.test.ts
           node --import tsx --test test/harbor-evaluation-policy.contracts.test.ts
