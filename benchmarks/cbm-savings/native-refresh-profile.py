@@ -29,6 +29,8 @@ routes.add_argument("--expect-full-on-change", action="store_true")
 routes.add_argument("--expect-semantic-repair", action="store_true")
 parser.add_argument("--doc-candidates", action="store_true",
                     help="compare native document candidate rows")
+parser.add_argument("--migration-from-released", type=Path,
+                    help="first reproduce damage with the exact released binary, then migrate")
 parser.add_argument("--repetitions", type=int, default=3, choices=(1, 2, 3))
 args = parser.parse_args()
 if bool(args.experimental_sha256) != (args.expect_full_on_change or args.expect_semantic_repair):
@@ -37,6 +39,8 @@ if args.doc_candidates and not args.semantic_artifacts:
     parser.error("document candidates require semantic-artifact qualification")
 if args.experimental_sha256 and not args.semantic_artifacts:
     parser.error("experimental qualification requires semantic artifacts")
+if args.migration_from_released and not args.experimental_sha256:
+    parser.error("migration requires an independently built experimental candidate")
 binary = args.binary.resolve(strict=True)
 assert os.geteuid() != 0
 assert Path("/proc/1/comm").read_text().strip() == "runuser"
@@ -89,6 +93,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         assert run([binary, "--version"]).stdout.decode().strip() == bootstrap.NATIVE_ID + " 0.12.1"
     else:
         bootstrap.verify_binary(binary)
+    candidate = binary
+    if args.migration_from_released:
+        binary = args.migration_from_released.resolve(strict=True)
+        bootstrap.verify_binary(binary)
+        assert binary != candidate
     run([binary,"daemon","start"], timeout=30)
     def call(tool, args):
         result = run([binary,"cli","--quiet",tool], input=json.dumps(args).encode())
@@ -330,6 +339,34 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             raise AssertionError(f"Native warm/full divergence: {kind}, repetition {i}")
     name="aceCostMarkerOriginal"
     try:
+        if args.migration_from_released:
+            marker.write_text("export function aceCostMarkerOriginal(): number { return 777; }\n")
+            before = profile_files()
+            assert call(bootstrap.INDEX_TOOL, index_args)["status"] == "indexed"
+            old_profile = profile_summary(before)
+            damaged = snapshot(cache)[3]["node_vectors"]
+            assert damaged is not None and damaged[2] > 0, "Released damage was not reproduced"
+            assert any(row["event"] == "incremental.route" and row.get("route") == "closure_repair"
+                       for row in old_profile["routing"]), old_profile
+            print(json.dumps({"migration_released_red": "PASS", "orphan_rows": damaged[2],
+                              "native": old_profile}), flush=True)
+            run([binary, "daemon", "stop"], timeout=30)
+            binary = candidate
+            run([binary, "daemon", "start"], timeout=30)
+            before = profile_files()
+            start = time.monotonic()
+            result = call(bootstrap.INDEX_TOOL, index_args)
+            elapsed = round((time.monotonic()-start)*1000, 2)
+            assert result["project"] == project and result["status"] == "indexed"
+            profile = profile_summary(before)
+            comparison, _ = cold_oracle("format_migration", 0)
+            print(json.dumps({"migration_candidate": "PASS" if
+                              comparison["structural_equivalence"] and comparison["semantic_equivalence"]
+                              else "FAIL", "wall_ms": elapsed, "native": profile,
+                              "comparison": comparison}), flush=True)
+            assert any(row["event"] == "pipeline.route" and row.get("path") == "format_change_reindex"
+                       for row in profile["routing"]), profile
+            assert comparison["structural_equivalence"] and comparison["semantic_equivalence"], comparison
         for i in range(args.repetitions):
             refresh("noop",i)
             marker.write_text(f"export function {name}(): number {{ return {10+i}; }}\n")

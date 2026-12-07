@@ -76,4 +76,12 @@ replace_exact("int cbm_gbuf_flush_to_store(cbm_gbuf_t *gb, cbm_store_t *store);"
               "int cbm_gbuf_flush_to_store(cbm_gbuf_t *gb, cbm_store_t *store);\n"
               "int cbm_gbuf_replace_semantic_artifacts(cbm_gbuf_t *gb, cbm_store_t *store);")
 source.write_text(data)
-print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h"))
+# A repaired candidate must not no-op a generation written by the defective
+# release. Reuse the native format migration; this is experiment-only.
+source = root / "src/store/store.h"
+if git("hash-object", "src/store/store.h") != "803df81d872cd7795ba41828c123f1890f04f84c":
+    raise SystemExit("Unexpected native format version source")
+data = source.read_text()
+replace_exact("#define CBM_INDEX_FORMAT_VERSION 3", "#define CBM_INDEX_FORMAT_VERSION 4")
+source.write_text(data)
+print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h"))

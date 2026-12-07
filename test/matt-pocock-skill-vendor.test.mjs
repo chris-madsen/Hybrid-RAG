@@ -165,3 +165,12 @@ test('ACE To Tickets uses automatic ~1000-line sizing without changing pinned up
   assert.match(overlay, /Do not ask a routine question about granularity/u);
   assert.match(overlay, /OpenSpec `tasks\.md`/u);
 });
+
+
+test('Ponytail is an exact licensed canonical skill, without extra executables', () => {
+  const root = join(repositoryRoot, '.agents', 'skills', 'ponytail');
+  assert.deepEqual(walkFiles(root).sort(), [join(root, 'LICENSE'), join(root, 'SKILL.md')]);
+  assert.equal(gitBlobOid(readRepoFile('.agents/skills/ponytail/SKILL.md')), 'd64edd32265ba21cbf5270158f04e97d96925f27');
+  assert.equal(gitBlobOid(readRepoFile('.agents/skills/ponytail/LICENSE')), '715d483338cea4365f0d91a27799cf61226d6bcf');
+  assert.match(readRepoFile('AGENTS.md').toString('utf8'), /read and apply \[the pinned upstream skill\]\(\.agents\/skills\/ponytail\/SKILL\.md\) before every coding/u);
+});
