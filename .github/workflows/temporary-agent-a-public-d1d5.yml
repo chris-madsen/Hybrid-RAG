@@ -12,6 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: df95136f8ece55fb231c5401b90f1f0ada1b5c88
+          ref: 276c5825e65214d971ffb062e36e30c5eb1a4692
           persist-credentials: false
       - run: node --test test/cbm-savings-benchmark.test.mjs
