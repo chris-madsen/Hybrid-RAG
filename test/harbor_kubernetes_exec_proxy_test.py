@@ -4,6 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -85,6 +86,55 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+
+
+    def test_native_mcp_does_not_wait_for_a_full_stdin_buffer(self):
+        # BufferedReader.read(65536) can block on a live pipe with a smaller
+        # JSON-RPC request and no EOF. read1() must forward available bytes.
+        from scripts.harbor_kubernetes_exec_proxy import _stdio
+
+        class LiveInput:
+            def __init__(self):
+                self.chunks = [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\\n']
+
+            def read(self, count):
+                raise AssertionError("MCP must not buffer until EOF or 64 KiB")
+
+            def read1(self, count):
+                return self.chunks.pop(0) if self.chunks else b""
+
+        class Remote:
+            def __init__(self):
+                self.open = True
+                self.writes = []
+
+            def is_open(self):
+                return self.open
+
+            def update(self, timeout):
+                if self.writes:
+                    self.open = False
+
+            def read_stdout(self):
+                return b""
+
+            def read_stderr(self):
+                return b""
+
+            def write_stdin(self, data):
+                self.writes.append(data)
+
+            def close(self):
+                self.open = False
+
+            @property
+            def returncode(self):
+                return 0
+
+        remote = Remote()
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=LiveInput())):
+            self.assertEqual(_stdio(remote, "mcp"), 0)
+        self.assertEqual(remote.writes, [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\\n'])
 
 
 if __name__ == "__main__":
