@@ -101,7 +101,32 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
             "version": 1, "command": "large-output", "cwd": "/workspace",
             "timeoutSec": 5, "stdinData": None,
         }, 10)
-        self.assertEqual(len(response["stdout"].encode()), 4 * 1024 * 1024)
+        self.assertEqual(response, {"version": 1, "stdout": "", "stderr": "task output exceeds limit", "returnCode": 125})
+
+    async def test_json_escaping_cannot_exceed_the_client_frame_limit(self):
+        await self.broker.close()
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            # Each raw field fits, but JSON escape expansion doubles newline bytes.
+            return {"stdout": "\n" * (3 * 1024 * 1024), "stderr": "\n" * (3 * 1024 * 1024), "return_code": 0}
+
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+        response = await asyncio.to_thread(request_once, self.socket, {
+            "version": 1, "command": "large-escaped-output", "cwd": "/workspace",
+            "timeoutSec": 5, "stdinData": None,
+        }, 12)
+        self.assertEqual(response, {"version": 1, "stdout": "", "stderr": "task output exceeds limit", "returnCode": 125})
+
+    async def test_nul_bytes_are_rejected_before_task_dispatch(self):
+        for modification in ({"command": "echo\x00secret"}, {"cwd": "/workspace/path\x00private"}):
+            request = {
+                "version": 1, "command": "pwd", "cwd": "/workspace",
+                "timeoutSec": 5, "stdinData": None, **modification,
+            }
+            with self.subTest(modification=modification), self.assertRaises(ValueError):
+                await asyncio.to_thread(request_once, self.socket, request, 2)
+        self.assertEqual(self.calls, [])
 
     async def test_bound_workspace_root_can_use_a_non_default_absolute_task_path(self):
         request = {
