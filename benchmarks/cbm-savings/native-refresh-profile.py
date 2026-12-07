@@ -4,6 +4,7 @@ Run only in a disposable, unprivileged network/PID namespace. No model calls.
 The cold oracle uses the same native binary and independently built stores.
 """
 from __future__ import annotations
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -17,7 +18,20 @@ import time
 import statistics
 
 repo = Path(__file__).resolve().parents[2]
-binary = Path(sys.argv[1]).resolve(strict=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--semantic-artifacts", action="store_true",
+                    help="require equal native vector membership and payloads")
+parser.add_argument("--experimental-sha256",
+                    help="test-only digest of an independently built source candidate")
+parser.add_argument("--expect-full-on-change", action="store_true")
+parser.add_argument("--repetitions", type=int, default=3, choices=(1, 2, 3))
+args = parser.parse_args()
+if bool(args.experimental_sha256) != args.expect_full_on_change:
+    parser.error("experimental binary and explicit candidate route expectation must be paired")
+if args.experimental_sha256 and not args.semantic_artifacts:
+    parser.error("experimental qualification requires semantic artifacts")
+binary = args.binary.resolve(strict=True)
 assert os.geteuid() != 0
 assert Path("/proc/1/comm").read_text().strip() == "runuser"
 assert {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines() if ":" in line} == {"lo"}
@@ -61,9 +75,14 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
     spec = importlib.util.spec_from_file_location("native_bootstrap", repo / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
     bootstrap = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bootstrap)
-    bootstrap.verify_binary(binary)
     with binary.open("rb") as stream:
         binary_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if args.experimental_sha256:
+        # Isolated benchmark only. Never change the production verifier or pin.
+        assert binary_digest == args.experimental_sha256
+        assert run([binary, "--version"]).stdout.decode().strip() == bootstrap.NATIVE_ID + " 0.12.1"
+    else:
+        bootstrap.verify_binary(binary)
     run([binary,"daemon","start"], timeout=30)
     def call(tool, args):
         result = run([binary,"cli","--quiet",tool], input=json.dumps(args).encode())
@@ -117,7 +136,7 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
         assert payload["has_more"] is False and payload["truncated"] is False and payload["returned"]==payload["total"]
         return payload["total"]
     assert graph("aceCostMarkerOriginal")==1
-    index_args={"repo_path":str(workspace)}
+    index_args={"repo_path":str(workspace),"mode":"full"}
     # Test-only structural oracle matches upstream graph_compare_nodes/edges:
     # stable identities, not row IDs or timestamps. Same absolute source path
     # and project ID in independent native stores. No production cache reader.
@@ -137,8 +156,35 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
             nodes=Counter(db.execute("SELECT qualified_name,label,coalesce(file_path,'') FROM nodes WHERE project=?",(project,)))
             edges=Counter(db.execute("SELECT s.qualified_name,s.label,coalesce(s.file_path,''),t.qualified_name,t.label,coalesce(t.file_path,''),e.type,coalesce(e.local_name_gen,'') FROM edges e JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id WHERE e.project=?",(project,)))
             refs=db.execute("SELECT count(*),sum(CASE WHEN ref_bloom IS NOT NULL AND length(ref_bloom)>0 THEN 1 ELSE 0 END) FROM lsp_surface WHERE project=?",(project,)).fetchone()
+            artifacts = {}
+            if args.semantic_artifacts:
+                for table in ("node_vectors", "token_vectors"):
+                    present = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+                    if not present:
+                        artifacts[table] = None
+                        continue
+                    if table == "node_vectors":
+                        # Left join preserves orphan vectors rather than hiding them.
+                        query = ("SELECT n.qualified_name,n.label,n.file_path,v.vector "
+                                 "FROM node_vectors v LEFT JOIN nodes n ON n.id=v.node_id "
+                                 "WHERE v.project=?")
+                    else:
+                        query = "SELECT token,idf,vector FROM token_vectors WHERE project=?"
+                    records = Counter()
+                    keys = Counter()
+                    for row in db.execute(query, (project,)):
+                        if table == "node_vectors":
+                            key = tuple(row[:3])
+                            assert key[0] is not None, "orphan node vector"
+                            payload = hashlib.sha256(row[3]).hexdigest()
+                        else:
+                            key = (row[0],)
+                            payload = (row[1], hashlib.sha256(row[2]).hexdigest())
+                        keys[key] += 1
+                        records[(key, payload)] += 1
+                    artifacts[table] = (keys, records)
             db.rollback()
-        return nodes,edges,refs
+        return nodes,edges,refs,artifacts
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
     def cold_oracle(kind, repetition, previous_cold=None):
@@ -155,8 +201,8 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
             result=json.loads(cold_call([binary,"cli","--quiet",bootstrap.INDEX_TOOL],json.dumps(index_args).encode()).stdout)
             ms=round((time.monotonic()-start)*1000,2)
             assert result["project"]==project and result["status"]=="indexed",result
-            warm_nodes,warm_edges,_=snapshot(cache)
-            cold_nodes,cold_edges,_=snapshot(cold_cache)
+            warm_nodes,warm_edges,_,warm_artifacts=snapshot(cache)
+            cold_nodes,cold_edges,_,cold_artifacts=snapshot(cold_cache)
             # The independent cold graph is also a positive reference oracle:
             # equal graphs that both omit the intended edge are not a useful
             # qualification of the newly-resolvable-reference fixture.
@@ -183,10 +229,36 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
                 "structural_equivalence":not (added_n or removed_n or added_e or removed_e),
                 "warm_only_edge_examples":[[list(row),n] for row,n in sorted(added_e.items())[:20]],
                 "cold_only_edge_examples":[[list(row),n] for row,n in sorted(removed_e.items())[:20]]}
+            if args.semantic_artifacts:
+                report = {}
+                for table in ("node_vectors", "token_vectors"):
+                    warm = warm_artifacts[table]
+                    cold = cold_artifacts[table]
+                    assert cold is not None and sum(cold[0].values()) > 0, (
+                        "Full-mode cold oracle must contain vectors", table)
+                    warm_keys, warm_rows = warm if warm is not None else (Counter(), Counter())
+                    cold_keys, cold_rows = cold
+                    missing = cold_keys - warm_keys
+                    extra = warm_keys - cold_keys
+                    report[table] = {
+                        "warm_rows": sum(warm_keys.values()),
+                        "cold_rows": sum(cold_keys.values()),
+                        "missing_keys": sum(missing.values()),
+                        "extra_keys": sum(extra.values()),
+                        "missing_key_examples": [list(k) for k in list(missing)[:10]],
+                        "extra_key_examples": [list(k) for k in list(extra)[:10]],
+                        "warm_only_payloads": sum((warm_rows-cold_rows).values()),
+                        "cold_only_payloads": sum((cold_rows-warm_rows).values()),
+                        "equal": warm is not None and warm_rows == cold_rows,
+                    }
+                result["semantic_artifacts"] = report
+                result["semantic_equivalence"] = all(row["equal"] for row in report.values())
             if previous_cold is not None:
-                prior_nodes, prior_edges = previous_cold
+                prior_nodes, prior_edges, prior_artifacts = previous_cold
                 result["cold_repeat_equivalence"] = prior_nodes == cold_nodes and prior_edges == cold_edges
-            return result, (cold_nodes,cold_edges)
+                if args.semantic_artifacts:
+                    result["cold_repeat_semantic_equivalence"] = prior_artifacts == cold_artifacts
+            return result, (cold_nodes,cold_edges,cold_artifacts)
         finally:
             cold_call([binary,"daemon","stop"],check=False)
             shutil.rmtree(cold_cache)
@@ -202,17 +274,24 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
         profile=profile_summary(before)
         samples[kind].append(elapsed)
         comparison, cold_graph = cold_oracle(kind, i)
-        if not comparison["structural_equivalence"]:
+        if not comparison["structural_equivalence"] or not comparison.get("semantic_equivalence", True):
             confirmation, _ = cold_oracle(kind, f"{i}-confirmation", cold_graph)
             comparison["confirmation"] = confirmation
         comparisons[kind].append(comparison)
         print(json.dumps({"kind":kind,"repetition":i,"wall_ms":elapsed,
             "native":profile,"comparison":comparison}),flush=True)
-        if not comparison["structural_equivalence"]:
-            raise AssertionError(f"Native warm/full structural divergence: {kind}, repetition {i}")
+        if args.expect_full_on_change:
+            if kind == "noop":
+                assert any(row["event"] == "incremental.noop" for row in profile["routing"]), profile
+            else:
+                assert any(row["event"] == "incremental.force_full" and
+                           row.get("reason") == "semantic_artifacts_require_full"
+                           for row in profile["routing"]), profile
+        if not comparison["structural_equivalence"] or not comparison.get("semantic_equivalence", True):
+            raise AssertionError(f"Native warm/full divergence: {kind}, repetition {i}")
     name="aceCostMarkerOriginal"
     try:
-        for i in range(3):
+        for i in range(args.repetitions):
             refresh("noop",i)
             marker.write_text(f"export function {name}(): number {{ return {10+i}; }}\n")
             refresh("body_edit",i)
@@ -242,10 +321,12 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
             extra.unlink()
             refresh("delete_file",i)
             assert graph("aceCostExtra")==0
-        assert all(len(rows) == 3 and all(row["structural_equivalence"] for row in rows) for rows in comparisons.values())
+        assert all(len(rows) == args.repetitions and all(row["structural_equivalence"] and row.get("semantic_equivalence", True) for row in rows) for rows in comparisons.values())
         print(json.dumps({"native_delta_equivalence_profile":"PASS","transport":"native_cli","tracked_files":count,
             "snapshot":commit,"binary_sha256":binary_digest,
             "binary_bytes":binary.stat().st_size,
+            "semantic_artifacts_required":args.semantic_artifacts,
+            "experimental_candidate":bool(args.experimental_sha256),
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,
             "provider_egress":"NOT_RUN"}),flush=True)
