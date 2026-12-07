@@ -1151,6 +1151,29 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert contains_symbol(exact_graph(background_marker), background_marker)
         assert exact_graph(next_marker)["total"] == 0
         assert len(refresh_calls) == 1, refresh_calls
+
+        # The native server accepts a path selector for the same project.
+        # It must not bypass the ordered refresh merely because the model
+        # used a path instead of the full indexed project name.
+        alias_marker = background_marker + "_alias"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + background_marker + "(",
+            "new_string": "def " + alias_marker + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="alias-" + task_id))
+        assert "error" not in result, result
+        envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+            {"project": str(checkout), "name_pattern": "^" + alias_marker + "$",
+             "label": "Function", "format": "json"},
+            task_id=task_id, session_id=agent.session_id))
+        assert "error" not in envelope, envelope
+        payload = envelope.get("result")
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        assert complete_graph_symbol_present(payload, alias_marker), payload
+        assert exact_graph(background_marker)["total"] == 0
+        assert len(refresh_calls) == 2, refresh_calls
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
@@ -1198,15 +1221,16 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert 'graph project="' + project + '"' in context, (task, context)
     for task, checkout, _ in cases:
         project = by_path[checkout.resolve()]
-        # Turn boundary, first edit, and completed tracked background edit.
+        # Turn boundary, first edit, completed background edit and path-selected edit.
         # The explicit native index must not be duplicated.
-        assert connected_refreshes.count((task, project)) == 3, connected_refreshes
+        assert connected_refreshes.count((task, project)) == 4, connected_refreshes
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
                       "native_connected_refresh_reuse": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
                       "native_bound_read_after_edit": "PASS",
                       "native_explicit_index_reuse": "PASS",
                       "native_tracked_background_freshness": "PASS",
+                      "native_project_path_freshness": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
     shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted

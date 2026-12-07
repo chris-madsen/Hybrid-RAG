@@ -458,7 +458,7 @@ def refresh_workspace(binary, root, checkout, *, environment=None, connected_dis
         raise RuntimeError("ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE") from exc
 
 
-# Only graph-dependent reads for the explicit bound project need this repair.
+# Graph-dependent reads that can select the bound project need this repair.
 # Native coverage/status/list remain diagnostics; foreign shared-trust queries
 # retain upstream behavior and are not certified by this turn's refresh.
 _GRAPH_READS = READ_TOOLS - {"index_status", "list_projects", "check_index_coverage"}
@@ -485,6 +485,22 @@ class NativeTurnFreshness:
         self.effect_epoch = 0
         self.lock = threading.RLock()
         self.closed = threading.Event()
+
+    def _may_target_bound_project(self, args):
+        # Pinned CBM get_project_arg accepts these aliases in this order;
+        # normalize_project_arg and resolve_project_tail also accept paths
+        # and unique segment-aligned suffixes. Do not copy its resolver,
+        # read its cache, rewrite arguments or select a different project.
+        if not isinstance(args, dict):
+            return False
+        for key in ("project", "project_name", "project_id", "projectName"):
+            value = args.get(key)
+            if isinstance(value, str):
+                # Non-ASCII names and path selectors have upstream-only
+                # normalization. Conservatively allow for the bound target.
+                return (value == self.project or self.project.endswith("-" + value)
+                        or "/" in value or "\\" in value or not value.isascii())
+        return False
 
     def _background_pending(self):
         # Native ProcessRegistry owns process lifecycle. An unavailable
@@ -517,7 +533,7 @@ class NativeTurnFreshness:
 
     def invoke(self, name, args, dispatch, may_have_side_effect, tool_error):
         native_name = name.removeprefix(NATIVE_TOOL_PREFIX) if name.startswith(NATIVE_TOOL_PREFIX) else None
-        if native_name in _GRAPH_READS and isinstance(args, dict) and args.get("project") == self.project:
+        if native_name in _GRAPH_READS and self._may_target_bound_project(args):
             with self.lock:
                 if self.closed.is_set():
                     return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")

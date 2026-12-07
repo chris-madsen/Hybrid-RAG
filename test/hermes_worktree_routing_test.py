@@ -405,6 +405,38 @@ class WorktreeRouting(unittest.TestCase):
             cache.chmod(0o755)
             self.assertFalse(native._connected_index_config_matches(config, binary, root, environment))
 
+    def test_native_project_aliases_cannot_skip_bound_refresh(self):
+        native = routing.load_native_bootstrap()
+        project = "tmp-fixture-runtime-left"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        refreshes = []
+        def refresh():
+            refreshes.append(project)
+            return project
+        state = native.NativeTurnFreshness(project, refresh)
+        def invoke(name, args):
+            return state.invoke(name, args, lambda: "native bytes",
+                                lambda _: True, lambda message: {"error": message})
+        for args in ({"project": "runtime-left"}, {"project": "left"},
+                     {"project_name": project}, {"project_id": project},
+                     {"projectName": project}, {"project": "/tmp/fixture/runtime-left"},
+                     {"project": "répertoire"}):
+            invoke("patch", {})
+            count = len(refreshes)
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count + 1, args)
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count + 1)
+        # Native precedence: a canonical string wins over the alias.
+        invoke("patch", {})
+        count = len(refreshes)
+        for args in ({"project": "other", "project_name": project}, {},
+                     {"project": "left-over"}, {"project": "notleft"}):
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count)
+        self.assertEqual(invoke(graph, {"project": project}), "native bytes")
+        self.assertEqual(len(refreshes), count + 1)
+
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(
             "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
