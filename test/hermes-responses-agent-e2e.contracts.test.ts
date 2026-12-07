@@ -615,6 +615,8 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert result["auxiliary"]["vision"] == {
         "provider": "openai-codex", "base_url": endpoint, "api_mode": "codex_responses",
     }
+    assert "ace-workspace-routing" in result["plugins"]["enabled"]
+    assert "ace-workspace-routing" not in result["plugins"].get("disabled", [])
     # No historical ACE threshold or pruning overrides in either arm.
     assert result["compression"] == {
         "codex_responses_native": False,
@@ -629,6 +631,43 @@ for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}
         pass
     else:
         raise AssertionError("unsupported delegation workspace configuration was accepted")
+async def exercise_gateway_workspace_binding_stage():
+    runner = module.HermesCodexOAuth()
+    runner._extra_env = {
+        "ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE": key_path,
+        "ACE_AGENT_GATEWAY_WORKSPACE_ID": "fixture-workspace",
+    }
+    uploads = {}
+    commands = []
+    async def upload(environment, source, target):
+        uploads[target] = Path(source).read_bytes()
+    async def execute(environment, command, **kwargs):
+        commands.append(command)
+        if command == "git rev-parse --show-toplevel":
+            return types.SimpleNamespace(stdout="/workspace/trpc\n")
+        return types.SimpleNamespace(stdout="")
+    runner._upload_agent_owned_file = upload
+    runner.exec_as_agent = execute
+    staged = await runner._stage_gateway_workspace_binding(
+        None, {"HERMES_HOME": module.HERMES_HOME, "ACE_AGENT_GATEWAY_BASE_URL": endpoint})
+    binding_path = f"{module.HERMES_HOME}/plugins/ace-workspace-routing/binding.json"
+    key_target = f"{module.HERMES_HOME}/plugins/ace-workspace-routing/routing-key"
+    binding = json.loads(uploads[binding_path])
+    assert binding == {
+        "root": "/workspace/trpc", "workspaceId": "fixture-workspace", "endpoint": endpoint,
+        "routingKeyFile": key_target,
+    }
+    assert uploads[key_target] == b"a" * 64
+    assert uploads[f"{module.HERMES_HOME}/plugins/ace-workspace-routing/__init__.py"]
+    assert uploads[f"{module.HERMES_HOME}/plugins/ace-workspace-routing/plugin.yaml"]
+    assert staged["ACE_AGENT_TASK_WORKSPACE_ROOT"] == "/workspace/trpc"
+    assert "ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE" not in staged
+    assert any("chmod 600" in command and key_target in command for command in commands)
+with tempfile.TemporaryDirectory() as key_directory:
+    key_path = str(Path(key_directory) / "workspace-routing-key")
+    Path(key_path).write_text("a" * 64)
+    asyncio.run(exercise_gateway_workspace_binding_stage())
+
 pin = hashlib.sha256(endpoint.encode()).hexdigest()
 assert validate(endpoint, pin) == endpoint
 with tempfile.TemporaryDirectory() as auth_dir:
@@ -871,6 +910,9 @@ async def exercise_run(failure, arm=None, resume=False):
             events.append("activate")
             runner._native_cbm_artifact_pins = {"/fixture/artifact": "f" * 64}
         return env
+    async def stage_workspace(environment, env):
+        events.append("workspace")
+        return env
     async def verify_gateway(environment, env):
         assert env["HERMES_CODEX_BASE_URL"] == endpoint
         events.append("route")
@@ -890,6 +932,7 @@ async def exercise_run(failure, arm=None, resume=False):
         return "fixture-bound-chat " + shlex.join(args[4:])
     runner._native_runtime_program = bound_runtime
     runner._activate_native_cbm = activate
+    runner._stage_gateway_workspace_binding = stage_workspace
     runner._verify_native_gateway_profile = verify_gateway
     runner._stage_hermes_auth = stage
     runner._export_session = export
@@ -903,9 +946,9 @@ async def exercise_run(failure, arm=None, resume=False):
         assert failure is None
     expected = {
         "config": ["config"],
-        "route": ["config", "route"],
-        "stage": ["config", "route", "stage", "cleanup"],
-    }.get(failure, ["config", "route", "stage", "run", "export", "sync", "cleanup"])
+        "route": ["config", "workspace", "route"],
+        "stage": ["config", "workspace", "route", "stage", "cleanup"],
+    }.get(failure, ["config", "workspace", "route", "stage", "run", "export", "sync", "cleanup"])
     if arm and arm["enabled"] and failure != "config":
         expected.insert(1, "activate")
         if failure != "route":

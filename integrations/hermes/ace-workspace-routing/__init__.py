@@ -143,6 +143,22 @@ def workspace_routing_key(key, workspace_id, root):
     return hmac.new(key, message, hashlib.sha256).digest()
 
 
+def workspace_routing_key_for_binding(config):
+    """Load a pre-scoped Bifröst capability or derive the installed host binding."""
+    if not isinstance(config, dict):
+        raise RuntimeError("ACE_HERMES_WORKSPACE_BINDING_INVALID")
+    pre_scoped = config.get("routingKeyFile")
+    if pre_scoped is not None:
+        if not isinstance(pre_scoped, str) or config.get("keyFile") is not None:
+            raise RuntimeError("ACE_HERMES_WORKSPACE_BINDING_INVALID")
+        return read_key(Path(pre_scoped))
+    try:
+        return workspace_routing_key(
+            read_key(Path(config["keyFile"])), config["workspaceId"], config["root"])
+    except (KeyError, TypeError) as exc:
+        raise RuntimeError("ACE_HERMES_WORKSPACE_BINDING_INVALID") from exc
+
+
 def session_workspace_cwd(task_id, child):
     """Resolve the calling session's workspace without using the shared gateway cwd."""
     from tools.terminal_tool import get_session_cwd
@@ -832,5 +848,5 @@ def register(ctx):
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
     verify_source(source, require_guard=config.get("managed") is not None)
-    install_execution_binding(config["root"], config["endpoint"], workspace_routing_key(read_key(config["keyFile"]), config["workspaceId"], config["root"]),
+    install_execution_binding(config["root"], config["endpoint"], workspace_routing_key_for_binding(config),
                               native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"))

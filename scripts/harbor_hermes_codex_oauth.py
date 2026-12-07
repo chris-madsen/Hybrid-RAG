@@ -533,6 +533,86 @@ if (vision_provider != "openai-codex" or vision_base != expected
         )
         await self.exec_as_root(environment, command=command, timeout_sec=10)
 
+    async def _stage_gateway_workspace_binding(
+        self, environment: BaseEnvironment, agent_environment: Mapping[str, str],
+    ) -> dict[str, str]:
+        """Install the existing signed workspace-routing hook for this task profile."""
+        key_path_value = (
+            self._extra_env.get("ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE")
+            or os.environ.get("ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE")
+        )
+        workspace_id = (
+            self._extra_env.get("ACE_AGENT_GATEWAY_WORKSPACE_ID")
+            or os.environ.get("ACE_AGENT_GATEWAY_WORKSPACE_ID", "")
+        )
+        if not key_path_value or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", workspace_id):
+            raise RuntimeError("Bifröst workspace-routing key or workspace identity is unavailable")
+        key_path = Path(key_path_value)
+        try:
+            fd = os.open(key_path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise RuntimeError("Bifröst workspace-routing key is not a regular file")
+                routing_key = stream.read(65)
+        except OSError as error:
+            raise RuntimeError("Bifröst workspace-routing key is unavailable") from error
+        if not re.fullmatch(rb"[0-9a-f]{64}", routing_key):
+            raise RuntimeError("Bifröst workspace-routing key is malformed")
+
+        result = await self.exec_as_agent(
+            environment, command="git rev-parse --show-toplevel",
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        lines = getattr(result, "stdout", "").strip().splitlines()
+        if len(lines) != 1:
+            raise RuntimeError("Harbor task workspace root is unavailable for Bifröst binding")
+        workspace_root = lines[0]
+        if (not workspace_root.startswith("/") or Path(workspace_root).as_posix() != workspace_root
+                or ".." in Path(workspace_root).parts):
+            raise RuntimeError("Harbor task workspace root is not canonical")
+
+        source_root = Path(__file__).resolve().parents[1]
+        plugin_source = source_root / "integrations" / "hermes" / "ace-workspace-routing"
+        plugin_target = f"{HERMES_HOME}/plugins/ace-workspace-routing"
+        key_target = f"{plugin_target}/routing-key"
+        binding_target = f"{plugin_target}/binding.json"
+        await self.exec_as_agent(
+            environment,
+            command=(f"test -d {shlex.quote(HERMES_HOME)} && test ! -L {shlex.quote(HERMES_HOME)} && "
+                     f"mkdir -p -m 700 {shlex.quote(plugin_target)} && "
+                     f"test -d {shlex.quote(plugin_target)} && test ! -L {shlex.quote(plugin_target)} && "
+                     f"chmod 700 {shlex.quote(plugin_target)}"),
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        binding = {
+            "root": workspace_root,
+            "workspaceId": workspace_id,
+            "endpoint": agent_environment["ACE_AGENT_GATEWAY_BASE_URL"],
+            "routingKeyFile": key_target,
+        }
+        with tempfile.TemporaryDirectory(prefix="ace-gateway-binding-") as temporary:
+            temporary_root = Path(temporary)
+            local_key = temporary_root / "routing-key"
+            fd = os.open(local_key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(routing_key)
+            local_binding = temporary_root / "binding.json"
+            local_binding.write_text(json.dumps(binding, sort_keys=True), encoding="utf-8")
+            local_binding.chmod(0o600)
+            for name in ("__init__.py", "plugin.yaml"):
+                await self._upload_agent_owned_file(
+                    environment, plugin_source / name, f"{plugin_target}/{name}")
+            await self._upload_agent_owned_file(environment, local_key, key_target)
+            await self._upload_agent_owned_file(environment, local_binding, binding_target)
+        await self.exec_as_agent(
+            environment,
+            command=(f"chmod 600 {shlex.quote(plugin_target + '/__init__.py')} "
+                     f"{shlex.quote(plugin_target + '/plugin.yaml')} "
+                     f"{shlex.quote(key_target)} {shlex.quote(binding_target)}"),
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        return {**agent_environment, "ACE_AGENT_TASK_WORKSPACE_ROOT": workspace_root}
+
     def _host_auth_path(self) -> Path:
         configured = self._extra_env.get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
         return Path(configured).expanduser() if configured else self._default_auth_path()
@@ -682,6 +762,21 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "api_mode": "codex_responses",
         }
         config["auxiliary"] = auxiliary
+        plugins = config.get("plugins") or {}
+        if not isinstance(plugins, dict):
+            raise ValueError("Hermes plugins configuration must be a mapping")
+        enabled = plugins.get("enabled") or []
+        disabled = plugins.get("disabled") or []
+        if (not isinstance(enabled, list) or not all(isinstance(item, str) for item in enabled)
+                or not isinstance(disabled, list) or not all(isinstance(item, str) for item in disabled)):
+            raise ValueError("Hermes plugin enablement must be a list of plugin names")
+        if "ace-workspace-routing" not in enabled:
+            enabled.append("ace-workspace-routing")
+        config["plugins"] = {
+            **plugins,
+            "enabled": enabled,
+            "disabled": [item for item in disabled if item != "ace-workspace-routing"],
+        }
         if ace_context_enabled:
             raise ValueError("Retired direct ACE context injection is prohibited; configure the Bifrost LLM Gateway")
         return yaml.dump(config, default_flow_style=False)
@@ -747,6 +842,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
                 timeout_sec=10,
             )
         env = await self._activate_native_cbm(environment, env)
+        env = await self._stage_gateway_workspace_binding(environment, env)
         skills_command = self._build_register_skills_command()
         if skills_command:
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
