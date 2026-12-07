@@ -1,4 +1,4 @@
-name: Temporary Agent B fixed question cohort validation
+name: Temporary Agent B D5 oracle source qualification
 on:
   push:
     branches:
@@ -6,35 +6,32 @@ on:
 permissions:
   contents: read
 jobs:
-  usage:
+  source-oracle:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 443d0f8a418ac289e7f2504eb4f1b27860c5abe1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+          ref: 112fa5e0a2baa38a4b4eca31a95786b76ee0bfe3
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          node-version: '22'
-          cache: npm
-      - name: Install existing locked test dependencies
-        run: npm ci --ignore-scripts
-      - name: Reproduce fixed main cohort RED
+          python-version: '3.13'
+      - name: Confirm versioned D5 oracle test is RED before evidence
         run: |
           set -eu
-          git switch --detach 0f4ec8967e8d4288113f7f0a5a565df1c42deba8
+          git switch --detach 05b835863ad52d09cd7877810dcf64a0d64c650e
           set +e
-          node --import tsx --test --test-name-pattern='freeze CLI expands the fixed five-question main cohort' test/feedback-loop-experiment.contracts.test.ts > "$RUNNER_TEMP/usage-red.log" 2>&1
+          python -B test/freeze_swebench_harbor_tasks_test.py -k versioned_d5 > "$RUNNER_TEMP/agent-b-d5-red.log" 2>&1
           rc=$?
           set -e
-          cat "$RUNNER_TEMP/usage-red.log"
+          cat "$RUNNER_TEMP/agent-b-d5-red.log"
           test "$rc" -ne 0
-          grep -F 'Usage: tsx scripts/freeze-feedback-task-manifest.ts' "$RUNNER_TEMP/usage-red.log"
-          git switch --detach 443d0f8a418ac289e7f2504eb4f1b27860c5abe1
-      - name: Verify GREEN usage and existing paired job contracts
+          grep -F 'native-d1-d5-preregistration-v2.json' "$RUNNER_TEMP/agent-b-d5-red.log"
+          git switch --detach 112fa5e0a2baa38a4b4eca31a95786b76ee0bfe3
+      - name: Recompute frozen sources, Git blobs and D5 roles
         run: |
-          node --import tsx --test --test-name-pattern='freeze CLI|main task manifest|holdout mutation|repetitions reject|three frozen repeats|paired native CBM jobs differ' test/feedback-loop-experiment.contracts.test.ts
-          node --import tsx --test test/harbor-evaluation-policy.contracts.test.ts
-          node --import tsx --test test/harbor-four-arm-trial-evidence-adapter.contracts.test.ts
+          python -B test/freeze_swebench_harbor_tasks_test.py -v
+          sha256sum benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json
+          sha256sum benchmarks/cbm-savings/typescript-d1-d5.json
