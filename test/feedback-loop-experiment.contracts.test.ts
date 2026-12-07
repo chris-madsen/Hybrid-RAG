@@ -131,6 +131,8 @@ test('observed zero tokens are valid but missing tokens stay unknown, and subset
   assert.equal(result._tag, 'Ok');
   if (result._tag === 'Err') return;
   assert.equal(result.value.rows[0]?.nativeTotalTokens, 0);
+  assert.equal(validateFeedbackReport(JSON.parse(JSON.stringify(result.value)))._tag, 'Ok',
+    'an observed zero-token failed attempt must survive serialization and report validation');
   assert.equal(result.value.status, 'UNKNOWN');
   assert.equal(result.value.tokenRatio, null);
   const negative = reconcile(observation('native', { usage: { inputTokens: -1, outputTokens: 20 } }));
