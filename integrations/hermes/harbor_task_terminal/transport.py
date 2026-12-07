@@ -1,0 +1,77 @@
+"""Bounded Unix socket transport for trusted Hermes task execution."""
+from __future__ import annotations
+import asyncio, json, os, socket, stat
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+MAX_REQUEST_BYTES = 1_048_576
+MAX_OUTPUT_BYTES = 4_194_304
+MAX_TIMEOUT_SECONDS = 300
+
+def validate_request(value: Any):
+    if not isinstance(value, dict) or set(value) != {"version","command","cwd","timeoutSec","stdinData"}: raise ValueError("invalid request schema")
+    if type(value["version"]) is not int or value["version"] != 1: raise ValueError("unsupported protocol")
+    command, cwd, timeout, stdin = value["command"], value["cwd"], value["timeoutSec"], value["stdinData"]
+    if not isinstance(command,str) or not command or len(command.encode()) > 65536: raise ValueError("invalid command")
+    if not isinstance(cwd,str) or (cwd != "/workspace" and not cwd.startswith("/workspace/")) or any(x in (".","..") for x in cwd.split("/")) or "\\x00" in cwd: raise ValueError("invalid workspace path")
+    if isinstance(timeout,bool) or not isinstance(timeout,(int,float)) or not 0 < timeout <= MAX_TIMEOUT_SECONDS: raise ValueError("invalid timeout")
+    if stdin is not None and (not isinstance(stdin,str) or len(stdin.encode()) > 524288): raise ValueError("invalid stdin")
+    return command,cwd,float(timeout),stdin.encode() if stdin is not None else None
+
+def validate_result(value: Any):
+    if not isinstance(value,dict): raise ValueError("invalid Harbor result")
+    out,err,code=value.get("stdout",""),value.get("stderr",""),value.get("return_code")
+    if not isinstance(out,str) or not isinstance(err,str) or type(code) is not int: raise ValueError("invalid Harbor result")
+    out=out.encode()[:MAX_OUTPUT_BYTES].decode(errors="ignore"); err=err.encode()[:MAX_OUTPUT_BYTES].decode(errors="ignore")
+    return {"version":1,"stdout":out,"stderr":err,"returnCode":code}
+
+class HarborTaskExecBroker:
+    def __init__(self, socket_path: str|Path, execute: Callable[[str,str,float,bytes|None],Awaitable[dict[str,Any]]]):
+        self.socket_path=Path(socket_path); self.execute=execute; self.server=None; self.identity=None
+    async def start(self):
+        if self.server is not None or self.socket_path.exists() or self.socket_path.is_symlink(): raise RuntimeError("broker socket path already in use")
+        self.socket_path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        self.server=await asyncio.start_unix_server(self._handle,path=str(self.socket_path),limit=MAX_REQUEST_BYTES+1)
+        os.chmod(self.socket_path,0o600); info=self.socket_path.lstat()
+        if not stat.S_ISSOCK(info.st_mode): await self.close(); raise RuntimeError("broker did not create Unix socket")
+        self.identity=(info.st_dev,info.st_ino)
+    async def close(self):
+        if self.server is not None: self.server.close(); await self.server.wait_closed(); self.server=None
+        try: info=self.socket_path.lstat()
+        except FileNotFoundError: return
+        if stat.S_ISSOCK(info.st_mode) and self.identity==(info.st_dev,info.st_ino): self.socket_path.unlink()
+        self.identity=None
+    async def _handle(self, reader, writer):
+        try:
+            raw=await reader.readline()
+            if not raw or len(raw)>MAX_REQUEST_BYTES or not raw.endswith(b"\n"): raise ValueError()
+            command,cwd,timeout,stdin=validate_request(json.loads(raw))
+            try: result=await asyncio.wait_for(self.execute(command,cwd,timeout,stdin),timeout)
+            except TimeoutError: result={"stdout":"","stderr":"task command timed out","return_code":124}
+            response=validate_result(result)
+        except (ValueError,TypeError,json.JSONDecodeError,asyncio.LimitOverrunError):
+            response={"version":1,"stdout":"","stderr":"invalid task request","returnCode":2}
+        except Exception: response={"version":1,"stdout":"","stderr":"task execution failed","returnCode":1}
+        try: writer.write(json.dumps(response,separators=(",",":")).encode()+b"\n"); await writer.drain()
+        except (ConnectionError,OSError): pass
+        finally:
+            writer.close()
+            try: await writer.wait_closed()
+            except (ConnectionError,OSError): pass
+
+def request_once(socket_path: str|Path, value: dict[str,Any], timeout_seconds: float):
+    command,cwd,timeout,stdin=validate_request(value)
+    payload=json.dumps({"version":1,"command":command,"cwd":cwd,"timeoutSec":timeout,"stdinData":stdin.decode() if stdin is not None else None},separators=(",",":")).encode()+b"\n"
+    if len(payload)>MAX_REQUEST_BYTES: raise ValueError("request exceeds limit")
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout_seconds); conn.connect(str(socket_path)); conn.sendall(payload); conn.shutdown(socket.SHUT_WR)
+        chunks=bytearray(); maximum=MAX_OUTPUT_BYTES*2+1024
+        while True:
+            part=conn.recv(min(65536,maximum+1-len(chunks)))
+            if not part: break
+            chunks.extend(part)
+            if len(chunks)>maximum: raise ValueError("response exceeds limit")
+    if not chunks.endswith(b"\n"): raise ConnectionError("incomplete broker response")
+    response=json.loads(chunks[:-1])
+    if not isinstance(response,dict) or set(response)!={"version","stdout","stderr","returnCode"} or response["version"]!=1 or not isinstance(response["stdout"],str) or not isinstance(response["stderr"],str) or type(response["returnCode"]) is not int: raise ValueError("invalid broker response")
+    return response
