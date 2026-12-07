@@ -1,8 +1,5 @@
 name: Temporary PR588 real k3s Runner image and Harbor acceptance
 on:
-  pull_request:
-    branches:
-      - codex/harbor-oauth-runtime-isolation
   push:
     branches:
       - agent-a/temporary-pr588-real-k3s-20261207
@@ -26,6 +23,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: b2ca2f14f110c175581e52b491b46fa36b183cf4
+      - name: Assert tested candidate matches the selected PR588 commit
+        run: test "$(git rev-parse HEAD)" = "b2ca2f14f110c175581e52b491b46fa36b183cf4"
       - name: Stop Docker before Kubernetes acceptance
         run: |
           sudo systemctl stop docker.service docker.socket
