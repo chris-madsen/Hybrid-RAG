@@ -95,7 +95,7 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
 
         class LiveInput:
             def __init__(self):
-                self.chunks = [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\\n']
+                self.chunks = [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n']
 
             def read(self, count):
                 raise AssertionError("MCP must not buffer until EOF or 64 KiB")
@@ -134,7 +134,7 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         remote = Remote()
         with patch.object(sys, "stdin", SimpleNamespace(buffer=LiveInput())):
             self.assertEqual(_stdio(remote, "mcp"), 0)
-        self.assertEqual(remote.writes, [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\\n'])
+        self.assertEqual(remote.writes, [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'])
 
 
 if __name__ == "__main__":
