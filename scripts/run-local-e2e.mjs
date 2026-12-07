@@ -18,6 +18,7 @@ export function parseArgs(args) {
   const options = { mode: 'offline', output: join(homedir(), '.local', 'state', 'ace-e2e') };
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
+    if (flag === '--') continue; // Accept npm/pnpm argument separators.
     if (!['--mode', '--output', '--live-runner'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) {
       throw new Error('Usage: pnpm run e2e:local -- --mode offline|smoke|full [--output PRIVATE_DIR] [--live-runner ABSOLUTE_EXECUTABLE]');
     }
@@ -140,7 +141,7 @@ async function main() {
     }
     if (config.mode !== 'offline' && outcome(report.steps) === 'PASS') {
       const preflightOutput = join(runDirectory, 'preflight');
-      const preflight = await runCommand('live_preflight', 'pnpm', ['run', 'preflight:feedback-loop', '--', '--output', preflightOutput], runDirectory, 120000);
+      const preflight = await runCommand('live_preflight', 'pnpm', ['exec', 'tsx', 'scripts/feedback-loop-preflight.ts', '--output', preflightOutput], runDirectory, 120000);
       let verified;
       try {
         verified = JSON.parse(readFileSync(join(preflightOutput, 'manifest.json'), 'utf8'));
