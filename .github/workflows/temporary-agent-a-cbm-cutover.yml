@@ -1,4 +1,4 @@
-name: Temporary Agent A native no-op qualification
+name: Temporary Agent A exact C-ranked candidate qualification
 on:
   push:
     branches:
@@ -23,6 +23,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: chris-madsen/Hybrid-RAG
+          ref: 1f30f380876aa7d57a296b8c33fa6bfd9a11d7f6
+          path: .cache/ace-candidate-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           repository: NousResearch/hermes-agent
           ref: 5b147ab036d6d19131bff8d20701b5001eab844a
           path: .cache/hermes-probe
@@ -39,16 +45,17 @@ jobs:
           native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
           test -x "$native"
           printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
-      - name: Build exact provisional source repair
+      - name: Build exact C-ranked source candidate
         run: |
           set -eu
           sudo apt-get update && sudo apt-get install -y zlib1g-dev
-          python3 -I -B benchmarks/cbm-savings/apply-native-staged-semantic-repair-experiment.py .cache/cbm-experiment
+          python3 -I -B .cache/ace-candidate-source/benchmarks/cbm-savings/apply-native-staged-semantic-repair-experiment.py .cache/cbm-experiment
           cd .cache/cbm-experiment
           gcc --version | head -1
           scripts/build.sh --version v0.12.1 CC=gcc CXX=g++
           candidate="$PWD/build/c/codebase-memory-mcp"
           test -x "$candidate"
+          test "$(sha256sum "$candidate" | cut -d ' ' -f1)" = '941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3'
           printf 'CANDIDATE=%s\nCANDIDATE_DIGEST=%s\n' "$candidate" "$(sha256sum "$candidate" | cut -d ' ' -f1)" >> "$GITHUB_ENV"
       - name: Install pinned Hermes dependency environment
         working-directory: .cache/hermes-probe
