@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3e74f559fca83dbe0934a624aec2a3acdc53117e
+          ref: 42633cb58d08d2f411d452509fb760cba08d52fd
           persist-credentials: false
       - name: Run trusted Runner and OpenBao contracts without OAuth or Kubernetes
         run: |
