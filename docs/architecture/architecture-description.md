@@ -7,7 +7,7 @@
 | Purpose | Explain the architecture, its rationale and the evidence needed to establish safe, correct, effective context delivery |
 | Audience | See [stakeholders and concerns](concerns.md) |
 | Custodian | Repository maintainer; architecture decisions follow the explicit owner/ADR policy |
-| Baseline | Native Hermes/CBM integration and policy-only Bifröst admission in PR #442; target-keyed local-k3s Flux and Nix-managed host OpenBao are active; exact-artifact local bundle 0.17.3 passed live E2E and is stable; clean-host recovery and other deployment targets remain separate |
+| Baseline | Native Hermes/CBM integration and policy-only Bifröst admission in PR #442; target-keyed local-k3s Flux and Nix-managed host OpenBao were activated on local-k3s; exact-artifact local bundle 0.17.3 passed live E2E and was recorded stable in PR #547; clean-host recovery and other deployment targets remain separate |
 | Status | Version 1.10, internally assessed architecture description; implementation and acceptance statuses are separate |
 | Issuing project | Adaptive Context Engine open-source repository, chris-madsen/Hybrid-RAG |
 | Issued / revised | 2026-12-06; v1.0 initial migration; v1.1 normative review/path reconciliation; v1.2 native-only code retrieval; v1.3 local Linux deployment target; v1.4 ACE-to-CBM CLI boundary; v1.5 native Hermes/CBM tool integration and unchanged-body Gateway admission; v1.6 pull-based workload GitOps and host OpenBao; v1.7 private GHCR pull authentication; v1.8 immutable deployment bundles and exact-artifact local E2E model; v1.9 records local-k3s 0.16.2 adoption and first live E2E; v1.10 records bundle 0.17.3 stable with remaining recovery/target limits |
