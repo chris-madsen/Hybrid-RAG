@@ -89,6 +89,33 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(cancelled.wait(), 1)
         self.assertEqual(response["returnCode"], 124)
 
+    async def test_broker_shutdown_cancels_active_request_without_returning_success(self):
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        await self.broker.close()
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+        request = {
+            "version": 1, "command": "long-running", "cwd": "/workspace",
+            "timeoutSec": 30, "stdinData": None,
+        }
+        client = asyncio.create_task(asyncio.to_thread(request_once, self.socket, request, 5))
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(self.broker.close(), 2)
+        await asyncio.wait_for(cancelled.wait(), 2)
+        with self.assertRaises((ConnectionError, OSError)):
+            await asyncio.wait_for(client, 2)
+        self.assertEqual(self.broker.active_requests, 0)
+        self.assertFalse(self.socket.exists())
+
     async def test_output_is_capped_before_crossing_the_socket(self):
         await self.broker.close()
 
