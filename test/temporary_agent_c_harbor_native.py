@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import yaml
 
 repo = Path(__file__).resolve().parents[1]
 upstream = Path(sys.argv[1]).resolve(strict=True)
@@ -54,8 +55,14 @@ with tempfile.TemporaryDirectory(prefix="ace-harbor-native-ci-") as directory:
     program = next(node.value.value for node in guard.body if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "program" and isinstance(node.value, ast.Constant))
     endpoint = "http://127.0.0.1:8765/chatgpt_passthrough/backend-api/codex"
     config_path = profile / "config.yaml"
-    base = {"provider": "openai-codex", "model": {"provider": "openai-codex", "base_url": endpoint, "default": "gpt-5.6-sol"}, "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"}}
-    config_path.write_text(json.dumps(base))
+    # Use the actual adapter YAML generator; the upstream CBM installer is a YAML text editor.
+    provider_config = next(node for node in adapter.body if isinstance(node, ast.FunctionDef) and node.name == "_provider_config")
+    provider_config.decorator_list = []
+    namespace = {"yaml": yaml}
+    exec(compile(ast.Module(body=[provider_config], type_ignores=[]), "<adapter provider config>", "exec"), namespace)
+    base_yaml = namespace["_provider_config"]('model:\n  default: gpt-5.6-sol\nterminal:\n  backend: local\n', "high", False, endpoint)
+    base = yaml.safe_load(base_yaml)
+    config_path.write_text(base_yaml)
     route_env = {**env, "ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_CODEX_BASE_URL": endpoint}
     result = hermes(program, [], route_env, check=False)
     if result.returncode:
@@ -71,11 +78,11 @@ with tempfile.TemporaryDirectory(prefix="ace-harbor-native-ci-") as directory:
             cfg["auxiliary"] = {"compression": {"provider": "openrouter"}}
         else:
             cfg["fallback_providers"] = [{"provider": "openrouter", "model": "fixture"}]
-        config_path.write_text(json.dumps(cfg))
+        config_path.write_text(yaml.safe_dump(cfg))
         result = hermes(program, [], route_env, check=False)
         assert result.returncode != 0 and "RuntimeError" in result.stderr, (kind, result.stderr)
         (profile / ".env").unlink(missing_ok=True)
-    config_path.write_text(json.dumps(base))
+    config_path.write_text(base_yaml)
     print(json.dumps({"actual_native_gateway_route_guard": "PASS", "negative_cases": 4, "provider_egress": "NOT_RUN"}), flush=True)
     run([git, "init", "-q", workspace], env=env)
     source = workspace / "fixture.py"
@@ -96,7 +103,10 @@ with tempfile.TemporaryDirectory(prefix="ace-harbor-native-ci-") as directory:
         "--representative-symbol","fixture_original","--expected-version","0.12.1",
         "--expected-binary-sha256",digest,"--receipt",str(receipt)]
     launch = "import runpy; sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')"
-    initial=hermes(launch,args,env,check=False)
+    # Bypass only the production error redaction in this synthetic diagnostic,
+    # so a failed installer can be distinguished from a fixture mismatch.
+    diagnostic_launch = "import runpy; sys.argv=sys.argv[1:]; ns=runpy.run_path(sys.argv[0]); ns['main']()"
+    initial=hermes(diagnostic_launch,args,env,check=False)
     assert initial.returncode==0, initial.stderr
     frozen=receipt.read_bytes()
     assert json.loads(frozen)["status"]=="READY"
