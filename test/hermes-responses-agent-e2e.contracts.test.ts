@@ -96,7 +96,7 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   assert.match(adapter, /_agent_gateway_environment/u);
   assert.match(adapter, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
   assert.match(adapter, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
-  assert.doesNotMatch(adapter, /HERMES_CODEX_BASE_URL/u);
+  assert.match(adapter, /"HERMES_CODEX_BASE_URL": gateway_endpoint/u);
   assert.match(adapter, /bifrost_endpoint_sha256/u);
   assert.match(adapter, /_validate_bifrost_endpoint/u);
   assert.match(preflight, /bifrostEndpoint/u);
@@ -359,7 +359,7 @@ with tempfile.TemporaryDirectory() as temporary:
     binary.write_bytes(b"fixture")
     profile, cache, runtime = [root / name for name in ("profile", "cache", "runtime")]
     for directory in (profile, cache, runtime):
-        directory.mkdir()
+        directory.mkdir(mode=0o700)
     receipt_path = root / "receipt.json"
     initial_receipt = {"sourceCommit": initial_sha, "status": "READY"}
     receipt_bytes = json.dumps(initial_receipt).encode()
@@ -391,17 +391,32 @@ with tempfile.TemporaryDirectory() as temporary:
     effective = copy.deepcopy(original_config)
     config_module = types.ModuleType("hermes_cli.config")
     config_module.load_config_readonly = lambda: effective
+    constants_module = types.ModuleType("hermes_constants")
+    constants_module.get_hermes_home = lambda: profile
+    skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("fixture skill")
+    consent = {("pre_llm_call", original_config["hooks"]["pre_llm_call"][0]["command"])}
+    hooks_module = types.ModuleType("agent.shell_hooks")
+    hooks_module.allowlisted_pairs = lambda: consent
+    agent_module = types.ModuleType("agent")
+    agent_module.shell_hooks = hooks_module
     bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
         verify_profile=lambda path: path, refresh_workspace=refresh,
+        verify_native_storage=native_bootstrap.verify_native_storage,
         verify_native_profile_binding=native_bootstrap.verify_native_profile_binding)
     with patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"),
-                                 "hermes_cli.config": config_module}), patch.object(
+                                 "hermes_cli.config": config_module,
+                                 "hermes_constants": constants_module,
+                                 "agent": agent_module,
+                                 "agent.shell_hooks": hooks_module}), patch.object(
             activation_module, "_load_native_bootstrap", return_value=bootstrap):
         assert activation_module._activate(args) == initial_receipt
         assert refresh_calls == [(binary, checkout, checkout, str(cache))]
         assert effective == original_config
         for change in ("missing server", "wrong cache", "missing hook", "disabled server",
-                       "wrong server args", "wrong hook type"):
+                       "wrong server args", "wrong hook type", "missing skill",
+                       "symlink skill", "revoked hook consent"):
             effective = copy.deepcopy(original_config)
             server = effective["mcp_servers"][native_id]
             if change == "missing server":
@@ -414,6 +429,13 @@ with tempfile.TemporaryDirectory() as temporary:
                 server["args"] = ["--version"]
             elif change == "wrong hook type":
                 effective["hooks"]["pre_llm_call"][0]["type"] = "invalid"
+            elif change == "missing skill":
+                skill.unlink()
+            elif change == "symlink skill":
+                skill.unlink()
+                skill.symlink_to(source_file)
+            elif change == "revoked hook consent":
+                consent.clear()
             else:
                 effective["hooks"]["pre_llm_call"].clear()
             try:
@@ -423,6 +445,47 @@ with tempfile.TemporaryDirectory() as temporary:
             else:
                 raise AssertionError("resume accepted changed native binding: " + change)
             assert len(refresh_calls) == 1, "invalid profile refreshed the index"
+            if change in ("missing skill", "symlink skill"):
+                skill.unlink(missing_ok=True)
+                skill.write_text("fixture skill")
+            if change == "revoked hook consent":
+                assert not consent, "resume silently re-approved the hook"
+        effective = copy.deepcopy(original_config)
+        # Keep the effective config exact while replacing the actual private
+        # storage with an alias or changing permissions. No refresh or rewrite.
+        def reject_storage():
+            try:
+                activation_module._activate(args)
+            except RuntimeError as error:
+                assert "storage binding changed" in str(error), error
+            else:
+                raise AssertionError("resume accepted unsafe actual storage")
+            assert len(refresh_calls) == 1
+            assert receipt_path.read_bytes() == receipt_bytes
+        for directory in (profile, cache, runtime):
+            directory.chmod(0o755)
+            try:
+                reject_storage()
+            finally:
+                directory.chmod(0o700)
+            target = directory.with_name(directory.name + "-actual")
+            directory.rename(target)
+            directory.symlink_to(target, target_is_directory=True)
+            try:
+                reject_storage()
+            finally:
+                directory.unlink()
+                target.rename(directory)
+        inside = checkout / "cache"
+        inside.mkdir(mode=0o700)
+        nested = cache / "runtime"
+        nested.mkdir(mode=0o700)
+        for cache_path, runtime_path in ((inside, runtime), (cache, cache), (cache, nested)):
+            args.cache, args.runtime = str(cache_path), str(runtime_path)
+            reject_storage()
+        args.cache, args.runtime = str(cache), str(runtime)
+        inside.rmdir()
+        nested.rmdir()
     assert refresh_calls == [(binary, checkout, checkout, str(cache))]
     assert receipt_path.read_bytes() == receipt_bytes
     assert source_file.read_text() == "def unsaved_symbol(): pass\n"
@@ -441,7 +504,8 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
         "codex_responses_native": False,
         "codex_app_server_auto": "off",
     }
-assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
+assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+                                         "HERMES_CODEX_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
         configure(json.dumps({"delegation": delegation, "model": {"default": "openai-codex/gpt-6-luna"}}), "high", False, endpoint)
@@ -464,7 +528,8 @@ with tempfile.TemporaryDirectory() as auth_dir:
     }
     module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, env)
     assert module.HermesCodexOAuth._agent_gateway_environment(endpoint) == {
-        "ACE_AGENT_GATEWAY_BASE_URL": endpoint
+        "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+        "HERMES_CODEX_BASE_URL": endpoint,
     }
     gateway_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path}
     module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, gateway_env)
@@ -501,6 +566,108 @@ agent = module.HermesCodexOAuth()
 asyncio.run(agent.install(None))
 assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
+
+# Pinned runtime identity is read through Hermes' own installation-bound
+# interpreter, not inferred from a successful CLI or a semver banner.
+async def exercise_pinned_install():
+    runner = module.HermesCodexOAuth(version="v0.22.3")
+    expected = "5b147ab036d6d19131bff8d20701b5001eab844a"
+    state = {"commit": "a" * 40, "dirty": False}
+    async def runtime_program(environment, env, program, args):
+        assert "get_version_info" in program
+        return "runtime identity probe"
+    async def probe(environment, command, **kwargs):
+        assert command == "runtime identity probe"
+        return types.SimpleNamespace(stdout=json.dumps({
+            "base_version": "0.22.3", "distance": 0, **state}))
+    runner._native_runtime_program = runtime_program
+    runner.exec_as_agent = probe
+    assert not await runner._requested_runtime_is_installed(None)
+    installs_before = install_state["upstream_install"]
+    try:
+        await runner.install(None)
+    except base.NonZeroAgentExitCodeError:
+        pass
+    else:
+        raise AssertionError("incorrect preinstalled revision was accepted")
+    assert install_state["upstream_install"] == installs_before + 1
+    state["commit"] = expected
+    assert await runner._requested_runtime_is_installed(None)
+    await runner.install(None)
+    assert install_state["upstream_install"] == installs_before + 1
+    state["dirty"] = True
+    assert not await runner._requested_runtime_is_installed(None)
+    state["dirty"] = False
+    state["commit"] = "b" * 40
+    runner._version = "different-detected-version"
+    runner._resume = True
+    runner.options = types.SimpleNamespace(cbm_native=None)
+    try:
+        await runner.run("fixture task", None, None)
+    except RuntimeError as error:
+        assert "runtime does not match" in str(error), error
+    else:
+        raise AssertionError("skip-install/resume accepted wrong runtime")
+asyncio.run(exercise_pinned_install())
+
+# Execute the actual read-only route verification program with deterministic
+# native API boundary doubles. The pinned upstream functions are inspected
+# separately; this is not a real provider or credential-resolution test.
+async def exercise_native_gateway_guard():
+    import os
+    import copy
+    runner = module.HermesCodexOAuth()
+    expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
+                       "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"}}
+    effective = copy.deepcopy(expected_config)
+    profile_env = {}
+    native_route = endpoint
+    def stub(name, **values):
+        target = types.ModuleType(name)
+        target.__dict__.update(values)
+        return target
+    modules = {
+        "agent": stub("agent"),
+        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route),
+        "hermes_cli": stub("hermes_cli"),
+        "hermes_cli.auth_codex": stub("hermes_cli.auth_codex", _codex_base_url=lambda: native_route,
+                                      _codex_pool_route_base_url=lambda base: native_route),
+        "hermes_cli.config": stub("hermes_cli.config", load_config_readonly=lambda: effective,
+                                  load_env=lambda: profile_env),
+        "hermes_cli.fallback_config": stub("hermes_cli.fallback_config", get_fallback_chain=lambda cfg: cfg.get("fallback_providers", [])),
+        "hermes_cli.runtime_provider": stub("hermes_cli.runtime_provider",
+            _pool_entry_mode_and_url=lambda *args: ("codex_responses", native_route)),
+    }
+    async def resolve(environment, env, program, args):
+        return program
+    async def execute(environment, command, env, **kwargs):
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, env):
+            exec(command, {})
+    runner._native_runtime_program = resolve
+    runner.exec_as_agent = execute
+    env = gateway_environment(endpoint)
+    await runner._verify_native_gateway_profile(None, env)
+    for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary"):
+        effective = copy.deepcopy(expected_config)
+        profile_env = {}
+        native_route = endpoint
+        if drift == "model endpoint":
+            effective["model"]["base_url"] = "https://chatgpt.com/backend-api/codex"
+        elif drift == "profile override":
+            profile_env["HERMES_CODEX_BASE_URL"] = "https://chatgpt.com/backend-api/codex"
+        elif drift == "native route":
+            native_route = "https://chatgpt.com/backend-api/codex"
+        elif drift == "fallback":
+            effective["fallback_providers"] = [{"provider": "openrouter", "model": "fixture"}]
+        else:
+            effective["auxiliary"] = {"compression": {"provider": "openrouter"}}
+        try:
+            await runner._verify_native_gateway_profile(None, env)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Gateway drift accepted: " + drift)
+asyncio.run(exercise_native_gateway_guard())
 
 # Exercise the real run lifecycle, including partial credential upload failure.
 async def exercise_run(failure, arm=None, resume=False):
@@ -554,7 +721,15 @@ async def exercise_run(failure, arm=None, resume=False):
         if arm and arm["enabled"]:
             events.append("activate")
         return env
+    async def verify_gateway(environment, env):
+        assert env["HERMES_CODEX_BASE_URL"] == endpoint
+        events.append("route")
+        if failure == "route":
+            raise RuntimeError("profile route drift")
+    from contextlib import nullcontext
+    runner._auth_store_lease = nullcontext
     runner._activate_native_cbm = activate
+    runner._verify_native_gateway_profile = verify_gateway
     runner._stage_hermes_auth = stage
     runner._export_session = export
     runner._sync_hermes_auth = sync
@@ -567,17 +742,54 @@ async def exercise_run(failure, arm=None, resume=False):
         assert failure is None
     expected = {
         "config": ["config"],
-        "stage": ["config", "stage", "cleanup"],
-    }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
+        "route": ["config", "route"],
+        "stage": ["config", "route", "stage", "cleanup"],
+    }.get(failure, ["config", "route", "stage", "run", "export", "sync", "cleanup"])
     if arm and arm["enabled"] and failure != "config":
         expected.insert(1, "activate")
-        expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
+        if failure != "route":
+            expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
     assert events == expected, (failure, arm, events)
 
 for arm in (None, {"enabled": False}, valid_cbm):
-    for failure in ("config", "stage", "run", "export", "sync", None):
+    for failure in ("config", "route", "stage", "run", "export", "sync", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
+
+# Real kernel lock, with the same lock path and flock contract as pinned Hermes.
+# No OAuth token, native model or task pod is needed for this regression.
+import fcntl
+with tempfile.TemporaryDirectory() as auth_lock_dir:
+    store = Path(auth_lock_dir) / "auth.json"
+    store.write_text("{}")
+    runner = module.HermesCodexOAuth()
+    runner._extra_env = {"HERMES_AUTH_JSON_PATH": str(store)}
+    lock = store.with_suffix(".lock")
+    probe = (
+        "import fcntl, sys; f = open(sys.argv[1], 'a+'); "
+        "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    )
+    python = shutil.which("python3") or sys.executable
+    assert python, "fixture Python interpreter unavailable"
+    with runner._auth_store_lease():
+        contender = subprocess.run([python, "-c", probe, str(lock)],
+                                   capture_output=True, text=True)
+        assert contender.returncode != 0
+        assert "BlockingIOError" in contender.stderr
+        try:
+            with runner._auth_store_lease():
+                raise AssertionError("parallel task acquired the same OAuth store")
+        except RuntimeError as error:
+            assert "already in use" in str(error)
+    assert lock.is_file(), "shared native lock inode must not be deleted"
+    subprocess.run([python, "-c", probe, str(lock)], check=True)
+    try:
+        with runner._auth_store_lease():
+            raise ValueError("fixture task failed")
+    except ValueError:
+        pass
+    subprocess.run([python, "-c", probe, str(lock)], check=True)
+    assert store.read_text() == "{}"
 
 # Test the actual export method against the pinned quiet CLI stderr seam.
 # Bulk session ordering is intentionally not an identity oracle.

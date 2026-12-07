@@ -34,6 +34,10 @@ CBM uses a local index/cache and may coordinate with a detached daemon. Keep a d
 
 Keep the native compact tree default and request JSON only for a consumer that requires structured data. Prefer targeted graph, semantic or lexical queries, relevant fields and native pagination; inspect exact source where necessary. A zero-result reply is not proof of absence. Use native coverage and freshness evidence before trusting the index, and exact file reads for unindexed content, configuration, literals and verification. Do not insert compulsory tool calls into every turn.
 
+### Ordered graph freshness after tool effects
+
+In the explicitly activated native workspace-routing integration, the turn retains the exact project returned by its existing native index refresh. Effect-capable native Hermes tools conservatively dirty that turn's graph state (including partial failures). The next graph-dependent query to that explicit project reuses the native incremental refresh and requires the same returned project. Repeated graph reads with no intervening potentially effectful tool do not request another refresh. Diagnostics and source reads remain available; a failed refresh must not be presented as a fresh graph. This is a bounded correctness repair, not CBM-first enforcement, a filesystem monitor, an authorization gate, a background-writer consistency guarantee, or a change to the original standalone Harbor B arm. See the [native read-after-edit evidence](../reviews/2026-12-07-cbm-bound-read-after-edit.md).
+
 Use the upstream skill as guidance, not a second query planner. For managed SDLC, select only discovery operations that answer the current question:
 
 | Stage | Useful native discovery when relevant |

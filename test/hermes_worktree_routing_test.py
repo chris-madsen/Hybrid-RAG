@@ -219,6 +219,65 @@ class WorktreeRouting(unittest.TestCase):
                     routing.configured_auxiliary_endpoint(endpoint, endpoint, wrong, resolve)
 
 
+    def test_native_graph_refresh_only_after_completed_effect(self):
+        native = routing.load_native_bootstrap()
+        project = "fixture"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        calls = []
+        refresh_result = [project]
+
+        def refresh():
+            calls.append("refresh")
+            if isinstance(refresh_result[0], Exception):
+                raise refresh_result[0]
+            return refresh_result[0]
+
+        state = native.NativeTurnFreshness(project, refresh)
+        def invoke(name, args=None, action=None):
+            def dispatch():
+                calls.append(name)
+                return action() if action else "native result"
+            return state.invoke(name, args or {}, dispatch,
+                                lambda name: name != "read_file",
+                                lambda message: {"error": message})
+
+        bound = {"project": project}
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(invoke("read_file"), "native result")
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertNotIn("refresh", calls)
+        self.assertEqual(invoke("patch"), "native result")
+        self.assertEqual(invoke(graph, {"project": "other"}), "native result")
+        self.assertEqual(invoke(native.NATIVE_TOOL_PREFIX + "check_index_coverage", bound), "native result")
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls[-2:], ["refresh", graph])
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls.count("refresh"), 1)
+
+        # A partial mutation can throw after writing. Failure/identity drift
+        # must retain dirty and never dispatch a stale bound graph.
+        def failed():
+            raise ValueError("partial effect")
+        with self.assertRaises(ValueError):
+            invoke("terminal", action=failed)
+        refresh_result[0] = RuntimeError("private diagnostic")
+        self.assertIn("refresh unavailable", invoke(graph, bound)["error"])
+        self.assertEqual(calls[-1], "refresh")
+        refresh_result[0] = "different"
+        self.assertIn("refresh unavailable", invoke(graph, bound)["error"])
+        self.assertEqual(calls[-1], "refresh")
+        refresh_result[0] = project
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls[-2:], ["refresh", graph])
+
+        # An in-flight tool is not a completed edit. Avoid a stale query
+        # without holding a lock across the tool callback.
+        self.assertIn("another tool", invoke("execute_code",
+            action=lambda: invoke(graph, bound))["error"])
+        self.assertEqual(invoke(graph, bound), "native result")
+        state.closed.set()
+        self.assertIn("turn has ended", invoke(graph, bound)["error"])
+
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(
             "ace_native_bootstrap_fixture", ROOT / "integrations/hermes/ace-workspace-routing/native_bootstrap.py")
