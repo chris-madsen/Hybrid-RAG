@@ -42,6 +42,7 @@ const nativeHermesReferences = {
   ],
   "integrations/hermes/ace-workspace-routing/native_bootstrap.py": [
     "from tools import \u006dcp_tool",
+    "# Hermes PluginContext.call_\u006dcp uses this same native handler factory",
     "from tools.\u006dcp_tool_handlers import _make_tool_handler",
     "if (is_multiplex_active() or \u006dcp_tool._\u006dcp_registry_scope() is not None",
     "config = load_config_readonly().get(\"\u006dcp_servers\", {}).get(NATIVE_ID)",
