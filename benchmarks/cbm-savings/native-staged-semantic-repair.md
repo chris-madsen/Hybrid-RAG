@@ -43,3 +43,7 @@ Paired direct-write native CLI median wall times (milliseconds, same job, same b
 This is incremental-vs-full latency, **not** a speedup over the defective released incremental algorithm, and not model-token savings. The new semantic rebuild costs about 1.4 seconds in the paired closure samples. The runtime still pins official v0.12.1. Broader corpus, semantic edge properties, search ranking, fast/moderate modes, cancellation/rollback and ADR retention must be independently qualified before considering a runtime candidate. No actual model call or deployment acceptance.
 
 Evidence: `native-staged-semantic-green-2026-12-07.json` and `native-semantic-migration-green-2026-12-07.json`.
+
+## Follow-up: scored edge equivalence and actual startup profiling
+
+Structural identity and vector equality alone do not prove that native graph traversal weights match. Extend the existing oracle to compare exact canonical JSON payloads for all SIMILAR_TO and SEMANTICALLY_RELATED edges, with nonempty cold evidence and differing examples on RED. Retain all earlier vector, doc-candidate, migration and route assertions. Instrument the existing real supervisor fingerprint call using native profiling macros, without changing its digest, frequency, authorization, process isolation, or test-seam behavior. Record worker fingerprint time separately from the top pass timings. Do not optimize the fingerprint until measured. No new runtime or dependency. Qualification pending.

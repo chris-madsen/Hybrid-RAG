@@ -139,7 +139,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         pass
         assert logs and routing, {"worker_log_count":len(logs),"parsed_records":len(events)}
         diagnostics = [e for e in events if str(e.get("event","")).startswith(("delta.", "gbuf.dump_failed", "pipeline.stage")) and ("err" in e or "phase" in e or e.get("event") in {"delta.err", "delta.semantic_check", "delta.patch_done", "delta.semantic_sql_failed", "delta.semantic_copy_counts", "gbuf.dump_failed"})]
-        return {"worker_logs":len(logs),"routing":routing,"diagnostics":diagnostics,"top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
+        fingerprint_ms = [float(e["ms"]) for e in events if e.get("event") == "prof"
+                          and e.get("phase") == "index_startup" and e.get("sub") == "build_fingerprint"]
+        return {"worker_logs":len(logs),"routing":routing,"diagnostics":diagnostics,
+                "worker_build_fingerprint_ms":fingerprint_ms,
+                "top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
     before=profile_files()
     start=time.monotonic()
     index=call("index_repository",{"repo_path":str(workspace),"mode":"full"})
@@ -202,6 +206,16 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         keys[key] += 1
                         records[(key, payload)] += 1
                     artifacts[table] = (keys, records, orphan_count)
+            if args.semantic_artifacts:
+                # Compare the native scores/probabilities, not just edge identities.
+                artifacts["semantic_edge_properties"] = Counter(
+                    (*row[:3], json.dumps(json.loads(row[3] or "{}"),
+                                          sort_keys=True, separators=(",", ":")))
+                    for row in db.execute(
+                        "SELECT s.qualified_name,t.qualified_name,e.type,e.properties "
+                        "FROM edges e JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id "
+                        "WHERE e.project=? AND e.type IN ('SIMILAR_TO','SEMANTICALLY_RELATED')",
+                        (project,)))
             if args.doc_candidates:
                 artifacts["doc_link_candidates"] = Counter(db.execute(
                     "SELECT section_qn,target_qn,rank,score,p,evidence "
@@ -279,6 +293,14 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         "cold_only_payloads": sum((cold_rows-warm_rows).values()),
                         "equal": warm is not None and not warm_orphans and warm_rows == cold_rows,
                     }
+                w, c = warm_artifacts["semantic_edge_properties"], cold_artifacts["semantic_edge_properties"]
+                assert sum(c.values()) > 0, "Full oracle must exercise scored semantic edges"
+                report["semantic_edge_properties"] = {
+                    "warm_rows": sum(w.values()), "cold_rows": sum(c.values()),
+                    "warm_only_rows": sum((w-c).values()), "cold_only_rows": sum((c-w).values()),
+                    "warm_only_examples": [list(row) for row in sorted(w-c)[:10]],
+                    "cold_only_examples": [list(row) for row in sorted(c-w)[:10]],
+                    "equal": w == c}
                 if args.doc_candidates:
                     w, c = warm_artifacts["doc_link_candidates"], cold_artifacts["doc_link_candidates"]
                     assert sum(c.values()) > 0, "Full oracle must exercise document candidates"
@@ -325,6 +347,7 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                            row.get("reason") == "semantic_artifacts_require_full"
                            for row in profile["routing"]), profile
         if args.expect_semantic_repair:
+            assert len(profile["worker_build_fingerprint_ms"]) == profile["worker_logs"], profile
             if kind == "noop":
                 assert any(row["event"] == "incremental.noop" for row in profile["routing"]), profile
             elif kind in {"body_edit", "comment_edit", "remove_definition"}:

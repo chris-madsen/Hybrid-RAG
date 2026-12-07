@@ -84,4 +84,16 @@ if git("hash-object", "src/store/store.h") != "803df81d872cd7795ba41828c123f1890
 data = source.read_text()
 replace_exact("#define CBM_INDEX_FORMAT_VERSION 3", "#define CBM_INDEX_FORMAT_VERSION 4")
 source.write_text(data)
-print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h"))
+# Measure the real native fingerprint without disabling it or substituting
+# the upstream test-only fingerprint seam. Timing only.
+source = root / "src/mcp/index_supervisor.c"
+if git("hash-object", "src/mcp/index_supervisor.c") != "223945d3c36828567eff4780e668c5752b82b733":
+    raise SystemExit("Unexpected native supervisor source")
+data = source.read_text()
+replace_exact("    if (!cbm_daemon_runtime_process_build_fingerprint((uint64_t)worker_getpid(), captured)) {",
+              """    CBM_PROF_START(t_build_fingerprint);
+    bool fingerprint_ok = cbm_daemon_runtime_process_build_fingerprint((uint64_t)worker_getpid(), captured);
+    CBM_PROF_END("index_startup", "build_fingerprint", t_build_fingerprint);
+    if (!fingerprint_ok) {""")
+source.write_text(data)
+print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h", "src/mcp/index_supervisor.c"))
