@@ -639,6 +639,7 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
     // A request ID reused by ANOTHER trial remains forbidden.
     const trialRequestIds = new Set([
       ...observation.observedAceRequestIds,
+      ...observation.providerTraceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
       ...(observation.nativeAdmissionRequestIds ?? []),
@@ -789,6 +790,7 @@ export const reconcileFeedbackTrials = (input: {
   for (const observation of [...input.native, ...input.ace]) {
     const trialRequestIds = new Set([
       ...observation.observedAceRequestIds,
+      ...observation.providerTraceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
       ...(observation.nativeAdmissionRequestIds ?? []),
