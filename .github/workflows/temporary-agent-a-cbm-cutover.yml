@@ -91,5 +91,5 @@ jobs:
           CBM_TEST_ONLY: pipeline_semantic_manifest_repro:pipeline_full_cancel_after_predump_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_cancel_after_destination_prepare_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_persist_failure_after_stage_dump_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_adr_capture_failure_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_format_migration_cancel_preserves_legacy_generation_and_adr,index_format:index_format_legacy_index_rebuilds_and_repairs
         run: |
           set -euo pipefail
-          scripts/test.sh --suites pipeline_semantic_manifest_repro,index_format CC=gcc CXX=g++ SANITIZE= | tee "$RUNNER_TEMP/agent-a-cancellation.log"
+          scripts/test.sh --suites pipeline_semantic_manifest_repro,index_format CC=clang CXX=clang++ SANITIZE= | tee "$RUNNER_TEMP/agent-a-cancellation.log"
           grep -F 'pipeline_format_migration_cancel_preserves_legacy_generation_and_adr' "$RUNNER_TEMP/agent-a-cancellation.log"
