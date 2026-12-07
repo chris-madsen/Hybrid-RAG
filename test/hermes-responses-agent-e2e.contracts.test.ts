@@ -346,7 +346,7 @@ with tempfile.TemporaryDirectory() as temporary:
             for path in (helper, bootstrap, binary)}
     program = module.HermesCodexOAuth._pinned_native_program(pins, "print('PAYLOAD_EXECUTED')")
     def invoke_guard():
-        return subprocess.run([sys.executable, "-I", "-c", program],
+        return subprocess.run([shutil.which("python3") or sys.executable, "-I", "-c", program],
                               capture_output=True, text=True)
     good = invoke_guard()
     assert good.returncode == 0 and good.stdout.strip() == "PAYLOAD_EXECUTED"
