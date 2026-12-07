@@ -61,8 +61,10 @@ class OpenBaoClient:
 
     def __init__(self, address: str, role: str, service_account_jwt_path: str | Path, *, timeout_seconds: float = 10.0, kv_path: str = "ace/local/harbor-hermes-oauth") -> None:
         normalized = address.rstrip("/")
-        if urlsplit(normalized).hostname not in {"127.0.0.1", "localhost"}:
-            raise ValueError("OpenBao address must use the trusted host loopback")
+        origin = urlsplit(normalized)
+        if (origin.hostname not in {"127.0.0.1", "localhost"}
+                or origin.username is not None or origin.password is not None):
+            raise ValueError("OpenBao address must use the trusted host loopback without URL credentials")
         if not re.fullmatch(r"https?://[^/?#\s]+", normalized):
             raise ValueError("OpenBao address must be an explicit HTTP(S) origin")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", role):
