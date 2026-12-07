@@ -1,4 +1,4 @@
-name: Temporary native staged migration (Agent C)
+name: Temporary scored-edge and startup qualification (Agent C)
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: temporary-cbm-staged-migration
+  group: temporary-cbm-scored-edge-profile
   cancel-in-progress: true
 jobs:
   source-candidate:
@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: d3f6c4cf907f9e6c05258096f616c8dad134f3d9
+          ref: 2e00b984954a077f3a5c5724ba5d917c7c332dfc
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DeusData/codebase-memory-mcp
@@ -54,4 +54,4 @@ jobs:
             runuser -u "$(id -un)" -- \
             python3 -I -B \
             "$PWD/benchmarks/cbm-savings/native-refresh-profile.py" "$native" \
-            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --migration-from-released "$ACE_CBM_NATIVE_PROBE_BINARY" --repetitions 1
+            --semantic-artifacts --doc-candidates --experimental-sha256 "$digest" --expect-semantic-repair --migration-from-released "$ACE_CBM_NATIVE_PROBE_BINARY" --repetitions 3
