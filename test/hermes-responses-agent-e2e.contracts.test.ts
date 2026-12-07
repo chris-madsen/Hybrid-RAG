@@ -96,7 +96,7 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   assert.match(adapter, /_agent_gateway_environment/u);
   assert.match(adapter, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
   assert.match(adapter, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
-  assert.doesNotMatch(adapter, /HERMES_CODEX_BASE_URL/u);
+  assert.match(adapter, /"HERMES_CODEX_BASE_URL": gateway_endpoint/u);
   assert.match(adapter, /bifrost_endpoint_sha256/u);
   assert.match(adapter, /_validate_bifrost_endpoint/u);
   assert.match(preflight, /bifrostEndpoint/u);
@@ -465,7 +465,8 @@ with tempfile.TemporaryDirectory() as auth_dir:
     }
     module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, env)
     assert module.HermesCodexOAuth._agent_gateway_environment(endpoint) == {
-        "ACE_AGENT_GATEWAY_BASE_URL": endpoint
+        "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+        "HERMES_CODEX_BASE_URL": endpoint,
     }
     gateway_env = {"ACE_AGENT_GATEWAY_BASE_URL": endpoint, "HERMES_AUTH_JSON_PATH": auth_path}
     module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, gateway_env)
