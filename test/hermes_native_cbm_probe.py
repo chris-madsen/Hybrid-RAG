@@ -1045,6 +1045,14 @@ def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
         agent.session_id = "harbor-fixture-compression-child"
         assert graph("harbor_after")
         assert not graph("harbor_before")
+        # No tool effect: same-size external write with restored mtime.
+        previous = source.stat()
+        source.write_text(source.read_text().replace("harbor_after", "harbor_outer"))
+        os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        after = source.stat()
+        assert (after.st_mtime_ns, after.st_size) == (previous.st_mtime_ns, previous.st_size)
+        assert graph("harbor_outer")
+        assert not graph("harbor_after")
         return "PASS"
 
     conversation_loop.run_conversation = turn
@@ -1052,9 +1060,10 @@ def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
     try:
         bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
         assert conversation_loop.run_conversation(agent, "fixture", task_id=task) == "PASS"
-        assert observed == [project, project], observed
+        assert observed == [project] * 5, observed
         assert registry.get_schema(index_name) is None
         print(json.dumps({"standalone_harbor_native_read_after_edit": "PASS",
+                          "standalone_harbor_external_edit_within_turn": "PASS",
                           "standalone_harbor_connected_maintenance": "PASS",
                           "index_tool_model_visible": False,
                           "provider_egress": "NOT_RUN", "harbor_task_pod": "NOT_RUN"}), flush=True)
@@ -1296,9 +1305,9 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             return payload
         assert contains_symbol(exact_graph(renamed), renamed)
         assert exact_graph(marker)["total"] == 0
-        # Reproduce the redundant refresh in the original shared profile:
-        # another native patch, explicit native indexing, then graph read.
-        # The host refresh callback must not run a second time.
+        # An explicit native index still clears tracked dirty state. With
+        # external writers enabled, a later read must nevertheless check the
+        # native manifest again; an out-of-band edit may have intervened.
         next_marker = renamed + "_explicit"
         result = json.loads(handle_function_call("patch", {
             "mode": "replace", "path": str(checkout / "fixture.py"),
@@ -1317,9 +1326,10 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         explicit = registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + bootstrap.INDEX_TOOL,
             {"repo_path": str(checkout)}, task_id=task_id, session_id=agent.session_id)
         assert state._completed_native_index(explicit), explicit
+        assert not state.dirty
         assert contains_symbol(exact_graph(next_marker), next_marker)
         assert exact_graph(renamed)["total"] == 0
-        assert not refresh_calls, "successful explicit native index was redundantly refreshed"
+        assert len(refresh_calls) == 2, refresh_calls
 
         # Native tracked background process, deliberately held at a gate until
         # the graph refusal has been observed. No arbitrary sleep as oracle.
@@ -1350,7 +1360,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert background_marker in (checkout / "fixture.py").read_text()
         assert contains_symbol(exact_graph(background_marker), background_marker)
         assert exact_graph(next_marker)["total"] == 0
-        assert len(refresh_calls) == 1, refresh_calls
+        assert len(refresh_calls) == 4, refresh_calls
 
         # The native server accepts a path selector for the same project.
         # It must not bypass the ordered refresh merely because the model
@@ -1373,7 +1383,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             payload = json.loads(payload)
         assert complete_graph_symbol_present(payload, alias_marker), payload
         assert exact_graph(background_marker)["total"] == 0
-        assert len(refresh_calls) == 2, refresh_calls
+        assert len(refresh_calls) == 6, refresh_calls
         # CBM copies decoded JSON strings into NUL-terminated C strings.
         # The same bound project must still receive the ordered refresh.
         nul_marker = alias_marker + "_nul"
@@ -1394,7 +1404,21 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             payload = json.loads(payload)
         assert complete_graph_symbol_present(payload, nul_marker), payload
         assert exact_graph(alias_marker)["total"] == 0
-        assert len(refresh_calls) == 3, refresh_calls
+        assert len(refresh_calls) == 8, refresh_calls
+        # A completed write outside native tool dispatch, with unchanged
+        # size and mtime, must be visible even before the next turn.
+        assert not state.dirty
+        external_marker = nul_marker[:-1] + "Y"
+        source_file = checkout / "fixture.py"
+        previous = source_file.stat()
+        source_file.write_text(source_file.read_text().replace(nul_marker, external_marker))
+        os.utime(source_file, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        after = source_file.stat()
+        assert (after.st_mtime_ns, after.st_size) == (previous.st_mtime_ns, previous.st_size)
+        assert not state.dirty
+        assert contains_symbol(exact_graph(external_marker), external_marker)
+        assert exact_graph(nul_marker)["total"] == 0
+        assert len(refresh_calls) == 10, refresh_calls
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
@@ -1424,7 +1448,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             # Out-of-band write AFTER the first turn ended; preserve size and
             # mtime so metadata-only coverage cannot certify the graph.
             source_file = checkout / "fixture.py"
-            previous = ("runtime_base" if task == "root-runtime" else task.replace("-", "_")) + "_fresh_explicit_background_alias_nul"
+            previous = ("runtime_base" if task == "root-runtime" else task.replace("-", "_")) + "_fresh_explicit_background_alias_nuY"
             external = previous[:-1] + "X"
             before = source_file.stat()
             text = source_file.read_text()
@@ -1458,17 +1482,19 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert 'graph project="' + project + '"' in context, (task, context)
     for task, checkout, _ in cases:
         project = by_path[checkout.resolve()]
-        # Two turn boundaries, first edit, completed background edit and
-        # path- and NUL-selected edits. The explicit native index is not duplicated.
-        assert connected_refreshes.count((task, project)) == 6, connected_refreshes
+        # Two turn boundaries and fourteen native graph reads, including
+        # the completed external edits within and between turns. No refresh
+        # for the refused active-background read or diagnostic calls.
+        assert connected_refreshes.count((task, project)) == 16, connected_refreshes
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
                       "native_connected_refresh_reuse": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
                       "native_bound_read_after_edit": "PASS",
-                      "native_explicit_index_reuse": "PASS",
+                      "native_explicit_index_clears_dirty": "PASS",
                       "native_tracked_background_freshness": "PASS",
                       "native_project_path_freshness": "PASS",
                       "native_project_nul_freshness": "PASS",
+                      "native_external_edit_within_turn": "PASS",
                       "native_external_edit_next_turn": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
     shutdown_mcp_servers(names={NATIVE_ID})

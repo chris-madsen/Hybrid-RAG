@@ -493,17 +493,22 @@ class NativeTurnFreshness:
 
     Reuse the native effect classifier and incremental index. This is not a
     watcher or source authorization. Native task-owned tracked processes
-    are checked separately; external/untracked writers are not certified.
+    are checked separately. For a checkout that can have external writers,
+    refresh even clean reads: the native semantic manifest compares bytes
+    and cannot be replaced by metadata-only coverage or watcher timestamps.
+    This observes completed writes before the refresh, not an atomic
+    source snapshot against concurrent untracked writes.
     Never hold the state lock across native tool execution/delegation.
     """
 
     def __init__(self, project, refresh, *, checkout=None, background_active=None,
-                 initially_dirty=False):
+                 initially_dirty=False, refresh_clean_reads=False):
         self.project = project
         self.refresh = refresh
         self.checkout = str(checkout) if checkout is not None else None
         self.background_active = background_active or (lambda: False)
         self.dirty = initially_dirty
+        self.refresh_clean_reads = refresh_clean_reads
         self.active_effects = 0
         self.effect_epoch = 0
         self.lock = threading.RLock()
@@ -566,7 +571,9 @@ class NativeTurnFreshness:
                     return tool_error("Bound CBM graph may be stale while another tool is running; retry after it completes.")
                 if self._background_pending():
                     return tool_error("Bound CBM graph may be stale while task background work is active; use exact source or retry after it completes.")
-                if self.dirty:
+                if self.dirty or self.refresh_clean_reads:
+                    # Even a failed clean-read refresh must leave dirty.
+                    self.dirty = True
                     try:
                         if self.refresh() != self.project:
                             raise RuntimeError("Native CBM project changed")
@@ -640,7 +647,9 @@ def bind_harbor_turn_freshness(binary, checkout, project):
 
     Each native turn owns its task state, including delegated turns. The
     single trusted task checkout is fixed by activation, not by tool args.
-    Concurrent other-task writers remain outside the same-task guarantee.
+    Completed out-of-band writes are checked by the native incremental
+    refresh before every bound graph read. Concurrent untracked writes
+    during the refresh/read remain outside the guarantee.
     The Harbor read-only tool profile does not expose index_repository.
     Host maintenance reuses the already connected native handler when its
     binding matches; otherwise use the existing CLI before any dispatch.
@@ -682,6 +691,7 @@ def bind_harbor_turn_freshness(binary, checkout, project):
         # activation, but turns which never query the graph incur no index.
         state = NativeTurnFreshness(
             project, refresh, checkout=checkout, initially_dirty=True,
+            refresh_clean_reads=True,
             background_active=lambda: process_registry.has_active_processes(task))
         token = scope.set((task, agent, state))
         try:
