@@ -303,6 +303,10 @@ async def exercise_native_activation_layout():
     assert not uploads
     assert len(commands) == 3 and "--print-runtime-command" in commands[0]
     assert "--resume" in commands[1] and commands[2].startswith("cat "), commands
+    assert "Staged native CBM runtime identity changed" in commands[1]
+    assert hashlib.sha256(local_activation.read_bytes()).hexdigest() in commands[1]
+    assert hashlib.sha256(local_bootstrap.read_bytes()).hexdigest() in commands[1]
+    assert valid_cbm["binary_sha256"] in commands[1]
     assert resumed["CBM_CACHE_DIR"] == "/tmp/cbm-cache"
 asyncio.run(exercise_native_activation_layout())
 
@@ -328,6 +332,37 @@ async def exercise_runtime_program():
         result = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True)
         assert json.loads(result.stdout) == [str(helper), "value with spaces", "literal; dollar $"]
 asyncio.run(exercise_runtime_program())
+
+# Execute the actual staged-identity program with real files. A changed
+# helper must fail before its payload is executed, not after activation.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary).resolve()
+    helper = root / "activation.py"
+    bootstrap = root / "bootstrap.py"
+    binary = root / "binary"
+    for path in (helper, bootstrap, binary):
+        path.write_bytes(b"fixture")
+    pins = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (helper, bootstrap, binary)}
+    program = module.HermesCodexOAuth._pinned_native_program(pins, "print('PAYLOAD_EXECUTED')")
+    def invoke_guard():
+        return subprocess.run([shutil.which("python3") or sys.executable, "-I", "-c", program],
+                              capture_output=True, text=True)
+    good = invoke_guard()
+    assert good.returncode == 0 and good.stdout.strip() == "PAYLOAD_EXECUTED"
+    for path in (helper, bootstrap, binary):
+        path.write_bytes(b"stale")
+        bad = invoke_guard()
+        assert bad.returncode != 0 and "PAYLOAD_EXECUTED" not in bad.stdout
+        assert "Staged native CBM runtime identity changed" in bad.stderr
+        path.write_bytes(b"fixture")
+    bootstrap.unlink()
+    bootstrap.symlink_to(helper)
+    bad = invoke_guard()
+    assert bad.returncode != 0 and "PAYLOAD_EXECUTED" not in bad.stdout
+    bootstrap.unlink()
+    bad = invoke_guard()
+    assert bad.returncode != 0 and "PAYLOAD_EXECUTED" not in bad.stdout
 
 # Real Git state with an edited/removed representative symbol. Stub only the
 # native CBM process boundary; the original checkout assertion runs unchanged.
@@ -743,6 +778,7 @@ async def exercise_run(failure, arm=None, resume=False):
     async def activate(environment, env):
         if arm and arm["enabled"]:
             events.append("activate")
+            runner._native_cbm_artifact_pins = {"/fixture/artifact": "f" * 64}
         return env
     async def verify_gateway(environment, env):
         assert env["HERMES_CODEX_BASE_URL"] == endpoint
@@ -754,6 +790,8 @@ async def exercise_run(failure, arm=None, resume=False):
     async def bound_runtime(environment, env, program, args):
         assert arm and arm["enabled"]
         assert "launch_bound_chat" in program
+        assert "Staged native CBM runtime identity changed" in program
+        assert "/fixture/artifact" in program
         assert args[:4] == ["/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py",
                             "/tmp/hermes/native/codebase-memory-mcp",
                             arm["workspace_root"], arm["project_name"]]

@@ -372,10 +372,33 @@ if (vision_provider != "openai-codex" or vision_base != expected
         command = await self._native_runtime_program(environment, env, program, [])
         await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
 
+    @staticmethod
+    def _pinned_native_program(pins: Mapping[str, str], program: str) -> str:
+        """Check staged runtime identity before running its Python helpers.
+
+        This detects stale or modified task artifacts, including on Resume.
+        It is not a security boundary against a concurrent same-UID writer.
+        """
+        if not pins or any(not re.fullmatch(r"[a-f0-9]{64}", digest) for digest in pins.values()):
+            raise RuntimeError("Pinned native CBM artifact identity unavailable")
+        return (
+            "import hashlib\nfrom pathlib import Path\n"
+            f"pins = {tuple(pins.items())!r}\n"
+            "try:\n"
+            "    valid = all(Path(path).is_file() and Path(path).resolve(strict=True) == Path(path) "
+            "and hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest for path, digest in pins)\n"
+            "except OSError:\n"
+            "    valid = False\n"
+            "if not valid:\n"
+            "    raise RuntimeError('Staged native CBM runtime identity changed')\n"
+            + program
+        )
+
     async def _activate_native_cbm(
         self, environment: BaseEnvironment, agent_environment: dict[str, str],
     ) -> dict[str, str]:
         config = self._native_cbm_config(getattr(self.options, "cbm_native", None))
+        self._native_cbm_artifact_pins = {}
         if config is None:
             return agent_environment
         binary, activation, bootstrap = self._verify_native_cbm_runtime(config)
@@ -384,6 +407,13 @@ if (vision_provider != "openai-codex" or vision_base != expected
         # The activation helper resolves the bootstrap relative to its file.
         remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
         remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+        # The Runner manifest has just validated these host artifacts. Check
+        # their task copies before activation and again before native chat.
+        self._native_cbm_artifact_pins = {
+            remote_binary: config["binary_sha256"],
+            remote_activation: hashlib.sha256(activation.read_bytes()).hexdigest(),
+            remote_bootstrap: hashlib.sha256(bootstrap.read_bytes()).hexdigest(),
+        }
         if not self._resume:
             await self.exec_as_agent(
                 environment,
@@ -423,7 +453,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
             args.append("--resume")
         command = await self._native_runtime_program(
             environment, native_env,
-            "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')", args,
+            self._pinned_native_program(self._native_cbm_artifact_pins,
+                "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"), args,
         )
         await self.exec_as_agent(environment, command=command, env=native_env, timeout_sec=600)
         receipt_result = await self.exec_as_agent(
@@ -697,8 +728,9 @@ if (vision_provider != "openai-codex" or vision_base != expected
             # CLI. Install the existing freshness seam only in the native arm.
             chat_command = await self._native_runtime_program(
                 environment, env,
-                "helper = runpy.run_path(sys.argv[1]); "
-                "helper['launch_bound_chat'](*sys.argv[2:5], sys.argv[5:])",
+                self._pinned_native_program(self._native_cbm_artifact_pins,
+                    "helper = runpy.run_path(sys.argv[1]); "
+                    "helper['launch_bound_chat'](*sys.argv[2:5], sys.argv[5:])"),
                 ["/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py",
                  "/tmp/hermes/native/codebase-memory-mcp", cbm_config["workspace_root"],
                  cbm_config["project_name"], *cli_args],
