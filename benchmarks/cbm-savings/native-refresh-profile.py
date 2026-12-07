@@ -226,11 +226,20 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         return nodes,edges,refs,artifacts
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
-    def ranked_search(invoke):
+    def ranked_search(invoke, artifacts):
         symbol = marker.read_text().split("function ", 1)[1].split("(", 1)[0]
+        # Native semantic indexing splits camelCase; the query accepts
+        # individual keywords, not an identifier lookup. Keep the original
+        # raw identifier query as a diagnostic alongside the corrected form.
+        suffix = {"aceCostMarkerOriginal": "original", "aceCostMarkerRenamed": "renamed"}[symbol]
+        keywords = ["ace", "cost", "marker", suffix]
+        vocabulary = artifacts["token_vectors"][0]
+        membership = {term: (term,) in vocabulary for term in [symbol, *keywords]}
+        assert all(membership[word] for word in keywords), (symbol, membership)
         queries = [
             ("bm25_symbol", {"query": symbol, "label": "Function", "limit": 20}, False, True),
-            ("semantic_symbol", {"semantic_query": [symbol], "semantic_limit": 20}, True, True),
+            ("semantic_raw_identifier", {"semantic_query": [symbol], "semantic_limit": 20}, True, False),
+            ("semantic_symbol_keywords", {"semantic_query": keywords, "semantic_limit": 20}, True, True),
             ("bm25_workspace", {"query": "workspace", "label": "Function", "limit": 20}, False, False),
             ("semantic_workspace_refresh", {"semantic_query": ["workspace", "refresh"],
                                             "semantic_limit": 20}, True, False),
@@ -245,11 +254,17 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             assert result.get("truncation_reason") != "output_budget", (name, result)
             assert result["returned"] == len(table["rows"]) and 0 < len(table["rows"]) <= 20, (name, result)
             assert len({row[0] for row in table["rows"]}) == len(table["rows"]), (name, result)
-            if positive:
-                assert any(row[0].endswith("." + symbol) for row in table["rows"]), (name, symbol, result)
+            marker_rank = next((i + 1 for i, row in enumerate(table["rows"])
+                                if row[0].endswith("." + symbol)), None)
             pages[name] = {"cols": table["cols"], "rows": table["rows"],
+                "marker_rank": marker_rank, "positive_required": positive,
                 **{key: result[key] for key in ("total", "total_relation", "returned",
-                    "has_more", "next_offset", "truncated", "truncation_reason") if key in result}}
+                    "has_more", "next_offset", "truncated", "truncation_reason",
+                    "semantic_total", "semantic_total_relation", "semantic_returned",
+                    "semantic_has_more", "semantic_next_offset") if key in result}}
+            if semantic and "semantic_query" in query:
+                pages[name]["query_token_membership"] = {
+                    token: (token,) in vocabulary for token in query["semantic_query"]}
         return pages
     def cold_oracle(kind, repetition, previous_cold=None):
         # Keep Unix-domain socket paths short even for the confirmation run.
@@ -270,10 +285,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             warm_nodes,warm_edges,_,warm_artifacts=snapshot(cache)
             cold_nodes,cold_edges,_,cold_artifacts=snapshot(cold_cache)
             if args.ranked_search:
-                warm_artifacts["ranked_search"] = ranked_search(call)
+                warm_artifacts["ranked_search"] = ranked_search(call, warm_artifacts)
                 cold_artifacts["ranked_search"] = ranked_search(
                     lambda tool, arguments: json.loads(cold_call(
-                        [binary, "cli", "--quiet", tool], json.dumps(arguments).encode()).stdout))
+                        [binary, "cli", "--quiet", tool], json.dumps(arguments).encode()).stdout),
+                    cold_artifacts)
             # The independent cold graph is also a positive reference oracle:
             # equal graphs that both omit the intended edge are not a useful
             # qualification of the newly-resolvable-reference fixture.
@@ -342,9 +358,17 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                 if args.ranked_search:
                     for name, warm_page in warm_artifacts["ranked_search"].items():
                         cold_page = cold_artifacts["ranked_search"][name]
+                        positive_ok = (not cold_page["positive_required"] or
+                            (warm_page["marker_rank"] is not None and cold_page["marker_rank"] is not None))
                         report[name] = {"warm_rows": len(warm_page["rows"]),
-                            "cold_rows": len(cold_page["rows"]), "equal": warm_page == cold_page}
-                        if warm_page != cold_page:
+                            "cold_rows": len(cold_page["rows"]),
+                            "warm_marker_rank": warm_page["marker_rank"],
+                            "cold_marker_rank": cold_page["marker_rank"],
+                            "query_token_membership": cold_page.get("query_token_membership"),
+                            "positive_oracle": positive_ok,
+                            "ordered_page_equivalence": warm_page == cold_page,
+                            "equal": warm_page == cold_page and positive_ok}
+                        if not report[name]["equal"]:
                             report[name]["warm_page"] = warm_page
                             report[name]["cold_page"] = cold_page
                 result["semantic_artifacts"] = report
