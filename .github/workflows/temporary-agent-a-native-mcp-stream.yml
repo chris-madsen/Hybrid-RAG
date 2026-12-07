@@ -12,11 +12,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 11dac6cd66a414d59bf4835110f208e6c37a9b05
+          ref: b28684aef6da4d7c0f76919f9892f2ab3257a566
           persist-credentials: false
       - name: Run GREEN native MCP stream and architecture audit on exact fix head
         run: |
           set -euo pipefail
           python3 test/harbor_kubernetes_exec_proxy_test.py -v
+          python3 test/harbor_openbao_oauth_test.py -v
+          python3 test/harbor_oauth_lease_test.py -v
+          python3 test/harbor_task_terminal_test.py -v
           node scripts/gateway-only-audit.mjs
           node --test test/gateway-only-audit.test.mjs
