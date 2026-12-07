@@ -1,0 +1,64 @@
+name: Temporary verified native CBM artifact (Agent C)
+on:
+  push:
+    branches:
+      - agent-c/temporary-cbm-delta-equivalence-20261207
+permissions:
+  contents: read
+jobs:
+  exact-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: 1f30f380876aa7d57a296b8c33fa6bfd9a11d7f6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DeusData/codebase-memory-mcp
+          ref: a7158ac2f48ca646b4527341b76f930f2aeff87e
+          path: .cache/cbm-experiment
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.4'
+      - name: Reproduce native build environment
+        run: | # zizmor: ignore[adhoc-packages] controlled candidate experiment
+          npm install --global codebase-memory-mcp@0.12.1
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev
+      - name: Apply exact patch and build
+        run: |
+          python3 -I -B benchmarks/cbm-savings/apply-native-staged-semantic-repair-experiment.py .cache/cbm-experiment
+          cd .cache/cbm-experiment
+          scripts/build.sh --version v0.12.1 CC=gcc CXX=g++
+          test -x build/c/codebase-memory-mcp
+      - name: Fail closed unless byte-identical to native GREEN artifact
+        run: |
+          set -euo pipefail
+          native="$PWD/.cache/cbm-experiment/build/c/codebase-memory-mcp"
+          echo "941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3  $native" | sha256sum --check
+          test "$("$native" --version)" = "codebase-memory-mcp 0.12.1"
+          mkdir -p dist
+          cp "$native" dist/cbm-native-agent-c-v0.12.1-patched-linux-amd64
+          {
+            echo "Qualification: https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47862599580"
+            echo "Native 24/24 structural, semantic, FTS/BM25, doc and migration PASS"
+            echo "Semantic identifier top-20 FAIL, quality NOT_ESTABLISHED"
+            echo "Hybrid-RAG source 1f30f380876aa7d57a296b8c33fa6bfd9a11d7f6"
+            echo "Upstream source a7158ac2f48ca646b4527341b76f930f2aeff87e"
+            echo "Binary SHA256 941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3"
+            echo "Version: $("$native" --version)"
+            gcc --version | head -1
+          } > dist/PROVENANCE.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cbm-agent-c-exact-941da106
+          path: dist/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
