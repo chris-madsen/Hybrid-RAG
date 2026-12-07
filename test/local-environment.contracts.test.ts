@@ -174,6 +174,9 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
     '    printf "%s\\n" "replaced original config" > "$ACE_TEST_CONFIG";;',
     '  "get --raw /api/v1/nodes/alpha/proxy/configz") printf \'{"kubeletconfig":{"podPidsLimit":256}}\\n\';;',
     '  "get --raw /api/v1/nodes/beta/proxy/configz") printf "%s\\n" "$ACE_TEST_BETA";;',
+    '  "get namespace ace-harbor-trusted -o json") printf "%s\\n" "$ACE_TEST_TRUSTED";;',
+    '  "get clusterrole ace-harbor-tokenreview") :;;',
+    '  "get clusterrolebinding ace-harbor-tokenreview") :;;',
     '  "get validatingadmissionpolicy ace-harbor-candidate-pods") echo "policy check reached" >&2; exit 97;;',
     '  *) echo "unexpected cluster operation: $*" >&2; exit 98;;',
     'esac',
@@ -192,7 +195,7 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
     { name: 'no-nodes', config: localConfig, nodes: { items: [] }, beta: {}, expected: /no Kubernetes nodes/u, calls: 2 },
     { name: 'unlimited', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: -1 } }, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
     { name: 'unknown', config: localConfig, nodes, beta: {}, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
-    { name: 'admitted', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /policy check reached/u, calls: 5 },
+    { name: 'admitted', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /policy check reached/u, calls: 8 },
   ];
   try {
     for (const scenario of scenarios) {
@@ -203,6 +206,7 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
           ...process.env, PATH: root + ':' + (process.env.PATH ?? ''),
           ACE_TEST_CONFIG: config, ACE_TEST_CALLS: log, ACE_TEST_NODES: JSON.stringify(scenario.nodes),
           ACE_TEST_BETA: JSON.stringify(scenario.beta),
+          ACE_TEST_TRUSTED: JSON.stringify({ metadata: { labels: { 'ace-harbor-sandbox': 'trusted' } } }),
         },
       });
       assert.notEqual(result.status, 0, scenario.name);
@@ -651,6 +655,8 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
     '--arg', 'oauthLeaseSha256', '4'.repeat(64),
     '--arg', 'terminalTransportSha256', '5'.repeat(64),
     '--arg', 'terminalPluginSha256', '6'.repeat(64),
+    '--arg', 'terminalPluginManifestSha256', '7'.repeat(64),
+    '--arg', 'kubernetesExecProxySha256', '9'.repeat(64),
     '--arg', 'activationHelperSha256', '7'.repeat(64),
     '--arg', 'nativeBootstrapSha256', '8'.repeat(64),
     expression,
@@ -663,22 +669,37 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   assert.equal(manifest.manifestDigest, 'sha256:' + 'e'.repeat(64));
 });
 
+test('Harbor OAuth never stages auth in the task pod and runs Hermes in the trusted Runner', () => {
+  const adapter = readFileSync(join(repositoryRoot, 'scripts', 'harbor_hermes_codex_oauth.py'), 'utf8');
+  assert.ok(!adapter.includes('_stage_hermes_auth'));
+  assert.ok(!adapter.includes('_sync_hermes_auth'));
+  assert.ok(adapter.includes('OpenBaoOAuthStoreSession'));
+  assert.ok(adapter.includes('KubernetesLeaseLock'));
+  assert.ok(adapter.includes('HarborTaskExecBroker'));
+  assert.ok(adapter.includes('create_subprocess_exec'));
+  assert.ok(adapter.includes('ACE_HARBOR_TASK_POD_UID'));
+  assert.ok(adapter.includes('/run/ace/hermes'));
+});
+
 test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
   const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
   assert.match(builder, /nix build .*ace-codebase-memory-cli/u);
   assert.match(builder, /hermesRevision/u);
-  assert.match(builder, /harbor_task_terminal\\/transport\\.py/u);
-  assert.match(builder, /harbor_oauth_lease\\.py/u);
+  assert.ok(builder.includes('harbor_task_terminal/transport.py'));
+  assert.ok(builder.includes('harbor_oauth_lease.py'));
   assert.match(builder, /harbor_hermes_codex_oauth\.py/u);
   assert.match(builder, /activate_harbor_native_cbm\.py/u);
   assert.match(builder, /native_bootstrap\.py/u);
   assert.match(builder, /nativeBinarySha256/u);
+  assert.match(builder, /kubernetesExecProxySha256/u);
+  assert.match(builder, /terminalPluginManifestSha256/u);
   assert.match(dockerfile, /COPY ace \/opt\/ace/u);
   assert.match(dockerfile, /PYTHONPATH=.*\/opt\/ace/u);
   assert.ok(builder.includes('chmod -R a+rX "$context/ace"'));
   assert.ok(dockerfile.includes('COPY --from=build /opt/hermes /opt/hermes'));
   assert.ok(dockerfile.includes('/opt/hermes/bin/hermes --version'));
+  assert.match(dockerfile, /write_install_stamp.py/u);
   const runtimeIdentityCheck = dockerfile.indexOf('RUN test -r /opt/ace/runtime-manifest.json');
   assert.ok(runtimeIdentityCheck > dockerfile.indexOf('USER 10001:10001'), 'native CBM payload must be readable by the Harbor runtime UID');
 });

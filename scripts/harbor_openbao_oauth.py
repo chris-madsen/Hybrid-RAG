@@ -160,3 +160,142 @@ class OpenBaoClient:
 
     def revoke(self, token: str) -> None:
         self._request("POST", "auth/token/revoke-self", token=token, payload={})
+
+
+@dataclass
+class OpenBaoOAuthStoreSession:
+    """Hold one cluster-wide refresh Lease and stage Hermes OAuth in memory only."""
+
+    client: OpenBaoClient
+    lease: Any
+    auth_path: Path
+    token: str = field(default="", repr=False)
+    initial_auth: bytes = field(default=b"", repr=False)
+    version: int = 0
+    lease_duration: int = 0
+    _stop: Any = field(default=None, repr=False)
+    _renewal_task: Any = field(default=None, repr=False)
+    _renewal_error: BaseException | None = field(default=None, repr=False)
+    _entered: bool = False
+
+    async def __aenter__(self) -> "OpenBaoOAuthStoreSession":
+        import asyncio
+        import os
+        import uuid
+
+        await self.lease.acquire()
+        try:
+            await self.lease.start_heartbeat()
+            login = await asyncio.to_thread(self.client.login)
+            if not login.renewable:
+                raise OpenBaoError("OpenBao Runner token is not renewable")
+            self.token = login.token
+            self.lease_duration = login.lease_duration
+            self.initial_auth, self.version = await asyncio.to_thread(self.client.read_auth_store, self.token)
+            validate_auth_store(self.initial_auth)
+            parent = self.auth_path.parent
+            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                raise OpenBaoError("Hermes memory profile is not a private directory")
+            os.chmod(parent, 0o700)
+            temporary = parent / (".auth-" + uuid.uuid4().hex + ".tmp")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(temporary, flags, 0o600)
+            try:
+                os.write(descriptor, self.initial_auth)
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            os.replace(temporary, self.auth_path)
+            os.chmod(self.auth_path, 0o600)
+            self._stop = asyncio.Event()
+            self._renewal_task = asyncio.create_task(self._renew_token())
+            self._entered = True
+            return self
+        except BaseException:
+            await self._cleanup(release=True, writeback=False)
+            raise
+
+    async def _renew_token(self) -> None:
+        import asyncio
+        while not self._stop.is_set():
+            delay = max(1.0, self.lease_duration / 2)
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                return
+            except TimeoutError:
+                pass
+            try:
+                renewed = await asyncio.to_thread(self.client.renew, self.token)
+                if not renewed.renewable:
+                    raise OpenBaoError("OpenBao Runner token renewal was rejected")
+                self.lease_duration = renewed.lease_duration
+            except asyncio.CancelledError:
+                raise
+            except BaseException as error:
+                self._renewal_error = error
+                self.lease.lost.set()
+                return
+
+    def assert_healthy(self) -> None:
+        if not self._entered:
+            raise OpenBaoError("OpenBao Hermes OAuth transaction is not active")
+        if self._renewal_error is not None:
+            raise OpenBaoError("OpenBao Runner token renewal failed") from None
+        try:
+            self.lease.assert_held()
+        except Exception:
+            raise OpenBaoError("Harbor OAuth refresh Lease was lost") from None
+
+    async def _cleanup(self, *, release: bool, writeback: bool) -> None:
+        import asyncio
+        import os
+
+        errors: list[BaseException] = []
+        if self._stop is not None:
+            self._stop.set()
+        if self._renewal_task is not None:
+            self._renewal_task.cancel()
+            try:
+                await self._renewal_task
+            except asyncio.CancelledError:
+                pass
+            except BaseException as error:
+                errors.append(error)
+            self._renewal_task = None
+        if writeback and self.token and self.auth_path.is_file() and not self.auth_path.is_symlink():
+            try:
+                self.assert_healthy()
+                current = self.auth_path.read_bytes()
+                validate_auth_store(current)
+                if current != self.initial_auth:
+                    await asyncio.to_thread(self.client.write_auth_store, self.token, self.version, current)
+            except BaseException as error:
+                errors.append(error)
+        if self.token:
+            try:
+                await asyncio.to_thread(self.client.revoke, self.token)
+            except BaseException as error:
+                errors.append(error)
+            self.token = ""
+        try:
+            info = self.auth_path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                self.auth_path.unlink()
+        except FileNotFoundError:
+            pass
+        except BaseException as error:
+            errors.append(error)
+        if release:
+            try:
+                await self.lease.release()
+            except BaseException as error:
+                errors.append(error)
+        self._entered = False
+        if errors:
+            raise OpenBaoError("OpenBao Hermes OAuth transaction cleanup failed") from None
+
+    async def __aexit__(self, exc_type, exc, traceback) -> bool:
+        await self._cleanup(release=True, writeback=True)
+        return False

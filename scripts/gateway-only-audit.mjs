@@ -66,7 +66,20 @@ const nativeHermesReferences = {
     "entries = config.get(\"\u006dcp_servers\")",
     "save_config({\"\u006dcp_servers\": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)",
     "selected = effective[\"\u006dcp_servers\"][NATIVE_ID]",
-    "if any(effective[\"\u006dcp_servers\"].get(name) != value"
+    "if any(effective[\"\u006dcp_servers\"].get(name) != value",
+    'return python, [proxy, "\u006dcp"], shlex.join([python, proxy, "hook"])',
+    'save_config({"\u006dcp_servers": {NATIVE_ID: entry}, "hooks": hooks_config},'
+  ],
+  'scripts/harbor_kubernetes_exec_proxy.py': [
+    'if mode not in {"\u006dcp", "hook", "cli", "snapshot"}:',
+    'if mode == "\u006dcp":',
+    'if mode == "\u006dcp" and input_done.is_set():',
+    'parser.add_argument("mode", choices=("\u006dcp", "hook", "cli", "snapshot"))'
+  ],
+  'test/harbor_kubernetes_exec_proxy_test.py': [
+    'def test_native_\u006dcp_runs_the_original_binary_in_the_workspace_with_only_cbm_environment(self):',
+    'command = remote_command("\u006dcp", self.environment)',
+    'remote_command("\u006dcp", {**self.environment, **mutation})'
   ],
   "test/hermes-responses-agent-e2e.contracts.test.ts": [
     '"\u006dcp_servers": {native_id: {',

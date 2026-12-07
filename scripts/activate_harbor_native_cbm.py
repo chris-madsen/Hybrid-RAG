@@ -36,7 +36,8 @@ def _sha256(data: bytes) -> str:
 
 def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str]) -> str:
     proxy = environment.get("ACE_HARBOR_CBM_CLI_PROXY")
-    command = [proxy, "cli", "--quiet", tool] if proxy else [str(binary), "cli", "--quiet", tool]
+    command = ([environment.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy,
+                "cli", "--quiet", tool] if proxy else [str(binary), "cli", "--quiet", tool])
     result = subprocess.run(
         command,
         input=json.dumps(arguments, separators=(",", ":")),
@@ -75,7 +76,7 @@ def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
     if proxy:
         try:
             result = subprocess.run(
-                [proxy, "snapshot"], capture_output=True, text=True, timeout=30, check=True, env=os.environ,
+                [os.environ.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy, "snapshot"], capture_output=True, text=True, timeout=30, check=True, env=os.environ,
             )
             rows = result.stdout.splitlines()
             if len(rows) < 2:

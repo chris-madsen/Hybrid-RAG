@@ -30,6 +30,7 @@ readonly run_suffix
 input_name="ace-harbor-input-$run_suffix"
 output_claim="ace-harbor-output-$run_suffix"
 runner_release_installed=0
+input_created=0
 admin() { kubectl --kubeconfig "$admin_config" --request-timeout=30s "$@"; }
 ns_uid=''
 harbor_pid=''
@@ -46,7 +47,9 @@ cleanup() {
     helm --kubeconfig "$admin_config" --namespace "$runner_namespace" uninstall harbor-runner --wait --timeout 90s >/dev/null || status=1
     runner_release_installed=0
   fi
-  admin -n "$runner_namespace" delete configmap "$input_name" --ignore-not-found >/dev/null 2>&1 || status=1
+  if [[ "$input_created" == 1 ]]; then
+    admin -n "$runner_namespace" delete configmap "$input_name" --ignore-not-found >/dev/null 2>&1 || status=1
+  fi
   if [[ -n "$ns_uid" ]]; then
     # UID precondition prevents removal of an unrelated replacement namespace.
     if ! jq -n --arg uid "$ns_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' \
@@ -169,6 +172,7 @@ jq '.tasks[0].path="/work/task" | .jobs_dir="/output/jobs" | del(.environment.kw
   "$output/kubernetes-job.json" > "$output/runner-job.json"
 tar -C "$output" -cf "$output/task.tar" task
 admin -n "$runner_namespace" create configmap "$input_name" --from-file=task.tar="$output/task.tar" --from-file=job.json="$output/runner-job.json"
+input_created=1
 # Helm owns the Job/PVC; no local Harbor process is used in this arm.
 helm --kubeconfig "$admin_config" --namespace "$runner_namespace" template harbor-runner "$app_template_chart" \
   -f "$root/infra/k8s/harbor-sandbox/runner-values.yaml" \
@@ -188,7 +192,7 @@ pod_observed=0
 for ((attempt=0; attempt<90; attempt++)); do
   if ! kill -0 "$harbor_pid" 2>/dev/null; then break; fi
   if admin -n "$namespace" get pods -l "ace-harbor-run=$namespace" -o json \
-      | jq -e --arg image "$image" '.items[] | select(.spec.containers[0].image == $image and (.status.containerStatuses[0].imageID // "") != "") | {uid:.metadata.uid, image:.spec.containers[0].image, imageID:.status.containerStatuses[0].imageID,node:.spec.nodeName,resources:.spec.containers[0].resources,serviceAccount:.spec.serviceAccountName,tokenMounted:.spec.automountServiceAccountToken}' > "$output/pod-identity.json"; then
+      | jq -e --arg image "$image" '.items[] | select(.spec.containers[0].image == $image and (.status.containerStatuses[0].imageID // "") != "") | {uid:.metadata.uid,namespace:.metadata.namespace,image:.spec.containers[0].image,imagePullPolicy:.spec.containers[0].imagePullPolicy,imageID:.status.containerStatuses[0].imageID,node:.spec.nodeName,resources:.spec.containers[0].resources,serviceAccount:.spec.serviceAccountName,tokenMounted:.spec.automountServiceAccountToken,hostNetwork:(.spec.hostNetwork // false),volumes:(.spec.volumes // []),volumeMounts:(.spec.containers[0].volumeMounts // []),envNames:([.spec.containers[0].env[]?.name] // [])}' > "$output/pod-identity.json"; then
     pod_observed=1
     break
   fi
@@ -224,6 +228,13 @@ test "$harbor_status" = 0
 test "$pod_observed" = 1
 # Harbor's pinned Kubernetes adapter requests storage_mb Mi; LimitRange
 # supplies the storage limit. The API canonicalizes 2048Mi to 2Gi.
+jq -e '
+  .serviceAccount == "ace-harbor-task" and .tokenMounted == false and
+  .hostNetwork == false and .imagePullPolicy == "Never" and
+  (.volumes | length == 0) and (.volumeMounts | length == 0) and
+  ([.envNames[] | select(test("(?i)(HERMES_AUTH|BAO_TOKEN|VAULT_TOKEN|OPENAI_API_KEY|KUBECONFIG|ACE_HARBOR_TASK_SOCKET)"))] | length == 0)
+' "$output/pod-identity.json" >/dev/null
+admin -n "$namespace" get networkpolicy deny-all -o json | jq -e '.spec.policyTypes | sort == ["Egress","Ingress"]' >/dev/null
 jq -e '.resources.requests["ephemeral-storage"] == "2Gi" and .resources.limits["ephemeral-storage"] == "2Gi"' \
   "$output/pod-identity.json" >/dev/null
 python3 - "$output/jobs" <<'PY'

@@ -12,18 +12,20 @@ from typing import Any
 
 TASK_NAMESPACE = "ACE_HARBOR_TASK_NAMESPACE"
 TASK_POD = "ACE_HARBOR_TASK_POD"
+TASK_UID = "ACE_HARBOR_TASK_POD_UID"
 MAX_HOOK_REQUEST_BYTES = 8 * 1024 * 1024
 _REMOTE_BINARY = "/tmp/hermes/native/codebase-memory-mcp"
 _NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?\Z")
 _ALLOWED_CLI_TOOLS = {"index_repository", "index_status", "search_graph"}
 
 
-def _identity(environment: dict[str, str]) -> tuple[str, str]:
+def _identity(environment: dict[str, str]) -> tuple[str, str, str]:
     namespace = environment.get(TASK_NAMESPACE, "")
     pod = environment.get(TASK_POD, "")
-    if not _NAME.fullmatch(namespace) or not _NAME.fullmatch(pod):
+    uid = environment.get(TASK_UID, "")
+    if not _NAME.fullmatch(namespace) or not _NAME.fullmatch(pod) or not re.fullmatch(r"[a-f0-9-]{36}", uid):
         raise ValueError("Harbor task Kubernetes identity is malformed")
-    return namespace, pod
+    return namespace, pod, uid
 
 
 def _workspace(environment: dict[str, str]) -> str:
@@ -84,12 +86,12 @@ def remote_command(mode: str, environment: dict[str, str], tool: str | None = No
     return ["/bin/sh", "-c", shell]
 
 
-def _validate_pod(api: Any, namespace: str, pod_name: str) -> None:
+def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) -> None:
     pod = api.read_namespaced_pod(name=pod_name, namespace=namespace)
     metadata = pod.metadata
     spec = pod.spec
     labels = metadata.labels or {}
-    if (metadata.namespace != namespace or labels.get("ace-harbor-run") != namespace
+    if (metadata.namespace != namespace or metadata.uid != expected_uid
             or spec.service_account_name != "ace-harbor-task"
             or spec.automount_service_account_token is not False
             or len(spec.containers) != 1
@@ -147,7 +149,7 @@ def _stdio(ws: Any, mode: str) -> int:
 def run(mode: str, *, tool: str | None = None, environment: dict[str, str] | None = None,
         api: Any = None, stream_fn=None) -> int:
     env = dict(os.environ if environment is None else environment)
-    namespace, pod_name = _identity(env)
+    namespace, pod_name, pod_uid = _identity(env)
     command = remote_command(mode, env, tool)
     if api is None or stream_fn is None:
         from kubernetes import client, config
@@ -155,7 +157,7 @@ def run(mode: str, *, tool: str | None = None, environment: dict[str, str] | Non
         config.load_incluster_config()
         api = client.CoreV1Api()
         stream_fn = stream
-    _validate_pod(api, namespace, pod_name)
+    _validate_pod(api, namespace, pod_name, pod_uid)
     ws = stream_fn(
         api.connect_get_namespaced_pod_exec,
         pod_name,

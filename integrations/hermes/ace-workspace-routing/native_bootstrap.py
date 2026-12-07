@@ -32,6 +32,24 @@ COMPARISON_TOOL = "compare_graphs"
 INDEX_TOOL = "index_repository"
 
 
+def _proxy_binding():
+    proxy = os.environ.get("ACE_HARBOR_CBM_CLI_PROXY")
+    python = os.environ.get("ACE_HARBOR_CBM_PROXY_PYTHON")
+    if not proxy and not python:
+        return None
+    if not proxy or not python or not Path(proxy).is_absolute() or not Path(python).is_absolute():
+        raise RuntimeError("Harbor native CBM proxy binding is incomplete")
+    return python, proxy
+
+
+def _native_commands(binary):
+    binding = _proxy_binding()
+    if binding is None:
+        return str(binary), [], shlex.join([str(binary), "hook-augment", "--dialect", "hermes"])
+    python, proxy = binding
+    return python, [proxy, "mcp"], shlex.join([python, proxy, "hook"])
+
+
 def _private_directory(path):
     path = Path(path)
     if not path.is_absolute() or path.is_symlink() or path.resolve(strict=True) != path:
@@ -181,19 +199,31 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if diagnostics:
         env["CBM_DIAGNOSTICS"] = "1"
     env["CBM_ALLOWED_ROOT"] = str(root)
+    server_command, server_args, hook_command = _native_commands(binary)
     entry.update({
         "enabled": True,
-        "args": [],
+        "command": server_command,
+        "args": server_args,
         "cwd": str(root),
         "env": env,
         "sampling": {"enabled": False}, "elicitation": {"enabled": False},
         "tools": {"include": sorted(tools), "resources": False, "prompts": False},
         "lazy": False,
     })
-    save_config({"mcp_servers": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)
+    hooks_config = dict(config.get("hooks") or {})
+    rewritten_hooks = []
+    for hook in config.get("hooks", {}).get("pre_llm_call", []):
+        current = dict(hook)
+        if current.get("id") == NATIVE_ID:
+            current["command"] = hook_command
+        rewritten_hooks.append(current)
+    hooks_config["pre_llm_call"] = rewritten_hooks
+    save_config({"mcp_servers": {NATIVE_ID: entry}, "hooks": hooks_config},
+                merge_existing=True, strip_defaults=False)
     effective = load_config_readonly()
     selected = effective["mcp_servers"][NATIVE_ID]
-    if (selected.get("enabled") is not True or selected.get("args") != []
+    if (selected.get("enabled") is not True or selected.get("command") != server_command
+            or selected.get("args") != server_args
             or selected["sampling"]["enabled"] is not False or selected["elicitation"]["enabled"] is not False
             or selected["tools"]["resources"] is not False or selected["tools"]["prompts"] is not False
             or set(selected["tools"]["include"]) != tools
@@ -204,8 +234,9 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if any(effective["mcp_servers"].get(name) != value
            for name, value in entries.items() if name != NATIVE_ID):
         raise RuntimeError("Unrelated native server configuration changed")
+    expected_hooks = [dict(hook, command=hook_command) for hook in original_hook]
     if [hook for hook in effective.get("hooks", {}).get("pre_llm_call", [])
-        if hook.get("id") == NATIVE_ID] != original_hook:
+        if hook.get("id") == NATIVE_ID] != expected_hooks:
         raise RuntimeError("Original native hook configuration changed")
     if shared_worktrees:
         # The original hook and turn-boundary CLI do not inherit the native
@@ -239,9 +270,8 @@ def approve_original_hook(binary):
              if hook.get("id") == NATIVE_ID]
     if len(owned) != 1:
         raise RuntimeError("Original native hook registration is ambiguous")
-    argv = shlex.split(owned[0]["command"])
-    if (len(argv) != 4 or Path(argv[0]).resolve(strict=True) != Path(binary).resolve(strict=True)
-            or argv[1:] != ["hook-augment", "--dialect", "hermes"]):
+    _, _, expected_command = _native_commands(Path(binary).resolve(strict=True))
+    if owned[0]["command"] != expected_command:
         raise RuntimeError("Original native hook command changed")
     shell_hooks.record_consent_from_config(
         {"hooks": {"pre_llm_call": owned}}, accept_hooks=True)
@@ -293,9 +323,10 @@ def verify_native_profile_binding(binary, checkout, storage):
     config = load_config_readonly()
     entries = config.get("mcp_servers")
     entry = (entries or {}).get(NATIVE_ID) or {}
-    if (entry.get("command") != str(binary) or entry.get("url")
+    server_command, server_args, hook_command = _native_commands(binary)
+    if (entry.get("command") != server_command or entry.get("url")
             or entry.get("enabled", True) is not True
-            or entry.get("args") not in (None, [])
+            or entry.get("args") not in (None, server_args)
             or entry.get("cwd") != str(checkout)
             or any((entry.get("env") or {}).get(name) != value
                    for name, value in storage.items())
@@ -312,7 +343,7 @@ def verify_native_profile_binding(binary, checkout, storage):
     except (TypeError, ValueError) as exc:
         raise RuntimeError("Managed native CBM hook binding changed") from exc
     if (len(hooks) != 1 or hooks[0].get("type") != "command"
-            or argv != [str(binary), "hook-augment", "--dialect", "hermes"]):
+            or shlex.join(argv) != hook_command):
         raise RuntimeError("Managed native CBM hook binding changed")
     # A historical activation receipt cannot prove that the skill or the
     # user's consent still exists. Do not repair or re-approve on resume.
@@ -356,13 +387,14 @@ def _native_index_payload(result):
 
 
 def _connected_index_config_matches(config, binary, root, environment, *, host_only=False):
-    """Only reuse the same original, explicitly bound local server."""
+    """Only reuse the same original native CBM route bound to the exact workspace."""
     if not isinstance(config, dict):
         return False
     try:
         if (config.get("enabled") is not True or config.get("url")
-                or config.get("args") != [] or config.get("cwd") != str(root)
-                or Path(config["command"]).resolve(strict=True) != binary
+                or config.get("cwd") != str(root)
+                or config.get("command") != _native_commands(binary)[0]
+                or config.get("args") != _native_commands(binary)[1]
                 or config.get("lazy") is not False
                 or config.get("sampling", {}).get("enabled") is not False
                 or config.get("elicitation", {}).get("enabled") is not False

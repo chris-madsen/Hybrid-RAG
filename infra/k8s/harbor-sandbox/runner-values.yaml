@@ -39,6 +39,15 @@ controllers:
             tar -xf /input/task.tar -C /work
             exec /opt/harbor/bin/harbor run --config /input/job.json
         workingDir: /work
+        env:
+          ACE_HARBOR_OPENBAO_ADDR: http://127.0.0.1:8200
+          ACE_HARBOR_OPENBAO_ROLE: ace-harbor-hermes-oauth
+          ACE_HARBOR_OPENBAO_KV_PATH: ace/local/harbor-hermes-oauth
+          ACE_HARBOR_TRUSTED_NAMESPACE: ace-harbor-trusted
+          POD_UID:
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.uid
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

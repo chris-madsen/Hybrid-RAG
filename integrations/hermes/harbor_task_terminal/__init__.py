@@ -1,12 +1,19 @@
 """Hermes terminal provider that delegates commands to Harbor's bound task pod."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import stat
 from pathlib import Path
 from typing import Any
 
-from integrations.hermes.harbor_task_terminal.transport import request_once
+_transport_path = Path(__file__).with_name("transport.py")
+_transport_spec = importlib.util.spec_from_file_location("ace_harbor_task_transport", _transport_path)
+if _transport_spec is None or _transport_spec.loader is None:
+    raise RuntimeError("Harbor task transport module is unavailable")
+_transport_module = importlib.util.module_from_spec(_transport_spec)
+_transport_spec.loader.exec_module(_transport_module)
+request_once = _transport_module.request_once
 
 SOCKET_ENV = "ACE_HARBOR_TASK_SOCKET"
 WORKSPACE_ENV = "ACE_HARBOR_TASK_WORKSPACE_ROOT"

@@ -34,8 +34,8 @@ def validate_result(value: Any):
     return {"version":1,"stdout":out,"stderr":err,"returnCode":code}
 
 class HarborTaskExecBroker:
-    def __init__(self, socket_path: str|Path, execute: Callable[[str,str,float,bytes|None],Awaitable[dict[str,Any]]]):
-        self.socket_path=Path(socket_path); self.execute=execute; self.server=None; self.identity=None
+    def __init__(self, socket_path: str|Path, execute: Callable[[str,str,float,bytes|None],Awaitable[dict[str,Any]]], workspace_root: str = "/workspace"):
+        self.socket_path=Path(socket_path); self.execute=execute; self.workspace_root=workspace_root; self.server=None; self.identity=None
     async def start(self):
         if self.server is not None or self.socket_path.exists() or self.socket_path.is_symlink(): raise RuntimeError("broker socket path already in use")
         self.socket_path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -53,7 +53,7 @@ class HarborTaskExecBroker:
         try:
             raw=await reader.readline()
             if not raw or len(raw)>MAX_REQUEST_BYTES or not raw.endswith(b"\n"): raise ValueError()
-            command,cwd,timeout,stdin=validate_request(json.loads(raw))
+            command,cwd,timeout,stdin=validate_request(json.loads(raw), self.workspace_root)
             try: result=await asyncio.wait_for(self.execute(command,cwd,timeout,stdin),timeout)
             except TimeoutError: result={"stdout":"","stderr":"task command timed out","return_code":124}
             response=validate_result(result)

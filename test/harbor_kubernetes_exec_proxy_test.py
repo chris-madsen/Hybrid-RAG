@@ -15,6 +15,7 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         self.environment = {
             "ACE_HARBOR_TASK_NAMESPACE": "ace-harbor-abc123",
             "ACE_HARBOR_TASK_POD": "harbor-run-abc123",
+            "ACE_HARBOR_TASK_POD_UID": "01234567-89ab-cdef-0123-456789abcdef",
             "ACE_HARBOR_TASK_PYTHON": "/tmp/hermes/venv/bin/python",
             "CBM_ALLOWED_ROOT": "/workspace",
             "CBM_CACHE_DIR": "/tmp/cbm-cache",
@@ -63,7 +64,8 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         pod = SimpleNamespace(
             metadata=SimpleNamespace(
                 namespace="ace-harbor-abc123",
-                labels={"ace-harbor-run": "ace-harbor-abc123"},
+                uid="01234567-89ab-cdef-0123-456789abcdef",
+                labels={},
             ),
             spec=SimpleNamespace(
                 service_account_name="ace-harbor-task",
@@ -73,11 +75,16 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
             ),
         )
         _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
-                      "ace-harbor-abc123", "harbor-run-abc123")
+                      "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
         pod.spec.automount_service_account_token = True
         with self.assertRaises(RuntimeError):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
-                          "ace-harbor-abc123", "harbor-run-abc123")
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.automount_service_account_token = False
+        pod.metadata.uid = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        with self.assertRaises(RuntimeError):
+            _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
 
 
 if __name__ == "__main__":

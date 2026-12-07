@@ -51,6 +51,7 @@ openbao_client_sha256="$(sha256sum "$root/scripts/harbor_openbao_oauth.py" | cut
 oauth_lease_sha256="$(sha256sum "$root/scripts/harbor_oauth_lease.py" | cut -d ' ' -f 1)"
 terminal_transport_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/transport.py" | cut -d ' ' -f 1)"
 terminal_plugin_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/__init__.py" | cut -d ' ' -f 1)"
+terminal_plugin_manifest_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/plugin.yaml" | cut -d ' ' -f 1)"
 kubernetes_exec_proxy_sha256="$(sha256sum "$root/scripts/harbor_kubernetes_exec_proxy.py" | cut -d ' ' -f 1)"
 activation_sha256="$(sha256sum "$root/scripts/activate_harbor_native_cbm.py" | cut -d ' ' -f 1)"
 bootstrap_sha256="$(sha256sum "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py" | cut -d ' ' -f 1)"
@@ -79,14 +80,15 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg codebaseMemoryVersion '0.12.1' --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
-  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
+  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
+  --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
-    terminalPluginSha256:$terminalPluginSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
+    terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
@@ -103,13 +105,14 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg aceSourceCommit "$ace_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
-  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
+  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
+  --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
-    terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,
+    terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256}' > "$output/inputs.json"

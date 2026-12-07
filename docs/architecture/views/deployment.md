@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.10; ACE-AD-001 v1.11; 2026-12-07. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.11; ACE-AD-001 v1.12; 2026-12-07. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -25,7 +25,8 @@ flowchart TD
             ESO["External Secrets Operator"]
             PullSecret["ace-ghcr-pull Secret"]
             GHCR["GHCR immutable image digests"]
-            Harbor["Harbor Runner Job candidate"]
+            TrustedRunner["Trusted Harbor Runner Job<br/>Hermes + OpenBao auth on tmpfs"]
+            TaskPod["Harbor task Pod<br/>workspace only; no API token"]
         end
         Git --> Flux
         Flux -->|"HelmRelease"| A
@@ -41,7 +42,9 @@ flowchart TD
         BaoAgent -->|"KV v2 over loopback"| Bao
         Bao -->|"host-only release App key"| BaoAgent
         BaoAgent -->|"mode-0600 /run credential"| ReleaseE2E
-        B -. "preloaded experimental runner" .-> Harbor
+        Bao -->|"Kubernetes auth + KVv2 over host loopback"| TrustedRunner
+        TrustedRunner -->|"UID-bound UDS broker; Harbor Kubernetes exec"| TaskPod
+        TaskPod -. "deny-all egress; workspace only" .-> TrustedRunner
         Service --> B
         B <-->|"authenticated loopback RPC"| A
         A --> State
@@ -52,6 +55,8 @@ flowchart TD
     A --> CBM["Local Codebase Memory provider"]
     ReleaseE2E -->|"short-lived repository-scoped token"| GitHub["GitHub App API"]
 ~~~
+
+The Harbor boundary is split across the trusted Runner and the task Pod. Hermes and its mode-0600 OAuth file run in the Runner memory-backed /run/ace; the Runner authenticates to host OpenBao and is the only process that can read or CAS-write the OAuth record. Task commands are sent through a private Unix socket and Harbor Kubernetes exec API after validating the exact task Pod UID. Task pods receive no OAuth file, OpenBao credential, Hermes profile or service-account token, and their namespace denies egress. This target follows the accepted host-OS trust boundary and is not certified against a privileged host compromise.
 
 The diagram describes the selected Linux deployment target. It is not evidence
 that the host or Kubernetes workloads are currently deployed. The Bifrost and

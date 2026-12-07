@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import threading
+import tempfile
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -138,6 +140,66 @@ class OpenBaoOAuthTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_auth_store(value)
 
+
+
+class FakeOAuthLock:
+    def __init__(self):
+        self.lost = asyncio.Event()
+        self.released = False
+    async def acquire(self): pass
+    async def start_heartbeat(self): pass
+    def assert_held(self):
+        if self.lost.is_set(): raise RuntimeError("lease lost")
+    async def release(self): self.released = True
+
+class FakeOAuthClient:
+    def __init__(self, raw):
+        from scripts.harbor_openbao_oauth import OpenBaoLogin
+        self.raw, self.writes, self.revoked = raw, [], []
+        self.login_result = OpenBaoLogin("fixture-openbao-token", 60, True)
+    def login(self): return self.login_result
+    def read_auth_store(self, token):
+        assert token == "fixture-openbao-token"
+        return self.raw, 7
+    def write_auth_store(self, token, version, raw):
+        self.writes.append((token, version, raw))
+        return version + 1
+    def renew(self, token): return self.login_result
+    def revoke(self, token): self.revoked.append(token)
+
+class OpenBaoOAuthStoreSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stages_rotated_auth_only_in_runner_memory_and_cas_writes_then_cleans(self):
+        from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession
+        initial = json.dumps({"providers": {"openai-codex": {
+            "auth_mode": "chatgpt", "tokens": {"access_token": "a", "refresh_token": "r"}}}}).encode()
+        updated = json.dumps({"providers": {"openai-codex": {
+            "auth_mode": "chatgpt", "tokens": {"access_token": "b", "refresh_token": "s"}}}}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            auth_path = Path(directory) / "auth.json"
+            client, lease = FakeOAuthClient(initial), FakeOAuthLock()
+            async with OpenBaoOAuthStoreSession(client, lease, auth_path):
+                self.assertEqual(auth_path.read_bytes(), initial)
+                self.assertEqual(auth_path.stat().st_mode & 0o777, 0o600)
+                auth_path.write_bytes(updated)
+            self.assertEqual(client.writes, [("fixture-openbao-token", 7, updated)])
+            self.assertEqual(client.revoked, ["fixture-openbao-token"])
+            self.assertTrue(lease.released)
+            self.assertFalse(auth_path.exists())
+
+    async def test_lease_loss_fails_closed_and_still_revokes_and_removes_auth(self):
+        from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession
+        initial = json.dumps({"providers": {"openai-codex": {
+            "auth_mode": "chatgpt", "tokens": {"access_token": "a", "refresh_token": "r"}}}}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            auth_path = Path(directory) / "auth.json"
+            client, lease = FakeOAuthClient(initial), FakeOAuthLock()
+            with self.assertRaises(OpenBaoError):
+                async with OpenBaoOAuthStoreSession(client, lease, auth_path) as session:
+                    lease.lost.set()
+                    with self.assertRaises(OpenBaoError): session.assert_healthy()
+            self.assertEqual(client.writes, [])
+            self.assertEqual(client.revoked, ["fixture-openbao-token"])
+            self.assertFalse(auth_path.exists())
 
 if __name__ == "__main__":
     unittest.main()
