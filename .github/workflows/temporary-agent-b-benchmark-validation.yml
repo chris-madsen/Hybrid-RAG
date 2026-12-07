@@ -35,3 +35,31 @@ jobs:
           python -B test/freeze_swebench_harbor_tasks_test.py -v
           sha256sum benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json
           sha256sum benchmarks/cbm-savings/typescript-d1-d5.json
+
+      - name: Verify exact pinned tRPC source blobs and semantic roles
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          from urllib.request import urlopen
+          oracle = json.loads(Path("benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json").read_text())
+          revision = oracle["repository"]["commit"]
+          assertions = {
+              "packages/server/src/unstable-core-do-not-import/error/TRPCError.ts": [(64, "export function getTRPCErrorFromUnknown"), (95, "export class TRPCError"), (35, "export function getCauseFromUnknown")],
+              "packages/server/src/unstable-core-do-not-import/middleware.ts": [(155, "export function createMiddlewareFactory"), (215, "export function createInputMiddleware"), (224, "throw new TRPCError")],
+              "packages/server/src/unstable-core-do-not-import/procedureBuilder.ts": [(722, "async function callRecursive"), (756, "error: getTRPCErrorFromUnknown")],
+              "packages/server/src/unstable-core-do-not-import/error/getErrorShape.ts": [(11, "export function getErrorShape")],
+          }
+          assert set(assertions) == set(oracle["sourceBlobEvidence"])
+          for name, lines in assertions.items():
+              url = f"https://raw.githubusercontent.com/trpc/trpc/{revision}/{name}"
+              with urlopen(url, timeout=15) as response:
+                  raw = response.read()
+              actual = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+              assert actual == oracle["sourceBlobEvidence"][name], (name, actual)
+              data = raw.decode("utf-8").splitlines()
+              for n, token in lines:
+                  assert token in data[n - 1], (name, n, data[n - 1])
+              print(name, actual)
+          PY
