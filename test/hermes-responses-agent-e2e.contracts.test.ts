@@ -502,6 +502,49 @@ asyncio.run(agent.install(None))
 assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
+# Pinned runtime identity is read through Hermes' own installation-bound
+# interpreter, not inferred from a successful CLI or a semver banner.
+async def exercise_pinned_install():
+    runner = module.HermesCodexOAuth(version="v0.22.3")
+    expected = "5b147ab036d6d19131bff8d20701b5001eab844a"
+    state = {"commit": "a" * 40, "dirty": False}
+    async def runtime_program(environment, env, program, args):
+        assert "get_version_info" in program
+        return "runtime identity probe"
+    async def probe(environment, command, **kwargs):
+        assert command == "runtime identity probe"
+        return types.SimpleNamespace(stdout=json.dumps({
+            "base_version": "0.22.3", "distance": 0, **state}))
+    runner._native_runtime_program = runtime_program
+    runner.exec_as_agent = probe
+    assert not await runner._requested_runtime_is_installed(None)
+    installs_before = install_state["upstream_install"]
+    try:
+        await runner.install(None)
+    except base.NonZeroAgentExitCodeError:
+        pass
+    else:
+        raise AssertionError("incorrect preinstalled revision was accepted")
+    assert install_state["upstream_install"] == installs_before + 1
+    state["commit"] = expected
+    assert await runner._requested_runtime_is_installed(None)
+    await runner.install(None)
+    assert install_state["upstream_install"] == installs_before + 1
+    state["dirty"] = True
+    assert not await runner._requested_runtime_is_installed(None)
+    state["dirty"] = False
+    state["commit"] = "b" * 40
+    runner._version = "different-detected-version"
+    runner._resume = True
+    runner.options = types.SimpleNamespace(cbm_native=None)
+    try:
+        await runner.run("fixture task", None, None)
+    except RuntimeError as error:
+        assert "runtime does not match" in str(error), error
+    else:
+        raise AssertionError("skip-install/resume accepted wrong runtime")
+asyncio.run(exercise_pinned_install())
+
 # Exercise the real run lifecycle, including partial credential upload failure.
 async def exercise_run(failure, arm=None, resume=False):
     runner = module.HermesCodexOAuth()

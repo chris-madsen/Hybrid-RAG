@@ -77,6 +77,9 @@ class HermesCodexOAuth(Hermes):
 
     def __init__(self, *args: Any, version: str | None = None, **kwargs: Any) -> None:
         super().__init__(*args, version=version, **kwargs)
+        # Harbor setup may replace _version when skip_install is configured.
+        # Retain the requested identity independently of detected metadata.
+        self._requested_version = version
         if version is not None:
             self._version = version
             self._version_was_pinned = True
@@ -130,31 +133,54 @@ class HermesCodexOAuth(Hermes):
         """Expose the agent-neutral Gateway endpoint to the Hermes workspace plugin."""
         return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint}
 
-    async def install(self, environment: BaseEnvironment) -> None:
-        """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
-
-        Harbor 0.27.0 ends its upstream installer with `hermes version`,
-        which is not supported by the pinned Hermes CLI. The upstream
-        installer may already have completed before that final probe exits.
-        Do not run `hermes pm repair` as a substitute for installation and
-        never ignore genuine installer failures.
-        """
-        check = 'export PATH="$HOME/.local/bin:$PATH"; hermes --version'
+    async def _requested_runtime_is_installed(self, environment: BaseEnvironment) -> bool:
+        """Check the agent-owned runtime, not just a successful CLI invocation."""
         try:
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
-            return
-        except NonZeroAgentExitCodeError:
-            pass
+            if self._requested_version is None:
+                await self.exec_as_agent(environment, command=self.get_version_command(), timeout_sec=30)
+                return True
+            env = {"HERMES_HOME": "/tmp/hermes"}
+            program = (
+                "from hermes_cli.version_info import get_version_info; "
+                "import json; info = get_version_info(); "
+                "print(json.dumps({'base_version': info.base_version, 'commit': info.commit, "
+                "'distance': info.distance, 'dirty': info.dirty}))"
+            )
+            command = await self._native_runtime_program(environment, env, program, [])
+            result = await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
+            info = json.loads(result.stdout)
+        except (NonZeroAgentExitCodeError, RuntimeError, ValueError):
+            return False
+        if not isinstance(info, dict) or info.get("dirty") is not False:
+            return False
+        requested = self._requested_version.removeprefix("v")
+        commit = info.get("commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+            return False
+        if re.fullmatch(r"[a-f0-9]{40}", requested):
+            return commit == requested
+        if requested == "0.22.3":
+            # The selected feedback tag resolves to this exact upstream commit.
+            return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
+        return (info.get("base_version") == requested
+                and info.get("distance") == 0)
 
+    async def install(self, environment: BaseEnvironment) -> None:
+        """Reuse Harbor's installer and verify the requested native Hermes identity.
+
+        Harbor 0.27.0 ends its installer with the retired `hermes version`
+        command. Recover only if the resulting actual runtime matches the pin.
+        """
+        if await self._requested_runtime_is_installed(environment):
+            return
         try:
             await super().install(environment)
         except NonZeroAgentExitCodeError:
-            # The only recoverable upstream failure is the invalid *final*
-            # version command. A fresh --version probe must succeed now;
-            # otherwise the installation failure is propagated.
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
+            if not await self._requested_runtime_is_installed(environment):
+                raise
         else:
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
+            if not await self._requested_runtime_is_installed(environment):
+                raise RuntimeError("Installed Hermes runtime does not match the requested version")
 
     @staticmethod
     def _default_auth_path() -> Path:
@@ -489,6 +515,10 @@ class HermesCodexOAuth(Hermes):
         # Validate the treatment before any side effects; use the existing OAuth lifecycle.
         self._native_cbm_config(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
+        # The base setup permits skip_install, which only warns on a mismatch.
+        # Recheck the requested pin before either arm stages credentials.
+        if self._requested_version is not None and not await self._requested_runtime_is_installed(environment):
+            raise RuntimeError("Hermes runtime does not match the requested version")
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")
         model = self.model_name.split("/", 1)[1]
