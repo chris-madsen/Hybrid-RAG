@@ -1067,6 +1067,120 @@ def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
         shutdown_mcp_servers(names={NATIVE_ID})
 
 
+def verify_harbor_compaction(binary, checkout, project, bootstrap):
+    """Run original Hermes compressor and SQLite publication, not a model trial."""
+    from unittest.mock import patch
+    from agent import conversation_loop
+    from agent.context_compressor import ContextCompressor
+    from hermes_state import SessionDB
+    from run_agent import AIAgent
+    from tools.registry import registry
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+
+    names = discover_mcp_tools([NATIVE_ID])
+    graph_name = bootstrap.NATIVE_TOOL_PREFIX + "search_graph"
+    assert graph_name in names
+    original_turn, original_dispatch = conversation_loop.run_conversation, registry.dispatch
+    parent = "ace-harbor-compaction-parent"
+    task = "ace-harbor-compaction-task"
+    symbol = "harbor_compaction_source_marker"
+    source = checkout / "harbor_compaction_fixture.py"
+    source.write_text("def " + symbol + "():\n    return 17\n")
+    summary_marker = "ACE_COMPACTION_CHECKPOINT_FIXTURE"
+    tail = "Keep the latest user request exactly."
+    with tempfile.TemporaryDirectory(prefix="ace-harbor-compaction-db-") as directory:
+        db = SessionDB(db_path=Path(directory) / "state.db")
+        endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+
+        def build_agent(session):
+            with (patch("agent.process_bootstrap.OpenAI"),
+                  patch("agent.model_metadata.get_model_context_length", return_value=100_000),
+                  patch("agent.context_compressor.get_model_context_length", return_value=100_000)):
+                agent = AIAgent(api_key="fixture-not-a-credential", base_url=endpoint,
+                    provider="openai-codex", api_mode="codex_responses", model="fixture-model",
+                    platform="cli", quiet_mode=True, skip_context_files=True, skip_memory=True,
+                    skip_background_review=True, session_db=db, session_id=session,
+                    cwd=str(checkout), enabled_toolsets=[], disabled_toolsets=[])
+            assert agent.api_mode == "codex_responses"
+            return agent
+
+        db.create_session(parent, source="cli")
+        db.update_session_cwd(parent, str(checkout), git_repo_root=str(checkout))
+        for i in range(32):
+            db.append_message(parent, "user", ("Historical task %d: " % i) + ("source evidence " * 220))
+            db.append_message(parent, "assistant", ("Historical answer %d: " % i) + ("analysis detail " * 220))
+        db.append_message(parent, "user", tail)
+        db.append_message(parent, "assistant", "Latest answer remains in the transcript.")
+        history = db.get_messages_as_conversation(parent)
+        agent = build_agent(parent)
+        compressor = ContextCompressor(model="fixture-model", provider="openai-codex",
+            api_mode="codex_responses", base_url=endpoint, config_context_length=100_000,
+            threshold_percent=.5, protect_first_n=2, protect_last_n=2, quiet_mode=True)
+        compressor.bind_session_state(db, parent)
+        agent.context_compressor = compressor
+        agent.compression_in_place = False
+        agent._compression_feasibility_checked = True
+        summary_calls = []
+
+        def summary(prompt, started_at):
+            assert "Historical task" in prompt
+            summary_calls.append(True)
+            return "## Goal\nPreserve the task.\n## Critical Context\n" + summary_marker
+
+        def graph(live_agent):
+            envelope = json.loads(registry.dispatch(graph_name,
+                {"project": project, "name_pattern": "^" + symbol + "$", "format": "json"},
+                task_id=task, session_id=live_agent.session_id))
+            assert "error" not in envelope, envelope
+            payload = envelope["result"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert complete_graph_symbol_present(payload, symbol), payload
+
+        def turn(agent, user_message, task_id=None):
+            assert task_id == task
+            graph(agent)
+            if user_message == "compress":
+                with (patch.object(compressor, "_call_summary_llm", side_effect=summary),
+                      patch("agent.conversation_compression._refresh_main_credential")):
+                    compressed, _ = agent._compress_context(
+                        history, "Fixture system prompt", approx_tokens=85_000,
+                        task_id=task, force=True)
+                assert summary_calls == [True]
+                assert agent.session_id != parent, "native compression did not rotate"
+                assert len(compressed) < len(history)
+                assert summary_marker in json.dumps(compressed)
+                assert tail in json.dumps(compressed)
+                graph(agent)
+            else:
+                assert summary_marker in json.dumps(db.get_messages_as_conversation(agent.session_id))
+            return "PASS"
+
+        conversation_loop.run_conversation = turn
+        try:
+            bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
+            assert conversation_loop.run_conversation(agent, "compress", task_id=task) == "PASS"
+            child = agent.session_id
+            row = db.get_session(child)
+            assert row and row["parent_session_id"] == parent, row
+            persisted = db.get_messages_as_conversation(child)
+            assert summary_marker in json.dumps(persisted), "summary was not durable"
+            assert tail in json.dumps(persisted)
+            resumed = build_agent(child)
+            assert conversation_loop.run_conversation(resumed, "resume", task_id=task) == "PASS"
+            print(json.dumps({"hermes_native_compression_publication": "PASS",
+                "cbm_after_native_rotation_and_reopen": "PASS",
+                "summary_provider": "FIXTURE", "actual_model_loop": "NOT_RUN",
+                "provider_egress": "NOT_RUN"}), flush=True)
+        finally:
+            conversation_loop.run_conversation = original_turn
+            registry.dispatch = original_dispatch
+            source.unlink(missing_ok=True)
+            shutdown_mcp_servers(names={NATIVE_ID})
+            db.close()
+
+
 def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     """Actual ACE turn wrapper and native pre_llm_call lifecycle; no model wire.
 
@@ -1545,6 +1659,7 @@ def main():
         os.environ["CBM_ALLOWED_ROOT"] = str(left)
         native_foreign = native_client_probe(raw, left, projects[0], left_marker, projects[1], right_marker)
         verify_harbor_turn_freshness(binary, left, projects[0], bootstrap)
+        verify_harbor_compaction(binary, left, projects[0], bootstrap)
         # Native Hermes shell-hook execution and parsing, not a handwritten
         # approximation of the CBM guidance.
         os.chdir(left)
