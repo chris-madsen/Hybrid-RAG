@@ -420,7 +420,8 @@ class WorktreeRouting(unittest.TestCase):
         for args in ({"project": "runtime-left"}, {"project": "left"},
                      {"project_name": project}, {"project_id": project},
                      {"projectName": project}, {"project": "/tmp/fixture/runtime-left"},
-                     {"project": "répertoire"}):
+                     {"project": "répertoire"}, {"project": project + "\0suffix"},
+                     {"project_name": "left\0suffix"}):
             invoke("patch", {})
             count = len(refreshes)
             self.assertEqual(invoke(graph, args), "native bytes")
