@@ -84,4 +84,17 @@ if git("hash-object", "src/store/store.h") != "803df81d872cd7795ba41828c123f1890
 data = source.read_text()
 replace_exact("#define CBM_INDEX_FORMAT_VERSION 3", "#define CBM_INDEX_FORMAT_VERSION 4")
 source.write_text(data)
-print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h"))
+# Profile the actual native supervisor capture at its existing startup
+# caller. This needs no reference to a third-party transport directory,
+# no audit exceptions and no test fingerprint substitution.
+source = root / "src/main.c"
+if git("hash-object", "src/main.c") != "54bad875eb71deddf5d54487f4f2075a8fa6ab28":
+    raise SystemExit("Unexpected native startup source")
+data = source.read_text()
+replace_exact("    if (!cbm_index_supervisor_capture_build_fingerprint()) {",
+              """    CBM_PROF_START(t_build_fingerprint);
+    bool fingerprint_ok = cbm_index_supervisor_capture_build_fingerprint();
+    CBM_PROF_END("index_startup", "build_fingerprint", t_build_fingerprint);
+    if (!fingerprint_ok) {""")
+source.write_text(data)
+print(git("diff", "--", RELATIVE, "src/graph_buffer/graph_buffer.c", "src/graph_buffer/graph_buffer.h", "src/store/store.h", "src/main.c"))
