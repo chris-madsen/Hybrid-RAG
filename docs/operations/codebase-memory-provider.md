@@ -44,6 +44,10 @@ The existing shared-workspace integration may reuse an already connected, explic
 
 Task-owned background processes are observed through the native Hermes ProcessRegistry. While tracked work is active, bound graph reads explicitly defer to exact source or a later retry; after completion, a single native refresh restores the graph. External/untracked writers and other owners sharing a checkout remain outside this guarantee. These changes do not modify the standalone original Harbor B treatment or establish production isolation. See the [warm refresh profile and evidence](../reviews/2026-12-07-cbm-warm-refresh-transport.md).
 
+### External edits and release-candidate qualification
+
+The v0.12.1 coverage result `metadata_match` compares size and mtime only, not bytes. Never use it to skip the existing turn-boundary refresh. Native path/alias selectors that may refer to the bound project receive the same dirty-state synchronization as its exact project ID; no selector rewriting. The next-turn refresh remains the synchronization boundary for completed external changes; arbitrary external edits during a turn are not covered by the tracked-tool repair. Native paging continues to use upstream snapshot semantics. The v0.12.2 release candidate has content-based per-path coverage but is not a graph publication barrier. It did not improve warm refresh in the controlled comparison; keep the current stable pin. See [stable versus RC and external edits](../reviews/2026-12-07-cbm-release-candidate-refresh.md).
+
 Use the upstream skill as guidance, not a second query planner. For managed SDLC, select only discovery operations that answer the current question:
 
 | Stage | Useful native discovery when relevant |

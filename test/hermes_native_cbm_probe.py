@@ -1057,6 +1057,20 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
     def turn(agent, user_message, conversation_history=None, stream_callback=None,
              task_id=None, **kwargs):
+        if user_message == "Check external edit at next turn.":
+            checkout = next(path for task, path, _ in cases if task == task_id)
+            project = by_path[checkout.resolve()]
+            for symbol, expected in ((agent.external_marker, True), (agent.previous_marker, False)):
+                envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+                    {"project": project, "name_pattern": "^" + symbol + "$",
+                     "label": "Function", "format": "json"},
+                    task_id=task_id, session_id=agent.session_id))
+                assert "error" not in envelope, envelope
+                payload = envelope.get("result")
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                assert complete_graph_symbol_present(payload, symbol) is expected, payload
+            return "external edit graph current"
         client = auxiliary_client.CodexAuxiliaryClient(SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
         before = auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
         # Model only the upstream session transition (conversation_compression.py).
@@ -1199,7 +1213,23 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         try:
             agent = SimpleNamespace(session_id=task + "-session", model="fixture",
                                     is_subagent=child, _subagent_id=task if child else None)
-            return conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+            result = conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+            # Out-of-band write AFTER the first turn ended; preserve size and
+            # mtime so metadata-only coverage cannot certify the graph.
+            source_file = checkout / "fixture.py"
+            previous = ("runtime_base" if task == "root-runtime" else task.replace("-", "_")) + "_fresh_explicit_background_alias"
+            external = previous[:-1] + "X"
+            before = source_file.stat()
+            text = source_file.read_text()
+            assert previous in text and len(previous) == len(external)
+            source_file.write_text(text.replace(previous, external))
+            os.utime(source_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = source_file.stat()
+            assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+            agent.previous_marker, agent.external_marker = previous, external
+            assert conversation_loop.run_conversation(agent, "Check external edit at next turn.",
+                task_id=task) == "external edit graph current"
+            return result
         finally:
             clear_session_cwd(task)
 
@@ -1221,9 +1251,9 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert 'graph project="' + project + '"' in context, (task, context)
     for task, checkout, _ in cases:
         project = by_path[checkout.resolve()]
-        # Turn boundary, first edit, completed background edit and path-selected edit.
-        # The explicit native index must not be duplicated.
-        assert connected_refreshes.count((task, project)) == 4, connected_refreshes
+        # Two turn boundaries, first edit, completed background edit and
+        # path-selected edit. The explicit native index is not duplicated.
+        assert connected_refreshes.count((task, project)) == 5, connected_refreshes
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
                       "native_connected_refresh_reuse": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
@@ -1231,6 +1261,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
                       "native_explicit_index_reuse": "PASS",
                       "native_tracked_background_freshness": "PASS",
                       "native_project_path_freshness": "PASS",
+                      "native_external_edit_next_turn": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
     shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted
