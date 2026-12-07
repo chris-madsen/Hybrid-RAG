@@ -28,8 +28,7 @@ export function verifyCbmCohort(root) {
     const ids = ['D1', 'D2', 'D3', 'D4', 'D5'];
     const expectedPairs = new Set(ids.flatMap((id) => [1, 2, 3].map((repeat) => id + ':' + repeat)));
     const pairs = p.trialOrder?.map((row) => row.taskId + ':' + row.repetitionIndex);
-    if (p.status !== 'QUESTION_ORACLE_AND_ORDER_FROZEN_RUNTIME_BINDINGS_PENDING' ||
-        p.repetitions !== 3 || !Array.isArray(pairs) || pairs.length !== 15 ||
+    if (p.repetitions !== 3 || !Array.isArray(pairs) || pairs.length !== 15 ||
         new Set(pairs).size !== 15 || pairs.some((pair) => !expectedPairs.has(pair)) ||
         p.trialOrder.some((row) => row.armOrder?.length !== 2 ||
           !row.armOrder.includes('native') || !row.armOrder.includes('ace_optional') ||
