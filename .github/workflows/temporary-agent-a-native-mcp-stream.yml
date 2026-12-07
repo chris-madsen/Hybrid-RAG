@@ -12,9 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 0499c01c3d144314e74f9ddb0a323728e3e69428
+          ref: e1af4fbd7533dafb4d6e45f2b5c18b5d7c9c2578
           persist-credentials: false
-      - name: Run exact-head native MCP stream regression in isolated Python
+      - name: Run GREEN native MCP stream and architecture audit on exact fix head
         run: |
           set -euo pipefail
           python3 test/harbor_kubernetes_exec_proxy_test.py -v
+          node scripts/gateway-only-audit.mjs
+          node --test test/gateway-only-audit.test.mjs
