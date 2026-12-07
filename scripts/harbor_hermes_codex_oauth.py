@@ -458,7 +458,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
         _validate_pod(api, namespace, pod_name, uid)
         return {"api": api, "namespace": namespace, "pod": pod_name, "uid": uid}
 
-    def _openbao_session(self, task_uid: str) -> OpenBaoOAuthStoreSession:
+    def _openbao_session(self, task_uid: str, task_api: Any) -> OpenBaoOAuthStoreSession:
         from kubernetes import client as kube_client
         env = os.environ
         client = OpenBaoClient(
@@ -468,10 +468,20 @@ if (vision_provider != "openai-codex" or vision_base != expected
                     "/var/run/secrets/kubernetes.io/serviceaccount/token"),
             kv_path=env.get("ACE_HARBOR_OPENBAO_KV_PATH", "ace/local/harbor-hermes-oauth"),
         )
+        task_api_client = getattr(task_api, "api_client", None)
+        configuration = getattr(task_api_client, "configuration", None)
+        if configuration is None:
+            raise RuntimeError("Harbor task Kubernetes credentials are unavailable for the OAuth Lease")
+        # Harbor owns an isolated, authenticated ApiClient for its Kubernetes
+        # environment. Copy its Configuration into a second client so Lease
+        # heartbeats do not share the websocket exec transport that mutates
+        # Harbor's original ApiClient while a terminal command is running.
+        lease_api_client = kube_client.ApiClient(configuration=configuration)
+        lease_api = kube_client.CoordinationV1Api(api_client=lease_api_client)
         namespace = env.get("ACE_HARBOR_TRUSTED_NAMESPACE", "")
         runner_uid = env.get("POD_UID", "")
         lock = KubernetesLeaseLock(
-            kube_client.CoordinationV1Api(), namespace,
+            lease_api, namespace,
             identity=(runner_uid + ":" + task_uid) if runner_uid else None,
         )
         return OpenBaoOAuthStoreSession(client, lock, Path("/run/ace/hermes/auth.json"))
@@ -777,7 +787,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
         cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex",
                          "--toolsets", "terminal", "-q", instruction])
         try:
-            async with self._openbao_session(task["uid"]) as oauth:
+            async with self._openbao_session(task["uid"], task["api"]) as oauth:
                 try:
                     return_code, stdout, stderr = await self._run_hermes(cli_args, env, oauth)
                     self._last_hermes_stderr = stderr

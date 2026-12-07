@@ -40,6 +40,14 @@ class Lease:
     spec: Spec
 
 
+class FakeApiClient:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
 class FakeLeaseApi:
     def __init__(self):
         self.value = None
@@ -83,6 +91,13 @@ class HarborOAuthLeaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(api.value["metadata"]["name"], "ace-harbor-oauth-refresh")
         self.assertEqual(api.value["spec"]["holderIdentity"], "")
         self.assertIsNotNone(api.value)
+
+    async def test_closes_its_owned_api_client_after_release(self):
+        api = FakeLeaseApi()
+        api.api_client = FakeApiClient()
+        lock = KubernetesLeaseLock(api, "ace-harbor-trusted")
+        await lock.close()
+        self.assertTrue(api.api_client.closed)
 
     async def test_waits_until_an_existing_lease_expires(self):
         now = [datetime.now(timezone.utc)]

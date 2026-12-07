@@ -213,6 +213,15 @@ class KubernetesLeaseLock:
         finally:
             self._held = False
 
+    async def close(self) -> None:
+        """Close the per-session Kubernetes client after the Lease is released."""
+        if self._held:
+            raise RuntimeError("Cannot close a held Harbor OAuth Lease client")
+        api_client = getattr(self.api, "api_client", None)
+        close = getattr(api_client, "close", None)
+        if close is not None:
+            await asyncio.to_thread(close)
+
     async def __aenter__(self) -> "KubernetesLeaseLock":
         await self.acquire()
         await self.start_heartbeat()

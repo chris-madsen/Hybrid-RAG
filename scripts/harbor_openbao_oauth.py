@@ -292,6 +292,12 @@ class OpenBaoOAuthStoreSession:
                 await self.lease.release()
             except BaseException as error:
                 errors.append(error)
+        close_lease_client = getattr(self.lease, "close", None)
+        if close_lease_client is not None:
+            try:
+                await close_lease_client()
+            except BaseException as error:
+                errors.append(error)
         self._entered = False
         if errors:
             raise OpenBaoError("OpenBao Hermes OAuth transaction cleanup failed") from None

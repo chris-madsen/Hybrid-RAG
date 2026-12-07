@@ -146,11 +146,13 @@ class FakeOAuthLock:
     def __init__(self):
         self.lost = asyncio.Event()
         self.released = False
+        self.closed = False
     async def acquire(self): pass
     async def start_heartbeat(self): pass
     def assert_held(self):
         if self.lost.is_set(): raise RuntimeError("lease lost")
     async def release(self): self.released = True
+    async def close(self): self.closed = True
 
 class FakeOAuthClient:
     def __init__(self, raw):
@@ -184,6 +186,7 @@ class OpenBaoOAuthStoreSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.writes, [("fixture-openbao-token", 7, updated)])
             self.assertEqual(client.revoked, ["fixture-openbao-token"])
             self.assertTrue(lease.released)
+            self.assertTrue(lease.closed)
             self.assertFalse(auth_path.exists())
 
     async def test_lease_loss_fails_closed_and_still_revokes_and_removes_auth(self):

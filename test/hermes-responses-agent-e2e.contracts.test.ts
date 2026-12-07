@@ -113,6 +113,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
 import tempfile
@@ -198,6 +199,53 @@ sys.modules[context.__name__] = context
 spec = importlib.util.spec_from_file_location("c07_harbor_adapter", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+
+# Build a separate CoordinationV1Api client from Harbor's task client
+# configuration; the default Kubernetes SDK client is not initialized here.
+source_configuration = object()
+source_api_client = types.SimpleNamespace(configuration=source_configuration)
+source_core_api = types.SimpleNamespace(api_client=source_api_client)
+created_clients = []
+class FixtureApiClient:
+    def __init__(self, configuration):
+        self.configuration = configuration
+        created_clients.append(self)
+class FixtureCoordinationApi:
+    def __init__(self, api_client):
+        self.api_client = api_client
+fixture_kubernetes = types.ModuleType("kubernetes")
+fixture_kubernetes.client = types.SimpleNamespace(
+    ApiClient=FixtureApiClient, CoordinationV1Api=FixtureCoordinationApi)
+previous_kubernetes = sys.modules.get("kubernetes")
+openbao_env_names = (
+    "ACE_HARBOR_OPENBAO_ADDR", "ACE_HARBOR_OPENBAO_ROLE",
+    "ACE_HARBOR_TRUSTED_NAMESPACE",
+)
+previous_openbao_env = {name: os.environ.get(name) for name in openbao_env_names}
+os.environ.update({
+    "ACE_HARBOR_OPENBAO_ADDR": "http://127.0.0.1:8200",
+    "ACE_HARBOR_OPENBAO_ROLE": "ace-harbor-hermes-oauth",
+    "ACE_HARBOR_TRUSTED_NAMESPACE": "ace-harbor-trusted",
+})
+sys.modules["kubernetes"] = fixture_kubernetes
+try:
+    oauth_session = module.HermesCodexOAuth()._openbao_session(
+        "01234567-89ab-cdef-0123-456789abcdef", source_core_api)
+finally:
+    for name, value in previous_openbao_env.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    if previous_kubernetes is None:
+        del sys.modules["kubernetes"]
+    else:
+        sys.modules["kubernetes"] = previous_kubernetes
+assert len(created_clients) == 1
+assert created_clients[0] is not source_api_client
+assert created_clients[0].configuration is source_configuration
+assert oauth_session.lease.api.api_client is created_clients[0]
+
 assert module.HermesCodexOAuth.capabilities.reasoning_effort is True, (
     "Harbor must recognize reasoning_effort as a supported Hermes option"
 )
@@ -650,9 +698,10 @@ async def exercise_run(failure, arm=None, resume=False):
     runner._build_config_yaml = lambda *args: "{}"
     events = []
     runner._task_identity = lambda environment: None
+    task_api = object()
     async def task_identity(environment):
         events.append("identity")
-        return {"namespace": "ace-harbor-task-fixture", "pod": "harbor-task-fixture", "uid": "01234567-89ab-cdef-0123-456789abcdef", "api": object()}
+        return {"namespace": "ace-harbor-task-fixture", "pod": "harbor-task-fixture", "uid": "01234567-89ab-cdef-0123-456789abcdef", "api": task_api}
     runner._task_identity = task_identity
     def prepare(config, *, resume):
         events.append("profile")
@@ -675,7 +724,11 @@ async def exercise_run(failure, arm=None, resume=False):
         async def __aexit__(self, *_):
             events.append("oauth-exit")
         def assert_healthy(self): events.append("oauth-healthy")
-    runner._openbao_session = lambda uid: OAuth()
+    def openbao_session(uid, api):
+        assert uid == "01234567-89ab-cdef-0123-456789abcdef"
+        assert api is task_api, "OAuth Lease must use the Harbor task environment authenticated client"
+        return OAuth()
+    runner._openbao_session = openbao_session
     async def run_hermes(args, env, oauth):
         assert "--toolsets" in args and args[args.index("--toolsets") + 1] == "terminal"
         assert "--resume" in args if resume else True
