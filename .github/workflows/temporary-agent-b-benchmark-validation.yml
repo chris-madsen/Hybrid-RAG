@@ -1,0 +1,52 @@
+name: Temporary Agent B benchmark validation
+on:
+  push:
+    branches:
+      - codex/agent-b-temporary-benchmark-validation
+permissions:
+  contents: read
+jobs:
+  frozen-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 022198a580895e6ff8b18b29049a46c4cf76c417
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Verify raw input digests and exact existing pair order
+        run: python -B test/freeze_swebench_harbor_tasks_test.py -v
+  usage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: c04066754b53ecf4951e7ef5622708ce157760f8
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install existing locked test dependencies
+        run: npm ci --ignore-scripts
+      - name: Reproduce actual zero-token report validation RED
+        run: |
+          set -eu
+          git switch --detach 101c1c3dc525f9ca82ae45893088dd78747f3ae4
+          set +e
+          node --import tsx --test --test-name-pattern='observed zero tokens' test/feedback-loop-experiment.contracts.test.ts > "$RUNNER_TEMP/usage-red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/usage-red.log"
+          test "$rc" -ne 0
+          grep -F 'an observed zero-token failed attempt must survive serialization and report validation' "$RUNNER_TEMP/usage-red.log"
+          git switch --detach c04066754b53ecf4951e7ef5622708ce157760f8
+      - name: Verify GREEN usage and existing paired job contracts
+        run: |
+          node --import tsx --test --test-name-pattern='observed zero tokens|observed accepted-task economics|feedback report validator|feedback Harbor identity|paired native CBM jobs differ|failed paired tasks|missing usage|failed trial evidence' test/feedback-loop-experiment.contracts.test.ts
+          node --import tsx --test test/harbor-evaluation-policy.contracts.test.ts
