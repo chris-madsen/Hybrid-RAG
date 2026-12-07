@@ -54,6 +54,14 @@ const manifest: FeedbackTaskManifest = {
   holdout: [],
 };
 
+const twoRepeats: FeedbackTaskManifest = {
+  ...manifest, repetitions: 2,
+  tasks: [
+    { ...manifest.tasks[0]!, baseTaskId: 'task-1', repetitionIndex: 1 },
+    { ...manifest.tasks[0]!, id: 'task-2', baseTaskId: 'task-1', repetitionIndex: 2 },
+  ],
+};
+
 const observation = (
   arm: FeedbackTrialObservation['arm'],
   overrides: Partial<FeedbackTrialObservation> = {},
@@ -219,13 +227,9 @@ test('the same request ID may appear in several evidence channels of one trial, 
     assert.equal(joined.value.rows[0]?.aceCorrelation, 'UNKNOWN',
       'cross-channel identity overlap is not signed proof of delivery');
   }
-  const twoTasks = {
-    ...manifest, tasks: [...manifest.tasks, {
-      id: 'task-2', sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d'),
-    }],
-  };
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
   const repeated = reconcileFeedbackTrials({
-    taskManifest: twoTasks,
+    taskManifest: twoRepeats,
     native: [observation('native'), observation('native', { taskId: 'task-2', trialId: 'native-trial-2' })],
     ace: [
       observation('ace_optional'),
@@ -234,6 +238,7 @@ test('the same request ID may appear in several evidence channels of one trial, 
     ],
   });
   assert.equal(repeated._tag, 'Err', 'request identity replay across trials must fail closed');
+  if (repeated._tag === 'Err') assert.match(repeated.error.message, /request IDs/u);
 });
 
 test('physical attempt replay across trials and arms is rejected across evidence channels', () => {
@@ -254,9 +259,10 @@ test('physical attempt replay across trials and arms is rejected across evidence
     gatewayProjectionRequestIds: [requestB], finalWireAttemptBindings: [finalWireCandidate(requestB)],
   }));
   assert.equal(crossChannel._tag, 'Err', 'stream and final-wire identity replay across arms must fail closed');
-  const twoTasks = { ...manifest, tasks: [...manifest.tasks, { ...manifest.tasks[0]!, id: 'task-2' }] };
+  if (crossChannel._tag === 'Err') assert.match(crossChannel.error.message, /attempt IDs/u);
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
   const sameArm = reconcileFeedbackTrials({
-    taskManifest: twoTasks,
+    taskManifest: twoRepeats,
     native: [native, { ...native, taskId: 'task-2', trialId: 'native-trial-2',
       nativeAdmissionRequestIds: [requestB], nativeResponsesStreamReceipts: [streamReceipt(requestB)] }],
     ace: [observation('ace_optional'), observation('ace_optional', {
