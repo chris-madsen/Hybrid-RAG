@@ -122,7 +122,7 @@ class SweBenchFreezeIdentityTests(unittest.TestCase):
         new_oracle = json.loads(oracle_bytes)
         self.assertEqual(hashlib.sha256(oracle_bytes).hexdigest(), updated["oracle"]["sha256"])
         self.assertEqual(
-            hashlib.sha1(f"blob {len(oracle_bytes)}\\0".encode().replace(b"\\0", b"\\x00") + oracle_bytes).hexdigest(),
+            hashlib.sha1(f"blob {len(oracle_bytes)}\0".encode() + oracle_bytes).hexdigest(),
             updated["oracle"]["gitBlobSha1"],
         )
         self.assertEqual(updated["supersedes"], "benchmarks/cbm-savings/native-d1-d5-preregistration.json")
