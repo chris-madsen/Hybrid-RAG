@@ -213,6 +213,26 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     return receipt
 
 
+def launch_bound_chat(binary_path: str, workspace_root: str, project: str, cli_args: list[str]) -> None:
+    """Enter the unchanged native CLI with the existing graph barrier installed."""
+    import runpy
+    bootstrap = _load_native_bootstrap()
+    binary = bootstrap.verify_binary(Path(binary_path))
+    root = Path(workspace_root).resolve(strict=True)
+    storage = {name: os.environ[name] for name in
+               ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")}
+    if storage["CBM_ALLOWED_ROOT"] != str(root):
+        raise RuntimeError("Harbor native workspace binding changed")
+    bootstrap.verify_native_storage(Path(os.environ["HERMES_HOME"]), root,
+                                    Path(storage["CBM_CACHE_DIR"]), Path(storage["CBM_RUNTIME_DIR"]))
+    bootstrap.verify_native_profile_binding(binary, root, storage)
+    bootstrap.bind_harbor_turn_freshness(binary, root, project)
+    # Pass the prompt as one argv element, never as interpolated Python/shell
+    # source. Keep the upstream CLI, quiet session footer and exit semantics.
+    sys.argv = ["hermes", *cli_args, "-q", os.environ["HARBOR_INSTRUCTION"]]
+    runpy.run_module("hermes_cli.main", run_name="__main__", alter_sys=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
