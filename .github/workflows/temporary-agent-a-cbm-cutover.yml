@@ -37,6 +37,7 @@ jobs:
           test "$("$candidate" --version)" = "codebase-memory-mcp 0.12.1"
           mkdir -p "$RUNNER_TEMP/cbm-ranked-candidate"
           cp "$candidate" "$RUNNER_TEMP/cbm-ranked-candidate/codebase-memory-mcp"
+          cp .cache/cbm-experiment/LICENSE "$RUNNER_TEMP/cbm-ranked-candidate/LICENSE"
           chmod 0555 "$RUNNER_TEMP/cbm-ranked-candidate/codebase-memory-mcp"
           (cd "$RUNNER_TEMP/cbm-ranked-candidate" && sha256sum codebase-memory-mcp > candidate.sha256 && sha256sum -c candidate.sha256)
           printf '%s\n' '{"kind":"research-only CBM Linux amd64 executable","source":"DeusData/codebase-memory-mcp@a7158ac2f48ca646b4527341b76f930f2aeff87e","patch":"chris-madsen/Hybrid-RAG@1f30f380876aa7d57a296b8c33fa6bfd9a11d7f6","sha256":"941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3","bytes":303320320,"productionPinChanged":false,"liveProviderQualified":false}' > "$RUNNER_TEMP/cbm-ranked-candidate/manifest.json"
