@@ -141,7 +141,12 @@ temporary="$(mktemp -d "${TMPDIR:-/tmp}/ace-flux-bootstrap.XXXXXX")"
 trap 'rm -rf -- "$temporary"; rm -f -- "$bao_status_file"' EXIT
 chmod 700 "$temporary"
 flux install --export --namespace=flux-system >"$temporary/flux-components.yaml"
+"$repository_root/scripts/apply-source-controller-memory-policy.sh" \
+  "$temporary/flux-components.yaml"
 kubectl --kubeconfig "$kubeconfig" apply -f "$temporary/flux-components.yaml"
+kubectl --kubeconfig "$kubeconfig" apply --server-side \
+  --field-manager=kustomize-controller --force-conflicts \
+  -f "$cluster_dir/source-controller-memory.yaml"
 kubectl --kubeconfig "$kubeconfig" wait --namespace flux-system --for=condition=Available \
   deployment/source-controller deployment/kustomize-controller deployment/helm-controller deployment/notification-controller \
   --timeout=5m
@@ -173,6 +178,8 @@ kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
   --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/ace-local-secrets --timeout=10m
 kubectl --kubeconfig "$kubeconfig" --namespace flux-system wait \
   --for=condition=Ready kustomizations.kustomize.toolkit.fluxcd.io/ace-local-apps --timeout=15m
+KUBECONFIG="$kubeconfig" \
+  "$repository_root/scripts/cleanup-legacy-flux-chart-gitrepositories.sh"
 
 flux --version
 flux get kustomizations --namespace flux-system

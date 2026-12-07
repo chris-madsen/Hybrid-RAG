@@ -235,10 +235,11 @@ jobs:
       - name: Bootstrap pinned Nix for native CBM
         run: bash scripts/bootstrap-local-nix.sh
       - name: Render Flux target manifests without applying them to a cluster
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh
+          nix develop .#default --no-write-lock-file --command bash test/flux-obsolete-source-cleanup.sh
       - name: Install pinned native Codebase Memory code-intelligence provider
         run: |
           set -euo pipefail

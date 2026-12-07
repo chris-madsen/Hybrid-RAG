@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.9; ACE-AD-001 v1.10; 2026-12-06. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.10; ACE-AD-001 v1.11; 2026-12-07. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -77,6 +77,17 @@ existing ACE-owned Helm releases after verifying release identities. The
 imperative local Helm manager refuses those releases after the Flux ownership
 marker is present. Existing PVC retention remains required.
 
+The source-controller memory request/limit and Go heap target are declared in
+the local Flux source and applied by host bootstrap so the controller has a
+bounded recovery budget from first install onward. During adoption bootstrap applies the memory policy to the generated Flux
+export before installation and transfers the full source-controller Deployment
+to Flux's server-side field manager. Bootstrap removes the two
+known legacy chart GitRepositories only after their OCI replacements are Ready,
+all HelmRelease references and object identities pass explicit checks, and a
+UID/resourceVersion deletion precondition is captured. Root reconciliation
+stays `prune: false`; no unrelated inventory is eligible for cleanup. A 24-hour
+live OOM-free observation remains a separate operational acceptance check.
+
 Nix installs OpenBao outside k3s so the secret authority is available before
 the workloads it configures. A random static seal key is held as a systemd
 host-encrypted credential; ordinary start requires no password. OpenBao data
@@ -145,8 +156,8 @@ manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-06A v1.6 | Deployment topology and ownership | MK-07 |
-| VC-06B v1.6 | Operational verification matrix | MK-08 |
+| VC-06A v1.7 | Deployment topology and ownership | MK-07 |
+| VC-06B v1.7 | Operational verification matrix | MK-08 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction
 and analysis methods, and interpretation legends. Linked historical source
