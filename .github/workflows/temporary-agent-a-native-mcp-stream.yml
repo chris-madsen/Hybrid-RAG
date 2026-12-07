@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: e1af4fbd7533dafb4d6e45f2b5c18b5d7c9c2578
+          ref: 11dac6cd66a414d59bf4835110f208e6c37a9b05
           persist-credentials: false
       - name: Run GREEN native MCP stream and architecture audit on exact fix head
         run: |
