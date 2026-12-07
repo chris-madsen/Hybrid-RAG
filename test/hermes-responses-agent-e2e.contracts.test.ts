@@ -441,7 +441,8 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
         "codex_responses_native": False,
         "codex_app_server_auto": "off",
     }
-assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
+assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+                                         "HERMES_CODEX_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
         configure(json.dumps({"delegation": delegation, "model": {"default": "openai-codex/gpt-6-luna"}}), "high", False, endpoint)
@@ -502,6 +503,65 @@ asyncio.run(agent.install(None))
 assert install_state["upstream_install"] == 1
 assert install_state["version_probes"] == 2
 
+# Execute the actual read-only route verification program with deterministic
+# native API boundary doubles. The pinned upstream functions are inspected
+# separately; this is not a real provider or credential-resolution test.
+async def exercise_native_gateway_guard():
+    import os
+    import copy
+    runner = module.HermesCodexOAuth()
+    expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
+                       "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"}}
+    effective = copy.deepcopy(expected_config)
+    profile_env = {}
+    native_route = endpoint
+    def stub(name, **values):
+        target = types.ModuleType(name)
+        target.__dict__.update(values)
+        return target
+    modules = {
+        "agent": stub("agent"),
+        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route),
+        "hermes_cli": stub("hermes_cli"),
+        "hermes_cli.auth_codex": stub("hermes_cli.auth_codex", _codex_base_url=lambda: native_route,
+                                      _codex_pool_route_base_url=lambda base: native_route),
+        "hermes_cli.config": stub("hermes_cli.config", load_config_readonly=lambda: effective,
+                                  load_env=lambda: profile_env),
+        "hermes_cli.fallback_config": stub("hermes_cli.fallback_config", get_fallback_chain=lambda cfg: cfg.get("fallback_providers", [])),
+        "hermes_cli.runtime_provider": stub("hermes_cli.runtime_provider",
+            _pool_entry_mode_and_url=lambda *args: ("codex_responses", native_route)),
+    }
+    async def resolve(environment, env, program, args):
+        return program
+    async def execute(environment, command, env, **kwargs):
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, env):
+            exec(command, {})
+    runner._native_runtime_program = resolve
+    runner.exec_as_agent = execute
+    env = gateway_environment(endpoint)
+    await runner._verify_native_gateway_profile(None, env)
+    for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary"):
+        effective = copy.deepcopy(expected_config)
+        profile_env = {}
+        native_route = endpoint
+        if drift == "model endpoint":
+            effective["model"]["base_url"] = "https://chatgpt.com/backend-api/codex"
+        elif drift == "profile override":
+            profile_env["HERMES_CODEX_BASE_URL"] = "https://chatgpt.com/backend-api/codex"
+        elif drift == "native route":
+            native_route = "https://chatgpt.com/backend-api/codex"
+        elif drift == "fallback":
+            effective["fallback_providers"] = [{"provider": "openrouter", "model": "fixture"}]
+        else:
+            effective["auxiliary"] = {"compression": {"provider": "openrouter"}}
+        try:
+            await runner._verify_native_gateway_profile(None, env)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Gateway drift accepted: " + drift)
+asyncio.run(exercise_native_gateway_guard())
+
 # Exercise the real run lifecycle, including partial credential upload failure.
 async def exercise_run(failure, arm=None, resume=False):
     runner = module.HermesCodexOAuth()
@@ -554,7 +614,13 @@ async def exercise_run(failure, arm=None, resume=False):
         if arm and arm["enabled"]:
             events.append("activate")
         return env
+    async def verify_gateway(environment, env):
+        assert env["HERMES_CODEX_BASE_URL"] == endpoint
+        events.append("route")
+        if failure == "route":
+            raise RuntimeError("profile route drift")
     runner._activate_native_cbm = activate
+    runner._verify_native_gateway_profile = verify_gateway
     runner._stage_hermes_auth = stage
     runner._export_session = export
     runner._sync_hermes_auth = sync
@@ -567,15 +633,17 @@ async def exercise_run(failure, arm=None, resume=False):
         assert failure is None
     expected = {
         "config": ["config"],
-        "stage": ["config", "stage", "cleanup"],
-    }.get(failure, ["config", "stage", "run", "export", "sync", "cleanup"])
+        "route": ["config", "route"],
+        "stage": ["config", "route", "stage", "cleanup"],
+    }.get(failure, ["config", "route", "stage", "run", "export", "sync", "cleanup"])
     if arm and arm["enabled"] and failure != "config":
         expected.insert(1, "activate")
-        expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
+        if failure != "route":
+            expected.insert(expected.index("cleanup") if failure == "stage" else expected.index("export"), "diagnostics")
     assert events == expected, (failure, arm, events)
 
 for arm in (None, {"enabled": False}, valid_cbm):
-    for failure in ("config", "stage", "run", "export", "sync", None):
+    for failure in ("config", "route", "stage", "run", "export", "sync", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
 

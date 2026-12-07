@@ -127,8 +127,11 @@ class HermesCodexOAuth(Hermes):
 
     @staticmethod
     def _agent_gateway_environment(gateway_endpoint: str) -> dict[str, str]:
-        """Expose the agent-neutral Gateway endpoint to the Hermes workspace plugin."""
-        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint}
+        """Bind both native main and auxiliary Codex routes to the Gateway."""
+        # The singleton auxiliary credential path does not consult model.base_url;
+        # the pinned Hermes provider-wide override also wins over pooled row URLs.
+        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint,
+                "HERMES_CODEX_BASE_URL": gateway_endpoint}
 
     async def install(self, environment: BaseEnvironment) -> None:
         """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
@@ -277,6 +280,55 @@ class HermesCodexOAuth(Hermes):
         if not argv[3].endswith(entry):
             raise RuntimeError("Unrecognized pinned Hermes runtime entry")
         return shlex.join([*argv[:3], argv[3][:-len(entry)] + program, *args])
+
+    async def _verify_native_gateway_profile(
+        self, environment: BaseEnvironment, env: dict[str, str],
+    ) -> None:
+        """Check effective native routing without resolving or transmitting OAuth."""
+        program = """
+import os
+from agent.auxiliary_client import _codex_base_url_override
+from hermes_cli.auth_codex import _codex_base_url, _codex_pool_route_base_url
+from hermes_cli.config import load_config_readonly, load_env
+from hermes_cli.fallback_config import get_fallback_chain
+from hermes_cli.runtime_provider import _pool_entry_mode_and_url
+expected = os.environ["ACE_AGENT_GATEWAY_BASE_URL"]
+config = load_config_readonly()
+model = config.get("model")
+compression = config.get("compression", {})
+delegation = config.get("delegation", {})
+if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
+        or model.get("base_url") != expected
+        or model.get("openai_runtime") == "codex_app_server"
+        or compression.get("codex_responses_native") is not False
+        or compression.get("codex_app_server_auto") != "off"
+        or delegation.get("worktree_isolation") or get_fallback_chain(config)):
+    raise RuntimeError("Hermes Gateway profile binding changed")
+profile_env = load_env()
+if profile_env.get("HERMES_CODEX_BASE_URL", expected) != expected:
+    raise RuntimeError("Hermes Gateway profile override changed")
+# No credential selection, token refresh, provider call or model request.
+# Exercise the exact native routing decisions for singleton and pooled OAuth,
+# including a credential row that would otherwise point away from the Gateway.
+row_base = "https://chatgpt.com/backend-api/codex"
+mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
+if (mode != "codex_responses" or pool_base != expected
+        or _codex_pool_route_base_url(row_base) != expected
+        or _codex_base_url() != expected or _codex_base_url_override() != expected):
+    raise RuntimeError("Hermes native Gateway routing does not match the pin")
+auxiliary = config.get("auxiliary") or {}
+if not isinstance(auxiliary, dict):
+    raise RuntimeError("Hermes auxiliary route configuration is invalid")
+for task in auxiliary.values():
+    if not isinstance(task, dict):
+        continue
+    if (task.get("provider") not in (None, "", "auto", "openai-codex")
+            or task.get("base_url") not in (None, "", expected)
+            or task.get("api_key") or task.get("fallback_chain")):
+        raise RuntimeError("Hermes auxiliary route binding changed")
+"""
+        command = await self._native_runtime_program(environment, env, program, [])
+        await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
 
     async def _activate_native_cbm(
         self, environment: BaseEnvironment, agent_environment: dict[str, str],
@@ -541,6 +593,7 @@ class HermesCodexOAuth(Hermes):
         skills_command = self._build_register_skills_command()
         if skills_command:
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
+        await self._verify_native_gateway_profile(environment, env)
 
         cli_parts = ['export PATH="$HOME/.local/bin:$PATH"', "hermes --yolo chat"]
         if self._resume:
