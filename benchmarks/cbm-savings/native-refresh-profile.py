@@ -201,6 +201,16 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
             assert result["project"]==project and result["status"]=="indexed",result
             warm_nodes,warm_edges,_=snapshot(cache)
             cold_nodes,cold_edges,_=snapshot(cold_cache)
+            # The independent cold graph is also a positive reference oracle:
+            # equal graphs that both omit the intended edge are not a useful
+            # qualification of the newly-resolvable-reference fixture.
+            if kind in {"add_definition", "remove_definition"}:
+                def has_late_call(edges):
+                    return any(row[0].endswith("aceCostLateCaller")
+                               and row[3].endswith("aceCostLateDefinition")
+                               and row[6] == "CALLS" for row in edges)
+                assert has_late_call(cold_edges) == (kind == "add_definition"), (
+                    "Independent cold graph did not exercise the intended late CALLS edge", kind)
             added_n=warm_nodes-cold_nodes
             removed_n=cold_nodes-warm_nodes
             added_e=warm_edges-cold_edges
