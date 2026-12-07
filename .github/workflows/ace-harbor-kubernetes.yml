@@ -1,8 +1,8 @@
 name: Harbor native k3s candidate acceptance
 on:
-  schedule:
-    - cron: "47 1 * * *"
-  workflow_dispatch:
+  push:
+    branches:
+      - agent-c/temporary-native-e2e-20261207
 
 permissions:
   contents: read
@@ -18,11 +18,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [helm, helm-rootless-builder]
+        mode: [helm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: faf3797e048668e6ff4c78d06a3e11334b3853ad
       - name: Stop Docker before Kubernetes acceptance
         run: |
           sudo systemctl stop docker.service docker.socket

@@ -1,9 +1,9 @@
 name: Hermes actual task runtime probe
 
 on:
-  schedule:
-    - cron: "47 0 * * *"
-  workflow_dispatch:
+  push:
+    branches:
+      - agent-c/temporary-native-e2e-20261207
 
 permissions:
   contents: read
@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: faf3797e048668e6ff4c78d06a3e11334b3853ad
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
