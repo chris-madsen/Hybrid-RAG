@@ -31,12 +31,14 @@ parser.add_argument("--doc-candidates", action="store_true",
                     help="compare native document candidate rows")
 parser.add_argument("--migration-from-released", type=Path,
                     help="first reproduce damage with the exact released binary, then migrate")
+parser.add_argument("--ranked-search", action="store_true",
+                    help="compare native BM25 and vector search pages, including rank/score")
 parser.add_argument("--repetitions", type=int, default=3, choices=(1, 2, 3))
 args = parser.parse_args()
 if bool(args.experimental_sha256) != (args.expect_full_on_change or args.expect_semantic_repair):
     parser.error("experimental binary and explicit candidate route expectation must be paired")
-if args.doc_candidates and not args.semantic_artifacts:
-    parser.error("document candidates require semantic-artifact qualification")
+if (args.doc_candidates or args.ranked_search) and not args.semantic_artifacts:
+    parser.error("document candidates and ranked search require semantic-artifact qualification")
 if args.experimental_sha256 and not args.semantic_artifacts:
     parser.error("experimental qualification requires semantic artifacts")
 if args.migration_from_released and not args.experimental_sha256:
@@ -224,6 +226,31 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         return nodes,edges,refs,artifacts
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
+    def ranked_search(invoke):
+        symbol = marker.read_text().split("function ", 1)[1].split("(", 1)[0]
+        queries = [
+            ("bm25_symbol", {"query": symbol, "label": "Function", "limit": 20}, False, True),
+            ("semantic_symbol", {"semantic_query": [symbol], "semantic_limit": 20}, True, True),
+            ("bm25_workspace", {"query": "workspace", "label": "Function", "limit": 20}, False, False),
+            ("semantic_workspace_refresh", {"semantic_query": ["workspace", "refresh"],
+                                            "semantic_limit": 20}, True, False),
+        ]
+        pages = {}
+        for name, query, semantic, positive in queries:
+            result = invoke("search_graph", {"project": project, "format": "json", **query})
+            assert not result.get("error") and not result.get("isError"), (name, result)
+            table = result["semantic"] if semantic else result
+            expected = ["qn", "label", "file", "score"] if semantic else ["qn", "label", "file", "lines", "rank"]
+            assert table["cols"] == expected, (name, table["cols"])
+            assert result.get("truncation_reason") != "output_budget", (name, result)
+            assert result["returned"] == len(table["rows"]) and 0 < len(table["rows"]) <= 20, (name, result)
+            assert len({row[0] for row in table["rows"]}) == len(table["rows"]), (name, result)
+            if positive:
+                assert any(row[0].endswith("." + symbol) for row in table["rows"]), (name, symbol, result)
+            pages[name] = {"cols": table["cols"], "rows": table["rows"],
+                **{key: result[key] for key in ("total", "total_relation", "returned",
+                    "has_more", "next_offset", "truncated", "truncation_reason") if key in result}}
+        return pages
     def cold_oracle(kind, repetition, previous_cold=None):
         # Keep Unix-domain socket paths short even for the confirmation run.
         # Each oracle gets distinct directories; never recycle a live daemon.
@@ -242,6 +269,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             assert result["project"]==project and result["status"]=="indexed",result
             warm_nodes,warm_edges,_,warm_artifacts=snapshot(cache)
             cold_nodes,cold_edges,_,cold_artifacts=snapshot(cold_cache)
+            if args.ranked_search:
+                warm_artifacts["ranked_search"] = ranked_search(call)
+                cold_artifacts["ranked_search"] = ranked_search(
+                    lambda tool, arguments: json.loads(cold_call(
+                        [binary, "cli", "--quiet", tool], json.dumps(arguments).encode()).stdout))
             # The independent cold graph is also a positive reference oracle:
             # equal graphs that both omit the intended edge are not a useful
             # qualification of the newly-resolvable-reference fixture.
@@ -307,6 +339,14 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                     report["doc_link_candidates"] = {"warm_rows": sum(w.values()),
                         "cold_rows": sum(c.values()), "warm_only_rows": sum((w-c).values()),
                         "cold_only_rows": sum((c-w).values()), "equal": w == c}
+                if args.ranked_search:
+                    for name, warm_page in warm_artifacts["ranked_search"].items():
+                        cold_page = cold_artifacts["ranked_search"][name]
+                        report[name] = {"warm_rows": len(warm_page["rows"]),
+                            "cold_rows": len(cold_page["rows"]), "equal": warm_page == cold_page}
+                        if warm_page != cold_page:
+                            report[name]["warm_page"] = warm_page
+                            report[name]["cold_page"] = cold_page
                 result["semantic_artifacts"] = report
                 result["semantic_equivalence"] = all(row["equal"] for row in report.values())
             if previous_cold is not None:
@@ -427,6 +467,7 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             "semantic_artifacts_required":args.semantic_artifacts,
             "experimental_candidate":bool(args.experimental_sha256),
             "document_candidates_required":args.doc_candidates,
+            "ranked_search_required":args.ranked_search,
             "expected_semantic_repair":args.expect_semantic_repair,
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,
