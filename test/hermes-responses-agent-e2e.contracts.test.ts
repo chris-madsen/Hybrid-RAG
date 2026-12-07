@@ -391,17 +391,31 @@ with tempfile.TemporaryDirectory() as temporary:
     effective = copy.deepcopy(original_config)
     config_module = types.ModuleType("hermes_cli.config")
     config_module.load_config_readonly = lambda: effective
+    constants_module = types.ModuleType("hermes_constants")
+    constants_module.get_hermes_home = lambda: profile
+    skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("fixture skill")
+    consent = {("pre_llm_call", original_config["hooks"]["pre_llm_call"][0]["command"])}
+    hooks_module = types.ModuleType("agent.shell_hooks")
+    hooks_module.allowlisted_pairs = lambda: consent
+    agent_module = types.ModuleType("agent")
+    agent_module.shell_hooks = hooks_module
     bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
         verify_profile=lambda path: path, refresh_workspace=refresh,
         verify_native_profile_binding=native_bootstrap.verify_native_profile_binding)
     with patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"),
-                                 "hermes_cli.config": config_module}), patch.object(
+                                 "hermes_cli.config": config_module,
+                                 "hermes_constants": constants_module,
+                                 "agent": agent_module,
+                                 "agent.shell_hooks": hooks_module}), patch.object(
             activation_module, "_load_native_bootstrap", return_value=bootstrap):
         assert activation_module._activate(args) == initial_receipt
         assert refresh_calls == [(binary, checkout, checkout, str(cache))]
         assert effective == original_config
         for change in ("missing server", "wrong cache", "missing hook", "disabled server",
-                       "wrong server args", "wrong hook type"):
+                       "wrong server args", "wrong hook type", "missing skill",
+                       "symlink skill", "revoked hook consent"):
             effective = copy.deepcopy(original_config)
             server = effective["mcp_servers"][native_id]
             if change == "missing server":
@@ -414,6 +428,13 @@ with tempfile.TemporaryDirectory() as temporary:
                 server["args"] = ["--version"]
             elif change == "wrong hook type":
                 effective["hooks"]["pre_llm_call"][0]["type"] = "invalid"
+            elif change == "missing skill":
+                skill.unlink()
+            elif change == "symlink skill":
+                skill.unlink()
+                skill.symlink_to(source_file)
+            elif change == "revoked hook consent":
+                consent.clear()
             else:
                 effective["hooks"]["pre_llm_call"].clear()
             try:
@@ -423,6 +444,11 @@ with tempfile.TemporaryDirectory() as temporary:
             else:
                 raise AssertionError("resume accepted changed native binding: " + change)
             assert len(refresh_calls) == 1, "invalid profile refreshed the index"
+            if change in ("missing skill", "symlink skill"):
+                skill.unlink(missing_ok=True)
+                skill.write_text("fixture skill")
+            if change == "revoked hook consent":
+                assert not consent, "resume silently re-approved the hook"
     assert refresh_calls == [(binary, checkout, checkout, str(cache))]
     assert receipt_path.read_bytes() == receipt_bytes
     assert source_file.read_text() == "def unsaved_symbol(): pass\n"
