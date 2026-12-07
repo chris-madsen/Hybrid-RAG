@@ -9,6 +9,7 @@ from typing import Any
 from integrations.hermes.harbor_task_terminal.transport import request_once
 
 SOCKET_ENV = "ACE_HARBOR_TASK_SOCKET"
+WORKSPACE_ENV = "ACE_HARBOR_TASK_WORKSPACE_ROOT"
 
 
 class HarborTaskEnvironment:
@@ -16,6 +17,7 @@ class HarborTaskEnvironment:
         self.cwd = cwd
         self.timeout = timeout
         self.socket_path = Path(os.environ.get(SOCKET_ENV, ""))
+        self.workspace_root = os.environ.get(WORKSPACE_ENV, "/workspace")
 
     def execute(
         self,
@@ -34,6 +36,7 @@ class HarborTaskEnvironment:
             {"version": 1, "command": command, "cwd": cwd or self.cwd,
              "timeoutSec": effective_timeout, "stdinData": stdin_data},
             timeout_seconds=effective_timeout + 10,
+            workspace_root=self.workspace_root,
         )
         self.cwd = cwd or self.cwd
         return {"output": result["stdout"] + result["stderr"], "exit_code": result["returnCode"]}
@@ -53,7 +56,7 @@ def register(ctx: Any) -> None:
 
         @property
         def default_cwd(self) -> str:
-            return "/workspace"
+            return os.environ.get(WORKSPACE_ENV, "/workspace")
 
         @property
         def strip_env_keys(self) -> frozenset[str]:
@@ -78,6 +81,7 @@ def register(ctx: Any) -> None:
             container_config: dict[str, Any] | None = None,
             **kwargs: Any,
         ) -> HarborTaskEnvironment:
-            return HarborTaskEnvironment(cwd=cwd or self.default_cwd, timeout=timeout)
+            workspace_root = self.default_cwd
+            return HarborTaskEnvironment(cwd=cwd or workspace_root, timeout=timeout)
 
     ctx.register_terminal_environment_provider(HarborTaskTerminalProvider())

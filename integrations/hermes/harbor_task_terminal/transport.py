@@ -1,6 +1,6 @@
 """Bounded Unix socket transport for trusted Hermes task execution."""
 from __future__ import annotations
-import asyncio, json, os, socket, stat
+import asyncio, json, os, socket, stat, posixpath
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -8,15 +8,23 @@ MAX_REQUEST_BYTES = 1_048_576
 MAX_OUTPUT_BYTES = 4_194_304
 MAX_TIMEOUT_SECONDS = 300
 
-def validate_request(value: Any):
+def validate_request(value: Any, workspace_root: str = "/workspace"):
     if not isinstance(value, dict) or set(value) != {"version","command","cwd","timeoutSec","stdinData"}: raise ValueError("invalid request schema")
     if type(value["version"]) is not int or value["version"] != 1: raise ValueError("unsupported protocol")
     command, cwd, timeout, stdin = value["command"], value["cwd"], value["timeoutSec"], value["stdinData"]
     if not isinstance(command,str) or not command or len(command.encode()) > 65536: raise ValueError("invalid command")
-    if not isinstance(cwd,str) or (cwd != "/workspace" and not cwd.startswith("/workspace/")) or any(x in (".","..") for x in cwd.split("/")) or "\x00" in cwd: raise ValueError("invalid workspace path")
+    if (not isinstance(workspace_root,str) or not workspace_root.startswith("/")
+            or posixpath.normpath(workspace_root) != workspace_root
+            or any(part in {"", ".", ".."} for part in workspace_root.split("/")[1:])):
+        raise ValueError("invalid task workspace root")
+    if not isinstance(cwd,str) or not cwd.startswith("/") or posixpath.normpath(cwd) != cwd:
+        raise ValueError("invalid task working directory")
+    if cwd != workspace_root and not cwd.startswith(workspace_root.rstrip("/") + "/"):
+        raise ValueError("working directory is outside task workspace")
     if isinstance(timeout,bool) or not isinstance(timeout,(int,float)) or not 0 < timeout <= MAX_TIMEOUT_SECONDS: raise ValueError("invalid timeout")
     if stdin is not None and (not isinstance(stdin,str) or len(stdin.encode()) > 524288): raise ValueError("invalid stdin")
     return command,cwd,float(timeout),stdin.encode() if stdin is not None else None
+
 
 def validate_result(value: Any):
     if not isinstance(value,dict): raise ValueError("invalid Harbor result")
@@ -59,8 +67,8 @@ class HarborTaskExecBroker:
             try: await writer.wait_closed()
             except (ConnectionError,OSError): pass
 
-def request_once(socket_path: str|Path, value: dict[str,Any], timeout_seconds: float):
-    command,cwd,timeout,stdin=validate_request(value)
+def request_once(socket_path: str|Path, value: dict[str,Any], timeout_seconds: float, workspace_root: str = "/workspace"):
+    command,cwd,timeout,stdin=validate_request(value, workspace_root)
     payload=json.dumps({"version":1,"command":command,"cwd":cwd,"timeoutSec":timeout,"stdinData":stdin.decode() if stdin is not None else None},separators=(",",":")).encode()+b"\n"
     if len(payload)>MAX_REQUEST_BYTES: raise ValueError("request exceeds limit")
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:

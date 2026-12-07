@@ -254,7 +254,7 @@ class HermesCodexOAuth(Hermes):
         return config
 
     @staticmethod
-    def _verify_native_cbm_runtime(config: Mapping[str, Any]) -> tuple[Path, Path, Path]:
+    def _verify_native_cbm_runtime(config: Mapping[str, Any]) -> tuple[Path, Path, Path, Path, Path]:
         ace_root = Path(__file__).resolve().parents[1]
         binary = ace_root / "runtime" / "native" / "codebase-memory-mcp"
         activation = ace_root / "scripts" / "activate_harbor_native_cbm.py"
@@ -267,6 +267,8 @@ class HermesCodexOAuth(Hermes):
                 "agentAdapterSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "activationHelperSha256": hashlib.sha256(activation.read_bytes()).hexdigest(),
                 "nativeBootstrapSha256": hashlib.sha256(bootstrap.read_bytes()).hexdigest(),
+                "kubernetesExecProxySha256": hashlib.sha256((ace_root / "scripts" / "harbor_kubernetes_exec_proxy.py").read_bytes()).hexdigest(),
+                "hookBridgeSha256": hashlib.sha256((ace_root / "scripts" / "harbor_hook_stdin_bridge.py").read_bytes()).hexdigest(),
             }
             version = subprocess.run(
                 [str(binary), "--version"], capture_output=True, text=True, timeout=15, check=True,
@@ -279,12 +281,14 @@ class HermesCodexOAuth(Hermes):
             "agentAdapterSha256": actual["agentAdapterSha256"],
             "activationHelperSha256": actual["activationHelperSha256"],
             "nativeBootstrapSha256": actual["nativeBootstrapSha256"],
+            "kubernetesExecProxySha256": actual["kubernetesExecProxySha256"],
+            "hookBridgeSha256": actual["hookBridgeSha256"],
         }
         if any(manifest.get(name) != value or actual.get(name, value) != value for name, value in expected.items()):
             raise RuntimeError("Native CBM job identity does not match the Harbor runner image")
         if version != "codebase-memory-mcp 0.12.1" or actual["nativeBinarySha256"] != config["binary_sha256"]:
             raise RuntimeError("Native CBM binary version or digest does not match the Harbor job")
-        return binary, activation, bootstrap
+        return binary, activation, bootstrap, ace_root / "scripts" / "harbor_kubernetes_exec_proxy.py", ace_root / "scripts" / "harbor_hook_stdin_bridge.py"
 
     async def _native_runtime_program(
         self, environment: BaseEnvironment, env: dict[str, str], program: str, args: list[str],
@@ -308,6 +312,7 @@ class HermesCodexOAuth(Hermes):
             raise RuntimeError("Unrecognized pinned Hermes interpreter arguments")
         if not argv[3].endswith(entry):
             raise RuntimeError("Unrecognized pinned Hermes runtime entry")
+        self._remote_hermes_python = argv[0]
         return shlex.join([*argv[:3], argv[3][:-len(entry)] + program, *args])
 
     async def _verify_native_gateway_profile(
@@ -401,24 +406,28 @@ if (vision_provider != "openai-codex" or vision_base != expected
         self._native_cbm_artifact_pins = {}
         if config is None:
             return agent_environment
-        binary, activation, bootstrap = self._verify_native_cbm_runtime(config)
+        binary, activation, bootstrap, exec_proxy, hook_bridge = self._verify_native_cbm_runtime(config)
+        self._native_cbm_exec_proxy = exec_proxy
         remote_binary = "/tmp/hermes/native/codebase-memory-mcp"
         # Preserve the same relative layout in the task as in the Runner.
         # The activation helper resolves the bootstrap relative to its file.
         remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
         remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+        remote_hook_bridge = "/tmp/hermes/ace-runtime/harbor-hook-stdin-bridge.py"
         # The Runner manifest has just validated these host artifacts. Check
         # their task copies before activation and again before native chat.
         self._native_cbm_artifact_pins = {
             remote_binary: config["binary_sha256"],
             remote_activation: hashlib.sha256(activation.read_bytes()).hexdigest(),
             remote_bootstrap: hashlib.sha256(bootstrap.read_bytes()).hexdigest(),
+            remote_hook_bridge: hashlib.sha256(hook_bridge.read_bytes()).hexdigest(),
         }
         if not self._resume:
             await self.exec_as_agent(
                 environment,
                 command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
                          f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
+                         f"{str(Path(remote_hook_bridge).parent)} "
                          "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
                          "/tmp/hermes/ace-runtime"),
                 env=agent_environment,
@@ -428,11 +437,12 @@ if (vision_provider != "openai-codex" or vision_base != expected
                 (binary, remote_binary),
                 (activation, remote_activation),
                 (bootstrap, remote_bootstrap),
+                (hook_bridge, remote_hook_bridge),
             ):
                 await self._upload_agent_owned_file(environment, source, target)
             await self.exec_as_agent(
                 environment,
-                command=f"chmod 700 {remote_binary} {remote_activation} {remote_bootstrap}",
+                command=f"chmod 700 {remote_binary} {remote_activation} {remote_bootstrap} {remote_hook_bridge}",
                 env=agent_environment,
                 timeout_sec=10,
             )
@@ -588,6 +598,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
     @staticmethod
     def _provider_config(
         base_yaml: str, reasoning_effort: str, ace_context_enabled: bool, gateway_endpoint: str,
+        workspace_root: str = "/workspace",
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -645,6 +656,23 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "api_mode": "codex_responses",
         }
         config["auxiliary"] = auxiliary
+        terminal = config.get("terminal", {})
+        if not isinstance(terminal, dict):
+            raise ValueError("Hermes terminal configuration must be a mapping")
+        terminal.update({"backend": "ace_harbor_task", "cwd": workspace_root})
+        config["terminal"] = terminal
+        plugins = config.get("plugins", {})
+        if not isinstance(plugins, dict):
+            raise ValueError("Hermes plugin configuration must be a mapping")
+        enabled = plugins.get("enabled", [])
+        disabled = plugins.get("disabled", [])
+        if not isinstance(enabled, list) or not all(isinstance(item, str) for item in enabled):
+            raise ValueError("Hermes enabled plugin list is invalid")
+        if not isinstance(disabled, list) or not all(isinstance(item, str) for item in disabled):
+            raise ValueError("Hermes disabled plugin list is invalid")
+        plugins["enabled"] = sorted(set(enabled) | {"ace_harbor_task"})
+        plugins["disabled"] = [item for item in disabled if item != "ace_harbor_task"]
+        config["plugins"] = plugins
         if ace_context_enabled:
             raise ValueError("Retired direct ACE context injection is prohibited; configure the Bifrost LLM Gateway")
         return yaml.dump(config, default_flow_style=False)

@@ -1,0 +1,189 @@
+"""Stream pinned native CBM operations between the trusted Runner and its task pod."""
+from __future__ import annotations
+
+import argparse
+import os
+import posixpath
+import re
+import shlex
+import sys
+import threading
+from typing import Any
+
+TASK_NAMESPACE = "ACE_HARBOR_TASK_NAMESPACE"
+TASK_POD = "ACE_HARBOR_TASK_POD"
+MAX_HOOK_REQUEST_BYTES = 8 * 1024 * 1024
+_REMOTE_BINARY = "/tmp/hermes/native/codebase-memory-mcp"
+_NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?\Z")
+_ALLOWED_CLI_TOOLS = {"index_repository", "index_status", "search_graph"}
+
+
+def _identity(environment: dict[str, str]) -> tuple[str, str]:
+    namespace = environment.get(TASK_NAMESPACE, "")
+    pod = environment.get(TASK_POD, "")
+    if not _NAME.fullmatch(namespace) or not _NAME.fullmatch(pod):
+        raise ValueError("Harbor task Kubernetes identity is malformed")
+    return namespace, pod
+
+
+def _workspace(environment: dict[str, str]) -> str:
+    root = environment.get("CBM_ALLOWED_ROOT", "")
+    if (not root.startswith("/") or posixpath.normpath(root) != root
+            or any(part in {"", ".", ".."} for part in root.split("/")[1:])):
+        raise ValueError("Native CBM workspace is outside the task root")
+    return root
+
+
+def _remote_environment(environment: dict[str, str], root: str) -> dict[str, str]:
+    cache = environment.get("ACE_HARBOR_REMOTE_CBM_CACHE_DIR", "")
+    runtime = environment.get("ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR", "")
+    if cache != "/tmp/cbm-cache" or runtime != "/tmp/cbm-run":
+        raise ValueError("Native CBM storage is not bound to the task pod")
+    if environment.get("HERMES_HOME") != "/run/ace/hermes":
+        raise ValueError("Trusted Hermes profile is not in the Runner memory directory")
+    return {
+        "CBM_ALLOWED_ROOT": root,
+        "CBM_CACHE_DIR": cache,
+        "CBM_RUNTIME_DIR": runtime,
+        "CBM_DIAGNOSTICS": "1",
+        "HERMES_HOME": "/tmp/hermes",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+    }
+
+
+def remote_command(mode: str, environment: dict[str, str], tool: str | None = None) -> list[str]:
+    if mode not in {"mcp", "hook", "cli", "snapshot"}:
+        raise ValueError("Unsupported native CBM proxy mode")
+    if mode == "cli" and tool not in _ALLOWED_CLI_TOOLS:
+        raise ValueError("Native CBM CLI tool is not allowlisted")
+    _identity(environment)
+    root = _workspace(environment)
+    if mode == "snapshot":
+        shell = (
+            f"git -C {shlex.quote(root)} rev-parse --show-toplevel && "
+            f"git -C {shlex.quote(root)} rev-parse HEAD && "
+            f"git -C {shlex.quote(root)} status --porcelain=v1 --untracked-files=all"
+        )
+        return ["/bin/sh", "-c", shell]
+    remote_env = _remote_environment(environment, root)
+    if mode == "mcp":
+        executable, arguments = _REMOTE_BINARY, []
+    elif mode == "hook":
+        executable, arguments = _REMOTE_BINARY, ["hook-augment", "--dialect", "hermes"]
+    else:
+        executable, arguments = _REMOTE_BINARY, ["cli", "--quiet", tool or ""]
+    assignments = " ".join(
+        shlex.quote(f"{key}={value}") for key, value in sorted(remote_env.items())
+    )
+    prefix = f"cd -- {shlex.quote(root)} && "
+    invocation = f"env {assignments} {shlex.join([executable, *arguments])}"
+    if mode in {"hook", "cli"}:
+        shell = prefix + "IFS= read -r ACE_CBM_REQUEST || exit 2; printf '%s\\n' \"$ACE_CBM_REQUEST\" | " + invocation
+    else:
+        shell = prefix + "exec " + invocation
+    return ["/bin/sh", "-c", shell]
+
+
+def _validate_pod(api: Any, namespace: str, pod_name: str) -> None:
+    pod = api.read_namespaced_pod(name=pod_name, namespace=namespace)
+    metadata = pod.metadata
+    spec = pod.spec
+    labels = metadata.labels or {}
+    if (metadata.namespace != namespace or labels.get("ace-harbor-run") != namespace
+            or spec.service_account_name != "ace-harbor-task"
+            or spec.automount_service_account_token is not False
+            or len(spec.containers) != 1
+            or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", spec.containers[0].image)
+            or spec.containers[0].image_pull_policy != "Never"
+            or spec.volumes):
+        raise RuntimeError("Harbor task pod identity does not match the workspace-only contract")
+
+
+def _stdio(ws: Any, mode: str) -> int:
+    input_done = threading.Event()
+    input_error: list[BaseException] = []
+
+    def send_input() -> None:
+        try:
+            if mode in {"hook", "cli"}:
+                data = sys.stdin.buffer.read(MAX_HOOK_REQUEST_BYTES + 1)
+                if len(data) > MAX_HOOK_REQUEST_BYTES:
+                    raise ValueError("Native CBM request exceeds limit")
+                ws.write_stdin(data + b"\n")
+            else:
+                while data := sys.stdin.buffer.read(65536):
+                    ws.write_stdin(data)
+        except BaseException as error:
+            input_error.append(error)
+        finally:
+            input_done.set()
+
+    sender = threading.Thread(target=send_input, name="ace-harbor-cbm-stdin", daemon=True)
+    sender.start()
+    try:
+        while ws.is_open():
+            ws.update(timeout=0.25)
+            output = ws.read_stdout()
+            error_output = ws.read_stderr()
+            if output:
+                sys.stdout.buffer.write(output)
+                sys.stdout.buffer.flush()
+            if error_output:
+                sys.stderr.buffer.write(error_output)
+                sys.stderr.buffer.flush()
+            if mode == "mcp" and input_done.is_set():
+                ws.close()
+        if input_error:
+            raise RuntimeError("Native CBM task stream failed") from input_error[0]
+        return_code = ws.returncode
+        if type(return_code) is not int:
+            raise RuntimeError("Native CBM task stream returned no exit status")
+        return return_code
+    finally:
+        if ws.is_open():
+            ws.close()
+
+
+def run(mode: str, *, tool: str | None = None, environment: dict[str, str] | None = None,
+        api: Any = None, stream_fn=None) -> int:
+    env = dict(os.environ if environment is None else environment)
+    namespace, pod_name = _identity(env)
+    command = remote_command(mode, env, tool)
+    if api is None or stream_fn is None:
+        from kubernetes import client, config
+        from kubernetes.stream import stream
+        config.load_incluster_config()
+        api = client.CoreV1Api()
+        stream_fn = stream
+    _validate_pod(api, namespace, pod_name)
+    ws = stream_fn(
+        api.connect_get_namespaced_pod_exec,
+        pod_name,
+        namespace,
+        command=command,
+        stdin=True,
+        stdout=True,
+        stderr=True,
+        tty=False,
+        _preload_content=False,
+        binary=True,
+    )
+    return _stdio(ws, mode)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("mcp", "hook", "cli", "snapshot"))
+    parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("tool", nargs="?")
+    arguments = parser.parse_args()
+    try:
+        code = run(arguments.mode, tool=arguments.tool)
+    except Exception:
+        sys.stderr.write("Native CBM task stream failed closed.\n")
+        raise SystemExit(1)
+    raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()

@@ -33,6 +33,7 @@ jobs:
         if: matrix.mode == 'helm'
         run: |
           bash scripts/fetch-harbor-kubernetes-source.sh "$RUNNER_TEMP/harbor-source"
+          bash scripts/fetch-hermes-runtime-source.sh "$RUNNER_TEMP/hermes-source"
       - name: Start exact standalone k3s on this disposable runner
         run: |
           set -eu
@@ -66,7 +67,8 @@ jobs:
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" wait --for=condition=Ready node --all --timeout=180s
           node="$(k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get nodes -o jsonpath='{.items[0].metadata.name}')"
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get --raw "/api/v1/nodes/$node/proxy/configz" | jq -e '.kubeletconfig.podPidsLimit == 256'
-          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/harbor-sandbox/candidate-admission.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
       - name: Preload the synthetic task image through containerd alone
         run: |
@@ -93,12 +95,12 @@ jobs:
             done
             buildctl debug workers
             # Build from the reviewed, immutable base-image input manifest.
-            bash scripts/build-harbor-runner-image.sh "$RUNNER_TEMP/harbor-source" "$RUNNER_TEMP/harbor-runner-oci"
+            bash scripts/build-harbor-runner-image.sh "$RUNNER_TEMP/harbor-source" "$RUNNER_TEMP/hermes-source" "$RUNNER_TEMP/harbor-runner-oci"
             cat "$RUNNER_TEMP/harbor-runner-oci/inputs.json"
             image="$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
             sudo k3s ctr images import --digests "$RUNNER_TEMP/harbor-runner-oci/runner.oci.tar"
             if ! sudo k3s ctr images ls -q | grep -Fxq "$image"; then
-              sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17 "$image"
+              sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab "$image"
             fi
             sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
           BUILD

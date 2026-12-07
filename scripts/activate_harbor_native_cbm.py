@@ -35,8 +35,10 @@ def _sha256(data: bytes) -> str:
 
 
 def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str]) -> str:
+    proxy = environment.get("ACE_HARBOR_CBM_CLI_PROXY")
+    command = [proxy, "cli", "--quiet", tool] if proxy else [str(binary), "cli", "--quiet", tool]
     result = subprocess.run(
-        [str(binary), "cli", "--quiet", tool],
+        command,
         input=json.dumps(arguments, separators=(",", ":")),
         text=True,
         encoding="utf-8",
@@ -69,6 +71,22 @@ def _contains_symbol(payload: Any, symbol: str) -> bool:
 
 
 def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
+    proxy = os.environ.get("ACE_HARBOR_CBM_CLI_PROXY")
+    if proxy:
+        try:
+            result = subprocess.run(
+                [proxy, "snapshot"], capture_output=True, text=True, timeout=30, check=True, env=os.environ,
+            )
+            rows = result.stdout.splitlines()
+            if len(rows) < 2:
+                raise RuntimeError("remote source identity response is incomplete")
+            top, head = rows[0], rows[1]
+            dirty = "\\n".join(rows[2:])
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+        if Path(top).resolve(strict=True) != root or (require_clean and dirty):
+            raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
+        return head
     try:
         top = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
@@ -84,7 +102,7 @@ def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
         ).stdout if require_clean else ""
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("CBM workspace Git identity is unavailable") from error
-    if Path(top).resolve(strict=True) != root or dirty:
+    if Path(top).resolve(strict=True) != root or (require_clean and dirty):
         raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
     return head
 

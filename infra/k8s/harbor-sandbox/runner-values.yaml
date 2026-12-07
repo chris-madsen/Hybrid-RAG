@@ -47,11 +47,11 @@ controllers:
         resources:
           requests:
             cpu: "1"
-            memory: 512Mi
+            memory: 1Gi
             ephemeral-storage: 1Gi
           limits:
             cpu: "1"
-            memory: 512Mi
+            memory: 2Gi
             ephemeral-storage: 1Gi
 persistence:
   input:
@@ -65,6 +65,12 @@ persistence:
     globalMounts:
       - path: /work
       - path: /tmp
+  hermes-state:
+    type: emptyDir
+    medium: Memory
+    sizeLimit: 256Mi
+    globalMounts:
+      - path: /run/ace
   output:
     type: persistentVolumeClaim
     forceRename: ace-harbor-output

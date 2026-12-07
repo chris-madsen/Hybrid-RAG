@@ -3,19 +3,20 @@
 # Requires a Nix-managed CBM binary and an explicitly provisioned BuildKit.
 set -euo pipefail
 umask 077
-if [[ "$#" != 2 ]]; then
-  printf '%s\n' 'Usage: build-harbor-runner-image.sh UPSTREAM_CHECKOUT NEW_ABSOLUTE_OUTPUT_DIR' >&2
+if [[ "$#" != 3 ]]; then
+  printf '%s\n' 'Usage: build-harbor-runner-image.sh HARBOR_CHECKOUT HERMES_CHECKOUT NEW_ABSOLUTE_OUTPUT_DIR' >&2
   exit 2
 fi
-readonly harbor_source="$1" output="$2"
+readonly harbor_source="$1" hermes_source="$2" output="$3"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly root
 python_image="$(jq -er .pythonImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 uv_image="$(jq -er .uvImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 revision="$(jq -er .harborRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
-readonly python_image uv_image revision
-readonly tag=docker.io/library/ace-harbor-runner:33e3a17
-[[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+hermes_revision="$(jq -er .hermesRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+readonly python_image uv_image revision hermes_revision
+readonly tag=docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab
+[[ "$revision" =~ ^[a-f0-9]{40}$ && "$hermes_revision" =~ ^[a-f0-9]{40}$ ]]
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]
 case "${BUILDKIT_HOST:-}" in
@@ -30,6 +31,8 @@ esac
 [[ "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$(git -C "$harbor_source" rev-parse HEAD)" == "$revision" ]]
 git -C "$harbor_source" diff --quiet HEAD --
+[[ "$(git -C "$hermes_source" rev-parse HEAD)" == "$hermes_revision" ]]
+git -C "$hermes_source" diff --quiet HEAD --
 [[ -z "$(git -C "$root" status --porcelain=v1 --untracked-files=all)" ]] \
   || { printf '%s\n' 'ACE checkout must be clean before building the pinned Harbor Runner.' >&2; exit 2; }
 command -v nix >/dev/null
@@ -44,25 +47,47 @@ native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
 [[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
 [[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.12.1' ]]
 adapter_sha256="$(sha256sum "$root/scripts/harbor_hermes_codex_oauth.py" | cut -d ' ' -f 1)"
+openbao_client_sha256="$(sha256sum "$root/scripts/harbor_openbao_oauth.py" | cut -d ' ' -f 1)"
+oauth_lease_sha256="$(sha256sum "$root/scripts/harbor_oauth_lease.py" | cut -d ' ' -f 1)"
+terminal_transport_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/transport.py" | cut -d ' ' -f 1)"
+terminal_plugin_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/__init__.py" | cut -d ' ' -f 1)"
+kubernetes_exec_proxy_sha256="$(sha256sum "$root/scripts/harbor_kubernetes_exec_proxy.py" | cut -d ' ' -f 1)"
 activation_sha256="$(sha256sum "$root/scripts/activate_harbor_native_cbm.py" | cut -d ' ' -f 1)"
 bootstrap_sha256="$(sha256sum "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py" | cut -d ' ' -f 1)"
 mkdir -- "$output"
 context="$(mktemp -d)"
 trap 'rm -rf -- "$context"' EXIT
 git -C "$harbor_source" archive "$revision" pyproject.toml uv.lock README.md LICENSE src packages | tar -xf - -C "$context"
-mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/runtime/native"
+mkdir -- "$context/hermes"
+git -C "$hermes_source" archive "$hermes_revision" | tar -xf - -C "$context/hermes"
+mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
 install -m 0444 "$root/scripts/harbor_hermes_codex_oauth.py" "$context/ace/scripts/harbor_hermes_codex_oauth.py"
+install -m 0444 "$root/scripts/harbor_openbao_oauth.py" "$context/ace/scripts/harbor_openbao_oauth.py"
+install -m 0444 "$root/scripts/harbor_oauth_lease.py" "$context/ace/scripts/harbor_oauth_lease.py"
+install -m 0555 "$root/scripts/harbor_kubernetes_exec_proxy.py" "$context/ace/scripts/harbor_kubernetes_exec_proxy.py"
 install -m 0444 "$root/scripts/activate_harbor_native_cbm.py" "$context/ace/scripts/activate_harbor_native_cbm.py"
 install -m 0444 "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py" \
   "$context/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+install -m 0444 "$root/integrations/hermes/harbor_task_terminal/transport.py" \
+  "$context/ace/integrations/hermes/harbor_task_terminal/transport.py"
+install -m 0444 "$root/integrations/hermes/harbor_task_terminal/__init__.py" \
+  "$context/ace/integrations/hermes/harbor_task_terminal/__init__.py"
+install -m 0444 "$root/integrations/hermes/harbor_task_terminal/plugin.yaml" \
+  "$context/ace/integrations/hermes/harbor_task_terminal/plugin.yaml"
 install -m 0555 "$native_binary" "$context/ace/runtime/native/codebase-memory-mcp"
-jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" \
+jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg hermesRevision "$hermes_revision" \
   --arg codebaseMemoryVersion '0.12.1' --arg nativeBinarySha256 "$native_binary_sha256" \
-  --arg agentAdapterSha256 "$adapter_sha256" --arg activationHelperSha256 "$activation_sha256" \
+  --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
+  --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
+  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
+  --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
-  '{schemaVersion:1,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,
+  '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
-    agentAdapterSha256:$agentAdapterSha256,activationHelperSha256:$activationHelperSha256,
+    agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
+    oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
+    terminalPluginSha256:$terminalPluginSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
+    activationHelperSha256:$activationHelperSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
 chmod -R a+rX "$context/ace"
@@ -70,15 +95,21 @@ buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$root/infra/k8s/harbor-sandbox" \
   --opt filename=Dockerfile.runner --opt platform=linux/amd64 \
   --opt "build-arg:PYTHON_IMAGE=$python_image" --opt "build-arg:UV_IMAGE=$uv_image" \
-  --opt "build-arg:HARBOR_REVISION=$revision" \
+  --opt "build-arg:HARBOR_REVISION=$revision" --opt "build-arg:HERMES_REVISION=$hermes_revision" \
   --output "type=oci,name=$tag,dest=$output/runner.oci.tar" --metadata-file "$output/build-metadata.json"
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$output/build-metadata.json")"
 printf '%s@%s\n' "${tag%:*}" "$digest" > "$output/image.txt"
-jq -n --arg revision "$revision" --arg python "$python_image" --arg uv "$uv_image" --arg digest "$digest" \
+jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg uv "$uv_image" --arg digest "$digest" \
   --arg aceSourceCommit "$ace_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
-  --arg agentAdapterSha256 "$adapter_sha256" --arg activationHelperSha256 "$activation_sha256" \
+  --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
+  --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
+  --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
+  --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
-  '{schemaVersion:1,harborRevision:$revision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
+  '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
+    openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
+    terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,
+    kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256}' > "$output/inputs.json"

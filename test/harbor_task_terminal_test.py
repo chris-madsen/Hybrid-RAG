@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integrations.hermes.harbor_task_terminal.transport import (
     HarborTaskExecBroker,
     request_once,
+    validate_request,
 )
 
 
@@ -101,6 +102,16 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
             "timeoutSec": 5, "stdinData": None,
         }, 10)
         self.assertEqual(len(response["stdout"].encode()), 4 * 1024 * 1024)
+
+    async def test_bound_workspace_root_can_use_a_non_default_absolute_task_path(self):
+        request = {
+            "version": 1, "command": "pwd", "cwd": "/tmp/repo", "timeoutSec": 5,
+            "stdinData": None,
+        }
+        command, cwd, _, _ = validate_request(request, "/tmp/repo")
+        self.assertEqual((command, cwd), ("pwd", "/tmp/repo"))
+        with self.assertRaises(ValueError):
+            validate_request({**request, "cwd": "/tmp/repo/../secrets"}, "/tmp/repo")
 
 if __name__ == "__main__":
     unittest.main()
