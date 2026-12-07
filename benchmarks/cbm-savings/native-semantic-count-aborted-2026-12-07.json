@@ -1,0 +1,17 @@
+{
+  "run_id": 47830998229,
+  "job_id": 146669552923,
+  "head": "b4438274da5d0515cb7c856b3bcbf821a09884a9",
+  "conclusion": "failure",
+  "trace": [
+    "2026-12-07T13:29:06.4696715Z \u001b[36;1m  \"$PWD/benchmarks/cbm-savings/native-refresh-profile.py\" \"$ACE_CBM_NATIVE_PROBE_BINARY\" --semantic-artifacts --repetitions 1\u001b[0m",
+    "2026-12-07T13:29:33.6382526Z Traceback (most recent call last):",
+    "2026-12-07T13:29:33.6391022Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 303, in <module>",
+    "2026-12-07T13:29:33.6392267Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 284, in refresh",
+    "2026-12-07T13:29:33.6392845Z     confirmation, _ = cold_oracle(kind, f\"{i}-confirmation\", cold_graph)",
+    "2026-12-07T13:29:33.6393783Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 202, in cold_oracle",
+    "2026-12-07T13:29:33.6395007Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 200, in cold_call",
+    "2026-12-07T13:29:33.6397377Z     raise CalledProcessError(retcode, process.args,",
+    "2026-12-07T13:29:33.6398623Z subprocess.CalledProcessError: Command '['/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/codebase-memory-mcp/bin/codebase-memory-mcp', 'daemon', 'start']' returned non-zero exit status 1."
+  ]
+}

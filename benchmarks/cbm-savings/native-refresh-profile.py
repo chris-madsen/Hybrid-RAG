@@ -38,7 +38,7 @@ assert {line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text()
 git = shutil.which("git")
 assert git
 python = sys.executable
-with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
+with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
     root = Path(directory).resolve()
     home, cache, runtime, workspace = (root / name for name in ("home", "cache", "runtime", "source"))
     for d in (home, cache, runtime, workspace):
@@ -191,15 +191,17 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
     def cold_oracle(kind, repetition, previous_cold=None):
-        cold_cache=root/f"cold-cache-{kind}-{repetition}"
-        cold_runtime=root/f"cold-runtime-{kind}-{repetition}"
-        for directory in (cold_cache,cold_runtime):
-            directory.mkdir(mode=0o700)
+        # Keep Unix-domain socket paths short even for the confirmation run.
+        # Each oracle gets distinct directories; never recycle a live daemon.
+        cold_cache = Path(tempfile.mkdtemp(prefix="c-", dir=root))
+        cold_runtime = Path(tempfile.mkdtemp(prefix="r-", dir=root))
         cold_env={**env,"CBM_CACHE_DIR":str(cold_cache),"CBM_RUNTIME_DIR":str(cold_runtime)}
         def cold_call(args,input=None,check=True):
             return subprocess.run(list(map(str,args)),cwd=workspace,env=cold_env,input=input,capture_output=True,check=check,timeout=600)
         try:
-            cold_call([binary,"daemon","start"])
+            started = cold_call([binary,"daemon","start"], check=False)
+            if started.returncode:
+                raise RuntimeError(f"Cold daemon start failed ({kind}, {repetition}): {started.stderr.decode(errors='replace')[:2000]}")
             start=time.monotonic()
             result=json.loads(cold_call([binary,"cli","--quiet",bootstrap.INDEX_TOOL],json.dumps(index_args).encode()).stdout)
             ms=round((time.monotonic()-start)*1000,2)
@@ -281,6 +283,9 @@ with tempfile.TemporaryDirectory(prefix="ace-cbm-real-cost-") as directory:
         samples[kind].append(elapsed)
         comparison, cold_graph = cold_oracle(kind, i)
         if not comparison["structural_equivalence"] or not comparison.get("semantic_equivalence", True):
+            # Preserve the primary RED even if the secondary daemon fails.
+            print(json.dumps({"kind":kind,"repetition":i,"wall_ms":elapsed,
+                "native":profile,"comparison":comparison,"stage":"primary_red"}),flush=True)
             confirmation, _ = cold_oracle(kind, f"{i}-confirmation", cold_graph)
             comparison["confirmation"] = confirmation
         comparisons[kind].append(comparison)
