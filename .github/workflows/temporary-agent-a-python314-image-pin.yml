@@ -1,0 +1,22 @@
+name: Temporary Agent A Python 3.14 OCI image digest verification
+on:
+  push:
+    branches:
+      - agent-a/temporary-python314-image-pin-20261207
+permissions:
+  contents: read
+jobs:
+  verify-python-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Resolve official Python 3.14 slim image and verify platform
+        run: |
+          set -euo pipefail
+          image=docker.io/library/python:3.14-slim
+          docker buildx imagetools inspect "$image" | head -n 36
+          manifest_digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+          [[ "$manifest_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "PINNED_OFFICIAL_PYTHON_314_IMAGE=docker.io/library/python@$manifest_digest"
+          docker pull --platform linux/amd64 "docker.io/library/python@$manifest_digest"
+          docker run --rm --platform linux/amd64 "docker.io/library/python@$manifest_digest" python3 -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version; print(sys.version)'
