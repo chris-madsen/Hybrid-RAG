@@ -1,8 +1,11 @@
 # The Runner image pins Harbor and Hermes independently; neither is installed in task pods.
 ARG PYTHON_IMAGE
+ARG PYTHON_VERSION
 ARG UV_IMAGE
 FROM ${UV_IMAGE} AS uv
 FROM ${PYTHON_IMAGE} AS build
+ARG PYTHON_VERSION
+RUN test "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = "$PYTHON_VERSION"
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/harbor UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
 WORKDIR /src
@@ -17,6 +20,8 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --
       --source docker --distribution docker --update-mechanism external && \
     /opt/hermes/bin/python -c 'import hermes_cli.main; from agent.terminal_env_provider import TerminalEnvironmentProvider; assert TerminalEnvironmentProvider.is_remote'
 FROM ${PYTHON_IMAGE}
+ARG PYTHON_VERSION
+RUN test "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = "$PYTHON_VERSION"
 ARG HARBOR_REVISION
 ARG HERMES_REVISION
 LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" \

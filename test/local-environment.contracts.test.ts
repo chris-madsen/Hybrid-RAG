@@ -630,6 +630,20 @@ test('Harbor Kubernetes Nix shell exposes the pinned k3s CLI required for OCI im
   assert.match(result.stdout, /k3s version v1\.37\.2\+k3s1/u);
 });
 
+test('Harbor Runner Python pin satisfies the pinned Hermes runtime requirement', () => {
+  const inputs = JSON.parse(readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'runner-image-inputs.json'), 'utf8')) as {
+    readonly pythonVersion?: string; readonly pythonImage?: string;
+  };
+  const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
+  const dockerfile = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'Dockerfile.runner'), 'utf8');
+  assert.equal(inputs.pythonVersion, '3.14');
+  assert.match(inputs.pythonImage ?? '', /^docker\.io\/library\/python@sha256:[a-f0-9]{64}$/u);
+  assert.match(builder, /\.python-version/u);
+  assert.match(builder, /PYTHON_VERSION=\$python_version/u);
+  assert.match(dockerfile, /ARG PYTHON_VERSION/u);
+  assert.match(dockerfile, /sys\.version_info\.minor/u);
+});
+
 test('Harbor Runner build inputs serialize the versioned OCI manifest consumed by paired preflight', () => {
   const builder = readFileSync(join(repositoryRoot, 'scripts', 'build-harbor-runner-image.sh'), 'utf8');
   const outputMarker = '> "$output/inputs.json"';
@@ -646,6 +660,7 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
     '-n', '--arg', 'revision', 'a'.repeat(40),
     '--arg', 'hermesRevision', 'b'.repeat(40),
     '--arg', 'python', 'docker.io/library/python@sha256:' + 'c'.repeat(64),
+    '--arg', 'pythonVersion', '3.14',
     '--arg', 'uv', 'ghcr.io/astral-sh/uv@sha256:' + 'd'.repeat(64),
     '--arg', 'digest', 'sha256:' + 'e'.repeat(64),
     '--arg', 'aceSourceCommit', 'f'.repeat(40),

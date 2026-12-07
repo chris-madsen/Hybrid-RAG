@@ -11,14 +11,16 @@ readonly harbor_source="$1" hermes_source="$2" output="$3"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly root
 python_image="$(jq -er .pythonImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+python_version="$(jq -er .pythonVersion "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 uv_image="$(jq -er .uvImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 revision="$(jq -er .harborRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 hermes_revision="$(jq -er .hermesRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
-readonly python_image uv_image revision hermes_revision
+readonly python_image python_version uv_image revision hermes_revision
 readonly tag=docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab
 [[ "$revision" =~ ^[a-f0-9]{40}$ && "$hermes_revision" =~ ^[a-f0-9]{40}$ ]]
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]
+[[ "$python_version" =~ ^[0-9]+\.[0-9]+$ ]]
 case "${BUILDKIT_HOST:-}" in
   unix:///*) ;;
   kube-pod://*)
@@ -32,6 +34,8 @@ esac
 [[ "$(git -C "$harbor_source" rev-parse HEAD)" == "$revision" ]]
 git -C "$harbor_source" diff --quiet HEAD --
 [[ "$(git -C "$hermes_source" rev-parse HEAD)" == "$hermes_revision" ]]
+[[ "$(tr -d '[:space:]' < "$hermes_source/.python-version")" == "$python_version" ]] \
+  || { printf '%s\n' 'Pinned Python image does not satisfy the pinned Hermes source version.' >&2; exit 2; }
 git -C "$hermes_source" diff --quiet HEAD --
 [[ -z "$(git -C "$root" status --porcelain=v1 --untracked-files=all)" ]] \
   || { printf '%s\n' 'ACE checkout must be clean before building the pinned Harbor Runner.' >&2; exit 2; }
@@ -96,12 +100,13 @@ chmod -R a+rX "$context/ace"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$root/infra/k8s/harbor-sandbox" \
   --opt filename=Dockerfile.runner --opt platform=linux/amd64 \
-  --opt "build-arg:PYTHON_IMAGE=$python_image" --opt "build-arg:UV_IMAGE=$uv_image" \
+  --opt "build-arg:PYTHON_IMAGE=$python_image" --opt "build-arg:PYTHON_VERSION=$python_version" \
+  --opt "build-arg:UV_IMAGE=$uv_image" \
   --opt "build-arg:HARBOR_REVISION=$revision" --opt "build-arg:HERMES_REVISION=$hermes_revision" \
   --output "type=oci,name=$tag,dest=$output/runner.oci.tar" --metadata-file "$output/build-metadata.json"
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$output/build-metadata.json")"
 printf '%s@%s\n' "${tag%:*}" "$digest" > "$output/image.txt"
-jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg uv "$uv_image" --arg digest "$digest" \
+jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg pythonVersion "$python_version" --arg uv "$uv_image" --arg digest "$digest" \
   --arg aceSourceCommit "$ace_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
@@ -109,7 +114,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
-  '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
+  '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
