@@ -621,7 +621,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         # Validate the treatment before any side effects; use the existing OAuth lifecycle.
-        self._native_cbm_config(getattr(self.options, "cbm_native", None))
+        cbm_config = self._native_cbm_config(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
         # The base setup permits skip_install, which only warns on a mismatch.
         # Recheck the requested pin before either arm stages credentials.
@@ -681,15 +681,28 @@ if (vision_provider != "openai-codex" or vision_base != expected
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
         await self._verify_native_gateway_profile(environment, env)
 
-        cli_parts = ['export PATH="$HOME/.local/bin:$PATH"', "hermes --yolo chat"]
+        cli_args = ["--yolo", "chat"]
         if self._resume:
             native_session_id = getattr(self, "_native_session_id", None)
             if native_session_id is None and self._version_was_pinned:
                 raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
-            cli_parts.extend(["--resume", shlex.quote(native_session_id or "latest")])
-        cli_parts.extend(['-q "$HARBOR_INSTRUCTION"', "-Q", f"--model {shlex.quote(model)}", "--provider openai-codex"])
+            cli_args.extend(["--resume", native_session_id or "latest"])
+        cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex"])
         if self.options.toolsets:
-            cli_parts.append(f"--toolsets {shlex.quote(str(self.options.toolsets))}")
+            cli_args.extend(["--toolsets", str(self.options.toolsets)])
+        if cbm_config is None:
+            chat_command = "hermes " + shlex.join(cli_args) + ' -q "$HARBOR_INSTRUCTION"'
+        else:
+            # The same launcher-provided isolated interpreter runs the original
+            # CLI. Install the existing freshness seam only in the native arm.
+            chat_command = await self._native_runtime_program(
+                environment, env,
+                "helper = runpy.run_path(sys.argv[1]); "
+                "helper['launch_bound_chat'](*sys.argv[2:5], sys.argv[5:])",
+                ["/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py",
+                 "/tmp/hermes/native/codebase-memory-mcp", cbm_config["workspace_root"],
+                 cbm_config["project_name"], *cli_args],
+            )
         # Do not pipe Hermes directly into tee: without a guaranteed pipefail
         # shell, tee can turn a blocked/non-zero Hermes exit into apparent success.
         # Quiet Hermes emits the current session ID on stderr (including after
@@ -697,7 +710,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
         # its own identity, rather than parsing model text on stdout.
         run_cmd = (
             'rm -f /logs/agent/hermes-session.jsonl /logs/agent/hermes-auxiliary-usage.json /tmp/hermes/harbor-turn.stderr && '
-            f"{cli_parts[0]} && {' '.join(cli_parts[1:])} > /logs/agent/hermes.txt "
+            'export PATH="$HOME/.local/bin:$PATH" && '
+            f"{chat_command} > /logs/agent/hermes.txt "
             '2> /tmp/hermes/harbor-turn.stderr; status=$?; '
             'cat /tmp/hermes/harbor-turn.stderr >> /logs/agent/hermes.txt; '
             'cat /logs/agent/hermes.txt; exit "$status"'

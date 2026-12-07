@@ -969,6 +969,7 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
         else:
             print(json.dumps({"foreign_project_watch_observation": "UNKNOWN"}), flush=True)
         verify_native_spill(registry, checkout, project, prefix)
+        verify_harbor_turn_freshness(binary, checkout, project, bootstrap)
         compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
         assert marker in json.dumps(compared["nodes"]["removed"]), compared
         assert foreign_marker in json.dumps(compared["nodes"]["added"]), compared
@@ -993,6 +994,56 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
     finally:
         shutdown_mcp_servers(names={NATIVE_ID})
 
+
+
+def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
+    """Real native dispatcher and CBM, synthetic native turn body (no LLM)."""
+    from types import SimpleNamespace
+    from agent import conversation_loop
+    from model_tools import handle_function_call
+    from tools.registry import registry
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+
+    original_turn, original_dispatch = conversation_loop.run_conversation, registry.dispatch
+    task = "harbor-standalone-fixture"
+    agent = SimpleNamespace(session_id="harbor-fixture-session")
+    source = checkout / "harbor-freshness.py"
+    source.write_text("def harbor_before():\n    return 1\n")
+
+    def graph(symbol):
+        envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+            {"project": project, "name_pattern": "^" + symbol + "$", "format": "json"},
+            task_id=task, session_id=agent.session_id))
+        assert "error" not in envelope, envelope
+        payload = envelope.get("result")
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        return complete_graph_symbol_present(payload, symbol)
+
+    def turn(agent, user_message, task_id=None):
+        assert graph("harbor_before")
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(source),
+            "old_string": "def harbor_before(", "new_string": "def harbor_after(",
+        }, task_id=task_id, session_id=agent.session_id))
+        assert "error" not in result, result
+        agent.session_id = "harbor-fixture-compression-child"
+        assert graph("harbor_after")
+        assert not graph("harbor_before")
+        return "PASS"
+
+    conversation_loop.run_conversation = turn
+    record_session_cwd(task, str(checkout))
+    try:
+        bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
+        assert conversation_loop.run_conversation(agent, "fixture", task_id=task) == "PASS"
+        print(json.dumps({"standalone_harbor_native_read_after_edit": "PASS",
+                          "provider_egress": "NOT_RUN", "harbor_task_pod": "NOT_RUN"}), flush=True)
+    finally:
+        conversation_loop.run_conversation = original_turn
+        registry.dispatch = original_dispatch
+        clear_session_cwd(task)
+        source.unlink(missing_ok=True)
 
 
 def verify_runtime_binding(binary, workspaces, profile, bootstrap):

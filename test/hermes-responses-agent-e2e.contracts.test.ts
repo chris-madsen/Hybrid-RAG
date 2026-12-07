@@ -729,7 +729,8 @@ async def exercise_run(failure, arm=None, resume=False):
             events.append("diagnostics")
         elif command == "rm -f /tmp/hermes/auth.json":
             events.append("cleanup")
-        elif "hermes --yolo chat" in command:
+        elif "hermes --yolo chat" in command or "fixture-bound-chat" in command:
+            assert ("fixture-bound-chat" in command) == bool(arm and arm["enabled"])
             assert ("--resume fixture-native-session" in command) == resume
             assert "2> /tmp/hermes/harbor-turn.stderr" in command
             assert "rm -f /logs/agent/hermes-session.jsonl" in command
@@ -750,6 +751,15 @@ async def exercise_run(failure, arm=None, resume=False):
             raise RuntimeError("profile route drift")
     from contextlib import nullcontext
     runner._auth_store_lease = nullcontext
+    async def bound_runtime(environment, env, program, args):
+        assert arm and arm["enabled"]
+        assert "launch_bound_chat" in program
+        assert args[:4] == ["/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py",
+                            "/tmp/hermes/native/codebase-memory-mcp",
+                            arm["workspace_root"], arm["project_name"]]
+        assert args[4:6] == ["--yolo", "chat"]
+        return "fixture-bound-chat " + shlex.join(args[4:])
+    runner._native_runtime_program = bound_runtime
     runner._activate_native_cbm = activate
     runner._verify_native_gateway_profile = verify_gateway
     runner._stage_hermes_auth = stage

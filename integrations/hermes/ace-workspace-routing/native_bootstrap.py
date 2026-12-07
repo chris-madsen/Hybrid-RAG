@@ -6,7 +6,9 @@ The shared-worktree activation uses one native account cache and does not claim 
 """
 from __future__ import annotations
 
+import contextvars
 import functools
+import inspect
 import hashlib
 import json
 import os
@@ -610,6 +612,65 @@ def bind_native_freshness_dispatch(current):
     dispatch._ace_native_graph_freshness = True
     registry.dispatch = dispatch
     return original
+
+
+def bind_harbor_turn_freshness(binary, checkout, project):
+    """Reuse the native freshness barrier in a standalone Harbor CLI process.
+
+    Each native turn owns its task state, including delegated turns. The
+    single trusted task checkout is fixed by activation, not by tool args.
+    Concurrent other-task writers remain outside the same-task guarantee.
+    The Harbor read-only tool profile does not expose index_repository, so
+    the existing native CLI maintenance route is used without registering it.
+    """
+    from agent import conversation_loop
+    from tools.process_registry import process_registry
+
+    checkout = Path(checkout).resolve(strict=True)
+    native_turn = conversation_loop.run_conversation
+    if getattr(native_turn, "_ace_harbor_freshness", False):
+        raise RuntimeError("Harbor native graph freshness already installed")
+    signature = inspect.signature(native_turn)
+    scope = contextvars.ContextVar("ace_harbor_native_freshness", default=None)
+
+    def current(kwargs):
+        binding = scope.get()
+        if binding is None:
+            return None
+        task, agent, state = binding
+        if kwargs.get("task_id") != task:
+            return None
+        session = kwargs.get("session_id")
+        if session and session != str(getattr(agent, "session_id", "") or ""):
+            return None
+        return state
+
+    def refresh():
+        return refresh_workspace(binary, checkout, checkout)
+
+    @functools.wraps(native_turn)
+    def turn(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        agent = bound.arguments["agent"]
+        task = bound.arguments.get("task_id")
+        if not task:
+            raise RuntimeError("Harbor native graph task identity unavailable")
+        # Initial activation/Resume already indexed the checkout. Refresh
+        # lazily before the first graph read: source may have changed since
+        # activation, but turns which never query the graph incur no index.
+        state = NativeTurnFreshness(
+            project, refresh, checkout=checkout, initially_dirty=True,
+            background_active=lambda: process_registry.has_active_processes(task))
+        token = scope.set((task, agent, state))
+        try:
+            return native_turn(*args, **kwargs)
+        finally:
+            state.closed.set()
+            scope.reset(token)
+
+    turn._ace_harbor_freshness = True
+    bind_native_freshness_dispatch(current)
+    conversation_loop.run_conversation = turn
 
 
 def bind_task_hook_cwd(resolve_checkout):
