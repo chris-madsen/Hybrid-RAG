@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
@@ -1131,7 +1132,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             "exec('while not p.exists():\\n if time.monotonic()>deadline: raise TimeoutError()\\n time.sleep(.02)'); "
             "f=pathlib.Path('fixture.py'); f.write_text(f.read_text().replace("
             + repr(next_marker) + "," + repr(background_marker) + "))"])
-        proc = process_registry.spawn_local(command, cwd=str(checkout),
+        process_registry.spawn_local(command, cwd=str(checkout),
             task_id=task_id, owner_task_id=task_id)
         try:
             assert process_registry.has_active_processes(task_id)
