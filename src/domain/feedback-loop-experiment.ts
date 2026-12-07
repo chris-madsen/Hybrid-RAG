@@ -789,6 +789,7 @@ export const reconcileFeedbackTrials = (input: {
   for (const observation of [...input.native, ...input.ace]) {
     const trialRequestIds = new Set([
       ...observation.observedAceRequestIds,
+      ...observation.providerTraceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
       ...(observation.nativeAdmissionRequestIds ?? []),

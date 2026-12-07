@@ -241,6 +241,30 @@ test('the same request ID may appear in several evidence channels of one trial, 
   if (repeated._tag === 'Err') assert.match(repeated.error.message, /request IDs/u);
 });
 
+test('provider trace IDs may correlate within one trial but cannot replay across frozen repeats', () => {
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
+  const joined = reconcileFeedbackTrials({
+    taskManifest: twoRepeats,
+    native: [
+      observation('native'),
+      observation('native', { taskId: 'task-2', trialId: 'native-trial-2' }),
+    ],
+    ace: [
+      observation('ace_optional', {
+        observedAceRequestIds: ['request-1'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+      observation('ace_optional', {
+        taskId: 'task-2', trialId: 'ace-trial-2',
+        observedAceRequestIds: ['request-2'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+    ],
+  });
+  assert.equal(joined._tag, 'Err', 'one ACE provider trace request cannot belong to two independent trials');
+  if (joined._tag === 'Err') assert.match(joined.error.message, /request IDs/u);
+});
+
 test('physical attempt replay across trials and arms is rejected across evidence channels', () => {
   const requestA = `ace-${'a'.repeat(32)}`;
   const requestB = `ace-${'c'.repeat(32)}`;
