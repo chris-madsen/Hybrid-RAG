@@ -14,8 +14,9 @@ jobs:
         run: |
           set -euo pipefail
           image=docker.io/library/python:3.14-slim
-          docker buildx imagetools inspect "$image" | head -n 36
-          manifest_digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+          docker buildx imagetools inspect "$image" > "$RUNNER_TEMP/python-oci-inspect.txt"
+          sed -n '1,30p' "$RUNNER_TEMP/python-oci-inspect.txt"
+          manifest_digest="$(awk '$1=="Digest:"{print $2}' "$RUNNER_TEMP/python-oci-inspect.txt")"
           [[ "$manifest_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "PINNED_OFFICIAL_PYTHON_314_IMAGE=docker.io/library/python@$manifest_digest"
           docker pull --platform linux/amd64 "docker.io/library/python@$manifest_digest"
