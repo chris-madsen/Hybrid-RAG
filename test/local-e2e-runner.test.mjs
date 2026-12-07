@@ -78,6 +78,7 @@ test('actual CLI writes private report and returns PASS or FAIL from subprocesse
   mkdirSync(join(root, 'bin'));
   const entry = resolve(fileURLToPath(new URL('../scripts/run-local-e2e.mjs', import.meta.url)));
   copyFileSync(entry, join(root, 'scripts', 'run-local-e2e.mjs'));
+  copyFileSync(resolve(dirname(entry), 'cbm-savings-benchmark.mjs'), join(root, 'scripts', 'cbm-savings-benchmark.mjs'));
   writeFileSync(join(root, 'test', 'gateway-only-audit.test.mjs'), 'import {test} from "node:test"; test("fixture", () => {});\n');
   writeFileSync(join(root, 'bin', 'pnpm'), '#!/bin/sh\nexit "${E2E_FIXTURE_PNPM_EXIT:-0}"\n', { mode: 0o755 });
   const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
