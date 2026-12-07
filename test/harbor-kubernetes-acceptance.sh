@@ -101,6 +101,22 @@ admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
 admin get validatingadmissionpolicy ace-harbor-trusted-runner >/dev/null
 admin get validatingadmissionpolicybinding ace-harbor-trusted-runner >/dev/null
+expected_candidate_match="request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"
+admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
+  --arg expected "$expected_candidate_match" \
+  --arg delete_message 'Harbor may delete only pods labeled for its own run namespace.' \
+  --arg create_message 'Candidate tasks require one locally preloaded digest-pinned container, bounded resources, no volumes and no API token.' \
+  '.spec.failurePolicy == "Fail" and
+   .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
+   (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
+     (.operations | index("CREATE")) != null and (.operations | index("DELETE")) != null)) and
+   (.spec.matchConditions | any(.name == "harbor-controller" and .expression == $expected)) and
+   (.spec.validations | any(.message == $delete_message and (.expression | contains("oldObject.metadata.labels")))) and
+   (.spec.validations | any(.message == $create_message and (.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC"))))' >/dev/null \
+  || { printf '%s\n' 'Harbor candidate admission policy is stale or does not bind the trusted controller identity; reconcile the reviewed policy first.' >&2; exit 1; }
+admin get validatingadmissionpolicybinding ace-harbor-candidate-pods -o json | jq -e \
+  '.spec.policyName == "ace-harbor-candidate-pods" and .spec.validationActions == ["Deny"]' >/dev/null \
+  || { printf '%s\n' 'Harbor candidate admission binding is not enforcing Deny.' >&2; exit 1; }
 ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
 printf '%s %s\n' "$namespace" "$ns_uid" > "$output/namespace-identity.txt"
 admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37

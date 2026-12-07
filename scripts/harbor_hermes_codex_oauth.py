@@ -1,14 +1,11 @@
-"""Harbor Hermes adapter using ChatGPT/Codex subscription OAuth.
+"""Run pinned Hermes in the trusted Harbor Runner with OpenBao OAuth.
 
-Harbor 0.27.0's built-in Hermes adapter is incompatible with the mandated
-subscription-only Gateway route. This custom class must be selected by\nimport_path; it never uses the built-in provider fallback. It preserves Harbor's Hermes runtime and
-session/ATIF behavior while selecting Hermes's native openai-codex provider and
-staging a dedicated host Hermes auth store into the ephemeral task container
-for owner-authorized local R&D, including native-CBM paired trials.
-This is not production credential-boundary qualification. Offline native
-activation is separate. Hermes owns the refresh-token chain; Codex CLI / VS
-Code credentials are never borrowed. Credential bytes are never written to
-Harbor logs or artifacts.
+The Harbor task pod receives only its workspace; the Runner reads the Hermes
+OAuth chain from OpenBao into a private memory-backed profile and keeps the
+native Bifr?st Responses route. Terminal and native Codebase Memory operations
+cross into the UID-verified task pod through the bounded Kubernetes exec proxy.
+This code does not make production acceptance claims; live provider, CBM and
+Harbor task behavior must be established by the corresponding exact-head E2E.
 """
 
 from __future__ import annotations

@@ -108,6 +108,15 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
   assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 
+test('Harbor acceptance rejects a stale or misbound task Pod admission policy', () => {
+  const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
+  assert.ok(script.includes("request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"),
+    'the controller identity is bound to the trusted namespace, not to the candidate task namespace');
+  assert.match(script, /matchConditions/u);
+  assert.match(script, /validationActions/u);
+  assert.match(script, /Harbor may delete only pods labeled for its own run namespace/u);
+});
+
 test('candidate Harbor namespace limits fit a 2Gi task alongside its Runner', () => {
   const resources = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'harbor-sandbox', 'candidate-namespace-resources.yaml'), 'utf8');
   const limitRange = resources.slice(resources.indexOf('kind: LimitRange'), resources.indexOf('kind: ResourceQuota'));
@@ -703,6 +712,8 @@ test('Harbor OAuth never stages auth in the task pod and runs Hermes in the trus
   assert.ok(adapter.includes('create_subprocess_exec'));
   assert.ok(adapter.includes('ACE_HARBOR_TASK_POD_UID'));
   assert.ok(adapter.includes('/run/ace/hermes'));
+  assert.match(adapter, /trusted Harbor Runner with OpenBao OAuth/u);
+  assert.doesNotMatch(adapter, /staging a dedicated host Hermes auth store into the ephemeral task container/u);
 });
 
 test('Harbor runner image carries the Nix-pinned native CBM treatment runtime', () => {
