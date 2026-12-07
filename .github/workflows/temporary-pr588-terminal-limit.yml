@@ -1,0 +1,37 @@
+name: Temporary PR588 terminal boundary RED GREEN
+on:
+  push:
+    branches:
+      - agent-b/temporary-pr588-terminal-limit-20261208
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: 990289c839b718365d3658cff2d9b7efe6eaabea
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Confirm silent terminal truncation RED at test-only head
+        run: |
+          set -eu
+          git switch --detach f6bf53988ed7b7a886aba8676605b6b49975c6c6
+          set +e
+          python -B test/harbor_task_terminal_test.py -v > "$RUNNER_TEMP/terminal-red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/terminal-red.log"
+          test "$rc" -ne 0
+          grep -q 'test_output_is_capped_before_crossing_the_socket' "$RUNNER_TEMP/terminal-red.log"
+          git switch --detach 990289c839b718365d3658cff2d9b7efe6eaabea
+      - name: Qualify exact corrected terminal and OAuth unit contracts
+        run: |
+          python -B test/harbor_task_terminal_test.py -v
+          python -B test/harbor_openbao_oauth_test.py -v
+          python -B test/harbor_oauth_lease_test.py -v
