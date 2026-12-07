@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "targetKey": "local-k3s",
-  "highestAssignedVersion": "0.18.4",
-  "activeVersion": "0.18.4",
+  "highestAssignedVersion": "0.18.5",
+  "activeVersion": "0.18.5",
   "stableVersion": "0.18.4",
   "failedVersions": [
     "0.15.2"
@@ -10,5 +10,5 @@
   "rejectedSources": {
     "bifrost": "4b53f61a8404e12d31309f9915dc2fe98d62ad2f"
   },
-  "lastSourceSha": "9744213098a9f57e970682bd62c58a7c22e2e37a"
+  "lastSourceSha": "a8cc07b9447b04b3b04d3e46b8d672181ceaae56"
 }
