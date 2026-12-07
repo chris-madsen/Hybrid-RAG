@@ -590,6 +590,49 @@ test('freeze CLI expands the pinned five-question dataset into complete repetiti
   assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
 });
 
+test('freeze CLI expands the fixed five-question main cohort without inventing a holdout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-feedback-cbm-repeats-'));
+  const tasksPath = join(root, 'task-identities.jsonl');
+  const output = join(root, 'frozen');
+  const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].map((id) => ({
+    id,
+    sourceRevision: revision,
+    sourceDigest: digest('c'),
+    taskDigest: digest('d'),
+    taskPath: `tasks/${id}`,
+  }));
+  await writeFile(tasksPath, `${tasks.map((task) => JSON.stringify(task)).join('\n')}\n`);
+  const args = tasks.flatMap((task) => ['--main-id', task.id]);
+  const run = spawnSync(resolve('node_modules/.bin/tsx'), [
+    'scripts/freeze-feedback-task-manifest.ts',
+    '--tasks', tasksPath,
+    '--dataset-id', 'upstream/codebase-memory-typescript',
+    '--dataset-revision', revision,
+    '--dataset-sha256', digest('b'),
+    '--repetitions', '3',
+    '--output', output,
+    ...args,
+  ], { cwd: resolve('.'), encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const frozen = JSON.parse(await readFile(join(output, 'task-manifest.json'), 'utf8')) as FeedbackTaskManifest;
+  assert.equal(frozen.selection, 'main');
+  assert.equal(frozen.repetitions, 3);
+  assert.equal(frozen.tasks.length, 15);
+  assert.deepEqual(
+    frozen.tasks.filter((task) => task.baseTaskId === 'D1').map((task) => task.repetitionIndex),
+    [1, 2, 3],
+  );
+  assert.equal(frozen.tasks.find((task) => task.id === 'D1-r2')?.taskPath, 'tasks/D1/r2');
+  assert.deepEqual(frozen.holdout, []);
+  assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
+  for (const change of [
+    { dataset: { ...frozen.dataset, id: 'scale-ai/swe-atlas-qna' }, tasks: frozen.tasks },
+    { tasks: frozen.tasks.map((task) => task.baseTaskId === 'D5' ? { ...task, baseTaskId: 'other' } : task) },
+    { tasks: frozen.tasks.map((task, index) => index === 0 ? { ...task, taskPath: undefined } : task) },
+    { tasks: frozen.tasks.map((task) => task.baseTaskId === 'D5' ? { ...task, sourceDigest: digest('f') } : task) },
+  ]) assert.equal(validateFeedbackTaskManifest({ ...frozen, ...change })._tag, 'Err');
+});
+
 test('holdout mutation and duplicate IDs are rejected before trials are reconciled', () => {
   const mainTasks = Array.from({ length: 10 }, (_, index) => ({
     ...manifest.tasks[0],

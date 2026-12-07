@@ -52,8 +52,8 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 /** Pinned Harbor TrialResult.task_id is a LocalTaskId with a path for local tasks.
- * The official SWE-bench adapter uses the same [task].name in each byte-identical
- * repeat; the absolute frozen task path, not this display name, identifies a repeat.
+ * The official SWE-bench adapter and fixed D1-D5 tasks preserve [task].name
+ * across byte-identical repeats. The absolute frozen path identifies each repeat.
  */
 export const resolveHarborFeedbackTask = (
   manifest: FeedbackTaskManifest,
@@ -61,7 +61,10 @@ export const resolveHarborFeedbackTask = (
   taskName: string,
   rawResult: unknown,
 ): FeedbackTaskIdentity => {
-  if (manifest.dataset.id !== 'princeton-nlp/SWE-bench_Verified') {
+  const swebench = manifest.dataset.id === 'princeton-nlp/SWE-bench_Verified';
+  const fixedQuestions = manifest.dataset.id === 'upstream/codebase-memory-typescript'
+    && manifest.selection === 'main' && manifest.holdout.length === 0;
+  if (!swebench && !fixedQuestions) {
     const task = manifest.tasks.find((candidate) => candidate.id === taskName);
     if (task === undefined) throw new Error('BLOCKED: Harbor task is not present in the frozen manifest');
     return task;
@@ -70,13 +73,15 @@ export const resolveHarborFeedbackTask = (
   const localPath = taskId?.path;
   if (typeof localPath !== 'string' || !isAbsolute(localPath)
     || taskId?.git_url !== undefined || taskId?.org !== undefined || taskId?.name !== undefined) {
-    throw new Error('BLOCKED: SWE-bench trial must retain its absolute local Harbor task_id.path');
+    throw new Error('BLOCKED: repeated frozen trial must retain its absolute local Harbor task_id.path');
   }
   const matches = manifest.tasks.filter((task) => task.taskPath !== undefined
     && resolve(frozenRoot, task.taskPath) === resolve(localPath));
   const task = matches.length === 1 ? matches[0] : undefined;
-  if (task === undefined || taskName !== `swe-bench/swebench-verified__${task.baseTaskId ?? task.id}`) {
-    throw new Error('BLOCKED: SWE-bench trial path and native package name do not identify one frozen task');
+  if (task === undefined || taskName !== (swebench
+    ? `swe-bench/swebench-verified__${task.baseTaskId ?? task.id}`
+    : task.baseTaskId ?? task.id)) {
+    throw new Error('BLOCKED: trial path and native package name do not identify one frozen task');
   }
   return task;
 };

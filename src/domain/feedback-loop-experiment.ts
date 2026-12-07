@@ -387,8 +387,11 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
   const seen = new Set<string>();
   const tasks = validateTaskList(root.tasks, 'task_manifest.tasks', expectedTasks, seen);
   if (tasks._tag === 'Err') return tasks;
-  const holdoutCount = selection === 'main' ? baseTaskCount * repetitions : 0;
   const rawHoldout = root.holdout;
+  // The published D1-D5 questions are fixed, not a previously unseen holdout.
+  const fixedQuestions = dataset.id === 'upstream/codebase-memory-typescript'
+    && selection === 'main' && Array.isArray(rawHoldout) && rawHoldout.length === 0;
+  const holdoutCount = selection === 'main' && !fixedQuestions ? baseTaskCount * repetitions : 0;
   if (holdoutCount === 0 && rawHoldout !== undefined
     && (!Array.isArray(rawHoldout) || rawHoldout.length !== 0)) {
     return invalid('task_manifest.holdout', 'smoke and holdout-only manifests must not contain a second task set');
@@ -406,7 +409,7 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
       const group = groups.get(baseTaskId) ?? { first: task, indexes: new Set<number>() };
       if (group.indexes.has(repetitionIndex) || task.sourceRevision !== group.first.sourceRevision
         || task.sourceDigest !== group.first.sourceDigest || task.taskDigest !== group.first.taskDigest) return false;
-      if (dataset.id === 'princeton-nlp/SWE-bench_Verified' && task.taskPath === undefined) return false;
+      if ((dataset.id === 'princeton-nlp/SWE-bench_Verified' || fixedQuestions) && task.taskPath === undefined) return false;
       if (task.taskPath !== undefined && repetitions > 1) {
         if (paths.has(task.taskPath)) return false;
         paths.add(task.taskPath);
@@ -421,6 +424,12 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
     return invalid('task_manifest.repetitions', 'each frozen base task must contain one identity per repetition with identical source/task digests and distinct supplied paths');
   }
   const mainBaseIds = new Set(tasks.value.map((task) => task.baseTaskId ?? task.id));
+  if (fixedQuestions && (['D1', 'D2', 'D3', 'D4', 'D5'].some((id) => !mainBaseIds.has(id))
+    || tasks.value.some((task) => task.sourceRevision !== tasks.value[0]!.sourceRevision
+      || task.sourceDigest !== tasks.value[0]!.sourceDigest)
+    || new Set(tasks.value.map((task) => task.taskPath)).size !== tasks.value.length)) {
+    return invalid('task_manifest.tasks', 'fixed D1-D5 questions require the five known base IDs, one source identity and distinct local task paths');
+  }
   if (holdout.value.some((task) => mainBaseIds.has(task.baseTaskId ?? task.id))) {
     return invalid('task_manifest.holdout', 'main and holdout base task identities must not overlap');
   }
