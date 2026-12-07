@@ -1,0 +1,66 @@
+name: Temporary CBM stable versus RC warm refresh (Agent C)
+
+on:
+  push:
+    branches:
+      - agent-c/temporary-cbm-rc-warm-compare-20261207
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temporary-cbm-rc-warm-compare
+  cancel-in-progress: true
+
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned native CBM for disposable Hermes qualification
+        id: native-binary
+        run: | # zizmor: ignore[adhoc-packages] pinned v0.12.1 verifies native archive checksum
+          npm install --global codebase-memory-mcp@0.12.1
+          native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
+          test -x "$native"
+          "$native" --version
+          printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
+      - name: Download exact upstream release candidate for disposable comparison only
+        run: |
+          mkdir -p "$RUNNER_TEMP/cbm-rc"
+          curl --fail --location --silent --show-error \
+            https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.2-rc.1/codebase-memory-mcp-linux-amd64-portable.tar.gz \
+            -o "$RUNNER_TEMP/cbm-rc/archive.tar.gz"
+          printf '%s  %s\n' e5ac01fb32ef5dbf2dbb679b31149fadba12e5af0eaa8ebbe45c5c974f4a3ab3 "$RUNNER_TEMP/cbm-rc/archive.tar.gz" | sha256sum -c -
+          python - "$RUNNER_TEMP/cbm-rc" <<'PY'
+          import pathlib, shutil, sys, tarfile
+          root = pathlib.Path(sys.argv[1])
+          with tarfile.open(root / "archive.tar.gz") as archive:
+              candidates = [m for m in archive.getmembers() if m.isfile() and pathlib.PurePosixPath(m.name).name == "codebase-memory-mcp"]
+              assert len(candidates) == 1, [m.name for m in archive.getmembers()]
+              output = root / "codebase-memory-mcp"
+              with archive.extractfile(candidates[0]) as source, output.open("wb") as target:
+                  shutil.copyfileobj(source, target)
+              output.chmod(0o700)
+          PY
+      - name: Compare warm refresh on identical tree in separate no-egress namespaces
+        run: |
+          for version in 0.12.1 0.12.2-rc.1; do
+            binary="$ACE_CBM_NATIVE_PROBE_BINARY"
+            if [ "$version" = "0.12.2-rc.1" ]; then
+              binary="$RUNNER_TEMP/cbm-rc/codebase-memory-mcp"
+            fi
+            sudo unshare --net --pid --fork --mount-proc --kill-child -- \
+              runuser -u "$(id -un)" -- \
+              "$(command -v python)" -I -B "$PWD/test/temporary_agent_c_cbm_real_cost.py" "$binary" "$version"
+          done
