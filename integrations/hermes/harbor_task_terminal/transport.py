@@ -37,7 +37,7 @@ def validate_result(value: Any):
 
 class HarborTaskExecBroker:
     def __init__(self, socket_path: str|Path, execute: Callable[[str,str,float,bytes|None],Awaitable[dict[str,Any]]], workspace_root: str = "/workspace"):
-        self.socket_path=Path(socket_path); self.execute=execute; self.workspace_root=workspace_root; self.server=None; self.identity=None
+        self.socket_path=Path(socket_path); self.execute=execute; self.workspace_root=workspace_root; self.server=None; self.identity=None; self._active=set()
     async def start(self):
         if self.server is not None or self.socket_path.exists() or self.socket_path.is_symlink(): raise RuntimeError("broker socket path already in use")
         self.socket_path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -45,13 +45,32 @@ class HarborTaskExecBroker:
         os.chmod(self.socket_path,0o600); info=self.socket_path.lstat()
         if not stat.S_ISSOCK(info.st_mode): await self.close(); raise RuntimeError("broker did not create Unix socket")
         self.identity=(info.st_dev,info.st_ino)
+    @property
+    def active_requests(self) -> int:
+        return len(self._active)
     async def close(self):
         if self.server is not None: self.server.close(); await self.server.wait_closed(); self.server=None
+        # Closing the listening socket does not cancel requests already accepted.
+        # Do not let an in-flight task continue after the trusted Runner closes.
+        current = asyncio.current_task()
+        pending = [task for task in self._active if task is not current]
+        for task in pending: task.cancel()
+        if pending: await asyncio.gather(*pending, return_exceptions=True)
         try: info=self.socket_path.lstat()
         except FileNotFoundError: return
         if stat.S_ISSOCK(info.st_mode) and self.identity==(info.st_dev,info.st_ino): self.socket_path.unlink()
         self.identity=None
     async def _handle(self, reader, writer):
+        task = asyncio.current_task()
+        if task is not None: self._active.add(task)
+        try:
+            await self._serve_request(reader, writer)
+        finally:
+            writer.close()
+            try: await writer.wait_closed()
+            except (ConnectionError, OSError): pass
+            if task is not None: self._active.discard(task)
+    async def _serve_request(self, reader, writer):
         try:
             raw=await reader.readline()
             if not raw or len(raw)>MAX_REQUEST_BYTES or not raw.endswith(b"\n"): raise ValueError()
@@ -70,10 +89,6 @@ class HarborTaskExecBroker:
             writer.write(wire)
             await writer.drain()
         except (ConnectionError,OSError): pass
-        finally:
-            writer.close()
-            try: await writer.wait_closed()
-            except (ConnectionError,OSError): pass
 
 def request_once(socket_path: str|Path, value: dict[str,Any], timeout_seconds: float, workspace_root: str = "/workspace"):
     command,cwd,timeout,stdin=validate_request(value, workspace_root)
