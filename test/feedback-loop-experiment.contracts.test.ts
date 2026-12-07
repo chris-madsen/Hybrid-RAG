@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import {
   reconcileFeedbackTrials,
+  observeFeedbackAcceptedTaskEconomics,
   validateFeedbackExperimentManifest,
   validateFeedbackTaskManifest,
   validateFeedbackReport,
@@ -131,6 +132,8 @@ test('observed zero tokens are valid but missing tokens stay unknown, and subset
   assert.equal(result._tag, 'Ok');
   if (result._tag === 'Err') return;
   assert.equal(result.value.rows[0]?.nativeTotalTokens, 0);
+  assert.equal(validateFeedbackReport(JSON.parse(JSON.stringify(result.value)))._tag, 'Ok',
+    'an observed zero-token failed attempt must survive serialization and report validation');
   assert.equal(result.value.status, 'UNKNOWN');
   assert.equal(result.value.tokenRatio, null);
   const negative = reconcile(observation('native', { usage: { inputTokens: -1, outputTokens: 20 } }));
@@ -141,6 +144,29 @@ test('observed zero tokens are valid but missing tokens stay unknown, and subset
   assert.equal(invalidReasoningSubset._tag, 'Err');
   if (invalidReasoningSubset._tag === 'Ok') return;
   assert.match(invalidReasoningSubset.error.message, /reasoning output tokens cannot exceed output tokens/u);
+});
+
+test('observed accepted-task economics includes failed and partial trials without certifying physical coverage', () => {
+  const result = reconcile();
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  const row = result.value.rows[0]!;
+  const rows = [
+    { ...row, nativeTotalTokens: 100, aceTotalTokens: 20 },
+    { ...row, taskId: 'failed', nativeQuality: 'fail' as const, aceQuality: 'partial' as const,
+      nativeTotalTokens: 60, aceTotalTokens: 60 },
+    { ...row, taskId: 'accepted', nativeTotalTokens: 40, aceTotalTokens: 20 },
+  ];
+  const economics = observeFeedbackAcceptedTaskEconomics(rows);
+  assert.deepEqual(economics.native, { attemptedTasks: 3, acceptedTasks: 2, unknownQuality: 0,
+    allObservedTokens: 200, observedTokensPerAcceptedTask: 100 });
+  assert.equal(economics.ace.observedTokensPerAcceptedTask, 50);
+  assert.equal(economics.observedRatio, 2);
+  assert.equal(economics.providerCompleteness, 'unknown');
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeQuality: 'fail' }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeTotalTokens: null }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([...rows, { ...row, nativeQuality: 'unknown' }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeTotalTokens: 0 }]).observedRatio, null);
 });
 
 test('missing raw artifact hash is rejected', () => {
@@ -490,7 +516,7 @@ test('holdout mutation and duplicate IDs are rejected before trials are reconcil
   assert.match(result.error.message, /unique/u);
 });
 
-test('feedback report validator rejects malformed rows and zero economic counters', () => {
+test('feedback report validator rejects malformed rows and inconsistent economic counters', () => {
   const reconciled = reconcile();
   assert.equal(reconciled._tag, 'Ok');
   if (reconciled._tag === 'Err') return;
@@ -499,6 +525,12 @@ test('feedback report validator rejects malformed rows and zero economic counter
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: 0 })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, qualityRegressionTaskIds: [7] })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: (reconciled.value.nativeTotalTokens ?? 0) + 1 })._tag, 'Err');
+  // A fabricated internally consistent aggregate or ratio must not override the trial rows.
+  assert.equal(validateFeedbackReport({ ...reconciled.value, nativeInputTokens: 1000, nativeTotalTokens: 1020 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, tokenRatio: 500 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, rows: reconciled.value.rows.map((row) => ({
+    ...row, tokenRatio: 500,
+  })) })._tag, 'Err');
 });
 
 
