@@ -6,11 +6,12 @@ import { closeSync, constants, createWriteStream, fstatSync, mkdtempSync, mkdirS
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gradeCollectedCbm, verifyCbmCohort } from './cbm-savings-benchmark.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const COMMON = ['hermes_session', 'cbm_tool_call', 'bifrost_physical_send', 'task_verifier'];
 const EXTENDED = ['tool_continuation', 'compaction_resume', 'source_freshness', 'policy_negative_case'];
-const MODES = new Set(['offline', 'smoke', 'full']);
+const MODES = new Set(['offline', 'smoke', 'full', 'benchmark']);
 const SHA = /^[a-f0-9]{64}$/u;
 const HEAD = /^[a-f0-9]{40}$/u;
 
@@ -19,8 +20,8 @@ export function parseArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === '--') continue; // Accept npm/pnpm argument separators.
-    if (!['--mode', '--output', '--live-runner'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) {
-      throw new Error('Usage: pnpm run e2e:local -- --mode offline|smoke|full [--output PRIVATE_DIR] [--live-runner ABSOLUTE_EXECUTABLE]');
+    if (!['--mode', '--output', '--live-runner', '--benchmark-results'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) {
+      throw new Error('Usage: pnpm run e2e:local -- --mode offline|smoke|full|benchmark [--output PRIVATE_DIR] [--live-runner ABSOLUTE_EXECUTABLE] [--benchmark-results COLLECTOR_DIRECTORY]');
     }
     options[flag.slice(2).replace(/-([a-z])/gu, (_, c) => c.toUpperCase())] = args[++i];
   }
@@ -134,7 +135,35 @@ async function main() {
     const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
     if (git.status === 0 && HEAD.test(git.stdout.trim())) report.sourceCommit = git.stdout.trim();
     else add({ id: 'source_identity', status: 'BLOCKED', reason: 'Not a valid Git checkout' });
-    if (!commandExists('pnpm')) add({ id: 'pnpm', status: 'BLOCKED', reason: 'Install the repository-pinned pnpm and dependencies' });
+    if (config.mode === 'benchmark') {
+      const fixture = verifyCbmCohort(ROOT);
+      add({ id: 'cbm_upstream_questions', status: fixture.status,
+        reason: fixture.status === 'PASS' ? 'Original CBM v0.12.1 TypeScript D1-D5, 15 frozen pairs' : fixture.reason,
+        ...(fixture.status === 'PASS' ? { questionSha256: fixture.questionSha256 } : {}) });
+      if (fixture.status === 'PASS' && report.sourceCommit !== 'UNKNOWN') {
+        let directory = config.benchmarkResults || process.env.ACE_E2E_BENCHMARK_RESULTS;
+        if (!directory) {
+          const runner = config.liveRunner || process.env.ACE_E2E_LIVE_RUNNER;
+          if (runner && isAbsolute(runner)) {
+            const receiptPath = join(runDirectory, 'benchmark-run-result.json');
+            const run = await runCommand('cbm_harbor_run', runner, ['--mode', 'benchmark', '--result', receiptPath], runDirectory, 10800000);
+            add(run);
+            if (run.status === 'PASS') {
+              try {
+                const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+                if (receipt.sourceCommit === report.sourceCommit && isAbsolute(receipt.resultDirectory)) {
+                  directory = receipt.resultDirectory;
+                } else add({ id: 'cbm_harbor_receipt', status: 'BLOCKED', reason: 'Benchmark receipt source/directory identity mismatch' });
+              } catch {
+                add({ id: 'cbm_harbor_receipt', status: 'BLOCKED', reason: 'No valid Harbor collection receipt' });
+              }
+            }
+          }
+        }
+        const graded = gradeCollectedCbm({ root: ROOT, resultDirectory: directory, sourceCommit: report.sourceCommit });
+        add({ id: 'cbm_savings', ...graded });
+      }
+    } else if (!commandExists('pnpm')) add({ id: 'pnpm', status: 'BLOCKED', reason: 'Install the repository-pinned pnpm and dependencies' });
     else if (report.sourceCommit !== 'UNKNOWN') {
       add(await runCommand('responses_contracts', 'pnpm', ['exec', 'tsx', '--test',
         'test/hermes-responses-agent-e2e.contracts.test.ts',
@@ -144,7 +173,7 @@ async function main() {
       add(await runCommand('native_cbm_contracts', 'pnpm', ['run', 'test:cbm-native-contracts'], runDirectory, 180000));
       add(await runCommand('gateway_policy_contracts', 'node', ['--test', 'test/gateway-only-audit.test.mjs'], runDirectory, 120000));
     }
-    if (config.mode !== 'offline' && outcome(report.steps) === 'PASS') {
+    if (config.mode !== 'offline' && config.mode !== 'benchmark' && outcome(report.steps) === 'PASS') {
       const preflightOutput = join(runDirectory, 'preflight');
       const preflight = await runCommand('live_preflight', 'pnpm', ['exec', 'tsx', 'scripts/feedback-loop-preflight.ts', '--output', preflightOutput], runDirectory, 120000);
       let verified;
@@ -171,7 +200,7 @@ async function main() {
           reason: graded.reason, checks: graded.checks });
         }
       }
-    } else if (config.mode !== 'offline') {
+    } else if (config.mode !== 'offline' && config.mode !== 'benchmark') {
       add({ id: 'live_suite', status: 'BLOCKED', reason: 'Offline prerequisites failed or are blocked' });
     }
   } catch (error) {

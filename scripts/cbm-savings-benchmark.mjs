@@ -1,0 +1,189 @@
+/** Evaluate original CBM v0.12.1 TypeScript D1-D5 via retained Harbor collector outputs.
+ * This module never executes or substitutes a model task, and never invents questions.
+ */
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const BASE = 'benchmarks/cbm-savings/';
+const FILES = {
+  prereg: 'native-d1-d5-preregistration.json',
+  preregCorrected: 'native-d1-d5-preregistration-v2.json',
+  questions: 'typescript-d1-d5.json',
+};
+const SHA = /^[a-f0-9]{64}$/u;
+const HEAD = /^[a-f0-9]{40}$/u;
+const qualityScore = { pass: 1, partial: 0.5, fail: 0 };
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const read = (file) => { const bytes = readFileSync(file); return { bytes, value: JSON.parse(bytes.toString('utf8')) }; };
+const measured = (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const block = (reason, extra = {}) => ({ status: 'BLOCKED', reason, ...extra });
+const fail = (reason, extra = {}) => ({ status: 'FAIL', reason, ...extra });
+
+export function verifyCbmCohort(root) {
+  try {
+    let p;
+    try {
+      // Agent B's corrected D5 source oracle is preferred as soon as its
+      // independently reviewed preregistration is merged; questions never change.
+      p = read(join(root, BASE, FILES.preregCorrected)).value;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      p = read(join(root, BASE, FILES.prereg)).value;
+    }
+    const q = read(join(root, BASE, FILES.questions));
+    const oracleName = p.oracle?.path;
+    if (!['benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json',
+          'benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json'].includes(oracleName)) {
+      return fail('Unrecognized CBM source-oracle provenance');
+    }
+    const o = read(join(root, oracleName));
+    const ids = ['D1', 'D2', 'D3', 'D4', 'D5'];
+    const expectedPairs = new Set(ids.flatMap((id) => [1, 2, 3].map((repeat) => id + ':' + repeat)));
+    const pairs = p.trialOrder?.map((row) => row.taskId + ':' + row.repetitionIndex);
+    if (p.repetitions !== 3 || !Array.isArray(pairs) || pairs.length !== 15 ||
+        new Set(pairs).size !== 15 || pairs.some((pair) => !expectedPairs.has(pair)) ||
+        p.trialOrder.some((row) => row.armOrder?.length !== 2 ||
+          !row.armOrder.includes('native') || !row.armOrder.includes('ace_optional') ||
+          row.armOrder[0] !== row.firstArm) ||
+        JSON.stringify(p.questionIds) !== JSON.stringify(ids) ||
+        JSON.stringify(q.value.questions?.map((item) => item.id)) !== JSON.stringify(ids) ||
+        q.value.questions.some((item) => typeof item.prompt !== 'string' || !item.prompt.trim()) ||
+        q.value.attribution?.sourceRepository !== 'DeusData/codebase-memory-mcp' ||
+        q.value.attribution?.sourceRef !== 'v0.12.1' ||
+        q.value.attribution?.sourceCommit !== 'a7158ac2f48ca646b4527341b76f930f2aeff87e' ||
+        q.value.attribution?.sourcePath !== 'docs/EVALUATION_PLAN.md' ||
+        q.value.attribution?.sourceBlobSha1 !== 'efd56207db2fd258c227aae68c45f72a1ef8c89a' ||
+        q.value.repository?.commit !== p.repository?.commit ||
+        o.value.repository?.commit !== p.repository?.commit ||
+        p.repository?.commit !== '05ad118fd697c28a596690cb6b071b6d5cb6dbd5' ||
+        p.oracle?.sha256 !== sha256(o.bytes) || p.questionManifest?.sha256 !== sha256(q.bytes)) {
+      return fail('Published CBM D1-D5 question/oracle/order provenance mismatch');
+    }
+    return {
+      status: 'PASS',
+      questionCount: ids.length,
+      expectedPairs: expectedPairs.size,
+      expectedTrials: expectedPairs.size * 2,
+      source: 'DeusData/codebase-memory-mcp@v0.12.1 docs/EVALUATION_PLAN.md (working plan)',
+      questionSha256: sha256(q.bytes),
+      oracleSha256: sha256(o.bytes),
+      prereg: p,
+    };
+  } catch {
+    return fail('Pinned CBM questions, oracle or preregistration is missing/unreadable');
+  }
+}
+
+export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
+  const cohort = verifyCbmCohort(root);
+  if (cohort.status !== 'PASS') return cohort;
+  if (!resultDirectory) return block('No real paired Harbor results; supply --benchmark-results or approved --live-runner', {
+    questionCount: cohort.questionCount, expectedPairs: cohort.expectedPairs, expectedTrials: cohort.expectedTrials,
+  });
+  let collected;
+  try {
+    collected = {
+      report: read(join(resultDirectory, 'metrics.json')),
+      task: read(join(resultDirectory, 'task-manifest.json')),
+      manifest: read(join(resultDirectory, 'manifest.json')).value,
+    };
+  } catch {
+    return block('Existing Harbor collector has not produced metrics.json, task-manifest.json and manifest.json');
+  }
+  const { report, task, manifest } = collected;
+  const p = cohort.prereg;
+  const m = report.value;
+  const t = task.value;
+  const e = manifest.experiment;
+  if (!HEAD.test(sourceCommit || '') || e?.sourceCommit !== sourceCommit ||
+      e?.model !== p.model || e?.reasoningEffort !== p.reasoningEffort ||
+      e?.agent !== 'hermes' || e?.taskManifestSha256 !== sha256(task.bytes) ||
+      manifest.taskManifestSha256 !== sha256(task.bytes) ||
+      manifest.metricsSha256 !== sha256(report.bytes) ||
+      t.dataset?.id !== 'upstream/codebase-memory-typescript' ||
+      t.dataset?.revision !== p.repository.commit ||
+      t.dataset?.rawSha256 !== p.repository.archiveSha256 ||
+      t.repetitions !== 3 || !Array.isArray(t.tasks) || t.tasks.length !== 15 ||
+      !Array.isArray(m.rows) || m.rows.length !== 15 || m.schemaVersion !== 1) {
+    return fail('Harbor outputs do not match frozen CBM cohort, source SHA, trial count or raw SHA-256');
+  }
+  const expected = new Set(p.trialOrder.map((row) => row.taskId + ':' + row.repetitionIndex));
+  const taskMap = new Map();
+  for (const trial of t.tasks) {
+    const key = trial.baseTaskId + ':' + trial.repetitionIndex;
+    if (!expected.has(key) || taskMap.has(trial.id) || !HEAD.test(trial.sourceRevision) ||
+        trial.sourceRevision !== p.repository.commit ||
+        !SHA.test(trial.sourceDigest) || !SHA.test(trial.taskDigest)) {
+      return fail('Duplicate/unpinned/missing CBM D1-D5 task or source revision');
+    }
+    taskMap.set(trial.id, key);
+  }
+  if (new Set(taskMap.values()).size !== 15) return fail('Missing or duplicated D1-D5 repetition');
+  const seen = new Set();
+  let baselineTokens = 0;
+  let cbmTokens = 0;
+  let baselineAccepted = 0;
+  let cbmAccepted = 0;
+  let unknownUsage = false;
+  let unknownQuality = false;
+  let regression = false;
+  for (const row of m.rows) {
+    const key = taskMap.get(row.taskId);
+    if (!key || seen.has(key) || row.baseTaskId + ':' + row.repetitionIndex !== key ||
+        !['pass', 'partial', 'fail', 'unknown'].includes(row.nativeQuality) ||
+        !['pass', 'partial', 'fail', 'unknown'].includes(row.aceQuality)) {
+      return fail('Metrics contain foreign/duplicate trial or unsupported blind grade');
+    }
+    seen.add(key);
+    if (row.nativeQuality === 'unknown' || row.aceQuality === 'unknown') unknownQuality = true;
+    else if (qualityScore[row.aceQuality] < qualityScore[row.nativeQuality]) regression = true;
+    baselineAccepted += Number(row.nativeQuality === 'pass');
+    cbmAccepted += Number(row.aceQuality === 'pass');
+    for (const side of ['native', 'ace']) {
+      const input = row[side + 'InputTokens'];
+      const output = row[side + 'OutputTokens'];
+      const total = row[side + 'TotalTokens'];
+      if (input === null || output === null || total === null) {
+        unknownUsage = true;
+      } else if (!measured(input) || !measured(output) || !measured(total) || total !== input + output) {
+        return fail('Invalid or non-additive input/output/token counters');
+      } else if (side === 'native') baselineTokens += total;
+      else cbmTokens += total;
+    }
+  }
+  if (seen.size !== 15 ||
+      !measured(baselineTokens) || !measured(cbmTokens) ||
+      !unknownUsage && (m.nativeTotalTokens !== baselineTokens || m.aceTotalTokens !== cbmTokens)) {
+    return fail('Harbor summary differs from retained CBM trial counters');
+  }
+  const baselinePerAccepted = baselineAccepted && !unknownUsage ? baselineTokens / baselineAccepted : null;
+  const cbmPerAccepted = cbmAccepted && !unknownUsage ? cbmTokens / cbmAccepted : null;
+  const ratio = baselinePerAccepted !== null && cbmPerAccepted !== null && cbmPerAccepted > 0
+    ? baselinePerAccepted / cbmPerAccepted : null;
+  const result = {
+    questionCount: 5, pairs: 15, trials: 30,
+    questionSha256: cohort.questionSha256, oracleSha256: cohort.oracleSha256,
+    baselineTokens: unknownUsage ? null : baselineTokens, cbmTokens: unknownUsage ? null : cbmTokens,
+    baselineAccepted, cbmAccepted, baselineTokensPerAccepted: baselinePerAccepted,
+    cbmTokensPerAccepted: cbmPerAccepted, observedFactor: ratio,
+    targetFactor: p.measurement.targetFactor,
+    grading: 'CBM PASS/PARTIAL/FAIL; full-session model tokens per independently accepted task',
+  };
+  // D5 source oracle v2 overstated error-normalizer positives; its corrective
+  // v3 preregistration is independently reviewed by Agent B (PR #605).
+  if (p.oracle.path.endsWith('-v2.json')) {
+    return block('Corrected D5 oracle v3 is not yet merged; v2 quality/ratio is diagnostic only', result);
+  }
+  if (regression || cbmAccepted < baselineAccepted) return fail('CBM answer quality regression in retained graded trials', result);
+  if (unknownUsage || unknownQuality || ratio === null) return block('Incomplete model usage, blind grading or zero accepted tasks', result);
+  // The collector currently classifies model attempts and cumulative usage as diagnostic:
+  // a numeric ratio alone is not certified end-to-end physical usage.
+  if (manifest.acceptance?.status !== 'measured-not-necessarily-5x' ||
+      manifest.acceptance?.blockers?.length !== 0 || m.status !== 'PASS') {
+    return block('Observed token ratio only; independent physical-attempt/quality acceptance remains incomplete', result);
+  }
+  return ratio >= p.measurement.targetFactor
+    ? { status: 'PASS', reason: 'CBM D1-D5 measured full-task target attained', ...result }
+    : fail('Measured CBM D1-D5 token savings below 5x target', result);
+}

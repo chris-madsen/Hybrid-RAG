@@ -42,3 +42,21 @@ The wrapper emits a minimal console verdict and retains `report.json`, per-step 
 ## Scope
 
 Use `offline` after ordinary source changes; `smoke` after local runtime changes; `full` when the trusted live runner already covers continuation, compaction, freshness and the negative policy case. `full` is not a D1–D5/SWE-bench quality comparison. This wrapper adds only orchestration and a report format; it neither changes the current supported CBM pin nor deploys the experimental binary.
+
+## CBM D1–D5 benchmark mode (not new authored questions)
+
+```bash
+pnpm run e2e:local -- --mode benchmark
+# Re-grade genuine already-collected Harbor pairs, without another model run:
+pnpm run e2e:local -- --mode benchmark --benchmark-results /private/harbor/collected
+# Or connect the approved existing local k3s/Hermes benchmark launcher:
+ACE_E2E_LIVE_RUNNER=/absolute/path/to/approved-runner pnpm run e2e:local -- --mode benchmark
+```
+
+The **questions are not synthesized by this runner**. It reuses the unchanged public [CBM v0.12.1 TypeScript D1–D5 prompts](../../benchmarks/cbm-savings/typescript-d1-d5.json) from [the upstream working evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md), the original [tRPC source oracle v2](../../benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json) and [preregistered order](../../benchmarks/cbm-savings/native-d1-d5-preregistration.json). The independently reviewed and merged [D5 correction PR #605](https://github.com/chris-madsen/Hybrid-RAG/pull/605) provides the preferred versioned v3 source oracle and v2 preregistration; the runner selects them automatically. Older checkouts with only D5-v2 remain diagnostic and cannot produce a benchmark PASS. Their exact SHA-256, five questions, three repetitions, original tRPC source SHA and 15 paired trial identities are checked before any numerical verdict. The upstream 120x report is not reproducible from its unavailable raw inputs. The task questions are known, not a held-out unseen dataset.
+
+The baseline arm is ordinary Hermes **without** native CBM; treatment is identical Hermes/route/model/source **with** upstream CBM tools, skill and hook. The two arms must run as 15 matched pairs / 30 independent sessions via the already-approved Harbor k3s/Helm runtime. Neither this wrapper nor CBM itself can collect physical provider tokens. The existing `scripts/collect-feedback-loop.ts` must produce `metrics.json`, `task-manifest.json` and `manifest.json` in the supplied directory from the real Harbor results and independently graded responses. The benchmark uses those files rather than a new collector or an invented judge. No new Harbor job configurations or task prompts are generated here.
+
+The main outcome is **all model input+output tokens, including failed attempts, divided by independently accepted PASS tasks**, compared between arms. It reports accepted counts, the observed ratio, source/file identities and the 5x target. CBM's published [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md) explains the separate full-session versus answering-window metrics; this adaptation uses full-task usage and an accepted-task denominator. Cached-input and reasoning-output subsets are not added a second time. Any quality regression fails. Missing attempts, usage, grading, source bindings, or full provider-acceptance evidence produce BLOCKED rather than a false 5x PASS; below-target savings with accepted evidence produce FAIL. An observed ratio in a BLOCKED report is diagnostic only.
+
+With the approved live launcher, invoke it as `--mode benchmark --result /private/run/benchmark-run-result.json`. It must run the same frozen cohort through existing local Harbor, independently validate task/results, call the existing feedback collector, and write **only** `{"sourceCommit":"<exact current ACE HEAD>","resultDirectory":"/absolute/private/harbor/collected"}` to the result path. The collector inputs remain private. The runner checks source/CBM question hashes again before grading; it does not skip the local OAuth/Bifröst safety checks owned by the approved launcher. No local runner or accepted paired results available means BLOCKED (exit 2), not a green offline benchmark.
