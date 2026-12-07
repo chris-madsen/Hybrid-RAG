@@ -46,7 +46,6 @@ const nativeHermesReferences = {
     "config = load_config_readonly().get(\"\u006dcp_servers\", {}).get(NATIVE_ID)",
     "with \u006dcp_tool._lock:",
     "server = \u006dcp_tool._servers.get(NATIVE_ID)",
-    "with \u006dcp_tool._lock:",
     "if (\u006dcp_tool._servers.get(NATIVE_ID) is not server",
     "NATIVE_TOOL_PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "entries = config.get(\"\u006dcp_servers\")",

@@ -38,6 +38,12 @@ Keep the native compact tree default and request JSON only for a consumer that r
 
 In the explicitly activated native workspace-routing integration, the turn retains the exact project returned by its existing native index refresh. Effect-capable native Hermes tools conservatively dirty that turn's graph state (including partial failures). The next graph-dependent query to that explicit project reuses the native incremental refresh and requires the same returned project. Repeated graph reads with no intervening potentially effectful tool do not request another refresh. Diagnostics and source reads remain available; a failed refresh must not be presented as a fresh graph. This is a bounded correctness repair, not CBM-first enforcement, a filesystem monitor, an authorization gate, a background-writer consistency guarantee, or a change to the original standalone Harbor B arm. See the [native read-after-edit evidence](../reviews/2026-12-07-cbm-bound-read-after-edit.md).
 
+### Warm refresh transport and tracked background work
+
+The existing shared-workspace integration may reuse an already connected, explicitly registered original native index operation rather than launching a new CLI process. It does so only for a matching non-multiplexed local server, exact executable and repository binding, explicit owner-private cache and runtime, matching CBM environment and the same 300-second timeout. No new tool is registered; private managed profiles and unsuitable/unconnected clients retain the original CLI path. A dispatched failure is not retried through another transport. Completed exact native index operations are credited instead of duplicated. A graph result that races with a tracked tool effect is rejected.
+
+Task-owned background processes are observed through the native Hermes ProcessRegistry. While tracked work is active, bound graph reads explicitly defer to exact source or a later retry; after completion, a single native refresh restores the graph. External/untracked writers and other owners sharing a checkout remain outside this guarantee. These changes do not modify the standalone original Harbor B treatment or establish production isolation. See the [warm refresh profile and evidence](../reviews/2026-12-07-cbm-warm-refresh-transport.md).
+
 Use the upstream skill as guidance, not a second query planner. For managed SDLC, select only discovery operations that answer the current question:
 
 | Stage | Useful native discovery when relevant |
