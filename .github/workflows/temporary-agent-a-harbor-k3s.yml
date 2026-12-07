@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: b28684aef6da4d7c0f76919f9892f2ab3257a566
+          ref: 52870efb299056bc28a3cee9409df8fc66e7ea5b
           persist-credentials: false
       - name: Stop Docker before Kubernetes acceptance
         run: |
