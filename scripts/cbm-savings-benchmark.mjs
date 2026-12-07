@@ -8,8 +8,8 @@ import { join } from 'node:path';
 const BASE = 'benchmarks/cbm-savings/';
 const FILES = {
   prereg: 'native-d1-d5-preregistration.json',
+  preregCorrected: 'native-d1-d5-preregistration-v2.json',
   questions: 'typescript-d1-d5.json',
-  oracle: 'trpc-05ad118-oracle-v2.json',
 };
 const SHA = /^[a-f0-9]{64}$/u;
 const HEAD = /^[a-f0-9]{40}$/u;
@@ -22,9 +22,22 @@ const fail = (reason, extra = {}) => ({ status: 'FAIL', reason, ...extra });
 
 export function verifyCbmCohort(root) {
   try {
-    const p = read(join(root, BASE, FILES.prereg)).value;
+    let p;
+    try {
+      // Agent B's corrected D5 source oracle is preferred as soon as its
+      // independently reviewed preregistration is merged; questions never change.
+      p = read(join(root, BASE, FILES.preregCorrected)).value;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      p = read(join(root, BASE, FILES.prereg)).value;
+    }
     const q = read(join(root, BASE, FILES.questions));
-    const o = read(join(root, BASE, FILES.oracle));
+    const oracleName = p.oracle?.path;
+    if (!['benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json',
+          'benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json'].includes(oracleName)) {
+      return fail('Unrecognized CBM source-oracle provenance');
+    }
+    const o = read(join(root, oracleName));
     const ids = ['D1', 'D2', 'D3', 'D4', 'D5'];
     const expectedPairs = new Set(ids.flatMap((id) => [1, 2, 3].map((repeat) => id + ':' + repeat)));
     const pairs = p.trialOrder?.map((row) => row.taskId + ':' + row.repetitionIndex);
