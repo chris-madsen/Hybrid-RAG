@@ -24,13 +24,23 @@ parser.add_argument("--semantic-artifacts", action="store_true",
                     help="require equal native vector membership and payloads")
 parser.add_argument("--experimental-sha256",
                     help="test-only digest of an independently built source candidate")
-parser.add_argument("--expect-full-on-change", action="store_true")
+routes = parser.add_mutually_exclusive_group()
+routes.add_argument("--expect-full-on-change", action="store_true")
+routes.add_argument("--expect-semantic-repair", action="store_true")
+parser.add_argument("--doc-candidates", action="store_true",
+                    help="compare native document candidate rows")
+parser.add_argument("--migration-from-released", type=Path,
+                    help="first reproduce damage with the exact released binary, then migrate")
 parser.add_argument("--repetitions", type=int, default=3, choices=(1, 2, 3))
 args = parser.parse_args()
-if bool(args.experimental_sha256) != args.expect_full_on_change:
+if bool(args.experimental_sha256) != (args.expect_full_on_change or args.expect_semantic_repair):
     parser.error("experimental binary and explicit candidate route expectation must be paired")
+if args.doc_candidates and not args.semantic_artifacts:
+    parser.error("document candidates require semantic-artifact qualification")
 if args.experimental_sha256 and not args.semantic_artifacts:
     parser.error("experimental qualification requires semantic artifacts")
+if args.migration_from_released and not args.experimental_sha256:
+    parser.error("migration requires an independently built experimental candidate")
 binary = args.binary.resolve(strict=True)
 assert os.geteuid() != 0
 assert Path("/proc/1/comm").read_text().strip() == "runuser"
@@ -83,6 +93,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         assert run([binary, "--version"]).stdout.decode().strip() == bootstrap.NATIVE_ID + " 0.12.1"
     else:
         bootstrap.verify_binary(binary)
+    candidate = binary
+    if args.migration_from_released:
+        binary = args.migration_from_released.resolve(strict=True)
+        bootstrap.verify_binary(binary)
+        assert binary != candidate
     run([binary,"daemon","start"], timeout=30)
     def call(tool, args):
         result = run([binary,"cli","--quiet",tool], input=json.dumps(args).encode())
@@ -112,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         except ValueError:
                             pass
         routing=[{k:v for k,v in e.items() if k in {"event","path","route","reason","generation","files","changed","closure","surface_changed","elapsed_ms"}}
-                 for e in events if e.get("event") in {"pipeline.route","incremental.route","incremental.noop","incremental.force_full","incremental.closure_decline","incremental.closure_plan_done","delta.fallback","incremental.done_delta","pipeline.done"}]
+                 for e in events if e.get("event") in {"pipeline.route","incremental.route","incremental.noop","incremental.force_full","incremental.closure_decline","incremental.closure_plan_done","delta.fallback","incremental.done_delta","delta.semantic_rebuilt","pipeline.done"}]
         timings=[]
         for e in events:
             if e.get("event") in {"pass.timing","publish.timing","finalize.timing","prof","pipeline.discover"} or (str(e.get("event","")).startswith("delta.") and "elapsed_ms" in e):
@@ -123,7 +138,8 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                     except (ValueError,TypeError):
                         pass
         assert logs and routing, {"worker_log_count":len(logs),"parsed_records":len(events)}
-        return {"worker_logs":len(logs),"routing":routing,"top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
+        diagnostics = [e for e in events if str(e.get("event","")).startswith(("delta.", "gbuf.dump_failed", "pipeline.stage")) and ("err" in e or "phase" in e or e.get("event") in {"delta.err", "delta.semantic_check", "delta.patch_done", "delta.semantic_sql_failed", "delta.semantic_copy_counts", "gbuf.dump_failed"})]
+        return {"worker_logs":len(logs),"routing":routing,"diagnostics":diagnostics,"top_timings":sorted(timings,key=lambda x:x["ms"],reverse=True)[:14]}
     before=profile_files()
     start=time.monotonic()
     index=call("index_repository",{"repo_path":str(workspace),"mode":"full"})
@@ -186,6 +202,10 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         keys[key] += 1
                         records[(key, payload)] += 1
                     artifacts[table] = (keys, records, orphan_count)
+            if args.doc_candidates:
+                artifacts["doc_link_candidates"] = Counter(db.execute(
+                    "SELECT section_qn,target_qn,rank,score,p,evidence "
+                    "FROM doc_link_candidates WHERE project=?", (project,)))
             db.rollback()
         return nodes,edges,refs,artifacts
     initial=snapshot(cache)
@@ -259,6 +279,12 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         "cold_only_payloads": sum((cold_rows-warm_rows).values()),
                         "equal": warm is not None and not warm_orphans and warm_rows == cold_rows,
                     }
+                if args.doc_candidates:
+                    w, c = warm_artifacts["doc_link_candidates"], cold_artifacts["doc_link_candidates"]
+                    assert sum(c.values()) > 0, "Full oracle must exercise document candidates"
+                    report["doc_link_candidates"] = {"warm_rows": sum(w.values()),
+                        "cold_rows": sum(c.values()), "warm_only_rows": sum((w-c).values()),
+                        "cold_only_rows": sum((c-w).values()), "equal": w == c}
                 result["semantic_artifacts"] = report
                 result["semantic_equivalence"] = all(row["equal"] for row in report.values())
             if previous_cold is not None:
@@ -298,10 +324,49 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                 assert any(row["event"] == "incremental.force_full" and
                            row.get("reason") == "semantic_artifacts_require_full"
                            for row in profile["routing"]), profile
+        if args.expect_semantic_repair:
+            if kind == "noop":
+                assert any(row["event"] == "incremental.noop" for row in profile["routing"]), profile
+            elif kind in {"body_edit", "comment_edit", "remove_definition"}:
+                assert any(row["event"] == "delta.semantic_rebuilt" for row in profile["routing"]), profile
+                assert any(row["event"] == "incremental.done_delta" for row in profile["routing"]), profile
+                assert not any(row["event"] == "pipeline.route" and row.get("path") == "full"
+                               for row in profile["routing"]), profile
+            else:
+                assert any(row["event"] == "pipeline.route" and row.get("path") == "full"
+                           for row in profile["routing"]), profile
         if not comparison["structural_equivalence"] or not comparison.get("semantic_equivalence", True):
             raise AssertionError(f"Native warm/full divergence: {kind}, repetition {i}")
     name="aceCostMarkerOriginal"
     try:
+        if args.migration_from_released:
+            marker.write_text("export function aceCostMarkerOriginal(): number { return 777; }\n")
+            before = profile_files()
+            assert call(bootstrap.INDEX_TOOL, index_args)["status"] == "indexed"
+            old_profile = profile_summary(before)
+            damaged = snapshot(cache)[3]["node_vectors"]
+            assert damaged is not None and damaged[2] > 0, "Released damage was not reproduced"
+            assert any(row["event"] == "incremental.route" and row.get("route") == "closure_repair"
+                       for row in old_profile["routing"]), old_profile
+            print(json.dumps({"migration_released_red": "PASS", "orphan_rows": damaged[2],
+                              "native": old_profile}), flush=True)
+            run([binary, "daemon", "stop"], timeout=30)
+            binary = candidate
+            run([binary, "daemon", "start"], timeout=30)
+            before = profile_files()
+            start = time.monotonic()
+            result = call(bootstrap.INDEX_TOOL, index_args)
+            elapsed = round((time.monotonic()-start)*1000, 2)
+            assert result["project"] == project and result["status"] == "indexed"
+            profile = profile_summary(before)
+            comparison, _ = cold_oracle("format_migration", 0)
+            print(json.dumps({"migration_candidate": "PASS" if
+                              comparison["structural_equivalence"] and comparison["semantic_equivalence"]
+                              else "FAIL", "wall_ms": elapsed, "native": profile,
+                              "comparison": comparison}), flush=True)
+            assert any(row["event"] == "pipeline.route" and row.get("path") == "format_change_reindex"
+                       for row in profile["routing"]), profile
+            assert comparison["structural_equivalence"] and comparison["semantic_equivalence"], comparison
         for i in range(args.repetitions):
             refresh("noop",i)
             marker.write_text(f"export function {name}(): number {{ return {10+i}; }}\n")
@@ -338,6 +403,8 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             "binary_bytes":binary.stat().st_size,
             "semantic_artifacts_required":args.semantic_artifacts,
             "experimental_candidate":bool(args.experimental_sha256),
+            "document_candidates_required":args.doc_candidates,
+            "expected_semantic_repair":args.expect_semantic_repair,
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,
             "provider_egress":"NOT_RUN"}),flush=True)
