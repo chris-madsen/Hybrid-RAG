@@ -14,13 +14,16 @@ Harbor logs or artifacts.
 from __future__ import annotations
 
 import json
+import fcntl
 import hashlib
 import os
 import re
 import shlex
 import subprocess
+import stat
 import tempfile
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, override
 from urllib.parse import urlsplit
@@ -77,6 +80,9 @@ class HermesCodexOAuth(Hermes):
 
     def __init__(self, *args: Any, version: str | None = None, **kwargs: Any) -> None:
         super().__init__(*args, version=version, **kwargs)
+        # Harbor setup may replace _version when skip_install is configured.
+        # Retain the requested identity independently of detected metadata.
+        self._requested_version = version
         if version is not None:
             self._version = version
             self._version_was_pinned = True
@@ -127,34 +133,60 @@ class HermesCodexOAuth(Hermes):
 
     @staticmethod
     def _agent_gateway_environment(gateway_endpoint: str) -> dict[str, str]:
-        """Expose the agent-neutral Gateway endpoint to the Hermes workspace plugin."""
-        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint}
+        """Bind both native main and auxiliary Codex routes to the Gateway."""
+        # The singleton auxiliary credential path does not consult model.base_url;
+        # the pinned Hermes provider-wide override also wins over pooled row URLs.
+        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint,
+                "HERMES_CODEX_BASE_URL": gateway_endpoint}
+
+    async def _requested_runtime_is_installed(self, environment: BaseEnvironment) -> bool:
+        """Check the agent-owned runtime, not just a successful CLI invocation."""
+        try:
+            if self._requested_version is None:
+                await self.exec_as_agent(environment, command=self.get_version_command(), timeout_sec=30)
+                return True
+            env = {"HERMES_HOME": "/tmp/hermes"}
+            program = (
+                "from hermes_cli.version_info import get_version_info; "
+                "import json; info = get_version_info(); "
+                "print(json.dumps({'base_version': info.base_version, 'commit': info.commit, "
+                "'distance': info.distance, 'dirty': info.dirty}))"
+            )
+            command = await self._native_runtime_program(environment, env, program, [])
+            result = await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
+            info = json.loads(result.stdout)
+        except (NonZeroAgentExitCodeError, RuntimeError, ValueError):
+            return False
+        if not isinstance(info, dict) or info.get("dirty") is not False:
+            return False
+        requested = self._requested_version.removeprefix("v")
+        commit = info.get("commit")
+        if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+            return False
+        if re.fullmatch(r"[a-f0-9]{40}", requested):
+            return commit == requested
+        if requested == "0.22.3":
+            # The selected feedback tag resolves to this exact upstream commit.
+            return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
+        return (info.get("base_version") == requested
+                and info.get("distance") == 0)
 
     async def install(self, environment: BaseEnvironment) -> None:
-        """Reuse Harbor's supported installer, then verify the *real* Hermes CLI.
+        """Reuse Harbor's installer and verify the requested native Hermes identity.
 
-        Harbor 0.27.0 ends its upstream installer with `hermes version`,
-        which is not supported by the pinned Hermes CLI. The upstream
-        installer may already have completed before that final probe exits.
-        Do not run `hermes pm repair` as a substitute for installation and
-        never ignore genuine installer failures.
+        Harbor 0.27.0 ends its installer with the retired `hermes version`
+        command. Recover only if the resulting actual runtime matches the pin.
         """
-        check = 'export PATH="$HOME/.local/bin:$PATH"; hermes --version'
-        try:
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
+        if await self._requested_runtime_is_installed(environment):
             return
-        except NonZeroAgentExitCodeError:
-            pass
-
         try:
             await super().install(environment)
         except NonZeroAgentExitCodeError:
-            # The only recoverable upstream failure is the invalid *final*
-            # version command. A fresh --version probe must succeed now;
-            # otherwise the installation failure is propagated.
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
+            if not await self._requested_runtime_is_installed(environment):
+                raise
         else:
-            await self.exec_as_agent(environment, command=check, timeout_sec=30)
+            if not await self._requested_runtime_is_installed(environment):
+                raise RuntimeError("Installed Hermes runtime does not match the requested version")
 
     @staticmethod
     def _default_auth_path() -> Path:
@@ -278,6 +310,68 @@ class HermesCodexOAuth(Hermes):
             raise RuntimeError("Unrecognized pinned Hermes runtime entry")
         return shlex.join([*argv[:3], argv[3][:-len(entry)] + program, *args])
 
+    async def _verify_native_gateway_profile(
+        self, environment: BaseEnvironment, env: dict[str, str],
+    ) -> None:
+        """Check effective native routing without resolving or transmitting OAuth."""
+        program = """
+import os
+from agent.auxiliary_client import _codex_base_url_override, _resolve_task_provider_model
+from hermes_cli.auth_codex import _codex_base_url, _codex_pool_route_base_url
+from hermes_cli.config import load_config_readonly, load_env
+from hermes_cli.fallback_config import get_fallback_chain
+from hermes_cli.runtime_provider import _pool_entry_mode_and_url
+expected = os.environ["ACE_AGENT_GATEWAY_BASE_URL"]
+config = load_config_readonly()
+model = config.get("model")
+compression = config.get("compression", {})
+delegation = config.get("delegation", {})
+if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
+        or model.get("base_url") != expected
+        or model.get("openai_runtime") == "codex_app_server"
+        or compression.get("codex_responses_native") is not False
+        or compression.get("codex_app_server_auto") != "off"
+        or delegation.get("worktree_isolation") or get_fallback_chain(config)):
+    raise RuntimeError("Hermes Gateway profile binding changed")
+profile_env = load_env()
+if profile_env.get("HERMES_CODEX_BASE_URL", expected) != expected:
+    raise RuntimeError("Hermes Gateway profile override changed")
+# No credential selection, token refresh, provider call or model request.
+# Exercise the exact native routing decisions for singleton and pooled OAuth,
+# including a credential row that would otherwise point away from the Gateway.
+row_base = "https://chatgpt.com/backend-api/codex"
+mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
+if (mode != "codex_responses" or pool_base != expected
+        or _codex_pool_route_base_url(row_base) != expected
+        or _codex_base_url() != expected or _codex_base_url_override() != expected):
+    raise RuntimeError("Hermes native Gateway routing does not match the pin")
+auxiliary = config.get("auxiliary") or {}
+if not isinstance(auxiliary, dict):
+    raise RuntimeError("Hermes auxiliary route configuration is invalid")
+for task in auxiliary.values():
+    if not isinstance(task, dict):
+        continue
+    if (task.get("provider") not in (None, "", "auto", "openai-codex")
+            or task.get("base_url") not in (None, "", expected)
+            or task.get("api_key") or task.get("key_env") or task.get("api_key_env")
+            or task.get("api_mode") not in (None, "", "auto", "codex_responses", "responses")
+            or task.get("fallback_chain")):
+        raise RuntimeError("Hermes auxiliary route binding changed")
+# Unlike text auto-routing, native vision can discover unrelated providers
+# even with a selected main provider. Its unavailable-client rescue also
+# falls back to auto unless an explicit endpoint is present.
+vision = auxiliary.get("vision")
+if (not isinstance(vision, dict) or vision.get("provider") != "openai-codex"
+        or vision.get("base_url") != expected):
+    raise RuntimeError("Hermes vision route binding changed")
+vision_provider, _, vision_base, vision_key, vision_mode = _resolve_task_provider_model("vision")
+if (vision_provider != "openai-codex" or vision_base != expected
+        or vision_key or vision_mode != "codex_responses"):
+    raise RuntimeError("Hermes native vision route does not match the pin")
+"""
+        command = await self._native_runtime_program(environment, env, program, [])
+        await self.exec_as_agent(environment, command=command, env=env, timeout_sec=30)
+
     async def _activate_native_cbm(
         self, environment: BaseEnvironment, agent_environment: dict[str, str],
     ) -> dict[str, str]:
@@ -373,6 +467,32 @@ class HermesCodexOAuth(Hermes):
     def _host_auth_path(self) -> Path:
         configured = self._extra_env.get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
         return Path(configured).expanduser() if configured else self._default_auth_path()
+
+    @contextmanager
+    def _auth_store_lease(self):
+        """Hold Hermes' existing cross-process auth lock across the delegated turn.
+
+        Hermes locks auth_path.with_suffix(".lock") using exclusive flock on
+        Linux. Staging a copy extends the transaction across the task boundary:
+        an atomic copy-back alone cannot serialize refresh-token rotation.
+        Never wait in the asyncio event loop or unlink the shared lock inode.
+        """
+        source = self._host_auth_path()
+        if source.is_symlink() or not source.is_file():
+            raise RuntimeError("Dedicated Hermes OAuth store is not a regular file")
+        lock_path = source.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise RuntimeError("Dedicated Hermes OAuth lock is not a regular file")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("Dedicated Hermes OAuth store is already in use") from exc
+            yield
+        finally:
+            # Closing the descriptor releases the kernel lock even after failure.
+            os.close(fd)
 
     @staticmethod
     def _validate_auth_store(path: Path) -> None:
@@ -479,6 +599,20 @@ class HermesCodexOAuth(Hermes):
             "codex_responses_native": False,
             "codex_app_server_auto": "off",
         }
+        # The pinned native vision resolver has an independent discovery
+        # chain. An explicit provider AND endpoint prevent its auto rescue.
+        # Apply the same native configuration in both Harbor arms.
+        auxiliary = config.get("auxiliary", {})
+        if not isinstance(auxiliary, dict):
+            raise ValueError("Hermes auxiliary configuration must be a mapping")
+        vision = auxiliary.get("vision", {})
+        if not isinstance(vision, dict):
+            raise ValueError("Hermes vision configuration must be a mapping")
+        auxiliary["vision"] = {
+            **vision, "provider": "openai-codex", "base_url": gateway_endpoint,
+            "api_mode": "codex_responses",
+        }
+        config["auxiliary"] = auxiliary
         if ace_context_enabled:
             raise ValueError("Retired direct ACE context injection is prohibited; configure the Bifrost LLM Gateway")
         return yaml.dump(config, default_flow_style=False)
@@ -489,6 +623,10 @@ class HermesCodexOAuth(Hermes):
         # Validate the treatment before any side effects; use the existing OAuth lifecycle.
         self._native_cbm_config(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
+        # The base setup permits skip_install, which only warns on a mismatch.
+        # Recheck the requested pin before either arm stages credentials.
+        if self._requested_version is not None and not await self._requested_runtime_is_installed(environment):
+            raise RuntimeError("Hermes runtime does not match the requested version")
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")
         model = self.model_name.split("/", 1)[1]
@@ -541,6 +679,7 @@ class HermesCodexOAuth(Hermes):
         skills_command = self._build_register_skills_command()
         if skills_command:
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
+        await self._verify_native_gateway_profile(environment, env)
 
         cli_parts = ['export PATH="$HOME/.local/bin:$PATH"', "hermes --yolo chat"]
         if self._resume:
@@ -567,28 +706,29 @@ class HermesCodexOAuth(Hermes):
         # Stage credentials only after all profile and command validation. A
         # failed upload/chmod can already have created auth.json; cleanup must
         # cover staging itself, and an incomplete store must never sync back.
-        staged = False
-        try:
-            await self._stage_hermes_auth(environment)
-            staged = True
-            await self.exec_as_agent(environment, command=run_cmd, env=env)
-        finally:
+        with self._auth_store_lease():
+            staged = False
             try:
-                if self._native_cbm_config(getattr(self.options, "cbm_native", None)) is not None:
-                    await self._archive_native_cbm_diagnostics(environment, env)
+                await self._stage_hermes_auth(environment)
+                staged = True
+                await self.exec_as_agent(environment, command=run_cmd, env=env)
             finally:
                 try:
-                    if staged:
-                        try:
-                            await self._export_session(environment)
-                        finally:
-                            await self._sync_hermes_auth(environment)
+                    if self._native_cbm_config(getattr(self.options, "cbm_native", None)) is not None:
+                        await self._archive_native_cbm_diagnostics(environment, env)
                 finally:
-                    await self.exec_as_agent(
-                        environment,
-                        command="rm -f /tmp/hermes/auth.json",
-                        timeout_sec=10,
-                    )
+                    try:
+                        if staged:
+                            try:
+                                await self._export_session(environment)
+                            finally:
+                                await self._sync_hermes_auth(environment)
+                    finally:
+                        await self.exec_as_agent(
+                            environment,
+                            command="rm -f /tmp/hermes/auth.json",
+                            timeout_sec=10,
+                        )
 
     async def _export_session(self, environment: BaseEnvironment) -> None:
         # The pinned native quiet CLI reports the live ID on stderr, not

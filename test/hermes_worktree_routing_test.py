@@ -1,6 +1,7 @@
 from contextlib import closing
 import concurrent.futures
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -218,6 +219,223 @@ class WorktreeRouting(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "AUX_PROFILE_ROUTE_MISMATCH"):
                     routing.configured_auxiliary_endpoint(endpoint, endpoint, wrong, resolve)
 
+
+    def test_native_graph_refresh_only_after_completed_effect(self):
+        native = routing.load_native_bootstrap()
+        project = "fixture"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        calls = []
+        refresh_result = [project]
+
+        def refresh():
+            calls.append("refresh")
+            if isinstance(refresh_result[0], Exception):
+                raise refresh_result[0]
+            return refresh_result[0]
+
+        state = native.NativeTurnFreshness(project, refresh)
+        def invoke(name, args=None, action=None):
+            def dispatch():
+                calls.append(name)
+                return action() if action else "native result"
+            return state.invoke(name, args or {}, dispatch,
+                                lambda name: name != "read_file",
+                                lambda message: {"error": message})
+
+        bound = {"project": project}
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(invoke("read_file"), "native result")
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertNotIn("refresh", calls)
+        self.assertEqual(invoke("patch"), "native result")
+        self.assertEqual(invoke(graph, {"project": "other"}), "native result")
+        self.assertEqual(invoke(native.NATIVE_TOOL_PREFIX + "check_index_coverage", bound), "native result")
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls[-2:], ["refresh", graph])
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls.count("refresh"), 1)
+
+        # A partial mutation can throw after writing. Failure/identity drift
+        # must retain dirty and never dispatch a stale bound graph.
+        def failed():
+            raise ValueError("partial effect")
+        with self.assertRaises(ValueError):
+            invoke("terminal", action=failed)
+        refresh_result[0] = RuntimeError("private diagnostic")
+        self.assertIn("refresh unavailable", invoke(graph, bound)["error"])
+        self.assertEqual(calls[-1], "refresh")
+        refresh_result[0] = "different"
+        self.assertIn("refresh unavailable", invoke(graph, bound)["error"])
+        self.assertEqual(calls[-1], "refresh")
+        refresh_result[0] = project
+        self.assertEqual(invoke(graph, bound), "native result")
+        self.assertEqual(calls[-2:], ["refresh", graph])
+
+        # An in-flight tool is not a completed edit. Avoid a stale query
+        # without holding a lock across the tool callback.
+        self.assertIn("another tool", invoke("execute_code",
+            action=lambda: invoke(graph, bound))["error"])
+        self.assertEqual(invoke(graph, bound), "native result")
+        state.closed.set()
+        self.assertIn("turn has ended", invoke(graph, bound)["error"])
+
+    def test_native_completed_index_reuse_and_graph_read_race(self):
+        native = routing.load_native_bootstrap()
+        project, checkout = "fixture", "/authorized/source"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        index = native.NATIVE_TOOL_PREFIX + native.INDEX_TOOL
+        refreshes = []
+        def refresh():
+            refreshes.append(project)
+            return project
+        state = native.NativeTurnFreshness(project, refresh, checkout=checkout)
+        def invoke(name, args, action=lambda: "unchanged native bytes"):
+            return state.invoke(name, args, action, lambda _: True,
+                                lambda message: {"error": message})
+        bound = {"project": project}
+        args = {"repo_path": checkout}
+        result = json.dumps({"result": json.dumps({"status": "indexed", "project": project})})
+        invoke("patch", {})
+        self.assertEqual(invoke(index, args, lambda: result), result)
+        self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(refreshes, [])
+        # Only the exact native synchronous full index can satisfy the refresh.
+        for wrong in ({"mode": "fast"}, {"async": True}, {"status": True},
+                      {"doc_candidates": False}, {"repo_path": "/another/source"}):
+            self.assertEqual(invoke(index, {**args, **wrong}, lambda: result), result)
+            self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(len(refreshes), 5)
+        for payload in ({"status": "queued", "project": project},
+                        {"status": "degraded", "project": project},
+                        {"status": "indexed", "project": "other"},
+                        {"status": "indexed", "project": project, "isError": True}):
+            invoke(index, args, lambda: json.dumps({"result": payload}))
+            invoke(graph, bound)
+        self.assertEqual(len(refreshes), 9)
+        # A concurrent effect that starts and finishes during a graph read
+        # must not escape detection merely because active_effects is zero
+        # when the graph response returns.
+        self.assertIn("raced", invoke(graph, bound,
+            lambda: (invoke("patch", {}), "old native bytes")[1])["error"])
+        self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(len(refreshes), 10)
+        # Likewise, do not credit an index operation that overlaps another effect.
+        invoke(index, args, lambda: (invoke("terminal", {}), result)[1])
+        invoke(graph, bound)
+        self.assertEqual(len(refreshes), 11)
+
+    def test_native_task_background_work_keeps_graph_dirty(self):
+        native = routing.load_native_bootstrap()
+        project, checkout = "fixture", "/authorized/source"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        index = native.NATIVE_TOOL_PREFIX + native.INDEX_TOOL
+        refreshes = []
+        active = [True]
+
+        def pending():
+            if isinstance(active[0], Exception):
+                raise active[0]
+            return active[0]
+
+        def refresh():
+            refreshes.append(project)
+            return project
+
+        state = native.NativeTurnFreshness(project, refresh, checkout=checkout,
+            background_active=pending, initially_dirty=True)
+        def invoke(name, args, action=lambda: "native bytes"):
+            return state.invoke(name, args, action, lambda _: True,
+                                lambda message: {"error": message})
+        bound = {"project": project}
+        args = {"repo_path": checkout}
+        result = json.dumps({"result": {"status": "indexed", "project": project}})
+        self.assertIn("background", invoke(graph, bound)["error"])
+        self.assertEqual(refreshes, [])
+        self.assertEqual(invoke(index, args, lambda: result), result)
+        self.assertTrue(state.dirty)
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 1)
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 1)
+        active[0] = RuntimeError("native registry unavailable")
+        self.assertIn("background", invoke(graph, bound)["error"])
+        self.assertTrue(state.dirty)
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 2)
+        def raced_read():
+            active[0] = True
+            return "old bytes"
+        self.assertIn("raced", invoke(graph, bound, raced_read)["error"])
+        active[0] = False
+        self.assertEqual(invoke(graph, bound), "native bytes")
+        self.assertEqual(len(refreshes), 3)
+        # Completion during the initial turn refresh must also force one
+        # later refresh even if no graph call observed the running process.
+        next_turn = native.NativeTurnFreshness(project, refresh,
+            background_active=pending, initially_dirty=True)
+        self.assertEqual(next_turn.invoke(graph, bound, lambda: "fresh", lambda _: True,
+            lambda message: {"error": message}), "fresh")
+        self.assertEqual(len(refreshes), 4)
+
+    def test_connected_native_refresh_binding_requires_exact_local_storage(self):
+        native = routing.load_native_bootstrap()
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root, cache, runtime = (base / name for name in ("source", "cache", "runtime"))
+            for path in (root, cache, runtime):
+                path.mkdir(mode=0o700)
+            binary = base / "binary"
+            binary.touch()
+            environment = {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime)}
+            config = {"enabled": True, "args": [], "command": str(binary), "cwd": str(root),
+                      "lazy": False, "sampling": {"enabled": False}, "elicitation": {"enabled": False},
+                      "tools": {"include": [native.INDEX_TOOL]},
+                      "env": {**environment, "CBM_ALLOWED_ROOT": str(root)}}
+            self.assertTrue(native._connected_index_config_matches(config, binary, root, environment))
+            for drift in ({"url": "https://example.invalid"}, {"cwd": str(base)}, {"lazy": True},
+                          {"tools": {"include": []}}, {"command": str(base / "missing")},
+                          {"env": {**config["env"], "CBM_WORKERS": "1"}},
+                          {"env": {**config["env"], "CBM_CACHE_DIR": str(runtime)}},
+                          {"env": {"CBM_ALLOWED_ROOT": str(root)}}):
+                self.assertFalse(native._connected_index_config_matches(
+                    {**config, **drift}, binary, root, environment))
+            self.assertFalse(native._connected_index_config_matches(config, binary, root, {}))
+            cache.chmod(0o755)
+            self.assertFalse(native._connected_index_config_matches(config, binary, root, environment))
+
+    def test_native_project_aliases_cannot_skip_bound_refresh(self):
+        native = routing.load_native_bootstrap()
+        project = "tmp-fixture-runtime-left"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        refreshes = []
+        def refresh():
+            refreshes.append(project)
+            return project
+        state = native.NativeTurnFreshness(project, refresh)
+        def invoke(name, args):
+            return state.invoke(name, args, lambda: "native bytes",
+                                lambda _: True, lambda message: {"error": message})
+        for args in ({"project": "runtime-left"}, {"project": "left"},
+                     {"project_name": project}, {"project_id": project},
+                     {"projectName": project}, {"project": "/tmp/fixture/runtime-left"},
+                     {"project": "répertoire"}):
+            invoke("patch", {})
+            count = len(refreshes)
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count + 1, args)
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count + 1)
+        # Native precedence: a canonical string wins over the alias.
+        invoke("patch", {})
+        count = len(refreshes)
+        for args in ({"project": "other", "project_name": project}, {},
+                     {"project": "left-over"}, {"project": "notleft"}):
+            self.assertEqual(invoke(graph, args), "native bytes")
+            self.assertEqual(len(refreshes), count)
+        self.assertEqual(invoke(graph, {"project": project}), "native bytes")
+        self.assertEqual(len(refreshes), count + 1)
 
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(

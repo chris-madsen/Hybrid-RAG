@@ -34,6 +34,20 @@ CBM uses a local index/cache and may coordinate with a detached daemon. Keep a d
 
 Keep the native compact tree default and request JSON only for a consumer that requires structured data. Prefer targeted graph, semantic or lexical queries, relevant fields and native pagination; inspect exact source where necessary. A zero-result reply is not proof of absence. Use native coverage and freshness evidence before trusting the index, and exact file reads for unindexed content, configuration, literals and verification. Do not insert compulsory tool calls into every turn.
 
+### Ordered graph freshness after tool effects
+
+In the explicitly activated native workspace-routing integration, the turn retains the exact project returned by its existing native index refresh. Effect-capable native Hermes tools conservatively dirty that turn's graph state (including partial failures). The next graph-dependent query to that explicit project reuses the native incremental refresh and requires the same returned project. Repeated graph reads with no intervening potentially effectful tool do not request another refresh. Diagnostics and source reads remain available; a failed refresh must not be presented as a fresh graph. This is a bounded correctness repair, not CBM-first enforcement, a filesystem monitor, an authorization gate, a background-writer consistency guarantee, or a change to the original standalone Harbor B arm. See the [native read-after-edit evidence](../reviews/2026-12-07-cbm-bound-read-after-edit.md).
+
+### Warm refresh transport and tracked background work
+
+The existing shared-workspace integration may reuse an already connected, explicitly registered original native index operation rather than launching a new CLI process. It does so only for a matching non-multiplexed local server, exact executable and repository binding, explicit owner-private cache and runtime, matching CBM environment and the same 300-second timeout. No new tool is registered; private managed profiles and unsuitable/unconnected clients retain the original CLI path. A dispatched failure is not retried through another transport. Completed exact native index operations are credited instead of duplicated. A graph result that races with a tracked tool effect is rejected.
+
+Task-owned background processes are observed through the native Hermes ProcessRegistry. While tracked work is active, bound graph reads explicitly defer to exact source or a later retry; after completion, a single native refresh restores the graph. External/untracked writers and other owners sharing a checkout remain outside this guarantee. These changes do not modify the standalone original Harbor B treatment or establish production isolation. See the [warm refresh profile and evidence](../reviews/2026-12-07-cbm-warm-refresh-transport.md).
+
+### External edits and release-candidate qualification
+
+The v0.12.1 coverage result `metadata_match` compares size and mtime only, not bytes. Never use it to skip the existing turn-boundary refresh. Native path/alias selectors that may refer to the bound project receive the same dirty-state synchronization as its exact project ID; no selector rewriting. The next-turn refresh remains the synchronization boundary for completed external changes; arbitrary external edits during a turn are not covered by the tracked-tool repair. Native paging continues to use upstream snapshot semantics. The v0.12.2 release candidate has content-based per-path coverage but is not a graph publication barrier. It did not improve warm refresh in the controlled comparison; keep the current stable pin. See [stable versus RC and external edits](../reviews/2026-12-07-cbm-release-candidate-refresh.md).
+
 Use the upstream skill as guidance, not a second query planner. For managed SDLC, select only discovery operations that answer the current question:
 
 | Stage | Useful native discovery when relevant |
