@@ -11,7 +11,7 @@ import { parseArgs } from '../scripts/run-local-e2e.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceCommit = 'a'.repeat(40);
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
-const original = JSON.parse(readFileSync(join(root, 'benchmarks/cbm-savings/native-d1-d5-preregistration.json'), 'utf8'));
+const original = verifyCbmCohort(root).prereg;
 
 function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
