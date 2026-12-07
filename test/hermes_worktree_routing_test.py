@@ -222,7 +222,7 @@ class WorktreeRouting(unittest.TestCase):
     def test_native_graph_refresh_only_after_completed_effect(self):
         native = routing.load_native_bootstrap()
         project = "fixture"
-        graph = "mcp__codebase_memory_mcp__search_graph"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
         calls = []
         refresh_result = [project]
 
@@ -248,7 +248,7 @@ class WorktreeRouting(unittest.TestCase):
         self.assertNotIn("refresh", calls)
         self.assertEqual(invoke("patch"), "native result")
         self.assertEqual(invoke(graph, {"project": "other"}), "native result")
-        self.assertEqual(invoke("mcp__codebase_memory_mcp__check_index_coverage", bound), "native result")
+        self.assertEqual(invoke(native.NATIVE_TOOL_PREFIX + "check_index_coverage", bound), "native result")
         self.assertEqual(invoke(graph, bound), "native result")
         self.assertEqual(calls[-2:], ["refresh", graph])
         self.assertEqual(invoke(graph, bound), "native result")

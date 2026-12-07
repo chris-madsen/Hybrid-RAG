@@ -32,6 +32,7 @@ const nativeHermesReferences = {
     "_PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\""
   ],
   "integrations/hermes/ace-workspace-routing/native_bootstrap.py": [
+    "NATIVE_TOOL_PREFIX = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "entries = config.get(\"\u006dcp_servers\")",
     "save_config({\"\u006dcp_servers\": {NATIVE_ID: entry}}, merge_existing=True, strip_defaults=False)",
     "selected = effective[\"\u006dcp_servers\"][NATIVE_ID]",
@@ -56,6 +57,7 @@ const nativeHermesReferences = {
     "from tools.\u006dcp_tool_lifecycle import shutdown_\u006dcp_servers",
     "names = discover_\u006dcp_tools([NATIVE_ID])",
     "assert discover_\u006dcp_tools([NATIVE_ID]) == []",
+    "assert bootstrap.NATIVE_TOOL_PREFIX + \"search_graph\" in discover_\u006dcp_tools([NATIVE_ID])",
     "matching = [server for server in \u006dcp_tool._servers.values() if server.name == NATIVE_ID]",
     "prefix = \"\u006dcp__codebase_memory_\u006dcp__\"",
     "shutdown_\u006dcp_servers(names={NATIVE_ID})",

@@ -956,7 +956,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     bootstrap.configure_native_profile(binary, profile, source,
         include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
     discover_plugins()
-    assert "mcp__codebase_memory_mcp__search_graph" in discover_mcp_tools([NATIVE_ID])
+    assert bootstrap.NATIVE_TOOL_PREFIX + "search_graph" in discover_mcp_tools([NATIVE_ID])
     shell_hooks.register_from_config(load_config_readonly())
     spec = importlib.util.spec_from_file_location(
         "ace_runtime_binding_fixture",
@@ -997,7 +997,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         assert "error" not in result, result
 
         def exact_graph(symbol):
-            envelope = json.loads(registry.dispatch("mcp__codebase_memory_mcp__search_graph", {
+            envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph", {
                 "project": project, "name_pattern": "^" + symbol + "$",
                 "label": "Function", "format": "json",
             }, task_id=task_id, session_id=agent.session_id))
