@@ -594,8 +594,10 @@ with tempfile.TemporaryDirectory() as auth_lock_dir:
         "import fcntl, sys; f = open(sys.argv[1], 'a+'); "
         "fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)"
     )
+    python = shutil.which("python3") or sys.executable
+    assert python, "fixture Python interpreter unavailable"
     with runner._auth_store_lease():
-        contender = subprocess.run([sys.executable, "-c", probe, str(lock)],
+        contender = subprocess.run([python, "-c", probe, str(lock)],
                                    capture_output=True, text=True)
         assert contender.returncode != 0
         assert "BlockingIOError" in contender.stderr
@@ -605,13 +607,13 @@ with tempfile.TemporaryDirectory() as auth_lock_dir:
         except RuntimeError as error:
             assert "already in use" in str(error)
     assert lock.is_file(), "shared native lock inode must not be deleted"
-    subprocess.run([sys.executable, "-c", probe, str(lock)], check=True)
+    subprocess.run([python, "-c", probe, str(lock)], check=True)
     try:
         with runner._auth_store_lease():
             raise ValueError("fixture task failed")
     except ValueError:
         pass
-    subprocess.run([sys.executable, "-c", probe, str(lock)], check=True)
+    subprocess.run([python, "-c", probe, str(lock)], check=True)
     assert store.read_text() == "{}"
 
 # Test the actual export method against the pinned quiet CLI stderr seam.
