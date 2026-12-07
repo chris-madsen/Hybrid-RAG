@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Classify changed PR paths without running tests
         id: paths
         shell: bash
@@ -58,12 +58,16 @@ jobs:
             echo "[scope] BLOCKED: missing PR commit identities" >&2
             exit 1
           fi
-          git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
+          comparison="$(node --input-type=module -e 'import { resolveAuditComparison } from "./scripts/read-audit-path.mjs"; const c = resolveAuditComparison(process.env.PR_BASE_SHA, process.env.PR_HEAD_SHA); console.log(c.base, c.target)')"
+          read -r PR_BASE_SHA PR_HEAD_SHA <<< "$comparison"
           body_file="${RUNNER_TEMP}/ace-pr-body.md"
           printf '%s' "${PR_BODY}" >"${body_file}"
           ACE_PR_HEAD_REF="${PR_HEAD_REF}" node infra/deployment/deployment-release.mjs validate-pr "${PR_BASE_SHA}" "${PR_HEAD_SHA}" "${body_file}"
           changed="${RUNNER_TEMP}/ace-changed-pr-paths.nul"
           git diff --no-renames --name-only --diff-filter=ACDMRT -z "${PR_BASE_SHA}" "${PR_HEAD_SHA}" > "${changed}"
+          if grep -zEq '^(scripts/read-audit-path\.mjs|test/gateway-only-audit\.test\.mjs|\.github/workflows/ace-contracts\.yml)$' "${changed}"; then
+            node --test test/gateway-only-audit.test.mjs
+          fi
           node=false
           go=false
           root_deps=false
@@ -249,9 +253,15 @@ jobs:
       - name: Focused PR typecheck, affected tests, lint and architecture
         if: github.event_name == 'pull_request'
         env:
-          ACE_TEST_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ACE_TEST_HELM_RENDER: "1"
-        run: npm run verify:pr
+        run: |
+          comparison="$(node --input-type=module -e 'import { resolveAuditComparison } from "./scripts/read-audit-path.mjs"; const c = resolveAuditComparison(process.env.PR_BASE_SHA, process.env.PR_HEAD_SHA); console.log(c.base, c.target)')"
+          read -r ACE_TEST_BASE checked_target <<< "$comparison"
+          test "$checked_target" = "$(git rev-parse HEAD)"
+          export ACE_TEST_BASE
+          npm run verify:pr
       - name: Run dependency usage analysis on npm manifest changes
         if: github.event_name == 'pull_request' && needs.scope.outputs.root_deps == 'true'
         run: npm run analyze:dependencies
@@ -315,7 +325,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Collect changed Markdown files
         id: markdown
@@ -325,7 +335,8 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
+          comparison="$(node --input-type=module -e 'import { resolveAuditComparison } from "./scripts/read-audit-path.mjs"; const c = resolveAuditComparison(process.env.PR_BASE_SHA, process.env.PR_HEAD_SHA); console.log(c.base, c.target)')"
+          read -r PR_BASE_SHA PR_HEAD_SHA <<< "$comparison"
           changed="${RUNNER_TEMP}/lychee-changed-paths.txt"
           inputs="${RUNNER_TEMP}/lychee-changed-markdown.txt"
           nul_paths="${RUNNER_TEMP}/lychee-changed-paths.nul"
