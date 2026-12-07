@@ -21,3 +21,25 @@ Status: source experiment authored; build and tests pending.
 ## Existing generation migration
 
 The released v0.12.1 may leave an orphan vector behind and then report a manifest no-op on unchanged source. For the research candidate, use native `CBM_INDEX_FORMAT_VERSION` 3 -> 4 (native `format_change_reindex`), not a new migration service. The existing oracle's optional `--migration-from-released` first uses the verified released binary to create and corrupt a disposable store through a real body edit, stops that native daemon, then invokes the candidate on the unchanged workspace and requires a format-change full rebuild and exact cold graph/vector/doc equivalence. The following regular no-op must still be a no-op. No manual database corruption, pin bypass or production migration. Source candidate migration execution pending; existing native ADR retention is not separately verified by this fixture.
+
+## Native GREEN (2026-12-07)
+
+- [Direct staged writer, run 47838469126](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47838469126), exact probe `468b29f375481c47b35064ebf1a3c0a4f941f578`: **24/24** warm/cold comparisons on 1,315 tracked files, three repetitions of eight mutations. All structural identities, node-vector membership and bytes, token-vector bytes and IDF, and 1,062 document candidate rows (baseline) agreed. Body edits, comment edits and definition removal used actual closure repair and semantic rebuild; rename, add definition, new and deleted files used native full fallback. No-op stayed a live-generation no-op.
+- [Released-generation migration, run 47839127377](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/47839127377), exact probe `d3f6c4cf907f9e6c05258096f616c8dad134f3d9`: verified released binary produced one orphan via normal body edit. With unchanged source, experimental candidate took native `format_change_reindex` and matched independent cold graph (18,976 nodes, 42,285 edges), all 2,838 node vectors (zero orphans), 3,455 token vectors and 1,062 doc candidates. Following no-op and all eight cases passed. The two candidate binary digests differ between independently built jobs; their exact identities are recorded in evidence. No released binary was replaced.
+
+Paired direct-write native CLI median wall times (milliseconds, same job, same binary and snapshot):
+
+| Scenario | Warm | Independent cold | Median paired cold/warm |
+| --- | ---: | ---: | ---: |
+| No-op | 750.14 | 5500.37 | 7.33 |
+| Body edit | 2495.60 | 5504.74 | 2.20 |
+| Comment edit | 2496.37 | 5499.78 | 2.20 |
+| Remove definition | 2493.26 | 5499.10 | 2.21 |
+| Rename | 5499.98 | 5501.09 | 1.00 |
+| Add definition | 5495.12 | 5506.16 | 1.00 |
+| New file | 5498.43 | 5507.11 | 1.00 |
+| Delete file | 5504.05 | 5500.71 | 1.00 |
+
+This is incremental-vs-full latency, **not** a speedup over the defective released incremental algorithm, and not model-token savings. The new semantic rebuild costs about 1.4 seconds in the paired closure samples. The runtime still pins official v0.12.1. Broader corpus, semantic edge properties, search ranking, fast/moderate modes, cancellation/rollback and ADR retention must be independently qualified before considering a runtime candidate. No actual model call or deployment acceptance.
+
+Evidence: `native-staged-semantic-green-2026-12-07.json` and `native-semantic-migration-green-2026-12-07.json`.
