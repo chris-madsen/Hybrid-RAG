@@ -106,9 +106,11 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     root = Path(args.workspace_root).resolve(strict=True)
     if not root.is_dir():
         raise RuntimeError("native CBM workspace is unavailable")
-    profile = Path(args.profile).resolve(strict=True)
-    cache = Path(args.cache).resolve(strict=True)
-    runtime = Path(args.runtime).resolve(strict=True)
+    # Validate the original paths before resolution hides an alias. Resume
+    # must recheck the same owner-private/disjoint storage as fresh activation.
+    profile, cache, runtime = bootstrap.verify_native_storage(
+        Path(args.profile), root, Path(args.cache), Path(args.runtime))
+    bootstrap.verify_profile(profile)
     environment = {
         **os.environ,
         "HERMES_HOME": str(profile),
@@ -127,7 +129,6 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         if not isinstance(receipt, dict):
             raise RuntimeError("native CBM initial activation receipt is unavailable")
         _source_snapshot(root, require_clean=False)
-        bootstrap.verify_profile(profile)
         bootstrap.verify_native_profile_binding(binary, root, {
             name: environment[name] for name in ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
         })

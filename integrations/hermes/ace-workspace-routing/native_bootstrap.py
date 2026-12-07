@@ -39,6 +39,25 @@ def _private_directory(path):
     return path
 
 
+def verify_native_storage(profile, root, cache, runtime):
+    """Check original directory paths and disjoint source/state binding.
+
+    Owner-private canonical directories are necessary but not sufficient
+    for isolation from another process running with the same OS identity.
+    """
+    try:
+        profile, cache, runtime = map(_private_directory, (profile, cache, runtime))
+        root = Path(root).resolve(strict=True)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise RuntimeError("Native private storage binding changed") from exc
+    if (len({profile, cache, runtime}) != 3
+            or any(state.is_relative_to(root) or root.is_relative_to(state)
+                   for state in (profile, cache, runtime))
+            or cache.is_relative_to(runtime) or runtime.is_relative_to(cache)):
+        raise RuntimeError("Native private storage binding changed: overlapping source or state")
+    return profile, cache, runtime
+
+
 def verify_binary(binary):
     binary = Path(binary).resolve(strict=True)
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -124,9 +143,7 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
         # the Hermes-managed child process rather than exported in the installer shell.
         storage = {}
     else:
-        cache, runtime = _private_directory(cache), _private_directory(runtime)
-        if len({profile, cache, runtime}) != 3:
-            raise RuntimeError("Native profile/cache/runtime directories must be distinct")
+        profile, cache, runtime = verify_native_storage(profile, root, cache, runtime)
         storage = {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime)}
     tools = frozenset(include)
     allowed = READ_TOOLS | ({COMPARISON_TOOL} if authorized_comparison else set())

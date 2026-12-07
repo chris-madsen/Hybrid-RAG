@@ -359,7 +359,7 @@ with tempfile.TemporaryDirectory() as temporary:
     binary.write_bytes(b"fixture")
     profile, cache, runtime = [root / name for name in ("profile", "cache", "runtime")]
     for directory in (profile, cache, runtime):
-        directory.mkdir()
+        directory.mkdir(mode=0o700)
     receipt_path = root / "receipt.json"
     initial_receipt = {"sourceCommit": initial_sha, "status": "READY"}
     receipt_bytes = json.dumps(initial_receipt).encode()
@@ -393,6 +393,7 @@ with tempfile.TemporaryDirectory() as temporary:
     config_module.load_config_readonly = lambda: effective
     bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
         verify_profile=lambda path: path, refresh_workspace=refresh,
+        verify_native_storage=native_bootstrap.verify_native_storage,
         verify_native_profile_binding=native_bootstrap.verify_native_profile_binding)
     with patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"),
                                  "hermes_cli.config": config_module}), patch.object(
@@ -423,6 +424,42 @@ with tempfile.TemporaryDirectory() as temporary:
             else:
                 raise AssertionError("resume accepted changed native binding: " + change)
             assert len(refresh_calls) == 1, "invalid profile refreshed the index"
+        effective = copy.deepcopy(original_config)
+        # Keep the effective config exact while replacing the actual private
+        # storage with an alias or changing permissions. No refresh or rewrite.
+        def reject_storage():
+            try:
+                activation_module._activate(args)
+            except RuntimeError as error:
+                assert "storage binding changed" in str(error), error
+            else:
+                raise AssertionError("resume accepted unsafe actual storage")
+            assert len(refresh_calls) == 1
+            assert receipt_path.read_bytes() == receipt_bytes
+        for directory in (profile, cache, runtime):
+            directory.chmod(0o755)
+            try:
+                reject_storage()
+            finally:
+                directory.chmod(0o700)
+            target = directory.with_name(directory.name + "-actual")
+            directory.rename(target)
+            directory.symlink_to(target, target_is_directory=True)
+            try:
+                reject_storage()
+            finally:
+                directory.unlink()
+                target.rename(directory)
+        inside = checkout / "cache"
+        inside.mkdir(mode=0o700)
+        nested = cache / "runtime"
+        nested.mkdir(mode=0o700)
+        for cache_path, runtime_path in ((inside, runtime), (cache, cache), (cache, nested)):
+            args.cache, args.runtime = str(cache_path), str(runtime_path)
+            reject_storage()
+        args.cache, args.runtime = str(cache), str(runtime)
+        inside.rmdir()
+        nested.rmdir()
     assert refresh_calls == [(binary, checkout, checkout, str(cache))]
     assert receipt_path.read_bytes() == receipt_bytes
     assert source_file.read_text() == "def unsaved_symbol(): pass\n"
