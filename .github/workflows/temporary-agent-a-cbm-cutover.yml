@@ -1,4 +1,4 @@
-name: Temporary Agent A native cutover rollback
+name: Temporary Agent A native migration cancellation
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  cutover:
+  cancellation:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -14,74 +14,82 @@ jobs:
         with:
           persist-credentials: false
           ref: bddf2d8417da6f52c0b30c2c03022baae115bf88
-          fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DeusData/codebase-memory-mcp
           ref: a7158ac2f48ca646b4527341b76f930f2aeff87e
           path: .cache/cbm-experiment
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: NousResearch/hermes-agent
-          ref: 5b147ab036d6d19131bff8d20701b5001eab844a
-          path: .cache/hermes-probe
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.14'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '22.23.4'
-      - name: Install original pinned CBM release
-        run: |
-          npm install --global codebase-memory-mcp@0.12.1
-          native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
-          test -x "$native"
-          printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
-      - name: Build exact provisional source repair
+      - name: Apply exact provisional repair and extend existing native cancellation test
         run: |
           set -eu
           sudo apt-get update && sudo apt-get install -y zlib1g-dev
           python3 -I -B benchmarks/cbm-savings/apply-native-staged-semantic-repair-experiment.py .cache/cbm-experiment
           cd .cache/cbm-experiment
-          gcc --version | head -1
-          scripts/build.sh --version v0.12.1 CC=gcc CXX=g++
-          candidate="$PWD/build/c/codebase-memory-mcp"
-          test -x "$candidate"
-          printf 'CANDIDATE=%s\nCANDIDATE_DIGEST=%s\n' "$candidate" "$(sha256sum "$candidate" | cut -d ' ' -f1)" >> "$GITHUB_ENV"
-      - name: Install pinned Hermes dependency environment
-        working-directory: .cache/hermes-probe
-        run: |
-          python -m pip install --disable-pip-version-check uv==0.12.3
-          uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
-      - name: Test release, copied-cache migration, rollback and original Hermes lifecycle
-        run: |
-          sudo unshare --net --pid --fork --mount-proc --kill-child -- \
-            runuser -u "$(id -un)" -- \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
-            "$PWD/test/hermes_native_cbm_probe.py" --isolated-fixture \
-            --upstream "$PWD/.cache/hermes-probe" --native "$ACE_CBM_NATIVE_PROBE_BINARY" \
-            --cutover-candidate "$CANDIDATE" --cutover-candidate-sha256 "$CANDIDATE_DIGEST"
-      - name: Qualify provisional candidate in exact disposable Hermes checkout
-        run: |
-          set -eu
-          fixture="$RUNNER_TEMP/ace-agent-a-candidate"
-          git worktree add --detach "$fixture" "bddf2d8417da6f52c0b30c2c03022baae115bf88"
-          trap 'git worktree remove --force "$fixture"' EXIT
-          python3 -I -B - "$fixture" "$CANDIDATE_DIGEST" <<'PY'
-          import pathlib, re, sys
-          path = pathlib.Path(sys.argv[1]) / "integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          path = Path("tests/test_pipeline.c")
           original = path.read_text()
-          updated, count = re.subn(r'^PINNED_LINUX_AMD64_SHA256 = "[a-f0-9]{64}"$', 'PINNED_LINUX_AMD64_SHA256 = "' + sys.argv[2] + '"', original, flags=re.M)
-          assert count == 1
+          name = "pipeline_full_cancel_after_predump_preserves_previous_generation"
+          new_name = "pipeline_format_migration_cancel_preserves_legacy_generation_and_adr"
+          start = original.index("TEST(" + name + ") {")
+          end = original.index("/* Cancellation can arrive", start)
+          clone = original[start:end].replace(name, new_name, 1)
+          def replace_once(old, new):
+              global clone
+              assert clone.count(old) == 1, old
+              clone = clone.replace(old, new, 1)
+          replace_once("    cbm_pipeline_free(baseline);\n", """    cbm_pipeline_free(baseline);
+              ASSERT_EQ(CBM_INDEX_FORMAT_VERSION, 4);
+              static const char adr_text[] = "# Decision: preserve on cancelled format migration.";
+              cbm_store_t *legacy = cbm_store_open_path(db_path);
+              ASSERT_NOT_NULL(legacy);
+              ASSERT_EQ(cbm_store_set_format_version(legacy, 3), CBM_STORE_OK);
+              ASSERT_EQ(cbm_store_adr_store(legacy, project, adr_text), CBM_STORE_OK);
+              cbm_store_close(legacy);
+          """)
+          replace_once("    cbm_incremental_route_t cancelled_route = cbm_pipeline_incremental_test_last_route();\n", "")
+          replace_once("    cbm_incremental_route_t retry_route = cbm_pipeline_incremental_test_last_route();\n", "")
+          replace_once("    ASSERT_EQ(cancelled_route, CBM_INCREMENTAL_ROUTE_FORCED_FULL);\n", "")
+          replace_once("    ASSERT_EQ(retry_route, CBM_INCREMENTAL_ROUTE_FORCED_FULL);\n", "")
+          replace_once("    cbm_pipeline_incremental_test_reset_faults();\n    cbm_pipeline_t *retry", """    cbm_store_t *preserved = cbm_store_open_path_query(db_path);
+              ASSERT_NOT_NULL(preserved);
+              int preserved_format = -1;
+              ASSERT_EQ(cbm_store_get_format_version(preserved, &preserved_format), CBM_STORE_OK);
+              ASSERT_EQ(preserved_format, 3);
+              cbm_adr_t preserved_adr = {0};
+              ASSERT_EQ(cbm_store_adr_get(preserved, project, &preserved_adr), CBM_STORE_OK);
+              ASSERT_NOT_NULL(preserved_adr.content);
+              ASSERT_EQ(strcmp(preserved_adr.content, adr_text), 0);
+              cbm_store_adr_free(&preserved_adr);
+              cbm_store_close(preserved);
+
+              cbm_pipeline_incremental_test_reset_faults();
+              cbm_pipeline_t *retry""")
+          replace_once("    int stage_count = count_generation_stage_artifacts", """    cbm_store_t *published = cbm_store_open_path_query(db_path);
+              ASSERT_NOT_NULL(published);
+              int published_format = -1;
+              ASSERT_EQ(cbm_store_get_format_version(published, &published_format), CBM_STORE_OK);
+              ASSERT_EQ(published_format, CBM_INDEX_FORMAT_VERSION);
+              cbm_adr_t published_adr = {0};
+              ASSERT_EQ(cbm_store_adr_get(published, project, &published_adr), CBM_STORE_OK);
+              ASSERT_NOT_NULL(published_adr.content);
+              ASSERT_EQ(strcmp(published_adr.content, adr_text), 0);
+              cbm_store_adr_free(&published_adr);
+              cbm_store_close(published);
+              int stage_count = count_generation_stage_artifacts""")
+          registration = "    RUN_TEST(" + name + ");"
+          assert original.count(registration) == 1 and new_name not in original
+          updated = (original[:end] + clone + original[end:]).replace(
+              registration, registration + "\n    RUN_TEST(" + new_name + ");", 1)
           path.write_text(updated)
           PY
-          test "$(git -C "$fixture" diff --name-only)" = "integrations/hermes/ace-workspace-routing/native_bootstrap.py"
-          sudo unshare --net --pid --fork --mount-proc --kill-child -- \
-            runuser -u "$(id -un)" -- \
-            "$PWD/.cache/hermes-probe/.venv/bin/python" -I -B \
-            "$fixture/test/hermes_native_cbm_probe.py" --isolated-fixture \
-            --upstream "$PWD/.cache/hermes-probe" --native "$CANDIDATE"
-          git -C "$fixture" restore integrations/hermes/ace-workspace-routing/native_bootstrap.py
-          git -C "$fixture" diff --exit-code
+          git diff -- tests/test_pipeline.c
+      - name: Run existing native failure tests plus migration-specific deterministic cancellation
+        working-directory: .cache/cbm-experiment
+        env:
+          CBM_TEST_ONLY: pipeline_semantic_manifest_repro:pipeline_full_cancel_after_predump_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_cancel_after_destination_prepare_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_persist_failure_after_stage_dump_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_full_adr_capture_failure_preserves_previous_generation,pipeline_semantic_manifest_repro:pipeline_format_migration_cancel_preserves_legacy_generation_and_adr,index_format:index_format_legacy_index_rebuilds_and_repairs
+        run: |
+          set -euo pipefail
+          scripts/test.sh --suites pipeline_semantic_manifest_repro,index_format CC=gcc CXX=g++ SANITIZE= | tee "$RUNNER_TEMP/agent-a-cancellation.log"
+          grep -F 'pipeline_format_migration_cancel_preserves_legacy_generation_and_adr' "$RUNNER_TEMP/agent-a-cancellation.log"
