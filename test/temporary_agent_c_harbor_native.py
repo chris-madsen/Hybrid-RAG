@@ -9,10 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import yaml
+from types import SimpleNamespace
 
 repo = Path(__file__).resolve().parents[1]
 upstream = Path(sys.argv[1]).resolve(strict=True)
+sys.path.insert(0, str(upstream))
+import hermes_yaml as yaml
 binary = Path(sys.argv[2]).resolve(strict=True)
 assert os.geteuid() != 0
 assert Path("/proc/1/comm").read_text().strip() == "runuser"
@@ -58,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="ace-harbor-native-ci-") as directory:
     # Use the actual adapter YAML generator; the upstream CBM installer is a YAML text editor.
     provider_config = next(node for node in adapter.body if isinstance(node, ast.FunctionDef) and node.name == "_provider_config")
     provider_config.decorator_list = []
-    namespace = {"yaml": yaml}
+    namespace = {"yaml": SimpleNamespace(safe_load=yaml.safe_load, dump=yaml.safe_dump)}
     exec(compile(ast.Module(body=[provider_config], type_ignores=[]), "<adapter provider config>", "exec"), namespace)
     base_yaml = namespace["_provider_config"]('model:\n  default: gpt-5.6-sol\nterminal:\n  backend: local\n', "high", False, endpoint)
     base = yaml.safe_load(base_yaml)
