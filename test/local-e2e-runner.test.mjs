@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -56,6 +56,10 @@ test('rejects forged, stale or escaped evidence and wrong run identity', () => {
   const absent = structuredClone(raw);
   absent.checks.cbm_tool_call.evidence = null;
   assert.equal(run(absent), 'FAIL');
+  symlinkSync(join(runDirectory, 'cbm_tool_call.json'), join(runDirectory, 'linked.json'));
+  const linked = structuredClone(raw);
+  linked.checks.cbm_tool_call.evidence.path = 'linked.json';
+  assert.equal(run(linked), 'FAIL');
   assert.equal(run({ ...raw, sourceCommit: 'b'.repeat(40) }), 'FAIL');
   assert.equal(run({ ...raw, mode: 'full' }), 'FAIL');
 });
