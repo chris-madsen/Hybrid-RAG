@@ -1554,7 +1554,8 @@ def verify_cutover_rollback(released, candidate, candidate_digest, root, bootstr
         return payload["project"]
 
     def inspect(binary):
-        _, status = native_call(binary, "index_status", {"project": project}, allowed_root=source)
+        _, status = native_call(binary, "index_status", {"project": project, "verbose": True},
+                                allowed_root=source)
         assert status["project"] == project and status["status"] == "ready", status
         assert status["root_path"] == str(source), status
         assert status["git"]["head_sha"] == source_sha, status
