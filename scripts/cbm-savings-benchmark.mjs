@@ -170,6 +170,11 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
     targetFactor: p.measurement.targetFactor,
     grading: 'CBM PASS/PARTIAL/FAIL; full-session model tokens per independently accepted task',
   };
+  // D5 source oracle v2 overstated error-normalizer positives; its corrective
+  // v3 preregistration is independently reviewed by Agent B (PR #605).
+  if (p.oracle.path.endsWith('-v2.json')) {
+    return block('Corrected D5 oracle v3 is not yet merged; v2 quality/ratio is diagnostic only', result);
+  }
   if (regression || cbmAccepted < baselineAccepted) return fail('CBM answer quality regression in retained graded trials', result);
   if (unknownUsage || unknownQuality || ratio === null) return block('Incomplete model usage, blind grading or zero accepted tasks', result);
   // The collector currently classifies model attempts and cumulative usage as diagnostic:
