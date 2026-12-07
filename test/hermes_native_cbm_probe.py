@@ -1627,9 +1627,60 @@ def verify_cutover_rollback(released, candidate, candidate_digest, root, bootstr
             stop()
             assert database(cache)[1] == 3
             assert database(migrated)[1] == 4
+
+            # Rehearse a second cutover with a later committed source revision.
+            # Restoring a compatible cache must never restore obsolete source.
+            original_source_sha = source_sha
+            old_db, _ = database(cache)
+            old_relative = old_db.relative_to(cache)
+            old_digest = digest(old_db)
+            cache.rename(backup)
+            shutil.copytree(backup, cache)
+            assert digest(cache / old_relative) == old_digest
+            start(candidate)
+            index(candidate)
+            inspect(candidate)
+            assert database(cache)[1] == 4
+            previous_marker = marker
+            marker = "ace_cutover_advanced_symbol"
+            updated_source = f"def {marker}():\n    return 23\n"
+            (source / "fixture.py").write_text(updated_source)
+            run(["git", "add", "fixture.py"])
+            run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "advance source during candidate use"])
+            source_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+            assert source_sha != original_source_sha
+            index(candidate)
+            inspect(candidate)
+            _, obsolete = search(candidate, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            stop()
+            assert digest(backup / old_relative) == old_digest
+            advanced_migrated = root / "advanced-migrated-cache"
+            cache.rename(advanced_migrated)
+            backup.rename(cache)
+            restored, restored_format = database(cache)
+            assert restored_format == 3 and digest(restored) == old_digest
+            start(released)
+            # Do not expose the restored stale index before native refresh.
+            index(released)
+            inspect(released)
+            _, obsolete = search(released, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            assert (source / "fixture.py").read_text() == updated_source
+            assert run(["git", "rev-parse", "HEAD"]).stdout.strip() == source_sha
+            assert not run(["git", "status", "--porcelain"]).stdout.strip()
+            stop()
+            assert database(cache)[1] == 3
+            assert database(advanced_migrated)[1] == 4
+            print(json.dumps({"native_advanced_source_rollback": "PASS",
+                "original_source_sha": original_source_sha, "current_source_sha": source_sha,
+                "original_generation_unchanged": True, "old_symbol_absent": True,
+                "current_symbol_and_adr": "PASS", "restored_format": restored_format,
+                "provider_egress": "NOT_RUN"}), flush=True)
             print(json.dumps({"native_cutover_rollback": "PASS",
                 "released_sha256": bootstrap.PINNED_LINUX_AMD64_SHA256,
-                "candidate_sha256": actual, "source_sha": source_sha,
+                "candidate_sha256": actual, "source_sha": original_source_sha,
                 "released_format": old_format, "candidate_format": new_format,
                 "restored_format": restored_format,
                 "original_generation_unchanged": True, "adr_roundtrip": "PASS",
