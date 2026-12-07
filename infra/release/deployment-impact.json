@@ -22,6 +22,8 @@
     { "path": "scripts/bootstrap-openbao-local.sh", "impact": "infrastructure" },
     { "path": "scripts/openbao-local-root-token.sh", "impact": "infrastructure" },
     { "path": "scripts/bootstrap-flux-local.sh", "impact": "infrastructure" },
+    { "path": "scripts/apply-source-controller-memory-policy.sh", "impact": "infrastructure" },
+    { "path": "scripts/cleanup-legacy-flux-chart-gitrepositories.sh", "impact": "infrastructure" },
     { "path": "scripts/openbao-host-manager.sh", "impact": "infrastructure" },
     { "path": "scripts/local-environment.sh", "impact": "infrastructure" },
     { "path": "scripts/local-environment-entrypoint.sh", "impact": "infrastructure" },

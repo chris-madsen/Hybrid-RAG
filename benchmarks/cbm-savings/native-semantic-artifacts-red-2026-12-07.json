@@ -1,0 +1,225 @@
+{
+  "run_id": 47830396570,
+  "job_id": 146667438932,
+  "head": "79cc0affb195d13cbf9bf6150a8e993c020947e4",
+  "conclusion": "failure",
+  "failure_case": "body_edit",
+  "failure_location": "warm snapshot(cache)",
+  "records": [
+    {
+      "warm_profile_setup": "PASS",
+      "snapshot": "aced757ddf9e2e5ebc4cdc373217ed94e9a6d601",
+      "tracked_files": 1315,
+      "cold_ms": 3475.42,
+      "profile": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "full",
+            "reason": "no_existing_db"
+          },
+          {
+            "event": "pipeline.route",
+            "path": "full"
+          },
+          {
+            "event": "pipeline.done",
+            "elapsed_ms": "2983"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "TOTAL",
+            "ms": 2983
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "2_extraction_total",
+            "ms": 1817
+          },
+          {
+            "event": "pass.timing",
+            "phase": "parallel_extract",
+            "sub": "",
+            "ms": 1395
+          },
+          {
+            "event": "prof",
+            "phase": "parallel_extract",
+            "sub": "3_dispatch_workers_parallel",
+            "ms": 1375
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "3_predump_passes_total",
+            "ms": 854
+          },
+          {
+            "event": "pass.timing",
+            "phase": "semantic_edges",
+            "sub": "",
+            "ms": 785
+          },
+          {
+            "event": "prof",
+            "phase": "semantic_edges",
+            "sub": "3b_corpus_finalize_seq",
+            "ms": 447
+          },
+          {
+            "event": "pass.timing",
+            "phase": "parallel_resolve",
+            "sub": "",
+            "ms": 293
+          },
+          {
+            "event": "prof",
+            "phase": "parallel_resolve",
+            "sub": "1_dispatch_workers_parallel",
+            "ms": 274
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "4_dump_and_persist",
+            "ms": 260
+          },
+          {
+            "event": "pass.timing",
+            "phase": "dump_and_persist",
+            "sub": "",
+            "ms": 257
+          },
+          {
+            "event": "publish.timing",
+            "phase": "fts",
+            "sub": "",
+            "ms": 77
+          },
+          {
+            "event": "prof",
+            "phase": "dump",
+            "sub": "6_write_db_finalize",
+            "ms": 67
+          },
+          {
+            "event": "pass.timing",
+            "phase": "k8s",
+            "sub": "",
+            "ms": 57
+          }
+        ]
+      }
+    },
+    {
+      "surface_rows": 1262,
+      "populated_reference_blooms": 0,
+      "scope": "stable native baseline"
+    },
+    {
+      "kind": "noop",
+      "repetition": 0,
+      "wall_ms": 726.06,
+      "native": {
+        "worker_logs": 1,
+        "routing": [
+          {
+            "event": "pipeline.route",
+            "path": "incremental_manifest",
+            "generation": "live"
+          },
+          {
+            "event": "incremental.noop",
+            "reason": "semantic_manifest_equal",
+            "generation": "live"
+          }
+        ],
+        "top_timings": [
+          {
+            "event": "pipeline.discover",
+            "phase": "",
+            "sub": "",
+            "ms": 28
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "1_discover",
+            "ms": 18
+          },
+          {
+            "event": "pass.timing",
+            "phase": "semantic_manifest_hash",
+            "sub": "",
+            "ms": 5
+          },
+          {
+            "event": "prof",
+            "phase": "pipeline",
+            "sub": "0_userconfig_load",
+            "ms": 0
+          }
+        ]
+      },
+      "comparison": {
+        "cold_ms": 3474.9,
+        "node_counts": [
+          18976,
+          18976
+        ],
+        "edge_counts": [
+          42279,
+          42279
+        ],
+        "warm_only_nodes": 0,
+        "cold_only_nodes": 0,
+        "warm_only_edges": {},
+        "cold_only_edges": {},
+        "structural_equivalence": true,
+        "warm_only_edge_examples": [],
+        "cold_only_edge_examples": [],
+        "semantic_artifacts": {
+          "node_vectors": {
+            "warm_rows": 2838,
+            "cold_rows": 2838,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          },
+          "token_vectors": {
+            "warm_rows": 3452,
+            "cold_rows": 3452,
+            "missing_keys": 0,
+            "extra_keys": 0,
+            "missing_key_examples": [],
+            "extra_key_examples": [],
+            "warm_only_payloads": 0,
+            "cold_only_payloads": 0,
+            "equal": true
+          }
+        },
+        "semantic_equivalence": true
+      }
+    }
+  ],
+  "trace": [
+    "2026-12-07T13:26:08.1651023Z Traceback (most recent call last):",
+    "2026-12-07T13:26:08.1656117Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 297, in <module>",
+    "2026-12-07T13:26:08.1657203Z     refresh(\"body_edit\",i)",
+    "2026-12-07T13:26:08.1658093Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 276, in refresh",
+    "2026-12-07T13:26:08.1659833Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 204, in cold_oracle",
+    "2026-12-07T13:26:08.1660540Z     warm_nodes,warm_edges,_,warm_artifacts=snapshot(cache)",
+    "2026-12-07T13:26:08.1661779Z   File \"/home/runner/work/Hybrid-RAG/Hybrid-RAG/benchmarks/cbm-savings/native-refresh-profile.py\", line 178, in snapshot",
+    "2026-12-07T13:26:08.1662584Z     assert key[0] is not None, \"orphan node vector\"",
+    "2026-12-07T13:26:08.1663742Z AssertionError: orphan node vector"
+  ]
+}

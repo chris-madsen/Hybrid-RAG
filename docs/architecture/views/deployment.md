@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.7; ACE-AD-001 v1.8; 2026-12-05. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.10; ACE-AD-001 v1.11; 2026-12-07. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -77,6 +77,17 @@ existing ACE-owned Helm releases after verifying release identities. The
 imperative local Helm manager refuses those releases after the Flux ownership
 marker is present. Existing PVC retention remains required.
 
+The source-controller memory request/limit and Go heap target are declared in
+the local Flux source and applied by host bootstrap so the controller has a
+bounded recovery budget from first install onward. During adoption bootstrap applies the memory policy to the generated Flux
+export before installation and transfers the full source-controller Deployment
+to Flux's server-side field manager. Bootstrap removes the two
+known legacy chart GitRepositories only after their OCI replacements are Ready,
+all HelmRelease references and object identities pass explicit checks, and a
+UID/resourceVersion deletion precondition is captured. Root reconciliation
+stays `prune: false`; no unrelated inventory is eligible for cleanup. A 24-hour
+live OOM-free observation remains a separate operational acceptance check.
+
 Nix installs OpenBao outside k3s so the secret authority is available before
 the workloads it configures. A random static seal key is held as a systemd
 host-encrypted credential; ordinary start requires no password. OpenBao data
@@ -116,8 +127,8 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 
 | Component / concern | Current support | Operational verification still required |
 | --- | --- | --- |
-| Flux GitOps target | Target-key dispatch, private GHCR pull wiring, immutable deployment bundle promotion, protected stable/rollback PR helpers and exact-artifact local E2E checks | Hosted checks, OpenBao initialization and credential provisioning, authenticated live pull, safe adoption, passing live E2E, PVC preservation and recovery |
-| Nix and host OpenBao | Locked flake, OpenBao systemd unit, host-encrypted static credential and AppRole agent unit | Clean-host installation, one-time init, recovery-key custody, backup/restore and interrupted recovery |
+| Flux GitOps target | Target-key dispatch, private GHCR pull wiring and protected bundle promotion are operating on local-k3s. Bundle `0.17.3` was recorded active and stable in PR #547 after exact-artifact live E2E PASS; its [retained result](../../../infra/deployment/releases/local-k3s/e2e-results/0.17.3-passed-1796593316170.json) records bundle source `24caa11a580fe9651cccd8bb2b0d314707b42f32` and Flux revision `063912640adda8d080a913bbe0381a5eb1ab7c97`. The operator reported four Ready Flux Kustomizations, four Ready HelmReleases and existing Bound PVCs with their pre-adoption UIDs. The retained result records per-release OCI digest bindings, but not the PVC inventory or the complete readiness objects. Reported PVC UIDs: `ace-local-state` `79f3dbac-1a5e-476f-a28b-231c67e80a48`, `data-bifrost-0` `813700a6-3fb4-41b7-920c-adbc73f3fed1`, `data-bifrost-baseline-0` `89d770d8-f69b-4ab1-9b18-d00498b4a006`, and `falkordb-data` `d9460397-7492-4e63-8c89-429193eafe99`. | Clean-host recovery/backup-restore and a non-local deployment target |
+| Nix and host OpenBao | Locked flake, operator-reported active OpenBao systemd service and initialized/unsealed static-seal Raft storage, AppRole agent and OpenBao-backed External Secrets | Clean-host reproducibility, recovery-key custody, backup/restore and interrupted recovery |
 | Nix toolchain | Locked flake, pinned Nix bootstrap, generated k3s unit and native profile, Helm, BuildKit and the Python extension C++ runtime | Exact combined-head clean-host lifecycle and interrupted recovery |
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |
 | ACE/Bifröst k3s release | Pinned Bifröst, dynamically linked musl host/plugin, authenticated loopback ACE sidecar, retained state and SQLite PVCs | Native CBM retrieval readiness and live provider-wire/agent E2E |
@@ -145,8 +156,8 @@ manifests or a green build alone are insufficient. CR-04, CR-05 and CR-08 apply.
 
 | Component / version | Contents in this view | Governing model kind |
 | --- | --- | --- |
-| VC-06A v1.6 | Deployment topology and ownership | MK-07 |
-| VC-06B v1.6 | Operational verification matrix | MK-08 |
+| VC-06A v1.7 | Deployment topology and ownership | MK-07 |
+| VC-06B v1.7 | Operational verification matrix | MK-08 |
 
 The [versioned catalog](../viewpoints.md) supplies the conventions, construction
 and analysis methods, and interpretation legends. Linked historical source

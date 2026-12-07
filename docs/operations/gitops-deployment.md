@@ -38,7 +38,7 @@ nix develop .#default --command make install-openbao-host
 systemctl status ace-openbao.service
 ```
 
-The host manager creates a random static seal credential encrypted with the systemd host key. It is not stored in Git, the Nix store, process arguments, or logs. Routine service restarts decrypt it without asking for an operator password. The trust boundary is the local host OS; a privileged host attacker can access the running service and its credentials.
+The host manager derives the agent's writable ACE configuration directory from the operator's canonical NSS home, rather than assuming `/home/<user>`. A root-owned, instance-specific systemd drop-in permits only that directory in addition to the existing runtime directory. A changed or foreign drop-in is preserved for operator review; a home migration requires explicit operator review. The host manager creates a random static seal credential encrypted with the systemd host key. It is not stored in Git, the Nix store, process arguments, or logs. Routine service restarts decrypt it without asking for an operator password. The trust boundary is the local host OS; a privileged host attacker can access the running service and its credentials.
 
 Initialize OpenBao once with `bao operator init -format=json -recovery-shares=1 -recovery-threshold=1`, redirecting JSON output to an owner-only temporary file under `~/.local/share/ace` with `umask 077`. Store `.recovery_keys_b64[0]` at `/etc/ace/openbao/recovery-key` as `root:root` mode `0600`. Pass `.root_token` from the temporary file to the first bootstrap through `BAO_TOKEN`; the bootstrap revokes it after configuring local auth, then remove the file. If bootstrap fails, keep that file owner-only for recovery and delete it only after successful setup. The bootstrap never writes recovery shares into Git or a Kubernetes Secret.
 
@@ -94,7 +94,24 @@ Before adoption, ensure OpenBao is initialized and bootstrapped, the Flux digest
 nix develop .#default --command make install-gitops-local
 ```
 
-The bootstrap checks target `local-k3s`, a loopback-only ACE kubeconfig, existing release ownership, OpenBao readiness and non-placeholder image digests. It validates the same explicit external-LLM policy inputs as the imperative Helm installer, defaults to opt-in false and empty allowlists, and stores the escaped local policy in the target ConfigMap. If previously authorized, supply the existing explicit policy again during adoption; no permission is inferred from the previous release. It installs pinned Flux controllers and creates the owner marker, then applies the root Flux sync. The Bifröst and External Secrets charts use published OCI artifacts pinned by immutable digest, with the exact chart version recorded alongside each source. The Bifröst OCI chart was compared with the pinned source chart before adoption; the External Secrets OCI package includes generated CRD templates that are absent from its source checkout. External Secrets uses a RollingUpdate strategy with zero surge and one unavailable replica because its host-networked controller binds host ports on the single local k3s node; Kubernetes terminates the old pod before scheduling its replacement. The E2E runner verifies each HelmRelease source name and attempted version against the pinned OCI artifact digest. The secrets Kustomization waits until the GHCR `ExternalSecret` is Ready before the apps Kustomization installs Bifröst, which references `ace-ghcr-pull`. Review the `OCIRepository` sources and the `flux-system`, infrastructure, secrets and apps Kustomizations. Once adopted, do not run the imperative Helm install/uninstall path for those releases; the local lifecycle guard rejects it.
+The bootstrap checks target `local-k3s`, a loopback-only ACE kubeconfig, existing release ownership, OpenBao readiness and non-placeholder image digests. It validates the same explicit external-LLM policy inputs as the imperative Helm installer, defaults to opt-in false and empty allowlists, and stores the escaped local policy in the target ConfigMap. If previously authorized, supply the existing explicit policy again during adoption; no permission is inferred from the previous release. It installs pinned Flux controllers and creates the owner marker, then applies the root Flux sync. The Bifröst and External Secrets charts use published OCI artifacts pinned by immutable digest, with the exact chart version recorded alongside each source. The Bifröst OCI chart was compared with the pinned source chart before adoption; the External Secrets OCI package includes generated CRD templates that are absent from its source checkout. External Secrets uses a RollingUpdate strategy with zero surge and one unavailable replica because its host-networked controller binds host ports on the single local k3s node; Kubernetes terminates the old pod before scheduling its replacement. Its health server binds to loopback, so the host-networked liveness and readiness probes both target `127.0.0.1`. The E2E runner verifies each HelmRelease source name and attempted version against the pinned OCI artifact digest. The secrets Kustomization waits until the GHCR `ExternalSecret` is Ready before the apps Kustomization installs Bifröst, which references `ace-ghcr-pull`. Review the `OCIRepository` sources and the `flux-system`, infrastructure, secrets and apps Kustomizations. Once adopted, do not run the imperative Helm install/uninstall path for those releases; the local lifecycle guard rejects it.
+
+
+The Flux source-controller requests 256 MiB, has a 2 GiB limit, and sets
+`GOMEMLIMIT=1610612736`. During bootstrap, the pinned Flux export is patched
+before installation and the full source-controller Deployment is then adopted
+by the `kustomize-controller` server-side field manager. This preserves the
+pinned image, CPU policy, probes, security context, volumes and other fields.
+The root `flux-system` Kustomization continuously reconciles that complete
+Deployment.
+
+Bootstrap runs `scripts/cleanup-legacy-flux-chart-gitrepositories.sh` after all
+target Kustomizations are Ready. That idempotent migration verifies the OCI chart
+sources, checks that no HelmRelease references the old Git sources, validates
+the exact legacy objects and ownership labels, and deletes only those two
+GitRepository resources with UID/resourceVersion preconditions. The root
+Kustomization intentionally remains `prune: false`; do not enable broad pruning
+to remove unrelated resources.
 
 Flux and the k3s Helm controller use separate API groups and can coexist. Use fully qualified resource types when inspecting similarly named Helm releases/charts:
 
@@ -109,12 +126,15 @@ Run from a clean checkout of protected `main`, enter the pinned Nix shell, and p
 
 ```bash
 sudo -v
-nix develop .#default --command make e2e-gitops-local ACE_DEPLOYMENT_VERSION=0.1.0
+nix develop .#default --command bash -ec '
+  version="$(jq -er ".activeVersion | select(type == \"string\" and length > 0)" infra/deployment/releases/local-k3s/state.json)"
+  make e2e-gitops-local ACE_DEPLOYMENT_VERSION="$version"
+'
 ```
 
-Replace `0.1.0` with the active value from `infra/deployment/releases/local-k3s/state.json`. The runner refuses a missing or stale version, checks the active manifest/configuration, Flux source and Kustomizations, HelmReleases/chart artifacts, actual pod `repository@sha256` references and containerd repo digests, then runs only the authenticated in-cluster ACE context health smoke (no model/provider calls). It repeats the artifact/runtime checks after the test. A PASS is recorded with exact source, Flux revision, image IDs/digests, chart revisions and platform versions through a protected PR; only its merge advances `stableVersion`.
+The command reads the active version from the protected checkout rather than assuming that the last passing version is still active. The runner refuses a missing or stale version, checks the active manifest/configuration, Flux source and Kustomizations, HelmReleases/chart artifacts, actual pod `repository@sha256` references and containerd repo digests, then runs only the authenticated in-cluster ACE context health smoke (no model/provider calls). It repeats the artifact/runtime checks after the test. A PASS is recorded with exact source, Flux revision, image IDs/digests, chart revisions and platform versions through a protected PR; only its merge advances `stableVersion`.
 
-On E2E failure the runner records the failed version and selected image source SHAs. If a stable bundle exists, it restores that bundle's target configuration in a normal protected rollback PR, waits for required checks and verifies Flux convergence. If no stable bundle exists, it records the failed first candidate and leaves workloads unchanged. Never reuse a failed version; fixes receive a higher bundle version.
+On E2E failure the runner records the failed version and selected image source SHAs. If a stable bundle exists and is not marked failed, it restores that bundle's target configuration in a normal protected rollback PR, waits for required checks and verifies Flux convergence. If no eligible stable bundle exists (including a previously stable bundle that itself failed), it records the failure and leaves workloads unchanged. Unavailable privileged inspection or a changed main during E2E is blocked, not evidence that the deployment failed. Never reuse a failed version; fixes receive a higher bundle version.
 
 ## Recovery and rollback
 

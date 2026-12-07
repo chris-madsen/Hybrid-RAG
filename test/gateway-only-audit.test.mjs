@@ -8,8 +8,8 @@ import test from 'node:test';
 const script = resolve('scripts/gateway-only-audit.mjs');
 const retiredToken = String.fromCharCode(109, 99, 112);
 const retiredGatewayToken = ['ace.gateway', 'v2'].join('.');
-const exec = (command, args, cwd) => {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8' });
+const exec = (command, args, cwd, env = {}) => {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
   assert.equal(result.error, undefined);
   return result;
 };
@@ -61,6 +61,15 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(JSON.parse(nativeCliAllowed.stdout).matchingFiles, 0);
 
     mkdirSync(join(root, 'benchmarks', 'cbm-savings'), { recursive: true });
+    const candidatePatch = join(root, 'benchmarks', 'cbm-savings', 'apply-native-staged-semantic-repair-experiment.py');
+    const exactNativeSearchSource = 'NATIVE_SEARCH_RELATIVE = "src/' + retiredToken + '/' + retiredToken + '.c"';
+    writeFileSync(candidatePatch, exactNativeSearchSource + '\n');
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+    assert.equal(exec(process.execPath, [script], root).status, 0);
+    writeFileSync(candidatePatch, exactNativeSearchSource + '\n# ' + retiredToken + ' server\n');
+    assert.equal(exec(process.execPath, [script], root).status, 1);
+    rmSync(candidatePatch);
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
     const cbmEvaluation = join(root, 'benchmarks', 'cbm-savings', 'typescript-d1-d5.json');
     const nativeHermesDelivery = '  "delivery": "Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio '
       + String.fromCharCode(77, 67, 80) + '; local pre-indexed project"\n';
@@ -282,5 +291,81 @@ test('documentation-only PRs do not inherit unrelated implementation audit failu
     // Keep an independent runtime finding so a full audit is observable.
     writeFileSync(join(root, 'src/another.txt'), body);
     verify(commit('rename from source'), 1);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test('PR audit scope remains bound to its head when the merge base advances after the event', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-doc-merge-base-'));
+  const scripts = [script, resolve('scripts/bifrost-single-gateway-audit.mjs'),
+    resolve('scripts/reviewable-pr-policy-audit.mjs')];
+  const git = (...args) => {
+    const result = exec('git', args, root);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (message) => { git('add', '-A'); git('commit', '-qm', message); return git('rev-parse', 'HEAD'); };
+  try {
+    git('init', '--quiet'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+    mkdirSync(join(root, 'docs/operations'), {recursive: true});
+    mkdirSync(join(root, 'src'), {recursive: true});
+    mkdirSync(join(root, '.agents'), {recursive: true});
+    writeFileSync(join(root, '.agents/matt-pocock-skills-v1.3.2-manifest.json'), '{"schemaVersion":1,"files":[]}');
+    writeFileSync(join(root, 'docs/operations/note.md'), 'initial prose\n');
+    const eventBase = commit('initial base');
+    git('branch', '-M', 'main');
+
+    git('switch', '-c', 'pr-docs');
+    writeFileSync(join(root, 'docs/operations/note.md'), 'updated prose\n');
+    const prHead = commit('docs-only pull request');
+
+    git('switch', 'main');
+    writeFileSync(join(root, 'src/main-change.ts'), 'export const mainChange = true;\n');
+    const advancedBase = commit('base advances while PR is open');
+    git('merge', '--no-ff', '--no-edit', 'pr-docs');
+    assert.deepEqual(git('show', '-s', '--format=%P', 'HEAD').split(' '), [advancedBase, prHead]);
+
+    const auditEnv = { ACE_AUDIT_PR_BASE_SHA: eventBase, ACE_AUDIT_PR_HEAD_SHA: prHead };
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, auditEnv);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.scanned ?? report.checkedFiles, 1, JSON.stringify(report));
+    }
+    const wrongHead = exec(process.execPath, [script], root, {
+      ...auditEnv,
+      ACE_AUDIT_PR_HEAD_SHA: advancedBase,
+    });
+    assert.equal(wrongHead.status, 1);
+    assert.match(wrongHead.stderr, /Audit checkout does not match PR head/u);
+
+    // A merge with the expected second parent alone is insufficient:
+    // an unrelated first parent can absorb arbitrary source differences.
+    const tree = git('rev-parse', 'HEAD^{tree}');
+    // Direct-head checkout against an advanced event base must still
+    // isolate only the PR's documentation change.
+    git('checkout', '--detach', prHead);
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, {
+        ...auditEnv, ACE_AUDIT_PR_BASE_SHA: advancedBase,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.scanned ?? report.checkedFiles, 1, JSON.stringify(report));
+    }
+    const unrelated = git('commit-tree', tree, '-m', 'unrelated root');
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, {
+        ...auditEnv, ACE_AUDIT_PR_BASE_SHA: unrelated,
+      });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /Audit direct head has no verified common ancestor/u);
+    }
+    const forgedMerge = git('commit-tree', tree, '-p', unrelated, '-p', prHead, '-m', 'unbound merge');
+    git('checkout', '--detach', forgedMerge);
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, auditEnv);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /Audit merge base is not a verified descendant/u);
+    }
   } finally { rmSync(root, {recursive: true, force: true}); }
 });

@@ -1,0 +1,59 @@
+{
+  "run_id": 47846797122,
+  "job_id": 146724601072,
+  "probe_head": "04bd04902602832b80ae40d7561557fd0a11545b",
+  "conclusion": "success",
+  "records": [
+    {
+      "released_pin_rejected_candidate": "PASS",
+      "candidate_sha256": "fc79032cf809dbe0589d650e9e45e8572b246ec1c51182acca2851ed7a32b6c4",
+      "scope": "disposable no-egress checkout, no verifier logic changes"
+    },
+    {
+      "standalone_harbor_native_read_after_edit": "PASS",
+      "standalone_harbor_external_edit_within_turn": "PASS",
+      "standalone_harbor_connected_maintenance": "PASS",
+      "index_tool_model_visible": false,
+      "provider_egress": "NOT_RUN",
+      "harbor_task_pod": "NOT_RUN"
+    },
+    {
+      "hermes_native_compression_publication": "PASS",
+      "cbm_after_native_rotation_and_reopen": "PASS",
+      "summary_provider": "FIXTURE",
+      "actual_model_loop": "NOT_RUN",
+      "provider_egress": "NOT_RUN"
+    },
+    {
+      "foreign_project_query_observation": "FOREIGN_QUERY_VISIBLE",
+      "hermes_revision": "5b147ab036d6d19131bff8d20701b5001eab844a",
+      "mismatched_hook_cwd_observation": "PROCESS_CWD_FOREIGN_PROJECT_VISIBLE",
+      "native_cli_own_project": "PASS",
+      "native_hermes_foreign_project_query": "FOREIGN_QUERY_VISIBLE",
+      "native_hermes_tool_dispatch": "PASS",
+      "native_hook_execution": "PASS",
+      "native_installer_reinstall": "PASS",
+      "native_sha256": "fc79032cf809dbe0589d650e9e45e8572b246ec1c51182acca2851ed7a32b6c4",
+      "native_skill_load": "PASS",
+      "native_version": "0.12.1",
+      "probe": "NCBM-00/01",
+      "provider_egress": "NOT_RUN",
+      "same_uid_sibling_file_visible": true,
+      "source_security_acceptance": "NOT_CERTIFIED"
+    },
+    {
+      "shared_runtime_root_child_binding": "PASS",
+      "native_connected_refresh_reuse": "PASS",
+      "actual_native_pre_llm_dispatch": "PASS",
+      "native_bound_read_after_edit": "PASS",
+      "native_explicit_index_clears_dirty": "PASS",
+      "native_tracked_background_freshness": "PASS",
+      "native_project_path_freshness": "PASS",
+      "native_project_nul_freshness": "PASS",
+      "native_external_edit_within_turn": "PASS",
+      "native_external_edit_next_turn": "PASS",
+      "synthetic_relay_headers": "PASS",
+      "provider_egress": "NOT_RUN"
+    }
+  ]
+}

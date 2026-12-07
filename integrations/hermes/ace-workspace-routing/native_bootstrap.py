@@ -6,7 +6,9 @@ The shared-worktree activation uses one native account cache and does not claim 
 """
 from __future__ import annotations
 
+import contextvars
 import functools
+import inspect
 import hashlib
 import json
 import os
@@ -14,6 +16,7 @@ import shlex
 from pathlib import Path
 import stat
 import subprocess
+import threading
 
 NATIVE_ID = "codebase-memory-mcp"
 # The upstream v0.12.1 portable Linux amd64 executable observed in hosted CI.
@@ -37,6 +40,25 @@ def _private_directory(path):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise RuntimeError("Native profile directory is not owner-private")
     return path
+
+
+def verify_native_storage(profile, root, cache, runtime):
+    """Check original directory paths and disjoint source/state binding.
+
+    Owner-private canonical directories are necessary but not sufficient
+    for isolation from another process running with the same OS identity.
+    """
+    try:
+        profile, cache, runtime = map(_private_directory, (profile, cache, runtime))
+        root = Path(root).resolve(strict=True)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise RuntimeError("Native private storage binding changed") from exc
+    if (len({profile, cache, runtime}) != 3
+            or any(state.is_relative_to(root) or root.is_relative_to(state)
+                   for state in (profile, cache, runtime))
+            or cache.is_relative_to(runtime) or runtime.is_relative_to(cache)):
+        raise RuntimeError("Native private storage binding changed: overlapping source or state")
+    return profile, cache, runtime
 
 
 def verify_binary(binary):
@@ -107,7 +129,7 @@ def install_original(binary, profile, cwd):
 
 
 def configure_native_profile(binary, profile, root, cache=None, runtime=None, *, include=READ_TOOLS,
-                             authorized_comparison=False, shared_worktrees=False):
+                             authorized_comparison=False, shared_worktrees=False, diagnostics=False):
     """Reuse the original entry and native writer; caller supplies a trusted view.
 
     Shared worktrees intentionally reuse the account cache. An indexing root
@@ -124,9 +146,7 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
         # the Hermes-managed child process rather than exported in the installer shell.
         storage = {}
     else:
-        cache, runtime = _private_directory(cache), _private_directory(runtime)
-        if len({profile, cache, runtime}) != 3:
-            raise RuntimeError("Native profile/cache/runtime directories must be distinct")
+        profile, cache, runtime = verify_native_storage(profile, root, cache, runtime)
         storage = {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime)}
     tools = frozenset(include)
     allowed = READ_TOOLS | ({COMPARISON_TOOL} if authorized_comparison else set())
@@ -158,6 +178,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
             if values:
                 storage[name] = values.pop()
     env.update(storage)
+    if diagnostics:
+        env["CBM_DIAGNOSTICS"] = "1"
     env["CBM_ALLOWED_ROOT"] = str(root)
     entry.update({
         "enabled": True,
@@ -263,17 +285,17 @@ def activate_managed_profile(binary, profile, checkout):
     return tools
 
 
-def managed_profile_environment(binary, checkout):
-    """Compare native server, hook child environment and exact checkout."""
-    from agent.secret_scope import is_multiplex_active
-    from hermes_cli.config import load_config_readonly
+def verify_native_profile_binding(binary, checkout, storage):
+    """Verify the existing native registration without rewriting the profile."""
+    from agent import shell_hooks
     from hermes_constants import get_hermes_home
-    from tools.environments.local import build_subprocess_env
-    storage = managed_storage(get_hermes_home(), checkout)
+    from hermes_cli.config import load_config_readonly
     config = load_config_readonly()
     entries = config.get("mcp_servers")
     entry = (entries or {}).get(NATIVE_ID) or {}
     if (entry.get("command") != str(binary) or entry.get("url")
+            or entry.get("enabled", True) is not True
+            or entry.get("args") not in (None, [])
             or entry.get("cwd") != str(checkout)
             or any((entry.get("env") or {}).get(name) != value
                    for name, value in storage.items())
@@ -289,8 +311,25 @@ def managed_profile_environment(binary, checkout):
         argv = shlex.split(hooks[0].get("command") or "") if len(hooks) == 1 else []
     except (TypeError, ValueError) as exc:
         raise RuntimeError("Managed native CBM hook binding changed") from exc
-    if argv != [str(binary), "hook-augment", "--dialect", "hermes"]:
+    if (len(hooks) != 1 or hooks[0].get("type") != "command"
+            or argv != [str(binary), "hook-augment", "--dialect", "hermes"]):
         raise RuntimeError("Managed native CBM hook binding changed")
+    # A historical activation receipt cannot prove that the skill or the
+    # user's consent still exists. Do not repair or re-approve on resume.
+    skill = get_hermes_home() / "skills" / "codebase-memory" / "SKILL.md"
+    if not skill.is_file() or skill.is_symlink():
+        raise RuntimeError("Managed native CBM skill binding changed")
+    if ("pre_llm_call", hooks[0]["command"]) not in shell_hooks.allowlisted_pairs():
+        raise RuntimeError("Managed native CBM hook consent binding changed")
+
+
+def managed_profile_environment(binary, checkout):
+    """Compare native server, hook child environment and exact checkout."""
+    from agent.secret_scope import is_multiplex_active
+    from hermes_constants import get_hermes_home
+    from tools.environments.local import build_subprocess_env
+    storage = managed_storage(get_hermes_home(), checkout)
+    verify_native_profile_binding(binary, checkout, storage)
     hook_env = build_subprocess_env(scrub_secrets=is_multiplex_active())
     if any(hook_env.get(name) != value for name, value in storage.items()):
         raise RuntimeError("Managed native CBM hook environment does not match the profile")
@@ -299,7 +338,119 @@ def managed_profile_environment(binary, checkout):
     return build_subprocess_env(scrub_secrets=True, extra=storage)
 
 
-def refresh_workspace(binary, root, checkout, *, environment=None):
+def _indexed_project(payload):
+    if (not isinstance(payload, dict) or payload.get("isError") or payload.get("is_error")
+            or "error" in payload or not isinstance(payload.get("project"), str)
+            or not payload["project"] or payload.get("status") != "indexed"):
+        raise ValueError("Native index did not complete successfully")
+    return payload["project"]
+
+
+def _native_index_payload(result):
+    envelope = json.loads(result) if isinstance(result, str) else result
+    if (not isinstance(envelope, dict) or "error" in envelope
+            or envelope.get("isError") or envelope.get("is_error")):
+        raise ValueError("Native index tool failed")
+    payload = envelope.get("result")
+    return json.loads(payload) if isinstance(payload, str) else payload
+
+
+def _connected_index_config_matches(config, binary, root, environment, *, host_only=False):
+    """Only reuse the same original, explicitly bound local server."""
+    if not isinstance(config, dict):
+        return False
+    try:
+        if (config.get("enabled") is not True or config.get("url")
+                or config.get("args") != [] or config.get("cwd") != str(root)
+                or Path(config["command"]).resolve(strict=True) != binary
+                or config.get("lazy") is not False
+                or config.get("sampling", {}).get("enabled") is not False
+                or config.get("elicitation", {}).get("enabled") is not False
+                or (set(config.get("tools", {}).get("include", [])) != READ_TOOLS
+                    if host_only else INDEX_TOOL not in config.get("tools", {}).get("include", []))):
+            return False
+        env = config.get("env")
+        if not isinstance(env, dict) or env.get("CBM_ALLOWED_ROOT") != str(root):
+            return False
+        # The CLI and live client must share the same explicit account cache
+        # and rendezvous. Unknown defaults or additional environment overrides
+        # are not grounds for assuming a shared native index.
+        for key in ("CBM_CACHE_DIR", "CBM_RUNTIME_DIR"):
+            if not env.get(key) or env[key] != environment.get(key):
+                return False
+            if str(_private_directory(env[key])) != env[key]:
+                return False
+        expected = {key: value for key, value in environment.items()
+                    if key.startswith("CBM_") and key != "CBM_ALLOWED_ROOT"}
+        return {key: value for key, value in env.items()
+                if key != "CBM_ALLOWED_ROOT"} == expected
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+        return False
+
+
+def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, session_id, host_only=False):
+    """Reuse the pinned Hermes registry's already connected shared CBM client.
+
+    Return None only before dispatch when no equivalent live binding exists.
+    A failed or ambiguous dispatched operation is not repeated through CLI.
+    Managed profiles and multiplexed profile scopes remain on their existing
+    private CLI path; this does not register or expose any new agent tool.
+    """
+    from agent.secret_scope import is_multiplex_active
+    from hermes_cli.config import load_config_readonly
+    from tools import mcp_tool
+    from tools.registry import registry
+    if (is_multiplex_active() or mcp_tool._mcp_registry_scope() is not None
+            or (host_only and checkout != root)):
+        return None
+    name = NATIVE_TOOL_PREFIX + INDEX_TOOL
+    environment = dict(os.environ)
+    config = load_config_readonly().get("mcp_servers", {}).get(NATIVE_ID)
+    if not _connected_index_config_matches(config, binary, root, environment, host_only=host_only):
+        return None
+    with mcp_tool._lock:
+        server = mcp_tool._servers.get(NATIVE_ID)
+        if (server is None or server.session is None
+                or server.tool_timeout != 300
+                or not _connected_index_config_matches(server._config, binary, root, environment,
+                                                       host_only=host_only)):
+            return None
+        if host_only:
+            if name in server._registered_tool_names or not any(
+                    tool.name == INDEX_TOOL for tool in server._tools):
+                return None
+        elif name not in server._registered_tool_names:
+            return None
+    if host_only:
+        if registry.get_schema(name) is not None:
+            return None
+        # Hermes PluginContext.call_mcp uses this same native handler factory
+        # for host-initiated calls without adding a model tool. The fixed
+        # maintenance operation uses the existing trust/retry/timeout path.
+        from tools.mcp_tool_handlers import _make_tool_handler
+        handler = _make_tool_handler(NATIVE_ID, INDEX_TOOL, 300)
+    elif registry.get_schema(name) is None:
+        return None
+    # Native registry handler owns transport, timeout, serialization and
+    # reconnect. This is the existing host maintenance index operation,
+    # never a synthetic model tool call or alternative transport.
+    try:
+        args = {"repo_path": str(checkout)}
+        result = (handler(args) if host_only else
+                  dispatch(name, args, task_id=task_id, session_id=session_id))
+        project = _indexed_project(_native_index_payload(result))
+        with mcp_tool._lock:
+            if (mcp_tool._servers.get(NATIVE_ID) is not server
+                    or not _connected_index_config_matches(server._config, binary, root, environment,
+                                                           host_only=host_only)):
+                raise ValueError("Native connection binding changed")
+        return project
+    except Exception as exc:
+        raise RuntimeError("ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE") from exc
+
+
+def refresh_workspace(binary, root, checkout, *, environment=None, connected_dispatch=None,
+                      task_id=None, session_id=None, host_only=False):
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
@@ -309,6 +460,12 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
     root, checkout = Path(root).resolve(strict=True), Path(checkout).resolve(strict=True)
     if not checkout.is_relative_to(root):
         raise RuntimeError("Native CBM workspace is outside the configured repository")
+    if (connected_dispatch is not None or host_only) and environment is None:
+        project = refresh_connected_native(binary, root, checkout, connected_dispatch,
+                                           task_id=task_id, session_id=session_id,
+                                           host_only=host_only)
+        if project is not None:
+            return project
     try:
         result = subprocess.run(
             [str(binary), "cli", "--quiet", INDEX_TOOL],
@@ -317,17 +474,235 @@ def refresh_workspace(binary, root, checkout, *, environment=None):
             input=json.dumps({"repo_path": str(checkout)}), text=True,
             capture_output=True, check=True, timeout=300,
         )
-        payload = json.loads(result.stdout)
-        if (not isinstance(payload, dict) or payload.get("isError") or payload.get("error")
-                or not isinstance(payload.get("project"), str) or not payload["project"]):
-            raise ValueError("Native index did not return a project")
-        if payload.get("status") != "indexed":
-            raise ValueError("Native index did not complete successfully")
-        return payload["project"]
+        return _indexed_project(json.loads(result.stdout))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         # The old parent project must not be presented as the child graph.
         # No raw source, command output or credential data in the diagnostic.
         raise RuntimeError("ACE_NATIVE_CBM_WORKSPACE_INDEX_UNAVAILABLE") from exc
+
+
+# Graph-dependent reads that can select the bound project need this repair.
+# Native coverage/status/list remain diagnostics; foreign shared-trust queries
+# retain upstream behavior and are not certified by this turn's refresh.
+_GRAPH_READS = READ_TOOLS - {"index_status", "list_projects", "check_index_coverage"}
+NATIVE_TOOL_PREFIX = "mcp__codebase_memory_mcp__"
+
+
+class NativeTurnFreshness:
+    """One turn's completed-effect -> bound graph read synchronization.
+
+    Reuse the native effect classifier and incremental index. This is not a
+    watcher or source authorization. Native task-owned tracked processes
+    are checked separately. For a checkout that can have external writers,
+    refresh even clean reads: the native semantic manifest compares bytes
+    and cannot be replaced by metadata-only coverage or watcher timestamps.
+    This observes completed writes before the refresh, not an atomic
+    source snapshot against concurrent untracked writes.
+    Never hold the state lock across native tool execution/delegation.
+    """
+
+    def __init__(self, project, refresh, *, checkout=None, background_active=None,
+                 initially_dirty=False, refresh_clean_reads=False):
+        self.project = project
+        self.refresh = refresh
+        self.checkout = str(checkout) if checkout is not None else None
+        self.background_active = background_active or (lambda: False)
+        self.dirty = initially_dirty
+        self.refresh_clean_reads = refresh_clean_reads
+        self.active_effects = 0
+        self.effect_epoch = 0
+        self.lock = threading.RLock()
+        self.closed = threading.Event()
+
+    def _may_target_bound_project(self, args):
+        # Pinned CBM get_project_arg accepts these aliases in this order;
+        # normalize_project_arg and resolve_project_tail also accept paths
+        # and unique segment-aligned suffixes. Do not copy its resolver,
+        # read its cache, rewrite arguments or select a different project.
+        if not isinstance(args, dict):
+            return False
+        for key in ("project", "project_name", "project_id", "projectName"):
+            value = args.get(key)
+            if isinstance(value, str):
+                # Non-ASCII names and path selectors have upstream-only
+                # normalization. Native C string copies also truncate embedded NUL.
+                # Conservatively allow for the bound target without rewriting.
+                return (value == self.project or self.project.endswith("-" + value)
+                        or "/" in value or "\\" in value or "\0" in value
+                        or not value.isascii())
+        return False
+
+    def _background_pending(self):
+        # Native ProcessRegistry owns process lifecycle. An unavailable
+        # observation must not certify a graph. Keep dirty until a subsequent
+        # successful refresh after all tracked task-owned work has finished.
+        try:
+            active = self.background_active()
+        except Exception:
+            active = True
+        if active:
+            self.dirty = True
+        return active
+
+    def _same_native_index(self, native_name, args):
+        # The pinned native schema's default is full, synchronous indexing.
+        # Do not credit async/status, alternate modes, custom project names,
+        # explicit semantic/doc settings or a different checkout.
+        return (native_name == INDEX_TOOL and self.checkout is not None
+                and isinstance(args, dict) and set(args) <= {"repo_path", "mode"}
+                and args.get("repo_path") == self.checkout
+                and args.get("mode", "full") == "full")
+
+    def _completed_native_index(self, result):
+        # Hermes' original registry returns a JSON envelope; its native
+        # index result is JSON (possibly nested as a string). Preserve bytes.
+        try:
+            return _indexed_project(_native_index_payload(result)) == self.project
+        except (ValueError, TypeError):
+            return False
+
+    def invoke(self, name, args, dispatch, may_have_side_effect, tool_error):
+        native_name = name.removeprefix(NATIVE_TOOL_PREFIX) if name.startswith(NATIVE_TOOL_PREFIX) else None
+        if native_name in _GRAPH_READS and self._may_target_bound_project(args):
+            with self.lock:
+                if self.closed.is_set():
+                    return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                if self.active_effects:
+                    return tool_error("Bound CBM graph may be stale while another tool is running; retry after it completes.")
+                if self._background_pending():
+                    return tool_error("Bound CBM graph may be stale while task background work is active; use exact source or retry after it completes.")
+                if self.dirty or self.refresh_clean_reads:
+                    # Even a failed clean-read refresh must leave dirty.
+                    self.dirty = True
+                    try:
+                        if self.refresh() != self.project:
+                            raise RuntimeError("Native CBM project changed")
+                    except Exception:
+                        # Keep dirty on failure. Do not execute a stale graph
+                        # read or disclose raw native errors/source paths.
+                        return tool_error("Native CBM refresh unavailable; use exact source or retry the graph query.")
+                    if self.closed.is_set():
+                        return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                    if self._background_pending():
+                        return tool_error("Bound CBM graph may be stale while task background work is active; retry after it completes.")
+                    self.dirty = False
+                epoch = self.effect_epoch
+            result = dispatch()
+            with self.lock:
+                if self.closed.is_set():
+                    return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                if self.active_effects or self.effect_epoch != epoch or self._background_pending():
+                    self.dirty = True
+                    return tool_error("Bound CBM graph read raced with another tool or background work; retry after it completes.")
+            return result
+        if native_name in READ_TOOLS or not may_have_side_effect(name):
+            return dispatch()
+        # Even a failed/partial effect can have changed source. Do not parse
+        # terminal commands or assume tool errors mean no writes occurred.
+        # An exact, successful native index operation already did our refresh.
+        # Credit it only when no other effect was in flight or started.
+        exact_index = self._same_native_index(native_name, args)
+        with self.lock:
+            alone = self.active_effects == 0 and not self._background_pending() if exact_index else False
+            self.active_effects += 1
+            self.effect_epoch += 1
+            epoch = self.effect_epoch
+            self.dirty = True
+        indexed = False
+        try:
+            result = dispatch()
+            indexed = exact_index and self._completed_native_index(result)
+            return result
+        finally:
+            with self.lock:
+                self.active_effects -= 1
+                self.dirty = not (indexed and alone and not self.active_effects
+                                  and self.effect_epoch == epoch and not self.closed.is_set()
+                                  and not self._background_pending())
+
+
+def bind_native_freshness_dispatch(current):
+    """Wrap the existing approved registry dispatch, retaining native handler execution."""
+    from agent.tool_result_classification import tool_may_have_side_effect
+    from tools.registry import registry, tool_error
+    original = registry.dispatch
+    if getattr(original, "_ace_native_graph_freshness", False):
+        raise RuntimeError("Native graph freshness binding already installed")
+
+    @functools.wraps(original)
+    def dispatch(name, args, **kwargs):
+        state = current(kwargs)
+        if state is None:
+            return original(name, args, **kwargs)
+        return state.invoke(name, args, lambda: original(name, args, **kwargs),
+                            tool_may_have_side_effect, tool_error)
+
+    dispatch._ace_native_graph_freshness = True
+    registry.dispatch = dispatch
+    return original
+
+
+def bind_harbor_turn_freshness(binary, checkout, project):
+    """Reuse the native freshness barrier in a standalone Harbor CLI process.
+
+    Each native turn owns its task state, including delegated turns. The
+    single trusted task checkout is fixed by activation, not by tool args.
+    Completed out-of-band writes are checked by the native incremental
+    refresh before every bound graph read. Concurrent untracked writes
+    during the refresh/read remain outside the guarantee.
+    The Harbor read-only tool profile does not expose index_repository.
+    Host maintenance reuses the already connected native handler when its
+    binding matches; otherwise use the existing CLI before any dispatch.
+    """
+    from agent import conversation_loop
+    from tools.process_registry import process_registry
+
+    checkout = Path(checkout).resolve(strict=True)
+    native_turn = conversation_loop.run_conversation
+    if getattr(native_turn, "_ace_harbor_freshness", False):
+        raise RuntimeError("Harbor native graph freshness already installed")
+    signature = inspect.signature(native_turn)
+    scope = contextvars.ContextVar("ace_harbor_native_freshness", default=None)
+
+    def current(kwargs):
+        binding = scope.get()
+        if binding is None:
+            return None
+        task, agent, state = binding
+        if kwargs.get("task_id") != task:
+            return None
+        session = kwargs.get("session_id")
+        if session and session != str(getattr(agent, "session_id", "") or ""):
+            return None
+        return state
+
+    def refresh():
+        return refresh_workspace(binary, checkout, checkout, host_only=True)
+
+    @functools.wraps(native_turn)
+    def turn(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        agent = bound.arguments["agent"]
+        task = bound.arguments.get("task_id")
+        if not task:
+            raise RuntimeError("Harbor native graph task identity unavailable")
+        # Initial activation/Resume already indexed the checkout. Refresh
+        # lazily before the first graph read: source may have changed since
+        # activation, but turns which never query the graph incur no index.
+        state = NativeTurnFreshness(
+            project, refresh, checkout=checkout, initially_dirty=True,
+            refresh_clean_reads=True,
+            background_active=lambda: process_registry.has_active_processes(task))
+        token = scope.set((task, agent, state))
+        try:
+            return native_turn(*args, **kwargs)
+        finally:
+            state.closed.set()
+            scope.reset(token)
+
+    turn._ace_harbor_freshness = True
+    bind_native_freshness_dispatch(current)
+    conversation_loop.run_conversation = turn
 
 
 def bind_task_hook_cwd(resolve_checkout):

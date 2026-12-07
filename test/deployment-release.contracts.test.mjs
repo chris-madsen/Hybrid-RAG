@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
@@ -22,6 +25,13 @@ import {
   validateDeploymentBundle,
   validateDeploymentBootstrapBaseline,
   validateDeployedBundleSnapshot,
+  observeOciChartBinding,
+  restoreDeploymentBundleConfiguration,
+  sourceContainsDeploymentRevisions,
+  assertDeploymentEvidenceBase,
+  canonicalImageDigestReference,
+  requireContainerdInspection,
+  DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
 
@@ -36,6 +46,8 @@ test('deployment impact derives all changed categories and treats docs/tests as 
   assert.equal(classifyDeploymentImpact(['src/application/ace-runtime.ts', 'infra/k8s/flux/clusters/local-k3s/sources.yaml']), 'both');
   assert.equal(classifyDeploymentImpact(['package-lock.json']), 'infrastructure');
   assert.equal(classifyDeploymentImpact(['scripts/openbao-local-root-token.sh']), 'infrastructure');
+  assert.equal(classifyDeploymentImpact(['scripts/apply-source-controller-memory-policy.sh']), 'infrastructure');
+  assert.equal(classifyDeploymentImpact(['scripts/cleanup-legacy-flux-chart-gitrepositories.sh']), 'infrastructure');
 });
 
 test('unclassified paths fail closed instead of silently assigning a deployment impact', () => {
@@ -89,6 +101,9 @@ test('release state advances stable only on E2E pass and never reuses a failed c
   const failed = recordDeploymentE2eFailure(candidate.state, candidate.version, { ace: sha('c') });
   assert.deepEqual(failed.failedVersions, ['0.23.44']);
   assert.deepEqual(failed.rejectedSources, { ace: sha('c') });
+  assert.throws(() => recordDeploymentE2ePass(failed, candidate.version), /failed deployment version cannot become stable/u);
+  const failedStable = recordDeploymentE2eFailure(baseline, baseline.activeVersion);
+  assert.throws(() => rollbackStateToStable(failedStable, baseline.activeVersion), /no stable deployment version exists/u);
   const rolledBack = rollbackStateToStable(failed, '0.23.44');
   assert.equal(rolledBack.activeVersion, '0.23.43');
   assert.equal(rolledBack.highestAssignedVersion, '0.23.44');
@@ -174,6 +189,12 @@ test('PR impact gate checks human source changes and permits only bounded bot pr
     'infra/k8s/flux/clusters/local-k3s/apps.yaml',
     'infra/deployment/releases/local-k3s/state.json',
   ], 'automation/deployment-rollback-0.23.43').operation, 'rollback');
+  assert.equal(validateDeploymentPullRequest(rollbackBody, [
+    'scripts/openbao-local-root-token.sh', 'nix/local-environment.nix', 'infra/deployment/deployment-targets.json',
+  ], 'automation/deployment-rollback-0.23.43').operation, 'rollback');
+  assert.throws(() => validateDeploymentPullRequest(rollbackBody, [
+    'scripts/harbor_hermes_codex_oauth.py',
+  ], 'automation/deployment-rollback-0.23.43'), /only target deployment paths/u);
 
   assert.equal(validateDeploymentPullRequest('Deployment impact: none\nMajor version: unchanged', [
     'infra/deployment/releases/local-k3s/state.json',
@@ -233,6 +254,10 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.ok(readinessProbe);
   assert.match(readinessProbe, /host: 127\.0\.0\.1[\s\S]*?port: live/u);
   assert.doesNotMatch(readinessProbe, /address:/u);
+  const livenessProbe = externalSecretsValues.match(/livenessProbe:[\s\S]*?(?=\n    readinessProbe:)/u)?.[0];
+  assert.ok(livenessProbe);
+  assert.match(livenessProbe, /address: 127\.0\.0\.1[\s\S]*?httpGet:\s*\n\s*host: 127\.0\.0\.1[\s\S]*?path: \/healthz/u);
+  assert.ok(bundle.configurationFiles.some((file) => file.path === 'scripts/openbao-local-root-token.sh'));
   assert.ok(externalSecretsValues.includes('    strategy:\n      type: RollingUpdate\n      rollingUpdate:\n        maxSurge: 0\n        maxUnavailable: 1'), 'host-networked controller rollout must release its host ports before replacement');
   assert.equal((externalSecretsValues.match(/^[ \t]*rollingUpdate:/gmu) ?? []).length, 1, 'External Secrets must declare one valid rollingUpdate strategy');
   assert.deepEqual(bundle.charts.find((chart) => chart.name === 'bifrost'), { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: 'oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86' });
@@ -249,6 +274,10 @@ test('bootstrap baseline records immutable deployment configuration at its exact
   assert.equal(validateDeploymentBootstrapBaseline(baseline), true);
   assert.equal(baseline.sourceCommit, 'd474ec70e33978276de32ada2523337b4300238c');
   assert.ok(baseline.configurationFiles.length > 10);
+  const recorded = JSON.parse(readFileSync('infra/deployment/releases/local-k3s/bootstrap-baseline.json', 'utf8'));
+  assert.equal(baseline.gitopsConfigSha256, recorded.gitopsConfigSha256);
+  assert.deepEqual(baseline.configurationFiles, recorded.configurationFiles);
+  assert.ok(!baseline.configurationFiles.some((file) => file.path === 'scripts/openbao-local-root-token.sh'));
 });
 
 test('candidate planning reflects the exact active state without inventing a stable release', () => {
@@ -276,7 +305,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     gitopsConfigSha256: deploymentConfigDigestForFiles(configurationFiles),
     configurationFiles,
     images: ['ace', 'bifrost', 'falkordb', 'external-secrets']
-      .map((name, index) => ({ name, reference: `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
+      .map((name, index) => ({ name, reference: name === 'falkordb' ? `falkordb/falkordb@${digest(String(index + 1))}` : `ghcr.io/ace/${name}@${digest(String(index + 1))}`, ...(name === 'ace' || name === 'bifrost' ? { sourceSha: sha(String(index + 2)) } : {}) })),
     charts: [
       { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: `oci://ghcr.io/maximhq/helm-charts/bifrost@${digest('c')}` },
       { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}` },
@@ -300,13 +329,67 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
     containers: bundle.images.map((image, index) => ({
       name: image.name,
       ready: true,
-      imageRef: image.reference,
+      imageRef: image.name === 'falkordb' ? `falkordb/falkordb:v4.20.4-alpine@${digest(String(index + 1))}` : image.reference,
       imageID: `containerd://config-${index}`,
-      repoDigests: [image.reference],
+      repoDigests: [image.name === 'falkordb' ? `docker.io/${image.reference}` : image.reference],
     })),
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  const checkout = mkdtempSync(join(tmpdir(), 'ace-rollback-contract-'));
+  try {
+    const git = (...args) => {
+      const result = spawnSync('git', args, { cwd: checkout, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const put = (path, contents) => {
+      const destination = join(checkout, path);
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, contents);
+    };
+    git('init', '-q');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'user.name', 'rollback fixture');
+    const path = 'scripts/openbao-local-root-token.sh';
+    const appsPath = 'infra/k8s/flux/clusters/local-k3s/apps.yaml';
+    const apps = ['ACE_DEPLOYMENT_VERSION: "0.23.44"', 'ACE_ACE_IMAGE_REPOSITORY: ghcr.io/ace/ace',
+      'ACE_BIFROST_IMAGE_REPOSITORY: ghcr.io/ace/bifrost', 'ACE_IMAGE_DIGEST: "' + digest('1') + '"',
+      'BIFROST_IMAGE_DIGEST: "' + digest('2') + '"', 'ACE_IMAGE_SOURCE_SHA: "' + sha('2') + '"',
+      'BIFROST_IMAGE_SOURCE_SHA: "' + sha('3') + '"'].join('\n') + '\n';
+    const contents = 'stable recovery helper\n';
+    const files = [{ path, sha256: createHash('sha256').update(contents).digest('hex') }];
+    const stable = { ...bundle, configurationFiles: files, gitopsConfigSha256: deploymentConfigDigestForFiles(files) };
+    put(path, contents); put(appsPath, apps);
+    git('add', '.'); git('commit', '-qm', 'stable bundle');
+    const manifestCommit = git('rev-parse', 'HEAD');
+    put(path, 'failed helper\n'); put(appsPath, apps.replace('0.23.44', '0.23.45'));
+    const added = 'infra/k8s/flux/infrastructure/local-k3s/new.yaml';
+    put(added, 'new configuration\n'); git('add', '.'); git('commit', '-qm', 'failed bundle');
+    const failedCommit = git('rev-parse', 'HEAD');
+    const badFiles = [{ path, sha256: 'f'.repeat(64) }];
+    assert.throws(() => restoreDeploymentBundleConfiguration({ checkout, manifestCommit, bundle: {
+      ...stable, configurationFiles: badFiles, gitopsConfigSha256: deploymentConfigDigestForFiles(badFiles),
+    } }), /stable configuration evidence does not match/u);
+    assert.equal(readFileSync(join(checkout, path), 'utf8'), 'failed helper\n');
+    restoreDeploymentBundleConfiguration({ checkout, manifestCommit, bundle: stable });
+    assert.equal(readFileSync(join(checkout, path), 'utf8'), contents);
+    assert.equal(readFileSync(join(checkout, appsPath), 'utf8'), apps);
+    assert.equal(existsSync(join(checkout, added)), false);
+    assert.match(git('diff', '--cached', '--name-only'), /apps\.yaml/u);
+    git('commit', '-qm', 'rollback');
+    const rollbackCommit = git('rev-parse', 'HEAD');
+    assert.equal(sourceContainsDeploymentRevisions(failedCommit, [manifestCommit, rollbackCommit], checkout), false);
+    assert.equal(sourceContainsDeploymentRevisions(rollbackCommit, [manifestCommit, rollbackCommit], checkout), true);
+    assert.equal(sourceContainsDeploymentRevisions(rollbackCommit, [manifestCommit, 'f'.repeat(40)], checkout), false);
+  } finally { rmSync(checkout, { recursive: true, force: true }); }
+  // Preserve the main-branch Docker Hub case and reject another repository
+  // even when it reports the very same digest.
+  for (const reference of ['docker.io/other/falkordb@' + digest('3'), 'docker.io/falkordb/falkordb@' + digest('4')]) {
+    const changed = { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'falkordb'
+      ? { ...item, repoDigests: [reference] } : item) };
+    assert.throws(() => validateDeployedBundleSnapshot(bundle, changed), /containerd image digest mismatch: falkordb/u);
+  }
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, deploymentVersion: '0.23.43' }), /requested deployment version is not active/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, fluxGitRepository: { ...snapshot.fluxGitRepository, containsBundleCommit: false } }), /Flux source does not contain the bundle commit/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, kustomizations: snapshot.kustomizations.map((item) => item.name === 'ace-local-apps' ? { ...item, ready: false } : item) }), /Flux Kustomization is not Ready/u);
@@ -316,4 +399,54 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, containers: snapshot.containers.map((item) => item.name === 'ace' ? { ...item, repoDigests: [] } : item) }), /containerd image digest mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, gitopsConfigSha256: '0'.repeat(64) }), /GitOps configuration digest mismatch/u);
   assert.throws(() => validateDeployedBundleSnapshot(bundle, { ...snapshot, platform: { ...snapshot.platform, nixFlakeLockSha256: '0'.repeat(64) } }), /target platform version mismatch/u);
+});
+
+test('OCI chart evidence requires every namespaced HelmRelease to have deployed the exact digest', () => {
+  const chartDigest = digest('c');
+  const binding = { name: 'app-template', sourceName: 'app-template', releases: ['ace-local-state', 'falkordb'] };
+  const ready = { observedGeneration: 2, conditions: [{ type: 'Ready', status: 'True', observedGeneration: 2 }] };
+  const source = { kind: 'OCIRepository', metadata: { name: 'app-template', namespace: 'flux-system', generation: 2,
+    annotations: { 'ace.local/chart-version': '4.5.0' } },
+    spec: { url: 'oci://ghcr.io/bjw-s-labs/helm/app-template', ref: { digest: chartDigest } },
+    status: { ...ready, artifact: { revision: chartDigest } } };
+  const revision = '4.5.0+cccccccccccc';
+  const releases = binding.releases.map((name) => ({
+    metadata: { name, namespace: 'ace-local', generation: 2 },
+    spec: { chartRef: { kind: 'OCIRepository', name: 'app-template', namespace: 'flux-system' } },
+    status: { ...ready, lastAttemptedGeneration: 2, lastAttemptedRevision: revision,
+      lastAttemptedRevisionDigest: chartDigest, history: [{ status: 'deployed', chartVersion: revision, ociDigest: chartDigest }] },
+  }));
+  assert.equal(observeOciChartBinding(binding, [source], releases).boundReleases.length, 2);
+  for (const mutate of [
+    (release) => { delete release.status.lastAttemptedRevision; },
+    (release) => { release.status.lastAttemptedRevisionDigest = digest('d'); },
+    (release) => { release.status.history[0].ociDigest = digest('d'); },
+    (release) => { release.status.observedGeneration = 1; },
+    (release) => { release.status.history[0].status = 'superseded'; },
+  ]) {
+    const changed = structuredClone(releases);
+    mutate(changed[1]);
+    assert.throws(() => observeOciChartBinding(binding, [source], changed), /has not deployed the pinned OCI artifact/u);
+  }
+  const wrongNamespace = structuredClone(releases);
+  wrongNamespace[1].metadata.namespace = 'other';
+  assert.throws(() => observeOciChartBinding(binding, [source], wrongNamespace), /binding is missing or ambiguous/u);
+  const staleSource = structuredClone(source);
+  staleSource.status.observedGeneration = 1;
+  assert.throws(() => observeOciChartBinding(binding, [staleSource], releases), /not reconciled its current generation/u);
+});
+
+test('unavailable privileged image inspection is blocked, not a rejected source', () => {
+  assert.deepEqual(requireContainerdInspection(() => ({ status: { repoDigests: ['fixture'] } })), { status: { repoDigests: ['fixture'] } });
+  assert.throws(() => requireContainerdInspection(() => { throw new Error('sudo: interactive authentication is required'); }),
+    DeploymentInspectionBlocked);
+  assert.equal(canonicalImageDigestReference('registry.example:5000/org/image:tag@' + digest('a')),
+    'registry.example:5000/org/image@' + digest('a'));
+  assert.equal(canonicalImageDigestReference('falkordb/falkordb:latest'), null);
+});
+
+test('E2E publication rejects an advanced main even if release state is unchanged', () => {
+  assert.doesNotThrow(() => assertDeploymentEvidenceBase(sha('a'), sha('a')));
+  assert.throws(() => assertDeploymentEvidenceBase(sha('a'), sha('b')), DeploymentInspectionBlocked);
+  assert.throws(() => assertDeploymentEvidenceBase(sha('a'), undefined), DeploymentInspectionBlocked);
 });

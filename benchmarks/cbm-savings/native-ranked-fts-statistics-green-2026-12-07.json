@@ -1,0 +1,246 @@
+{
+  "date": "2026-12-07",
+  "run_id": 47862599580,
+  "job_id": 146780371034,
+  "hybrid_source_sha": "1f30f380876aa7d57a296b8c33fa6bfd9a11d7f6",
+  "upstream_source_sha": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+  "binary_sha256": "941da106ca6c776eae0f2f4cea9a551f4292efaafd421e86ee1e2686b13aa9a3",
+  "binary_bytes": 303320320,
+  "source_snapshot": "aced757ddf9e2e5ebc4cdc373217ed94e9a6d601",
+  "tracked_files": 1315,
+  "qualifier": "PASS",
+  "cases_tested": 24,
+  "case_matrix": [
+    {
+      "kind": "noop",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "noop",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "noop",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "body_edit",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "body_edit",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "body_edit",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "comment_edit",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "comment_edit",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "comment_edit",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "rename",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "rename",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "rename",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "add_definition",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "add_definition",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "add_definition",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "remove_definition",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "remove_definition",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "remove_definition",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "new_file",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "new_file",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "new_file",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "delete_file",
+      "repetition": 0,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "delete_file",
+      "repetition": 1,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    },
+    {
+      "kind": "delete_file",
+      "repetition": 2,
+      "graph": true,
+      "semantic": true,
+      "fts": true,
+      "bm25": true,
+      "orphan_fts": 0
+    }
+  ],
+  "median_ms": {
+    "noop": 800.45,
+    "body_edit": 2803.1,
+    "comment_edit": 2801.51,
+    "rename": 5556.1,
+    "add_definition": 5555.32,
+    "remove_definition": 2803.03,
+    "new_file": 5554.01,
+    "delete_file": 5560.9
+  },
+  "semantic_identifier_top20_status": "FAIL",
+  "semantic_quality_acceptance": "NOT_ESTABLISHED",
+  "model_e2e": "NOT_RUN",
+  "fork_pr": "https://github.com/chris-madsen/codebase-memory-mcp/pull/2",
+  "note": "Independent native three-repeat/8-mutation qualification. Binary was built/tested in CI; standalone exact-binary artifact publication is a separate pending gate."
+}

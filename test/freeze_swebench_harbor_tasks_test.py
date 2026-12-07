@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -80,6 +82,72 @@ class SweBenchFreezeIdentityTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertRegex(first, r"^[a-f0-9]{64}$")
         self.assertRegex(second, r"^[a-f0-9]{64}$")
+
+    def test_d1_d5_preregistration_binds_raw_inputs_and_existing_pair_order(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        frozen = json.loads((root / "benchmarks/cbm-savings/native-d1-d5-preregistration.json").read_bytes())
+        sources = {}
+        for name in ("questionManifest", "oracle"):
+            binding = frozen[name]
+            raw = (root / binding["path"]).read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), binding["sha256"])
+            self.assertEqual(hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest(), binding["gitBlobSha1"])
+            sources[name] = json.loads(raw)
+        questions = sources["questionManifest"]
+        ids = [row["id"] for row in questions["questions"]]
+        self.assertEqual(ids, ["D1", "D2", "D3", "D4", "D5"])
+        self.assertEqual(frozen["questionIds"], ids)
+        self.assertEqual(frozen["repository"], questions["repository"])
+        self.assertEqual(frozen["repository"], sources["oracle"]["repository"])
+        for field in ("model", "reasoningEffort", "seed", "repetitions"):
+            self.assertEqual(frozen[field], questions["experiment"][field])
+        schedule = build_pair_trial_order(ids, seed=frozen["seed"], repetitions=frozen["repetitions"])
+        self.assertEqual(frozen["trialOrder"], schedule)
+        self.assertEqual(len(schedule), 15)
+        self.assertEqual(sum(row["firstArm"] == "native" for row in schedule), 7)
+        self.assertEqual(len({(row["taskId"], row["repetitionIndex"]) for row in schedule}), 15)
+        self.assertEqual(frozen["arms"]["native"]["cbm_native"], {"enabled": False})
+        self.assertEqual(frozen["arms"]["ace_optional"]["cbm_native"], {"enabled": True})
+        self.assertEqual(frozen["execution"]["extraInstructions"], [])
+        self.assertEqual(frozen["execution"]["nConcurrentTrials"], 1)
+        self.assertEqual(frozen["execution"]["nAttempts"], 1)
+        self.assertEqual(frozen["status"], "QUESTION_ORACLE_AND_ORDER_FROZEN_RUNTIME_BINDINGS_PENDING")
+
+    def test_versioned_d5_oracle_rejects_middleware_factory_false_positive(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        old_freeze = json.loads((root / "benchmarks/cbm-savings/native-d1-d5-preregistration.json").read_bytes())
+        updated = json.loads((root / "benchmarks/cbm-savings/native-d1-d5-preregistration-v2.json").read_bytes())
+        old_oracle = json.loads((root / old_freeze["oracle"]["path"]).read_bytes())
+        oracle_bytes = (root / updated["oracle"]["path"]).read_bytes()
+        new_oracle = json.loads(oracle_bytes)
+        self.assertEqual(hashlib.sha256(oracle_bytes).hexdigest(), updated["oracle"]["sha256"])
+        self.assertEqual(
+            hashlib.sha1(f"blob {len(oracle_bytes)}\0".encode() + oracle_bytes).hexdigest(),
+            updated["oracle"]["gitBlobSha1"],
+        )
+        self.assertEqual(updated["supersedes"], "benchmarks/cbm-savings/native-d1-d5-preregistration.json")
+        self.assertEqual(updated["questionManifest"], old_freeze["questionManifest"])
+        for key in ("repository", "seed", "model", "reasoningEffort", "repetitions", "questionIds", "trialOrder", "arms", "execution", "measurement", "pendingBindings"):
+            self.assertEqual(updated[key], old_freeze[key])
+        self.assertEqual(new_oracle["repository"], old_oracle["repository"])
+        for key in ("D1", "D2", "D3", "D4"):
+            self.assertEqual(new_oracle["sourceOracle"][key], old_oracle["sourceOracle"][key])
+        d5 = new_oracle["sourceOracle"]["D5"]
+        present = {row["symbol"]: row for row in d5["present"]}
+        related = {row["symbol"]: row for row in d5["relatedNotNormalizers"]}
+        self.assertEqual(present["getTRPCErrorFromUnknown"]["line"], 64)
+        self.assertEqual(present["createInputMiddleware"]["line"], 215)
+        self.assertEqual(present["callRecursive"]["line"], 722)
+        self.assertEqual(present["TRPCError"]["line"], 95)
+        self.assertNotIn("createMiddlewareFactory", present)
+        self.assertNotIn("getErrorShape", present)
+        self.assertEqual(related["createMiddlewareFactory"]["line"], 155)
+        self.assertEqual(related["getErrorShape"]["line"], 11)
+        self.assertEqual(related["getCauseFromUnknown"]["line"], 35)
+        self.assertIn("getErrorFromUnknown", d5["absent"])
+        self.assertEqual(new_oracle["rubric"]["pass"], old_oracle["rubric"]["pass"])
+        self.assertEqual(updated["oracleReviewStatus"], "AWAITING_INDEPENDENT_REVIEW")
+        self.assertEqual(updated["status"], "QUESTION_ORACLE_AND_ORDER_FROZEN_RUNTIME_BINDINGS_PENDING")
 
     def test_pair_order_is_frozen_and_balances_the_first_arm(self) -> None:
         self.assertTrue(callable(build_pair_trial_order), "paired execution order function must exist")

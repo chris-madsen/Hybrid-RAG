@@ -224,7 +224,6 @@ const feedbackQuality = (value: unknown): value is FeedbackQuality => value === 
 const feedbackDatasetId = (value: unknown): value is FeedbackDatasetId => value === 'scale-ai/swe-atlas-qna'
   || value === 'local/ace-suite' || value === 'upstream/codebase-memory-typescript'
   || value === 'princeton-nlp/SWE-bench_Verified';
-const nullablePositiveInteger = (value: unknown): value is number | null => value === null || positiveInteger(value);
 const nullableNonNegativeInteger = (value: unknown): value is number | null => value === null || nonNegativeInteger(value);
 const nullableNonNegativeNumber = (value: unknown): value is number | null => value === null || nonNegativeNumber(value);
 const totalMatches = (input: number | null, output: number | null, total: number | null): boolean =>
@@ -239,12 +238,12 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
     || !['pass', 'unknown', 'regression'].includes(String(report.qualityGate))
     || !Array.isArray(report.rows) || report.rows.length === 0
     || !Array.isArray(report.qualityRegressionTaskIds) || !uniqueStrings(report.qualityRegressionTaskIds)
-    || !nullablePositiveInteger(report.nativeInputTokens) || !nullablePositiveInteger(report.aceInputTokens)
+    || !nullableNonNegativeInteger(report.nativeInputTokens) || !nullableNonNegativeInteger(report.aceInputTokens)
     || !nullableNonNegativeInteger(report.nativeCachedInputTokens) || !nullableNonNegativeInteger(report.aceCachedInputTokens)
-    || !nullablePositiveInteger(report.nativeOutputTokens) || !nullablePositiveInteger(report.aceOutputTokens)
+    || !nullableNonNegativeInteger(report.nativeOutputTokens) || !nullableNonNegativeInteger(report.aceOutputTokens)
     || report.nativeReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(report.nativeReasoningOutputTokens)
     || report.aceReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(report.aceReasoningOutputTokens)
-    || !nullablePositiveInteger(report.nativeTotalTokens) || !nullablePositiveInteger(report.aceTotalTokens)
+    || !nullableNonNegativeInteger(report.nativeTotalTokens) || !nullableNonNegativeInteger(report.aceTotalTokens)
     || !(report.tokenRatio === null || typeof report.tokenRatio === 'number' && Number.isFinite(report.tokenRatio) && report.tokenRatio > 0)
     || report.observedTokenRatio !== undefined && !(report.observedTokenRatio === null || typeof report.observedTokenRatio === 'number' && Number.isFinite(report.observedTokenRatio) && report.observedTokenRatio > 0)
     || report.nativeToolCalls !== undefined && !nullableNonNegativeInteger(report.nativeToolCalls)
@@ -276,14 +275,14 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
       || row.aceToolResults !== undefined && !nullableNonNegativeInteger(row.aceToolResults)
       || !(row.aceCalled === null || typeof row.aceCalled === 'boolean')
       || !['correlated', 'ACE_NOT_USED', 'UNKNOWN'].includes(String(row.aceCorrelation))
-      || !nullablePositiveInteger(row.nativeInputTokens) || !nullableNonNegativeInteger(row.nativeCachedInputTokens)
-      || !nullablePositiveInteger(row.nativeOutputTokens)
+      || !nullableNonNegativeInteger(row.nativeInputTokens) || !nullableNonNegativeInteger(row.nativeCachedInputTokens)
+      || !nullableNonNegativeInteger(row.nativeOutputTokens)
       || row.nativeReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(row.nativeReasoningOutputTokens)
-      || !nullablePositiveInteger(row.nativeTotalTokens)
-      || !nullablePositiveInteger(row.aceInputTokens) || !nullableNonNegativeInteger(row.aceCachedInputTokens)
-      || !nullablePositiveInteger(row.aceOutputTokens)
+      || !nullableNonNegativeInteger(row.nativeTotalTokens)
+      || !nullableNonNegativeInteger(row.aceInputTokens) || !nullableNonNegativeInteger(row.aceCachedInputTokens)
+      || !nullableNonNegativeInteger(row.aceOutputTokens)
       || row.aceReasoningOutputTokens !== undefined && !nullableNonNegativeInteger(row.aceReasoningOutputTokens)
-      || !nullablePositiveInteger(row.aceTotalTokens)
+      || !nullableNonNegativeInteger(row.aceTotalTokens)
       || !nullableNonNegativeNumber(row.nativeCostUsd) || !nullableNonNegativeNumber(row.aceCostUsd)
       || !['no_regression', 'regression', 'unknown'].includes(String(row.qualityDelta))
       || !(row.tokenRatio === null || typeof row.tokenRatio === 'number' && Number.isFinite(row.tokenRatio) && row.tokenRatio > 0)
@@ -301,7 +300,24 @@ export const validateFeedbackReport = (value: unknown, path = 'feedback_report')
       return invalid(`${path}.rows[${index}]`, 'task token totals must equal input plus output; cached and reasoning counters are subsets');
     }
   }
-  return ok(value as FeedbackReport);
+  const checked = value as FeedbackReport;
+  // A self-consistent summary is not enough: its token totals and any claimed
+  // ratios must agree with the retained trial rows.
+  for (const field of ['nativeInputTokens', 'nativeOutputTokens', 'nativeTotalTokens',
+    'aceInputTokens', 'aceOutputTokens', 'aceTotalTokens'] as const) {
+    if (checked[field] !== sumKnown(checked.rows.map((row) => row[field]))) {
+      return invalid(`${path}.${field}`, 'feedback aggregate must equal the retained trial counters');
+    }
+  }
+  const ratioMatches = (item: Pick<FeedbackTaskRow, 'nativeTotalTokens' | 'aceTotalTokens' | 'observedTokenRatio' | 'tokenRatio'>): boolean => {
+    const ratio = feedbackTokenRatio(item.nativeTotalTokens, item.aceTotalTokens);
+    return (item.observedTokenRatio === undefined || item.observedTokenRatio === ratio)
+      && (item.tokenRatio === null || item.tokenRatio === ratio);
+  };
+  if (!ratioMatches(checked) || checked.rows.some((row) => !ratioMatches(row))) {
+    return invalid(path, 'feedback token ratios must agree with input plus output counters');
+  }
+  return ok(checked);
 };
 
 const validateTask = (value: unknown, path: string): Result<FeedbackTaskIdentity, DomainError> => {
@@ -371,8 +387,11 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
   const seen = new Set<string>();
   const tasks = validateTaskList(root.tasks, 'task_manifest.tasks', expectedTasks, seen);
   if (tasks._tag === 'Err') return tasks;
-  const holdoutCount = selection === 'main' ? baseTaskCount * repetitions : 0;
   const rawHoldout = root.holdout;
+  // The published D1-D5 questions are fixed, not a previously unseen holdout.
+  const fixedQuestions = dataset.id === 'upstream/codebase-memory-typescript'
+    && selection === 'main' && Array.isArray(rawHoldout) && rawHoldout.length === 0;
+  const holdoutCount = selection === 'main' && !fixedQuestions ? baseTaskCount * repetitions : 0;
   if (holdoutCount === 0 && rawHoldout !== undefined
     && (!Array.isArray(rawHoldout) || rawHoldout.length !== 0)) {
     return invalid('task_manifest.holdout', 'smoke and holdout-only manifests must not contain a second task set');
@@ -390,7 +409,7 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
       const group = groups.get(baseTaskId) ?? { first: task, indexes: new Set<number>() };
       if (group.indexes.has(repetitionIndex) || task.sourceRevision !== group.first.sourceRevision
         || task.sourceDigest !== group.first.sourceDigest || task.taskDigest !== group.first.taskDigest) return false;
-      if (dataset.id === 'princeton-nlp/SWE-bench_Verified' && task.taskPath === undefined) return false;
+      if ((dataset.id === 'princeton-nlp/SWE-bench_Verified' || fixedQuestions) && task.taskPath === undefined) return false;
       if (task.taskPath !== undefined && repetitions > 1) {
         if (paths.has(task.taskPath)) return false;
         paths.add(task.taskPath);
@@ -405,6 +424,12 @@ export const validateFeedbackTaskManifest = (value: unknown): Result<FeedbackTas
     return invalid('task_manifest.repetitions', 'each frozen base task must contain one identity per repetition with identical source/task digests and distinct supplied paths');
   }
   const mainBaseIds = new Set(tasks.value.map((task) => task.baseTaskId ?? task.id));
+  if (fixedQuestions && (['D1', 'D2', 'D3', 'D4', 'D5'].some((id) => !mainBaseIds.has(id))
+    || tasks.value.some((task) => task.sourceRevision !== tasks.value[0]!.sourceRevision
+      || task.sourceDigest !== tasks.value[0]!.sourceDigest)
+    || new Set(tasks.value.map((task) => task.taskPath)).size !== tasks.value.length)) {
+    return invalid('task_manifest.tasks', 'fixed D1-D5 questions require the five known base IDs, one source identity and distinct local task paths');
+  }
   if (holdout.value.some((task) => mainBaseIds.has(task.baseTaskId ?? task.id))) {
     return invalid('task_manifest.holdout', 'main and holdout base task identities must not overlap');
   }
@@ -612,7 +637,6 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
   const result = new Map<string, FeedbackTrialObservation>();
   const trialIds = new Set<string>();
   const requestIds = new Set<string>();
-  const attemptIds = new Set<string>();
   for (const [index, observation] of observations.entries()) {
     const checked = validateObservation(observation, `${arm}.observations[${index}]`);
     if (checked._tag === 'Err') return checked;
@@ -631,12 +655,6 @@ const mapByTask = (observations: readonly FeedbackTrialObservation[], arm: Feedb
     for (const requestId of trialRequestIds) {
       if (requestIds.has(requestId)) return invalid(`${arm}.observations[${index}].requestIds`, 'ACE request IDs must not be reused across trials');
       requestIds.add(requestId);
-    }
-    for (const attempt of observation.finalWireAttemptBindings ?? []) {
-      if (attemptIds.has(attempt.attemptId)) {
-        return invalid(`${arm}.observations[${index}].attemptIds`, 'final-wire attempt IDs must be unique across trials');
-      }
-      attemptIds.add(attempt.attemptId);
     }
     trialIds.add(observation.trialId);
     result.set(observation.taskId, observation);
@@ -762,15 +780,25 @@ export const reconcileFeedbackTrials = (input: {
   for (const observation of [...input.native, ...input.ace]) {
     if (globalTrialIds.has(observation.trialId)) return invalid('trials.trialId', 'trial IDs must be unique across both arms');
     globalTrialIds.add(observation.trialId);
-    for (const attempt of observation.finalWireAttemptBindings ?? []) {
-      if (globalAttemptIds.has(attempt.attemptId)) return invalid('trials.attemptId', 'final-wire attempt IDs must be unique across both arms');
-      globalAttemptIds.add(attempt.attemptId);
+    const trialAttempts = new Map<string, string>();
+    for (const attempt of [...(observation.finalWireAttemptBindings ?? []), ...(observation.nativeResponsesStreamReceipts ?? [])]) {
+      const prior = trialAttempts.get(attempt.attemptId);
+      if (prior !== undefined && prior !== attempt.requestId) {
+        return invalid('trials.attemptId', 'one physical attempt must not bind different request IDs');
+      }
+      trialAttempts.set(attempt.attemptId, attempt.requestId);
+    }
+    // Same-trial overlap is diagnostic correlation, not an additional send.
+    for (const attemptId of trialAttempts.keys()) {
+      if (globalAttemptIds.has(attemptId)) return invalid('trials.attemptId', 'physical attempt IDs must be unique across trials and arms');
+      globalAttemptIds.add(attemptId);
     }
   }
   const globalRequestIds = new Set<string>();
   for (const observation of [...input.native, ...input.ace]) {
     const trialRequestIds = new Set([
       ...observation.observedAceRequestIds,
+      ...observation.providerTraceRequestIds,
       ...(observation.contextTransformRequestIds ?? []),
       ...(observation.gatewayProjectionRequestIds ?? []),
       ...(observation.nativeAdmissionRequestIds ?? []),
@@ -843,6 +871,29 @@ export const reconcileFeedbackTrials = (input: {
     aceCorrelatedCalls: 0,
     aceNotUsed,
   });
+};
+
+/** Descriptive Harbor counters only: physical provider coverage is not established by this report. */
+export const observeFeedbackAcceptedTaskEconomics = (rows: readonly FeedbackTaskRow[]) => {
+  const arm = (quality: 'nativeQuality' | 'aceQuality', tokens: 'nativeTotalTokens' | 'aceTotalTokens') => {
+    const accepted = rows.filter((row) => row[quality] === 'pass').length;
+    const unknownQuality = rows.filter((row) => row[quality] === 'unknown').length;
+    const total = sumKnown(rows.map((row) => row[tokens]));
+    const allObservedTokens = total !== null && Number.isSafeInteger(total) ? total : null;
+    return {
+      attemptedTasks: rows.length, acceptedTasks: accepted, unknownQuality,
+      allObservedTokens,
+      observedTokensPerAcceptedTask: allObservedTokens !== null && accepted > 0 && unknownQuality === 0
+        ? allObservedTokens / accepted : null,
+    };
+  };
+  const native = arm('nativeQuality', 'nativeTotalTokens');
+  const ace = arm('aceQuality', 'aceTotalTokens');
+  return {
+    native, ace,
+    observedRatio: feedbackTokenRatio(native.observedTokensPerAcceptedTask, ace.observedTokensPerAcceptedTask),
+    providerCompleteness: 'unknown' as const,
+  };
 };
 
 export const feedbackTokenRatio = (nativeTotalTokens: number | null, aceTotalTokens: number | null): number | null =>

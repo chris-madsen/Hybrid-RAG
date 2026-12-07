@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "result": "passed",
+  "version": "0.17.3",
+  "sourceMainSha": "24caa11a580fe9651cccd8bb2b0d314707b42f32",
+  "gitopsConfigSha256": "1ff9cf16df835f2d0503d67f7531b2eb011a3063c49fdae2491a1e1d61395a4f",
+  "startedAt": "2026-12-06T21:41:44.977Z",
+  "finishedAt": "2026-12-06T21:41:54.672Z",
+  "suite": "deployment-smoke",
+  "observedBefore": {
+    "deploymentVersion": "0.17.3",
+    "gitopsConfigSha256": "1ff9cf16df835f2d0503d67f7531b2eb011a3063c49fdae2491a1e1d61395a4f",
+    "fluxRevision": "063912640adda8d080a913bbe0381a5eb1ab7c97",
+    "chartArtifacts": [
+      {
+        "name": "app-template",
+        "sourceName": "app-template",
+        "version": "4.5.0",
+        "reference": "oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822",
+        "artifactRevision": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822",
+        "boundReleases": [
+          {
+            "name": "ace-local-state",
+            "namespace": "ace-local",
+            "revision": "4.5.0+1a39cfda7c31",
+            "digest": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822"
+          },
+          {
+            "name": "falkordb",
+            "namespace": "ace-local",
+            "revision": "4.5.0+1a39cfda7c31",
+            "digest": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822"
+          }
+        ]
+      },
+      {
+        "name": "bifrost",
+        "sourceName": "bifrost-chart",
+        "version": "2.1.49",
+        "reference": "oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86",
+        "artifactRevision": "sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86",
+        "boundReleases": [
+          {
+            "name": "bifrost",
+            "namespace": "ace-local",
+            "revision": "2.1.49+01e66778169d",
+            "digest": "sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86"
+          }
+        ]
+      },
+      {
+        "name": "external-secrets",
+        "sourceName": "external-secrets-chart",
+        "version": "2.15.0",
+        "reference": "oci://ghcr.io/external-secrets/charts/external-secrets@sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb",
+        "artifactRevision": "sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb",
+        "boundReleases": [
+          {
+            "name": "external-secrets",
+            "namespace": "external-secrets",
+            "revision": "2.15.0+839666a0c7dd",
+            "digest": "sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb"
+          }
+        ]
+      }
+    ],
+    "platform": {
+      "targetPlatform": "linux/amd64",
+      "nixFlakeLockSha256": "0d554cefad767d90cb8e5cadce5d2f3f6aa5f9b62482619600045f0c913e6dc6",
+      "runtimeVersions": {
+        "k3sVersion": "1.37.2+k3s1",
+        "openbaoVersion": "2.7.3",
+        "fluxVersion": "2.10.0"
+      }
+    },
+    "containers": [
+      {
+        "name": "ace",
+        "namespace": "ace-local",
+        "pod": "bifrost-0",
+        "container": "ace-context",
+        "ready": true,
+        "imageRef": "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12",
+        "imageID": "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12",
+        "repoDigests": [
+          "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "bifrost",
+        "namespace": "ace-local",
+        "pod": "bifrost-0",
+        "container": "bifrost",
+        "ready": true,
+        "imageRef": "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a",
+        "imageID": "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a",
+        "repoDigests": [
+          "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "falkordb",
+        "namespace": "ace-local",
+        "pod": "falkordb-0",
+        "container": "falkordb",
+        "ready": true,
+        "imageRef": "falkordb/falkordb:v4.20.4-alpine@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e",
+        "imageID": "docker.io/falkordb/falkordb@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e",
+        "repoDigests": [
+          "docker.io/falkordb/falkordb@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e"
+        ],
+        "phase": "Running",
+        "restartCount": 2,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-764858c56c-dpcnx",
+        "container": "external-secrets",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-cert-controller-7df77c84d5-2zwhl",
+        "container": "cert-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-webhook-5767b44df5-dkrrb",
+        "container": "webhook",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      }
+    ],
+    "fluxControllers": [
+      {
+        "name": "helm-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/helm-controller:v1.7.1",
+        "imageID": "ghcr.io/fluxcd/helm-controller@sha256:54526cc6ed1202d71d44c310676448065664f3255ad671d9a69ac26f904e617a"
+      },
+      {
+        "name": "kustomize-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/kustomize-controller:v1.10.1",
+        "imageID": "ghcr.io/fluxcd/kustomize-controller@sha256:37db29b25dae35b881a5e064acedb0cc954442da453a39eaa0eab7a90dbecc4e"
+      },
+      {
+        "name": "notification-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/notification-controller:v1.10.0",
+        "imageID": "ghcr.io/fluxcd/notification-controller@sha256:9f58b9532ec9d3ccf539cd3ccdf283477a5dcb7777b922db5477d8bbd4d3767c"
+      },
+      {
+        "name": "source-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/source-controller:v1.10.1",
+        "imageID": "ghcr.io/fluxcd/source-controller@sha256:611b6bca3eae95bcff471414d1fb14a4ab83d7f14e609cccef2bd389c121f37e"
+      }
+    ]
+  },
+  "observedAfter": {
+    "deploymentVersion": "0.17.3",
+    "gitopsConfigSha256": "1ff9cf16df835f2d0503d67f7531b2eb011a3063c49fdae2491a1e1d61395a4f",
+    "fluxRevision": "063912640adda8d080a913bbe0381a5eb1ab7c97",
+    "chartArtifacts": [
+      {
+        "name": "app-template",
+        "sourceName": "app-template",
+        "version": "4.5.0",
+        "reference": "oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822",
+        "artifactRevision": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822",
+        "boundReleases": [
+          {
+            "name": "ace-local-state",
+            "namespace": "ace-local",
+            "revision": "4.5.0+1a39cfda7c31",
+            "digest": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822"
+          },
+          {
+            "name": "falkordb",
+            "namespace": "ace-local",
+            "revision": "4.5.0+1a39cfda7c31",
+            "digest": "sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822"
+          }
+        ]
+      },
+      {
+        "name": "bifrost",
+        "sourceName": "bifrost-chart",
+        "version": "2.1.49",
+        "reference": "oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86",
+        "artifactRevision": "sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86",
+        "boundReleases": [
+          {
+            "name": "bifrost",
+            "namespace": "ace-local",
+            "revision": "2.1.49+01e66778169d",
+            "digest": "sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86"
+          }
+        ]
+      },
+      {
+        "name": "external-secrets",
+        "sourceName": "external-secrets-chart",
+        "version": "2.15.0",
+        "reference": "oci://ghcr.io/external-secrets/charts/external-secrets@sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb",
+        "artifactRevision": "sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb",
+        "boundReleases": [
+          {
+            "name": "external-secrets",
+            "namespace": "external-secrets",
+            "revision": "2.15.0+839666a0c7dd",
+            "digest": "sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb"
+          }
+        ]
+      }
+    ],
+    "platform": {
+      "targetPlatform": "linux/amd64",
+      "nixFlakeLockSha256": "0d554cefad767d90cb8e5cadce5d2f3f6aa5f9b62482619600045f0c913e6dc6",
+      "runtimeVersions": {
+        "k3sVersion": "1.37.2+k3s1",
+        "openbaoVersion": "2.7.3",
+        "fluxVersion": "2.10.0"
+      }
+    },
+    "containers": [
+      {
+        "name": "ace",
+        "namespace": "ace-local",
+        "pod": "bifrost-0",
+        "container": "ace-context",
+        "ready": true,
+        "imageRef": "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12",
+        "imageID": "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12",
+        "repoDigests": [
+          "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:62d5fe45416bf233805777d28617facd1cc065b45fcda173f20fcfd54b9cfa12"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "bifrost",
+        "namespace": "ace-local",
+        "pod": "bifrost-0",
+        "container": "bifrost",
+        "ready": true,
+        "imageRef": "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a",
+        "imageID": "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a",
+        "repoDigests": [
+          "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "falkordb",
+        "namespace": "ace-local",
+        "pod": "falkordb-0",
+        "container": "falkordb",
+        "ready": true,
+        "imageRef": "falkordb/falkordb:v4.20.4-alpine@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e",
+        "imageID": "docker.io/falkordb/falkordb@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e",
+        "repoDigests": [
+          "docker.io/falkordb/falkordb@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e"
+        ],
+        "phase": "Running",
+        "restartCount": 2,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-764858c56c-dpcnx",
+        "container": "external-secrets",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-cert-controller-7df77c84d5-2zwhl",
+        "container": "cert-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      },
+      {
+        "name": "external-secrets",
+        "namespace": "external-secrets",
+        "pod": "external-secrets-webhook-5767b44df5-dkrrb",
+        "container": "webhook",
+        "ready": true,
+        "imageRef": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "imageID": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31",
+        "repoDigests": [
+          "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+        ],
+        "phase": "Running",
+        "restartCount": 0,
+        "reason": null
+      }
+    ],
+    "fluxControllers": [
+      {
+        "name": "helm-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/helm-controller:v1.7.1",
+        "imageID": "ghcr.io/fluxcd/helm-controller@sha256:54526cc6ed1202d71d44c310676448065664f3255ad671d9a69ac26f904e617a"
+      },
+      {
+        "name": "kustomize-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/kustomize-controller:v1.10.1",
+        "imageID": "ghcr.io/fluxcd/kustomize-controller@sha256:37db29b25dae35b881a5e064acedb0cc954442da453a39eaa0eab7a90dbecc4e"
+      },
+      {
+        "name": "notification-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/notification-controller:v1.10.0",
+        "imageID": "ghcr.io/fluxcd/notification-controller@sha256:9f58b9532ec9d3ccf539cd3ccdf283477a5dcb7777b922db5477d8bbd4d3767c"
+      },
+      {
+        "name": "source-controller",
+        "ready": true,
+        "imageRef": "ghcr.io/fluxcd/source-controller:v1.10.1",
+        "imageID": "ghcr.io/fluxcd/source-controller@sha256:611b6bca3eae95bcff471414d1fb14a4ab83d7f14e609cccef2bd389c121f37e"
+      }
+    ]
+  }
+}

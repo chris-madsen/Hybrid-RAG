@@ -164,3 +164,24 @@ test('DBC-12 source identity mismatch is rejected before economics are evaluated
 test('DBC-12 measurement status requires matched holdout, verified wire, complete costs and all evidence stages', () => {
   assert.equal(assessHarborAcceptance(evidence()), 'measured-not-necessarily-5x');
 });
+
+
+test('fixed public D1-D5 main cohort cannot masquerade as an accepted unseen holdout', () => {
+  const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].map((id) => ({
+    ...taskManifest.tasks[0]!, id, taskPath: `tasks/${id}`,
+  }));
+  const fixed: FeedbackTaskManifest = {
+    ...taskManifest, selection: 'main',
+    dataset: { id: 'upstream/codebase-memory-typescript', revision, rawSha256: digest('b') },
+    tasks, holdout: [],
+  };
+  const fixedReport: FeedbackReport = {
+    ...report, rows: tasks.map((task) => ({ ...report.rows[0]!, taskId: task.id })),
+    nativeInputTokens: 500, nativeOutputTokens: 50, nativeCachedInputTokens: 50,
+    nativeReasoningOutputTokens: 15, nativeTotalTokens: 550,
+    aceInputTokens: 100, aceOutputTokens: 10, aceCachedInputTokens: 10,
+    aceReasoningOutputTokens: 5, aceTotalTokens: 110,
+    nativeCostUsd: 0.5, aceCostUsd: 0.1, aceObservedCalls: 5, aceCorrelatedCalls: 5,
+  };
+  assert.equal(assessHarborAcceptance(evidence({ report: fixedReport, taskManifest: fixed })), 'diagnostic-only');
+});

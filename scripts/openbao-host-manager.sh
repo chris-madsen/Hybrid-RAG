@@ -223,6 +223,45 @@ create_seal_credential() {
   chmod 600 "$credential"
 }
 
+# The system manager's %h is not the User= account's home. Keep the
+# immutable service template and derive a narrow instance-specific exception
+# from the same NSS account record as bootstrap-openbao-local.sh.
+agent_home_binding() {
+  local operator="$1" record home
+  [[ "$operator" =~ ^[a-z_][a-z0-9_-]*$ ]] || fail 'invalid OpenBao agent operator'
+  if [[ "$test_mode" == 1 ]]; then
+    home="${ACE_OPENBAO_TEST_OPERATOR_HOME:?}"
+  else
+    record="$(/usr/bin/getent passwd "$operator")" || fail 'OpenBao operator account is unavailable'
+    home="$(cut -d: -f6 <<<"$record")"
+  fi
+  # Only paths that are safe literal systemd assignments are accepted.
+  [[ "$home" =~ ^/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+$ && -d "$home" \
+    && "$(realpath -e -- "$home")" == "$home" ]] || fail 'OpenBao operator home must be an existing canonical absolute path'
+  agent_home_dir="$(path_for "/etc/systemd/system/ace-openbao-agent@$operator.service.d")"
+  agent_home_file="$agent_home_dir/90-ace-home.conf"
+  agent_home_contents="$(printf '[Service]\nEnvironment=HOME=%s\nReadWritePaths=-%s/.config/ace\n' "$home" "$home")"
+  if [[ -e "$agent_home_dir" || -L "$agent_home_dir" ]]; then
+    [[ -d "$agent_home_dir" && ! -L "$agent_home_dir" && -O "$agent_home_dir" ]] \
+      || fail 'unsafe OpenBao agent drop-in directory'
+  fi
+  if [[ -e "$agent_home_file" || -L "$agent_home_file" ]]; then
+    [[ -n "$manifest_bundle" && -f "$agent_home_file" && ! -L "$agent_home_file" && -O "$agent_home_file" \
+      && "$(stat -c '%a' "$agent_home_file")" == 644 && "$(cat -- "$agent_home_file")" == "$agent_home_contents" ]] \
+      || fail 'unowned or changed OpenBao agent home drop-in; preserving it for operator review'
+  fi
+}
+
+install_agent_home_binding() {
+  if [[ -f "$agent_home_file" ]]; then return; fi
+  local temporary
+  install -d -m 755 -- "$agent_home_dir"
+  temporary="$(mktemp "$agent_home_dir/.ace-home.XXXXXX")"
+  printf '%s\n' "$agent_home_contents" >"$temporary"
+  chmod 644 "$temporary"
+  mv -Tf -- "$temporary" "$agent_home_file"
+}
+
 activate_unit() {
   local temporary agent_temporary workspace_temporary release_app_temporary
   temporary="${unit_link}.ace-tmp.$$"
@@ -242,6 +281,10 @@ activate_unit() {
   if systemctl_run is-active --quiet "$service"; then systemctl_run restart "$service"; else systemctl_run enable --now "$service"; fi
   systemctl_run is-active --quiet "$service" || fail 'OpenBao did not become active; its Nix generation and data were preserved for retry'
   systemctl_run is-enabled --quiet "$service" || fail 'OpenBao service was not enabled for host startup'
+  if systemctl_run is-enabled --quiet "ace-openbao-agent@$manifest_operator.service" \
+    || systemctl_run is-active --quiet "ace-openbao-agent@$manifest_operator.service"; then
+    systemctl_run restart "ace-openbao-agent@$manifest_operator.service" || fail 'OpenBao agent could not restart with the current home binding'
+  fi
 }
 
 install_openbao() {
@@ -251,7 +294,7 @@ install_openbao() {
   fi
   local systemd_version systemd_major
   systemd_version="$(systemctl_run show --property=Version --value)"
-  if [[ "$systemd_version" =~ ^([0-9]+)(\.|$) ]]; then
+  if [[ "$systemd_version" =~ ^([1-9][0-9]{0,8})([.+~_-][A-Za-z0-9.+~_-]+)?$ ]]; then
     systemd_major="${BASH_REMATCH[1]}"
   else
     fail 'could not parse the systemd version required for encrypted service credentials'
@@ -265,12 +308,14 @@ install_openbao() {
   if read_manifest; then
     verify_current_resources
     [[ "$manifest_operator" == "$operator" ]] || fail 'OpenBao host service belongs to a different operator account'
+    agent_home_binding "$operator"
     if [[ "$manifest_active" == true ]]; then old_bundle="$manifest_bundle"; else old_bundle="$manifest_previous_bundle"; fi
   else
     manifest_bundle=''
     manifest_previous_bundle=''
     manifest_active=''
     manifest_operator="$operator"
+    agent_home_binding "$operator"
     if [[ -e "$unit_link" || -L "$unit_link" || -e "$agent_template_link" || -L "$agent_template_link" \
       || -e "$workspace_template_link" || -L "$workspace_template_link" || -e "$release_app_template_link" || -L "$release_app_template_link" \
       || -e "$service_profile" || -L "$service_profile" ]]; then
@@ -295,6 +340,7 @@ install_openbao() {
   verify_profile_namespace
   [[ "$(realpath -e -- "$service_profile")" == "$(realpath -e -- "$expected_bundle")" ]] \
     || fail 'Nix did not activate the expected OpenBao service profile'
+  install_agent_home_binding
   activate_unit
   write_manifest "$expected_bundle" true '' "$operator"
   manifest_bundle="$expected_bundle"
@@ -320,6 +366,7 @@ uninstall_openbao() {
   manifest_operator=''
   read_manifest || fail 'OpenBao ownership manifest is missing; preserving host files'
   verify_current_resources
+  agent_home_binding "$manifest_operator"
   if [[ -e "$unit_link" || -L "$unit_link" ]]; then
     if systemctl_run is-enabled --quiet "ace-openbao-agent@${manifest_operator}.service"; then
       systemctl_run disable --now "ace-openbao-agent@${manifest_operator}.service" \
@@ -332,6 +379,10 @@ uninstall_openbao() {
     rm -- "$unit_link"
     rm -- "$agent_template_link"
     rm -- "$workspace_template_link" "$release_app_template_link"
+    if [[ -f "$agent_home_file" ]]; then
+      rm -- "$agent_home_file"
+      rmdir -- "$agent_home_dir" 2>/dev/null || true
+    fi
     systemctl_run daemon-reload
   fi
   if [[ -e "$profile_dir" || -L "$profile_dir" ]]; then

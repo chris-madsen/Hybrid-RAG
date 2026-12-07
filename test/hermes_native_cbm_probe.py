@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
 HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
@@ -129,6 +130,35 @@ def contains_symbol(payload, marker):
     )
 
 
+def complete_graph_symbol_present(payload, marker):
+    """Only a complete structural result can establish symbol absence."""
+    assert isinstance(payload, dict), payload
+    assert "error" not in payload and payload.get("isError") is not True, payload
+    returned, total = payload.get("returned"), payload.get("total")
+    assert type(returned) is int and type(total) is int and returned == total >= 0, payload
+    assert payload.get("has_more") is False and payload.get("truncated") is False, payload
+    if returned == 0:
+        assert not payload.get("rows") and not payload.get("groups"), payload
+        return False
+    cols = payload.get("cols")
+    assert isinstance(cols, list) and "name" in cols, payload
+    if "rows" in payload:
+        assert isinstance(payload["rows"], list) and not payload.get("groups"), payload
+        rows = payload["rows"]
+    else:
+        groups = payload.get("groups")
+        assert isinstance(groups, list), payload
+        rows = []
+        for group in groups:
+            assert isinstance(group, dict) and isinstance(group.get("rows"), list), payload
+            rows.extend(group["rows"])
+    assert len(rows) == returned, payload
+    ni = cols.index("name")
+    assert all(isinstance(row, list) and len(row) == len(cols)
+               and isinstance(row[ni], str) for row in rows), payload
+    return contains_symbol(payload, marker)
+
+
 def verify_search_table_oracle():
     # Reproduce the actual grouped response that failed at 5a1863b.
     marker = "ace_fixture_left_only"
@@ -146,6 +176,20 @@ def verify_search_table_oracle():
         {"qn_prefix": marker, "rows": [["other"]]},
     ]}, marker)
     assert not contains_symbol({"query": marker, "cols": ["name"], "rows": []}, marker)
+    complete = {**grouped, "total": 1, "returned": 1, "has_more": False, "truncated": False}
+    assert complete_graph_symbol_present(complete, marker)
+    assert not complete_graph_symbol_present(complete, "other")
+    empty = {"total": 0, "returned": 0, "has_more": False, "truncated": False}
+    assert not complete_graph_symbol_present(empty, marker)
+    for invalid in ({}, {**complete, "has_more": True}, {**complete, "truncated": True},
+                    {**complete, "total": 2}, {**complete, "groups": []},
+                    {**empty, "error": "failed"}, {**complete, "isError": True}):
+        try:
+            complete_graph_symbol_present(invalid, marker)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Incomplete native graph cannot establish freshness")
 
 
 def direct_callee_names(payload):
@@ -372,6 +416,58 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         })
         return direct_callee_names(result)
 
+    def graph_current(old, new):
+        try:
+            new_found = complete_graph_symbol_present(graph(new), new)
+            old_found = complete_graph_symbol_present(graph(old), old)
+            edges = callees()
+            return new_found and not old_found and new in edges and old not in edges
+        except AssertionError:
+            # Unknown or incomplete results are never evidence of absence.
+            return None
+
+    def observe_read_diagnostics(stage, old, new):
+        # Observe rather than promote these read operations into a sync gate.
+        # The graph may change independently via the native watcher between
+        # calls. No explicit index request occurs within this observation.
+        before = graph_current(old, new)
+        started = time.monotonic()
+        coverage = None
+        changed = None
+        try:
+            result = dispatch("check_index_coverage", {
+                "project": project, "paths": ["fixture.py"], "format": "json",
+            })
+            rows = result.get("paths")
+            assert isinstance(rows, list) and len(rows) == 1, result
+            row = rows[0]
+            assert isinstance(row, dict) and row.get("path") == "fixture.py", result
+            assert isinstance(row.get("freshness"), str) and isinstance(row.get("status"), str), result
+            coverage = {key: row.get(key) for key in ("freshness", "status", "recommended_action")}
+        except AssertionError:
+            pass
+        try:
+            result = dispatch("detect_changes", {
+                "project": project, "scope": "files", "base_branch": "HEAD", "format": "json",
+            })
+            paths = result.get("changed_files")
+            assert isinstance(paths, list) and all(isinstance(path, str) for path in paths), result
+            assert result.get("changed_has_more") is False, result
+            assert result.get("changed_total") == result.get("changed_returned") == len(paths), result
+            changed = "fixture.py" in paths
+        except AssertionError:
+            pass
+        observations.append({
+            "stage": stage,
+            "graph_current_before_read_diagnostics": before,
+            "coverage": coverage,
+            "detect_changes_fixture_changed": changed,
+            "graph_current_after_read_diagnostics": graph_current(old, new),
+            "read_diagnostics_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+            "explicit_refresh_in_window": False,
+            "graph_barrier_certified": False,
+        })
+
     def observe(stage):
         status = dispatch("index_status", {"project": project, "format": "json"})
         watch = status.get("watch")
@@ -385,8 +481,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         }
 
     observations = [observe("initial")]
-    assert contains_symbol(graph(marker), marker)
-    assert not contains_symbol(graph(renamed), renamed)
+    assert complete_graph_symbol_present(graph(marker), marker)
+    assert not complete_graph_symbol_present(graph(renamed), renamed)
     record_session_cwd(task, str(checkout))
     try:
         refresh("no_op_before_edit")
@@ -398,13 +494,15 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         assert old_function in source and old_call in source
         patch_source(old_function, new_function)
         patch_source(old_call, new_call)
+        observe_read_diagnostics("rename_before_explicit_refresh", marker, renamed)
         refresh("patch_rename")
-        assert not contains_symbol(graph(marker), marker)
-        assert contains_symbol(graph(renamed), renamed)
+        assert not complete_graph_symbol_present(graph(marker), marker)
+        assert complete_graph_symbol_present(graph(renamed), renamed)
         current = callees()
         assert renamed in current and marker not in current, current
         exact_source(renamed, new_function)
         observations.append(observe("rename_and_edit_without_head_change"))
+        observe_read_diagnostics("rename_after_explicit_refresh", marker, renamed)
 
         terminal_function = new_function.replace("return 2", "return 5")
         terminal_result = json.loads(terminal_tool(
@@ -421,7 +519,7 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         patch_source(terminal_function, "")
         patch_source(new_call, "def ace_fixture_caller():\n    return 3\n")
         refresh("delete_and_update_caller")
-        assert not contains_symbol(graph(renamed), renamed)
+        assert not complete_graph_symbol_present(graph(renamed), renamed)
         assert renamed not in callees()
         exact_source("ace_fixture_caller", "def ace_fixture_caller():\n    return 3\n")
         observations.append(observe("delete_and_update_caller"))
@@ -429,8 +527,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         patch_source("def ace_fixture_caller():\n    return 3\n",
                      old_function + old_call)
         refresh("edit_then_revert")
-        assert contains_symbol(graph(marker), marker)
-        assert not contains_symbol(graph(renamed), renamed)
+        assert complete_graph_symbol_present(graph(marker), marker)
+        assert not complete_graph_symbol_present(graph(renamed), renamed)
         assert marker in callees()
         exact_source(marker, old_function)
         observations.append(observe("edit_then_revert"))
@@ -445,8 +543,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
         run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
              "commit", "-qm", "alternate fixture branch"], cwd=checkout)
         refresh("branch_switch_to_alternate")
-        assert not contains_symbol(graph(marker), marker)
-        assert contains_symbol(graph(branched), branched)
+        assert not complete_graph_symbol_present(graph(marker), marker)
+        assert complete_graph_symbol_present(graph(branched), branched)
         current = callees()
         assert branched in current and marker not in current, current
         exact_source(branched, branch_function)
@@ -454,8 +552,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
 
         run(["git", "switch", "--detach", original_head], cwd=checkout)
         refresh("branch_switch_back")
-        assert contains_symbol(graph(marker), marker)
-        assert not contains_symbol(graph(branched), branched)
+        assert complete_graph_symbol_present(graph(marker), marker)
+        assert not complete_graph_symbol_present(graph(branched), branched)
         current = callees()
         assert marker in current and branched not in current, current
         exact_source(marker, old_function)
@@ -478,26 +576,12 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             patch_source(old_function, watcher_function)
             patch_source(old_call, watcher_call)
 
-            def watcher_graph_current():
-                # Exact symbol and direct edge oracles. Errors must not count
-                # as successful absence. Reading current source bytes alone
-                # cannot prove graph freshness.
-                try:
-                    new_found = contains_symbol(graph(watcher_marker), watcher_marker)
-                    old_found = contains_symbol(graph(marker), marker)
-                    edges = callees()
-                    return new_found and not old_found and watcher_marker in edges and marker not in edges
-                except AssertionError:
-                    # During native reindex a query may be unavailable.
-                    # Unknown is not evidence that a symbol or edge is absent.
-                    return None
-
-            immediate = watcher_graph_current()
+            immediate = graph_current(marker, watcher_marker)
             eventual = immediate
             unknown_queries = int(immediate is None)
             while eventual is not True and time.monotonic() - started < budget:
                 time.sleep(0.5)
-                eventual = watcher_graph_current()
+                eventual = graph_current(marker, watcher_marker)
                 unknown_queries += int(eventual is None)
             observations.append({
                 **observe("watcher_only_rename"),
@@ -513,8 +597,8 @@ def verify_workspace_freshness(bootstrap, binary, checkout, project, marker, dis
             patch_source(watcher_function, old_function)
             patch_source(watcher_call, old_call)
             refresh("restore_after_watcher_observation")
-            assert contains_symbol(graph(marker), marker)
-            assert not contains_symbol(graph(watcher_marker), watcher_marker)
+            assert complete_graph_symbol_present(graph(marker), marker)
+            assert not complete_graph_symbol_present(graph(watcher_marker), watcher_marker)
             assert marker in callees()
         else:
             observations.append({"stage": "watcher_only_rename", "status": "NOT_RUN",
@@ -911,6 +995,201 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
 
 
 
+def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
+    """Real native dispatcher and CBM, synthetic native turn body (no LLM)."""
+    from types import SimpleNamespace
+    from agent import conversation_loop
+    from model_tools import handle_function_call
+    from tools.registry import registry
+    from tools.terminal_tool import record_session_cwd, clear_session_cwd
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+
+    bootstrap.configure_native_profile(binary, os.environ["HERMES_HOME"], checkout,
+        os.environ["CBM_CACHE_DIR"], os.environ["CBM_RUNTIME_DIR"])
+    names = discover_mcp_tools([NATIVE_ID])
+    assert bootstrap.NATIVE_TOOL_PREFIX + "search_graph" in names
+    index_name = bootstrap.NATIVE_TOOL_PREFIX + bootstrap.INDEX_TOOL
+    assert index_name not in names and registry.get_schema(index_name) is None
+    original_refresh = bootstrap.refresh_connected_native
+    observed = []
+    def observe(*args, **kwargs):
+        result = original_refresh(*args, **kwargs)
+        if kwargs.get("host_only") and result is not None:
+            observed.append(result)
+        return result
+    bootstrap.refresh_connected_native = observe
+    original_turn, original_dispatch = conversation_loop.run_conversation, registry.dispatch
+    task = "harbor-standalone-fixture"
+    agent = SimpleNamespace(session_id="harbor-fixture-session")
+    source = checkout / "harbor-freshness.py"
+    source.write_text("def harbor_before():\n    return 1\n")
+
+    def graph(symbol):
+        envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+            {"project": project, "name_pattern": "^" + symbol + "$", "format": "json"},
+            task_id=task, session_id=agent.session_id))
+        assert "error" not in envelope, envelope
+        payload = envelope.get("result")
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        return complete_graph_symbol_present(payload, symbol)
+
+    def turn(agent, user_message, task_id=None):
+        assert graph("harbor_before")
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(source),
+            "old_string": "def harbor_before(", "new_string": "def harbor_after(",
+        }, task_id=task_id, session_id=agent.session_id))
+        assert "error" not in result, result
+        agent.session_id = "harbor-fixture-compression-child"
+        assert graph("harbor_after")
+        assert not graph("harbor_before")
+        # No tool effect: same-size external write with restored mtime.
+        previous = source.stat()
+        source.write_text(source.read_text().replace("harbor_after", "harbor_outer"))
+        os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        after = source.stat()
+        assert (after.st_mtime_ns, after.st_size) == (previous.st_mtime_ns, previous.st_size)
+        assert graph("harbor_outer")
+        assert not graph("harbor_after")
+        return "PASS"
+
+    conversation_loop.run_conversation = turn
+    record_session_cwd(task, str(checkout))
+    try:
+        bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
+        assert conversation_loop.run_conversation(agent, "fixture", task_id=task) == "PASS"
+        assert observed == [project] * 5, observed
+        assert registry.get_schema(index_name) is None
+        print(json.dumps({"standalone_harbor_native_read_after_edit": "PASS",
+                          "standalone_harbor_external_edit_within_turn": "PASS",
+                          "standalone_harbor_connected_maintenance": "PASS",
+                          "index_tool_model_visible": False,
+                          "provider_egress": "NOT_RUN", "harbor_task_pod": "NOT_RUN"}), flush=True)
+    finally:
+        conversation_loop.run_conversation = original_turn
+        registry.dispatch = original_dispatch
+        bootstrap.refresh_connected_native = original_refresh
+        clear_session_cwd(task)
+        source.unlink(missing_ok=True)
+        shutdown_mcp_servers(names={NATIVE_ID})
+
+
+def verify_harbor_compaction(binary, checkout, project, bootstrap):
+    """Run original Hermes compressor and SQLite publication, not a model trial."""
+    from unittest.mock import patch
+    from agent import conversation_loop
+    from agent.context_compressor import ContextCompressor
+    from hermes_state import SessionDB
+    from run_agent import AIAgent
+    from tools.registry import registry
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+
+    names = discover_mcp_tools([NATIVE_ID])
+    graph_name = bootstrap.NATIVE_TOOL_PREFIX + "search_graph"
+    assert graph_name in names
+    original_turn, original_dispatch = conversation_loop.run_conversation, registry.dispatch
+    parent = "ace-harbor-compaction-parent"
+    task = "ace-harbor-compaction-task"
+    symbol = "harbor_compaction_source_marker"
+    source = checkout / "harbor_compaction_fixture.py"
+    source.write_text("def " + symbol + "():\n    return 17\n")
+    summary_marker = "ACE_COMPACTION_CHECKPOINT_FIXTURE"
+    tail = "Keep the latest user request exactly."
+    with tempfile.TemporaryDirectory(prefix="ace-harbor-compaction-db-") as directory:
+        db = SessionDB(db_path=Path(directory) / "state.db")
+        endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
+
+        def build_agent(session):
+            with (patch("agent.process_bootstrap.OpenAI"),
+                  patch("agent.model_metadata.get_model_context_length", return_value=100_000),
+                  patch("agent.context_compressor.get_model_context_length", return_value=100_000)):
+                agent = AIAgent(api_key="fixture-not-a-credential", base_url=endpoint,
+                    provider="openai-codex", api_mode="codex_responses", model="fixture-model",
+                    platform="cli", quiet_mode=True, skip_context_files=True, skip_memory=True,
+                    skip_background_review=True, session_db=db, session_id=session,
+                    cwd=str(checkout), enabled_toolsets=[], disabled_toolsets=[])
+            assert agent.api_mode == "codex_responses"
+            return agent
+
+        db.create_session(parent, source="cli")
+        db.update_session_cwd(parent, str(checkout), git_repo_root=str(checkout))
+        for i in range(32):
+            db.append_message(parent, "user", ("Historical task %d: " % i) + ("source evidence " * 220))
+            db.append_message(parent, "assistant", ("Historical answer %d: " % i) + ("analysis detail " * 220))
+        db.append_message(parent, "user", tail)
+        db.append_message(parent, "assistant", "Latest answer remains in the transcript.")
+        history = db.get_messages_as_conversation(parent)
+        agent = build_agent(parent)
+        compressor = ContextCompressor(model="fixture-model", provider="openai-codex",
+            api_mode="codex_responses", base_url=endpoint, config_context_length=100_000,
+            threshold_percent=.5, protect_first_n=2, protect_last_n=2, quiet_mode=True)
+        compressor.bind_session_state(db, parent)
+        agent.context_compressor = compressor
+        agent.compression_in_place = False
+        agent._compression_feasibility_checked = True
+        summary_calls = []
+
+        def summary(prompt, started_at):
+            assert "Historical task" in prompt
+            summary_calls.append(True)
+            return "## Goal\nPreserve the task.\n## Critical Context\n" + summary_marker
+
+        def graph(live_agent):
+            envelope = json.loads(registry.dispatch(graph_name,
+                {"project": project, "name_pattern": "^" + symbol + "$", "format": "json"},
+                task_id=task, session_id=live_agent.session_id))
+            assert "error" not in envelope, envelope
+            payload = envelope["result"]
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert complete_graph_symbol_present(payload, symbol), payload
+
+        def turn(agent, user_message, task_id=None):
+            assert task_id == task
+            graph(agent)
+            if user_message == "compress":
+                with (patch.object(compressor, "_call_summary_llm", side_effect=summary),
+                      patch("agent.conversation_compression._refresh_main_credential")):
+                    compressed, _ = agent._compress_context(
+                        history, "Fixture system prompt", approx_tokens=85_000,
+                        task_id=task, force=True)
+                assert summary_calls == [True]
+                assert agent.session_id != parent, "native compression did not rotate"
+                assert len(compressed) < len(history)
+                assert summary_marker in json.dumps(compressed)
+                assert tail in json.dumps(compressed)
+                graph(agent)
+            else:
+                assert summary_marker in json.dumps(db.get_messages_as_conversation(agent.session_id))
+            return "PASS"
+
+        conversation_loop.run_conversation = turn
+        try:
+            bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
+            assert conversation_loop.run_conversation(agent, "compress", task_id=task) == "PASS"
+            child = agent.session_id
+            row = db.get_session(child)
+            assert row and row["parent_session_id"] == parent, row
+            persisted = db.get_messages_as_conversation(child)
+            assert summary_marker in json.dumps(persisted), "summary was not durable"
+            assert tail in json.dumps(persisted)
+            resumed = build_agent(child)
+            assert conversation_loop.run_conversation(resumed, "resume", task_id=task) == "PASS"
+            print(json.dumps({"hermes_native_compression_publication": "PASS",
+                "cbm_after_native_rotation_and_reopen": "PASS",
+                "summary_provider": "FIXTURE", "actual_model_loop": "NOT_RUN",
+                "provider_egress": "NOT_RUN"}), flush=True)
+        finally:
+            conversation_loop.run_conversation = original_turn
+            registry.dispatch = original_dispatch
+            source.unlink(missing_ok=True)
+            shutdown_mcp_servers(names={NATIVE_ID})
+            db.close()
+
+
 def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     """Actual ACE turn wrapper and native pre_llm_call lifecycle; no model wire.
 
@@ -923,7 +1202,12 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     from agent.turn_context import _collect_pre_llm_call_context
     from hermes_cli.config import load_config_readonly
     from hermes_cli.plugins import discover_plugins
+    from model_tools import handle_function_call
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    from tools.registry import registry
     from tools.subagent_worktree import create_subagent_worktree
+    from tools.process_registry import process_registry
     from tools.terminal_tool import record_session_cwd, clear_session_cwd
 
     source = workspaces / "runtime"
@@ -952,6 +1236,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     bootstrap.configure_native_profile(binary, profile, source,
         include=bootstrap.READ_TOOLS | {bootstrap.INDEX_TOOL}, shared_worktrees=True)
     discover_plugins()
+    assert bootstrap.NATIVE_TOOL_PREFIX + "search_graph" in discover_mcp_tools([NATIVE_ID])
     shell_hooks.register_from_config(load_config_readonly())
     spec = importlib.util.spec_from_file_location(
         "ace_runtime_binding_fixture",
@@ -967,6 +1252,20 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
 
     def turn(agent, user_message, conversation_history=None, stream_callback=None,
              task_id=None, **kwargs):
+        if user_message == "Check external edit at next turn.":
+            checkout = next(path for task, path, _ in cases if task == task_id)
+            project = by_path[checkout.resolve()]
+            for symbol, expected in ((agent.external_marker, True), (agent.previous_marker, False)):
+                envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+                    {"project": project, "name_pattern": "^" + symbol + "$",
+                     "label": "Function", "format": "json"},
+                    task_id=task_id, session_id=agent.session_id))
+                assert "error" not in envelope, envelope
+                payload = envelope.get("result")
+                if isinstance(payload, str):
+                    payload = json.loads(payload)
+                assert complete_graph_symbol_present(payload, symbol) is expected, payload
+            return "external edit graph current"
         client = auxiliary_client.CodexAuxiliaryClient(SimpleNamespace(base_url="http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", api_key="fixture"), "fixture-model")
         before = auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})
         # Model only the upstream session transition (conversation_compression.py).
@@ -977,14 +1276,167 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             agent, effective_task_id=task_id, turn_id="turn-" + task_id,
             original_user_message=user_message, messages=[], conversation_history=None,
         )
+        # No explicit refresh in the fixture after this actual native edit.
+        # The installed registry binding must reuse the bound native project
+        # on the following read, even after the session identity rotated.
+        checkout = next(path for task, path, _ in cases if task == task_id)
+        project = by_path[checkout.resolve()]
+        marker = "runtime_base" if task_id == "root-runtime" else task_id.replace("-", "_")
+        renamed = marker + "_fresh"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + marker + "(", "new_string": "def " + renamed + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="freshness-" + task_id))
+        assert "error" not in result, result
+
+        def exact_graph(symbol):
+            envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph", {
+                "project": project, "name_pattern": "^" + symbol + "$",
+                "label": "Function", "format": "json",
+            }, task_id=task_id, session_id=agent.session_id))
+            assert "error" not in envelope, envelope
+            payload = envelope.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            assert isinstance(payload, dict) and "error" not in payload, envelope
+            assert payload.get("truncated") is False and payload.get("has_more") is False, payload
+            assert payload.get("returned") == payload.get("total"), payload
+            return payload
+        assert contains_symbol(exact_graph(renamed), renamed)
+        assert exact_graph(marker)["total"] == 0
+        # An explicit native index still clears tracked dirty state. With
+        # external writers enabled, a later read must nevertheless check the
+        # native manifest again; an out-of-band edit may have intervened.
+        next_marker = renamed + "_explicit"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + renamed + "(", "new_string": "def " + next_marker + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="explicit-" + task_id))
+        assert "error" not in result, result
+        state = routing._FRESHNESS_SCOPE.get()
+        assert state.dirty
+        refresh_calls = []
+        original_refresh = state.refresh
+        def counted_refresh():
+            refresh_calls.append(True)
+            return original_refresh()
+        state.refresh = counted_refresh
+        explicit = registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + bootstrap.INDEX_TOOL,
+            {"repo_path": str(checkout)}, task_id=task_id, session_id=agent.session_id)
+        assert state._completed_native_index(explicit), explicit
+        assert not state.dirty
+        assert contains_symbol(exact_graph(next_marker), next_marker)
+        assert exact_graph(renamed)["total"] == 0
+        assert len(refresh_calls) == 2, refresh_calls
+
+        # Native tracked background process, deliberately held at a gate until
+        # the graph refusal has been observed. No arbitrary sleep as oracle.
+        import shlex
+        gate = checkout / ".ace-background-fixture-gate"
+        background_marker = next_marker + "_background"
+        command = shlex.join([sys.executable, "-c",
+            "import pathlib,time; p=pathlib.Path('.ace-background-fixture-gate'); "
+            "deadline=time.monotonic()+15; "
+            "exec('while not p.exists():\\n if time.monotonic()>deadline: raise TimeoutError()\\n time.sleep(.02)'); "
+            "f=pathlib.Path('fixture.py'); f.write_text(f.read_text().replace("
+            + repr(next_marker) + "," + repr(background_marker) + "))"])
+        process_registry.spawn_local(command, cwd=str(checkout),
+            task_id=task_id, owner_task_id=task_id)
+        try:
+            assert process_registry.has_active_processes(task_id)
+            blocked = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+                {"project": project, "name_pattern": "^" + next_marker + "$", "format": "json"},
+                task_id=task_id, session_id=agent.session_id))
+            assert "background" in blocked.get("error", ""), blocked
+        finally:
+            gate.touch()
+            deadline = time.monotonic() + 20
+            while process_registry.has_active_processes(task_id) and time.monotonic() < deadline:
+                time.sleep(.02)
+            gate.unlink(missing_ok=True)
+        assert not process_registry.has_active_processes(task_id)
+        assert background_marker in (checkout / "fixture.py").read_text()
+        assert contains_symbol(exact_graph(background_marker), background_marker)
+        assert exact_graph(next_marker)["total"] == 0
+        assert len(refresh_calls) == 4, refresh_calls
+
+        # The native server accepts a path selector for the same project.
+        # It must not bypass the ordered refresh merely because the model
+        # used a path instead of the full indexed project name.
+        alias_marker = background_marker + "_alias"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + background_marker + "(",
+            "new_string": "def " + alias_marker + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="alias-" + task_id))
+        assert "error" not in result, result
+        envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+            {"project": str(checkout), "name_pattern": "^" + alias_marker + "$",
+             "label": "Function", "format": "json"},
+            task_id=task_id, session_id=agent.session_id))
+        assert "error" not in envelope, envelope
+        payload = envelope.get("result")
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        assert complete_graph_symbol_present(payload, alias_marker), payload
+        assert exact_graph(background_marker)["total"] == 0
+        assert len(refresh_calls) == 6, refresh_calls
+        # CBM copies decoded JSON strings into NUL-terminated C strings.
+        # The same bound project must still receive the ordered refresh.
+        nul_marker = alias_marker + "_nul"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + alias_marker + "(",
+            "new_string": "def " + nul_marker + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="nul-" + task_id))
+        assert "error" not in result, result
+        envelope = json.loads(registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + "search_graph",
+            {"project": project + "\0suffix", "name_pattern": "^" + nul_marker + "$",
+             "label": "Function", "format": "json"},
+            task_id=task_id, session_id=agent.session_id))
+        assert "error" not in envelope, envelope
+        payload = envelope.get("result")
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        assert complete_graph_symbol_present(payload, nul_marker), payload
+        assert exact_graph(alias_marker)["total"] == 0
+        assert len(refresh_calls) == 8, refresh_calls
+        # A completed write outside native tool dispatch, with unchanged
+        # size and mtime, must be visible even before the next turn.
+        assert not state.dirty
+        external_marker = nul_marker[:-1] + "Y"
+        source_file = checkout / "fixture.py"
+        previous = source_file.stat()
+        source_file.write_text(source_file.read_text().replace(nul_marker, external_marker))
+        os.utime(source_file, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        after = source_file.stat()
+        assert (after.st_mtime_ns, after.st_size) == (previous.st_mtime_ns, previous.st_size)
+        assert not state.dirty
+        assert contains_symbol(exact_graph(external_marker), external_marker)
+        assert exact_graph(nul_marker)["total"] == 0
+        assert len(refresh_calls) == 10, refresh_calls
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
     conversation_loop.run_conversation = turn
     auxiliary_client._relay_sync_completion = relay
-    routing.install_execution_binding(source,
-        "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
-        native_binary=binary)
+    # Observe the real host maintenance route; never substitute native dispatch.
+    connected_refreshes = []
+    actual_connected_refresh = bootstrap.refresh_connected_native
+    def observed_connected_refresh(*args, **kwargs):
+        project = actual_connected_refresh(*args, **kwargs)
+        if project is not None:
+            connected_refreshes.append((kwargs["task_id"], project))
+        return project
+    bootstrap.refresh_connected_native = observed_connected_refresh
+    with patch.object(routing, "load_native_bootstrap", return_value=bootstrap):
+        routing.install_execution_binding(source,
+            "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex", bytes(range(32)),
+            native_binary=binary)
 
     def invoke(case):
         task, checkout, child = case
@@ -992,7 +1444,23 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         try:
             agent = SimpleNamespace(session_id=task + "-session", model="fixture",
                                     is_subagent=child, _subagent_id=task if child else None)
-            return conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+            result = conversation_loop.run_conversation(agent, "Find the fixture symbol.", task_id=task)
+            # Out-of-band write AFTER the first turn ended; preserve size and
+            # mtime so metadata-only coverage cannot certify the graph.
+            source_file = checkout / "fixture.py"
+            previous = ("runtime_base" if task == "root-runtime" else task.replace("-", "_")) + "_fresh_explicit_background_alias_nuY"
+            external = previous[:-1] + "X"
+            before = source_file.stat()
+            text = source_file.read_text()
+            assert previous in text and len(previous) == len(external)
+            source_file.write_text(text.replace(previous, external))
+            os.utime(source_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = source_file.stat()
+            assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
+            agent.previous_marker, agent.external_marker = previous, external
+            assert conversation_loop.run_conversation(agent, "Check external edit at next turn.",
+                task_id=task) == "external edit graph current"
+            return result
         finally:
             clear_session_cwd(task)
 
@@ -1012,13 +1480,220 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
         # Match the entire quoted project identifier rather than a substring of
         # a nested project's native name.
         assert 'graph project="' + project + '"' in context, (task, context)
+    for task, checkout, _ in cases:
+        project = by_path[checkout.resolve()]
+        # Two turn boundaries and fourteen native graph reads, including
+        # the completed external edits within and between turns. No refresh
+        # for the refused active-background read or diagnostic calls.
+        assert connected_refreshes.count((task, project)) == 16, connected_refreshes
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
+                      "native_connected_refresh_reuse": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
+                      "native_bound_read_after_edit": "PASS",
+                      "native_explicit_index_clears_dirty": "PASS",
+                      "native_tracked_background_freshness": "PASS",
+                      "native_project_path_freshness": "PASS",
+                      "native_project_nul_freshness": "PASS",
+                      "native_external_edit_within_turn": "PASS",
+                      "native_external_edit_next_turn": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
+    shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted
     # upstream functions used by the synthetic relay.
     conversation_loop.run_conversation = original_turn
     auxiliary_client._relay_sync_completion = original_relay
+
+
+def verify_cutover_rollback(released, candidate, candidate_digest, root, bootstrap):
+    """Exercise native migration and reversible cache replacement, not a live rollout."""
+    import sqlite3
+    from contextlib import closing
+
+    bootstrap.verify_binary(released)
+    candidate = candidate.resolve(strict=True)
+    with candidate.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    assert actual == candidate_digest and actual != bootstrap.PINNED_LINUX_AMD64_SHA256
+    assert run([candidate, "--version"]).stdout.strip() == NATIVE_ID + " " + NATIVE_VERSION
+    try:
+        bootstrap.verify_binary(candidate)
+    except RuntimeError as exc:
+        assert str(exc) == "Native CBM executable digest mismatch"
+    else:
+        raise AssertionError("Released verifier accepted experimental candidate")
+    source, cache, runtime, backup, migrated = (
+        root / name for name in ("source", "cache", "runtime", "released-backup", "migrated-cache"))
+    root.mkdir(mode=0o700)
+    for path in (source, cache, runtime):
+        path.mkdir(mode=0o700)
+    marker = "ace_cutover_known_symbol"
+    (source / "fixture.py").write_text(f"def {marker}():\n    return 17\n")
+    adr = "# Cutover fixture\n\n## Decision\n\nRetain this exact decision across migration and rollback.\n"
+    old_cwd = Path.cwd()
+    project = None
+    active = None
+
+    def start(binary):
+        nonlocal active
+        assert active is None
+        run([binary, "daemon", "start"], cwd=source, timeout=30)
+        active = binary
+
+    def stop():
+        nonlocal active
+        if active is not None:
+            run([active, "daemon", "stop"], cwd=source, timeout=30)
+            active = None
+
+    def index(binary):
+        _, payload = native_call(binary, bootstrap.INDEX_TOOL,
+                                 {"repo_path": str(source), "mode": "full"}, allowed_root=source)
+        assert payload["status"] == "indexed", payload
+        if project is not None:
+            assert payload["project"] == project, payload
+        return payload["project"]
+
+    def inspect(binary):
+        _, status = native_call(binary, "index_status", {"project": project, "verbose": True},
+                                allowed_root=source)
+        assert status["project"] == project and status["status"] == "ready", status
+        assert status["root_path"] == str(source), status
+        assert status["git"]["head_sha"] == source_sha, status
+        _, graph = search(binary, project, marker, source)
+        assert contains_symbol(graph, marker), graph
+        _, decision = native_call(binary, "manage_adr", {"project": project, "mode": "get"},
+                                  allowed_root=source)
+        assert decision["content_complete"] is True and decision["content"] == adr, decision
+
+    def database(directory):
+        matches = []
+        for path in directory.rglob("*.db"):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'").fetchone():
+                    if db.execute("SELECT 1 FROM projects WHERE name=?", (project,)).fetchone():
+                        matches.append((path, db.execute("PRAGMA user_version").fetchone()[0]))
+        assert len(matches) == 1, matches
+        return matches[0]
+
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    # These are disposable native state directories; no daemon or profile from
+    # the enclosing Hermes lifecycle fixture is running or reused.
+    with patch.dict(os.environ, {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
+                                 "CBM_ALLOWED_ROOT": str(source)}):
+        try:
+            os.chdir(source)
+            run(["git", "init", "-q"])
+            run(["git", "add", "fixture.py"])
+            run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "cutover fixture"])
+            source_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+            start(released)
+            project = index(released)
+            _, written = native_call(released, "manage_adr", {
+                "project": project, "mode": "update", "content": adr}, allowed_root=source)
+            assert written["status"] == "updated", written
+            inspect(released)
+            stop()
+            old_db, old_format = database(cache)
+            assert old_format == 3, old_format
+            old_relative = old_db.relative_to(cache)
+            old_digest = digest(old_db)
+            # Retain original closed state. The candidate sees only a copy at
+            # the same absolute cache path, including any native sidecars.
+            cache.rename(backup)
+            shutil.copytree(backup, cache)
+            assert digest(cache / old_relative) == old_digest
+            start(candidate)
+            index(candidate)
+            inspect(candidate)
+            migrated_db, new_format = database(cache)
+            assert new_format == 4, new_format
+            # A successful CLI response alone cannot establish a native no-op.
+            unchanged_generation = (digest(migrated_db), migrated_db.stat().st_mtime_ns)
+            index(candidate)
+            inspect(candidate)
+            assert (digest(migrated_db), migrated_db.stat().st_mtime_ns) == unchanged_generation, (
+                "Unchanged candidate index rewrote its persisted generation")
+            stop()
+            assert digest(backup / old_relative) == old_digest, "Original generation changed"
+            # Never open the migrated v4 cache using the released v3 executable.
+            cache.rename(migrated)
+            backup.rename(cache)
+            restored, restored_format = database(cache)
+            assert restored_format == 3 and digest(restored) == old_digest
+            start(released)
+            inspect(released)
+            index(released)
+            inspect(released)
+            stop()
+            assert database(cache)[1] == 3
+            assert database(migrated)[1] == 4
+
+            # Rehearse a second cutover with a later committed source revision.
+            # Restoring a compatible cache must never restore obsolete source.
+            original_source_sha = source_sha
+            old_db, _ = database(cache)
+            old_relative = old_db.relative_to(cache)
+            old_digest = digest(old_db)
+            cache.rename(backup)
+            shutil.copytree(backup, cache)
+            assert digest(cache / old_relative) == old_digest
+            start(candidate)
+            index(candidate)
+            inspect(candidate)
+            assert database(cache)[1] == 4
+            previous_marker = marker
+            marker = "ace_cutover_advanced_symbol"
+            updated_source = f"def {marker}():\n    return 23\n"
+            (source / "fixture.py").write_text(updated_source)
+            run(["git", "add", "fixture.py"])
+            run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "advance source during candidate use"])
+            source_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+            assert source_sha != original_source_sha
+            index(candidate)
+            inspect(candidate)
+            _, obsolete = search(candidate, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            stop()
+            assert digest(backup / old_relative) == old_digest
+            advanced_migrated = root / "advanced-migrated-cache"
+            cache.rename(advanced_migrated)
+            backup.rename(cache)
+            restored, restored_format = database(cache)
+            assert restored_format == 3 and digest(restored) == old_digest
+            start(released)
+            # Do not expose the restored stale index before native refresh.
+            index(released)
+            inspect(released)
+            _, obsolete = search(released, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            assert (source / "fixture.py").read_text() == updated_source
+            assert run(["git", "rev-parse", "HEAD"]).stdout.strip() == source_sha
+            assert not run(["git", "status", "--porcelain"]).stdout.strip()
+            stop()
+            assert database(cache)[1] == 3
+            assert database(advanced_migrated)[1] == 4
+            print(json.dumps({"native_advanced_source_rollback": "PASS",
+                "original_source_sha": original_source_sha, "current_source_sha": source_sha,
+                "original_generation_unchanged": True, "old_symbol_absent": True,
+                "current_symbol_and_adr": "PASS", "restored_format": restored_format,
+                "provider_egress": "NOT_RUN"}), flush=True)
+            print(json.dumps({"native_cutover_rollback": "PASS",
+                "released_sha256": bootstrap.PINNED_LINUX_AMD64_SHA256,
+                "candidate_sha256": actual, "source_sha": original_source_sha,
+                "released_format": old_format, "candidate_format": new_format,
+                "restored_format": restored_format,
+                "original_generation_unchanged": True, "adr_roundtrip": "PASS",
+                "project_root_head_and_symbol": "PASS", "released_verifier_rejects_candidate": "PASS",
+                "scope": "disposable copied native cache; no live profile cutover",
+                "provider_egress": "NOT_RUN"}), flush=True)
+        finally:
+            stop()
+            os.chdir(old_cwd)
 
 
 def main():
@@ -1028,8 +1703,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--cutover-candidate", type=Path)
+    parser.add_argument("--cutover-candidate-sha256")
     parser.add_argument("--isolated-fixture", action="store_true", required=True)
     args = parser.parse_args()
+    if bool(args.cutover_candidate) != bool(args.cutover_candidate_sha256):
+        parser.error("cutover candidate and its exact digest must be supplied together")
+    if args.cutover_candidate_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.cutover_candidate_sha256):
+        parser.error("cutover candidate digest must be a SHA-256")
     # Do not let a normal workstation invocation run account-level installation.
     assert os.geteuid() != 0, "use a dedicated unprivileged fixture identity"
     interfaces = {
@@ -1092,6 +1773,9 @@ def main():
         before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
         sys.path.insert(0, str(upstream))
         bootstrap = load_native_bootstrap()
+        if args.cutover_candidate:
+            verify_cutover_rollback(binary, args.cutover_candidate, args.cutover_candidate_sha256,
+                                    root / "cutover", bootstrap)
         # Observe the unrestricted baseline's actual native discovery before
         # changing the profile; B below uses the upstream installer and hooks.
         from hermes_cli.config import load_config_readonly
@@ -1201,6 +1885,8 @@ def main():
         }, sort_keys=True), flush=True)
         os.environ["CBM_ALLOWED_ROOT"] = str(left)
         native_foreign = native_client_probe(raw, left, projects[0], left_marker, projects[1], right_marker)
+        verify_harbor_turn_freshness(binary, left, projects[0], bootstrap)
+        verify_harbor_compaction(binary, left, projects[0], bootstrap)
         # Native Hermes shell-hook execution and parsing, not a handwritten
         # approximation of the CBM guidance.
         os.chdir(left)

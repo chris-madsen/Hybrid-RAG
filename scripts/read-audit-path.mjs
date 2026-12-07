@@ -35,17 +35,48 @@ export const isAdvisoryDocumentation = (path) => {
 const git = (...args) => execFileSync('git', args, {encoding: 'utf8'});
 // Classify both sides of renames and all Git modes. In PR CI inspect the
 // checked-out merge tree, but only after binding both of its parents.
-export const documentationOnlyPaths = (base, head) => {
+export const resolveAuditComparison = (base, head) => {
   if (![base, head].every((sha) => /^[0-9a-f]{40}$/u.test(sha ?? ''))) {
     throw new Error('Missing or invalid PR commit identity for audit scope');
   }
   const checkout = git('rev-parse', 'HEAD').trim();
   const parents = git('show', '-s', '--format=%P', 'HEAD').trim().split(' ');
   let target;
-  if (parents.length === 2 && parents[0] === base && parents[1] === head) target = checkout;
-  else if (checkout === head) target = head;
-  else throw new Error('Audit checkout does not match PR head or bound merge tree');
-  const records = git('diff', '--raw', '--no-renames', '-z', base, target).split('\0');
+  let diffBase = base;
+  // A PR event can retain its original base SHA while GitHub refreshes the
+  // synthetic merge commit after main advances. Bind to the exact PR head
+  // parent, then diff against that merge commit's current base parent.
+  if (parents.length === 2 && parents[1] === head) {
+    target = checkout;
+    diffBase = parents[0];
+    if (diffBase !== base) {
+      try {
+        git('merge-base', '--is-ancestor', base, diffBase);
+      } catch {
+        throw new Error('Audit merge base is not a verified descendant of the PR event base');
+      }
+    }
+  } else if (checkout === head) {
+    // Direct-head checks must compare the PR's changes, not changes made
+    // independently on the base branch. Require a unique common ancestor.
+    let common;
+    try {
+      common = git('merge-base', '--all', base, head).trim().split(/\s+/u);
+    } catch {
+      throw new Error('Audit direct head has no verified common ancestor with the PR event base');
+    }
+    if (common.length !== 1 || !/^[0-9a-f]{40}$/u.test(common[0])) {
+      throw new Error('Audit direct head has no unique verified common ancestor');
+    }
+    target = head;
+    diffBase = common[0];
+  } else throw new Error('Audit checkout does not match PR head or bound merge tree');
+  return { base: diffBase, target };
+};
+
+export const documentationOnlyPaths = (base, head) => {
+  const comparison = resolveAuditComparison(base, head);
+  const records = git('diff', '--raw', '--no-renames', '-z', comparison.base, comparison.target).split('\0');
   if (records.pop() !== '' || records.length % 2 !== 0) throw new Error('Invalid Git diff records');
   const docs = [];
   for (let i = 0; i < records.length; i += 2) {

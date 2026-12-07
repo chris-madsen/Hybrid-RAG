@@ -7,12 +7,14 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import {
   reconcileFeedbackTrials,
+  observeFeedbackAcceptedTaskEconomics,
   validateFeedbackExperimentManifest,
   validateFeedbackTaskManifest,
   validateFeedbackReport,
   type FeedbackTaskManifest,
   type FeedbackTrialObservation,
 } from '../src/domain/feedback-loop-experiment.js';
+import { evaluateNativeResponsesStreamEvidence } from '../src/domain/native-responses-stream-receipt.js';
 import { feedbackPreflightBlockedChecks, feedbackPreflightRequiredChecks } from '../src/domain/feedback-preflight.js';
 import {
   feedbackHermesAgentImportPath,
@@ -30,12 +32,34 @@ const finalWireCandidate = (requestId: string) => ({
   attemptId: `bf-attempt-${'b'.repeat(32)}`,
 } as const);
 
+const streamReceipt = (requestId: string, attemptId = finalWireCandidate(requestId).attemptId) => {
+  const result = evaluateNativeResponsesStreamEvidence({
+    schemaVersion: 1, requestId, attemptId, sourceCommit: revision, bifrostCommit: revision,
+    aceRuntimeSha256: digest('1'), bifrostPluginSha256: digest('2'), pluginOrderSha256: digest('3'),
+    provider: 'openai', model: 'gpt-test', destinationSha256: digest('4'),
+    finalWireBodySha256: digest('5'), serializedRequestSha256: digest('6'),
+    streamTrueVerified: true, storeFalseVerified: true, protectedItemsVerified: true,
+    events: [{ sequenceNumber: 1, type: 'response.completed' }],
+    transportOutcome: 'terminal', usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 },
+  });
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  return result.value;
+};
+
 const manifest: FeedbackTaskManifest = {
   schemaVersion: 1,
   selection: 'smoke',
   dataset: { id: 'scale-ai/swe-atlas-qna', revision, rawSha256: digest('b') },
   tasks: [{ id: 'task-1', sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d') }],
   holdout: [],
+};
+
+const twoRepeats: FeedbackTaskManifest = {
+  ...manifest, repetitions: 2,
+  tasks: [
+    { ...manifest.tasks[0]!, baseTaskId: 'task-1', repetitionIndex: 1 },
+    { ...manifest.tasks[0]!, id: 'task-2', baseTaskId: 'task-1', repetitionIndex: 2 },
+  ],
 };
 
 const observation = (
@@ -131,6 +155,8 @@ test('observed zero tokens are valid but missing tokens stay unknown, and subset
   assert.equal(result._tag, 'Ok');
   if (result._tag === 'Err') return;
   assert.equal(result.value.rows[0]?.nativeTotalTokens, 0);
+  assert.equal(validateFeedbackReport(JSON.parse(JSON.stringify(result.value)))._tag, 'Ok',
+    'an observed zero-token failed attempt must survive serialization and report validation');
   assert.equal(result.value.status, 'UNKNOWN');
   assert.equal(result.value.tokenRatio, null);
   const negative = reconcile(observation('native', { usage: { inputTokens: -1, outputTokens: 20 } }));
@@ -141,6 +167,29 @@ test('observed zero tokens are valid but missing tokens stay unknown, and subset
   assert.equal(invalidReasoningSubset._tag, 'Err');
   if (invalidReasoningSubset._tag === 'Ok') return;
   assert.match(invalidReasoningSubset.error.message, /reasoning output tokens cannot exceed output tokens/u);
+});
+
+test('observed accepted-task economics includes failed and partial trials without certifying physical coverage', () => {
+  const result = reconcile();
+  assert.equal(result._tag, 'Ok');
+  if (result._tag === 'Err') throw new Error(result.error.message);
+  const row = result.value.rows[0]!;
+  const rows = [
+    { ...row, nativeTotalTokens: 100, aceTotalTokens: 20 },
+    { ...row, taskId: 'failed', nativeQuality: 'fail' as const, aceQuality: 'partial' as const,
+      nativeTotalTokens: 60, aceTotalTokens: 60 },
+    { ...row, taskId: 'accepted', nativeTotalTokens: 40, aceTotalTokens: 20 },
+  ];
+  const economics = observeFeedbackAcceptedTaskEconomics(rows);
+  assert.deepEqual(economics.native, { attemptedTasks: 3, acceptedTasks: 2, unknownQuality: 0,
+    allObservedTokens: 200, observedTokensPerAcceptedTask: 100 });
+  assert.equal(economics.ace.observedTokensPerAcceptedTask, 50);
+  assert.equal(economics.observedRatio, 2);
+  assert.equal(economics.providerCompleteness, 'unknown');
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeQuality: 'fail' }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeTotalTokens: null }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([...rows, { ...row, nativeQuality: 'unknown' }]).observedRatio, null);
+  assert.equal(observeFeedbackAcceptedTaskEconomics([{ ...row, nativeTotalTokens: 0 }]).observedRatio, null);
 });
 
 test('missing raw artifact hash is rejected', () => {
@@ -178,13 +227,9 @@ test('the same request ID may appear in several evidence channels of one trial, 
     assert.equal(joined.value.rows[0]?.aceCorrelation, 'UNKNOWN',
       'cross-channel identity overlap is not signed proof of delivery');
   }
-  const twoTasks = {
-    ...manifest, tasks: [...manifest.tasks, {
-      id: 'task-2', sourceRevision: revision, sourceDigest: digest('c'), taskDigest: digest('d'),
-    }],
-  };
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
   const repeated = reconcileFeedbackTrials({
-    taskManifest: twoTasks,
+    taskManifest: twoRepeats,
     native: [observation('native'), observation('native', { taskId: 'task-2', trialId: 'native-trial-2' })],
     ace: [
       observation('ace_optional'),
@@ -193,6 +238,80 @@ test('the same request ID may appear in several evidence channels of one trial, 
     ],
   });
   assert.equal(repeated._tag, 'Err', 'request identity replay across trials must fail closed');
+  if (repeated._tag === 'Err') assert.match(repeated.error.message, /request IDs/u);
+});
+
+test('provider trace IDs may correlate within one trial but cannot replay across frozen repeats', () => {
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
+  const joined = reconcileFeedbackTrials({
+    taskManifest: twoRepeats,
+    native: [
+      observation('native'),
+      observation('native', { taskId: 'task-2', trialId: 'native-trial-2' }),
+    ],
+    ace: [
+      observation('ace_optional', {
+        observedAceRequestIds: ['request-1'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+      observation('ace_optional', {
+        taskId: 'task-2', trialId: 'ace-trial-2',
+        observedAceRequestIds: ['request-2'],
+        providerTraceRequestIds: ['shared-provider-request'],
+      }),
+    ],
+  });
+  assert.equal(joined._tag, 'Err', 'one ACE provider trace request cannot belong to two independent trials');
+  if (joined._tag === 'Err') assert.match(joined.error.message, /request IDs/u);
+});
+
+test('physical attempt replay across trials and arms is rejected across evidence channels', () => {
+  const requestA = `ace-${'a'.repeat(32)}`;
+  const requestB = `ace-${'c'.repeat(32)}`;
+  const native = observation('native', {
+    nativeAdmissionRequestIds: [requestA], nativeResponsesStreamReceipts: [streamReceipt(requestA)],
+  });
+  const ace = observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    nativeAdmissionRequestIds: [requestB], nativeResponsesStreamReceipts: [streamReceipt(requestB)],
+  });
+  const crossArm = reconcile(native, ace);
+  assert.equal(crossArm._tag, 'Err', 'stream receipt physical attempt replay across arms must fail closed');
+  if (crossArm._tag === 'Err') assert.match(crossArm.error.message, /attempt IDs/u);
+  const crossChannel = reconcile(native, observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    gatewayProjectionRequestIds: [requestB], finalWireAttemptBindings: [finalWireCandidate(requestB)],
+  }));
+  assert.equal(crossChannel._tag, 'Err', 'stream and final-wire identity replay across arms must fail closed');
+  if (crossChannel._tag === 'Err') assert.match(crossChannel.error.message, /attempt IDs/u);
+  assert.equal(validateFeedbackTaskManifest(twoRepeats)._tag, 'Ok');
+  const sameArm = reconcileFeedbackTrials({
+    taskManifest: twoRepeats,
+    native: [native, { ...native, taskId: 'task-2', trialId: 'native-trial-2',
+      nativeAdmissionRequestIds: [requestB], nativeResponsesStreamReceipts: [streamReceipt(requestB)] }],
+    ace: [observation('ace_optional'), observation('ace_optional', {
+      taskId: 'task-2', trialId: 'ace-trial-2', observedAceRequestIds: ['request-2'],
+    })],
+  });
+  assert.equal(sameArm._tag, 'Err', 'stream receipt replay across tasks must fail closed');
+  if (sameArm._tag === 'Err') assert.match(sameArm.error.message, /attempt IDs/u);
+});
+
+test('one trial can retain overlapping receipt channels and distinct retries, not conflicting attempt bindings', () => {
+  const requestA = `ace-${'a'.repeat(32)}`;
+  const requestB = `ace-${'c'.repeat(32)}`;
+  const receipt = streamReceipt(requestA);
+  const retry = streamReceipt(requestA, `bf-attempt-${'d'.repeat(32)}`);
+  const ace = observation('ace_optional', {
+    observedAceCalls: 0, observedAceRequestIds: [], providerTraceRequestIds: [],
+    gatewayProjectionRequestIds: [requestA, requestB],
+    finalWireAttemptBindings: [finalWireCandidate(requestA)],
+    nativeResponsesStreamReceipts: [receipt, receipt, retry],
+  });
+  assert.equal(reconcile(undefined, ace)._tag, 'Ok', 'retain same-trial ambiguity and unique retries for diagnostics');
+  const conflicting = reconcile(undefined, { ...ace, nativeResponsesStreamReceipts: [streamReceipt(requestB)] });
+  assert.equal(conflicting._tag, 'Err', 'one attempt cannot bind two logical requests within a trial');
+  if (conflicting._tag === 'Err') assert.match(conflicting.error.message, /attempt.*request/u);
 });
 
 test('multiple ACE calls remain uncorrelated without model-bound final-wire evidence', () => {
@@ -471,6 +590,49 @@ test('freeze CLI expands the pinned five-question dataset into complete repetiti
   assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
 });
 
+test('freeze CLI expands the fixed five-question main cohort without inventing a holdout', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ace-feedback-cbm-repeats-'));
+  const tasksPath = join(root, 'task-identities.jsonl');
+  const output = join(root, 'frozen');
+  const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].map((id) => ({
+    id,
+    sourceRevision: revision,
+    sourceDigest: digest('c'),
+    taskDigest: digest('d'),
+    taskPath: `tasks/${id}`,
+  }));
+  await writeFile(tasksPath, `${tasks.map((task) => JSON.stringify(task)).join('\n')}\n`);
+  const args = tasks.flatMap((task) => ['--main-id', task.id]);
+  const run = spawnSync(resolve('node_modules/.bin/tsx'), [
+    'scripts/freeze-feedback-task-manifest.ts',
+    '--tasks', tasksPath,
+    '--dataset-id', 'upstream/codebase-memory-typescript',
+    '--dataset-revision', revision,
+    '--dataset-sha256', digest('b'),
+    '--repetitions', '3',
+    '--output', output,
+    ...args,
+  ], { cwd: resolve('.'), encoding: 'utf8', timeout: 120_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const frozen = JSON.parse(await readFile(join(output, 'task-manifest.json'), 'utf8')) as FeedbackTaskManifest;
+  assert.equal(frozen.selection, 'main');
+  assert.equal(frozen.repetitions, 3);
+  assert.equal(frozen.tasks.length, 15);
+  assert.deepEqual(
+    frozen.tasks.filter((task) => task.baseTaskId === 'D1').map((task) => task.repetitionIndex),
+    [1, 2, 3],
+  );
+  assert.equal(frozen.tasks.find((task) => task.id === 'D1-r2')?.taskPath, 'tasks/D1/r2');
+  assert.deepEqual(frozen.holdout, []);
+  assert.equal(validateFeedbackTaskManifest(frozen)._tag, 'Ok');
+  for (const change of [
+    { dataset: { ...frozen.dataset, id: 'scale-ai/swe-atlas-qna' }, tasks: frozen.tasks },
+    { tasks: frozen.tasks.map((task) => task.baseTaskId === 'D5' ? { ...task, baseTaskId: 'other' } : task) },
+    { tasks: frozen.tasks.map((task, index) => index === 0 ? { ...task, taskPath: undefined } : task) },
+    { tasks: frozen.tasks.map((task) => task.baseTaskId === 'D5' ? { ...task, sourceDigest: digest('f') } : task) },
+  ]) assert.equal(validateFeedbackTaskManifest({ ...frozen, ...change })._tag, 'Err');
+});
+
 test('holdout mutation and duplicate IDs are rejected before trials are reconciled', () => {
   const mainTasks = Array.from({ length: 10 }, (_, index) => ({
     ...manifest.tasks[0],
@@ -490,7 +652,7 @@ test('holdout mutation and duplicate IDs are rejected before trials are reconcil
   assert.match(result.error.message, /unique/u);
 });
 
-test('feedback report validator rejects malformed rows and zero economic counters', () => {
+test('feedback report validator rejects malformed rows and inconsistent economic counters', () => {
   const reconciled = reconcile();
   assert.equal(reconciled._tag, 'Ok');
   if (reconciled._tag === 'Err') return;
@@ -499,6 +661,12 @@ test('feedback report validator rejects malformed rows and zero economic counter
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: 0 })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, qualityRegressionTaskIds: [7] })._tag, 'Err');
   assert.equal(validateFeedbackReport({ ...reconciled.value, nativeTotalTokens: (reconciled.value.nativeTotalTokens ?? 0) + 1 })._tag, 'Err');
+  // A fabricated internally consistent aggregate or ratio must not override the trial rows.
+  assert.equal(validateFeedbackReport({ ...reconciled.value, nativeInputTokens: 1000, nativeTotalTokens: 1020 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, tokenRatio: 500 })._tag, 'Err');
+  assert.equal(validateFeedbackReport({ ...reconciled.value, rows: reconciled.value.rows.map((row) => ({
+    ...row, tokenRatio: 500,
+  })) })._tag, 'Err');
 });
 
 

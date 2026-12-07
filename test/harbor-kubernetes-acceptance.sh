@@ -157,7 +157,7 @@ workdir = "/tmp"
 network_mode = "public"
 cpus = 1
 memory_mb = 512
-storage_mb = 1024
+storage_mb = 2048
 build_timeout_sec = 120.0
 EOF
 # The provider does not advertise deny-all for direct prebuilt pods. The
@@ -223,6 +223,10 @@ admin -n "$namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
 admin -n "$namespace" delete pod artifact-reader --wait=true --timeout=60s
 test "$harbor_status" = 0
 test "$pod_observed" = 1
+# Harbor's pinned Kubernetes adapter requests storage_mb Mi; LimitRange
+# supplies the storage limit. The API canonicalizes 2048Mi to 2Gi.
+jq -e '.resources.requests["ephemeral-storage"] == "2Gi" and .resources.limits["ephemeral-storage"] == "2Gi"' \
+  "$output/pod-identity.json" >/dev/null
 python3 - "$output/jobs" <<'PY'
 import json
 import sys
