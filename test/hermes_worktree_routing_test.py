@@ -279,6 +279,39 @@ class WorktreeRouting(unittest.TestCase):
         state.closed.set()
         self.assertIn("turn has ended", invoke(graph, bound)["error"])
 
+    def test_native_clean_graph_read_refreshes_for_external_writers(self):
+        native = routing.load_native_bootstrap()
+        project = "fixture"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        calls = []
+        failure = [False]
+        def refresh():
+            calls.append("refresh")
+            if failure[0]:
+                raise RuntimeError("unavailable")
+            return project
+        state = native.NativeTurnFreshness(project, refresh, refresh_clean_reads=True)
+        def invoke(name, args):
+            return state.invoke(name, args, lambda: calls.append("dispatch") or "native",
+                                lambda _: True, lambda message: {"error": message})
+        bound = {"project": project}
+        self.assertEqual(invoke(graph, bound), "native")
+        self.assertFalse(state.dirty)
+        self.assertEqual(invoke(graph, bound), "native")
+        self.assertEqual(calls, ["refresh", "dispatch", "refresh", "dispatch"])
+        failure[0] = True
+        self.assertIn("refresh unavailable", invoke(graph, bound)["error"])
+        self.assertTrue(state.dirty)
+        self.assertEqual(calls[-1], "refresh")
+        failure[0] = False
+        self.assertEqual(invoke(graph, bound), "native")
+        self.assertFalse(state.dirty)
+        count = calls.count("refresh")
+        for name, args in (("read_file", {}), (graph, {"project": "other"}),
+                           (native.NATIVE_TOOL_PREFIX + "index_status", bound)):
+            invoke(name, args)
+        self.assertEqual(calls.count("refresh"), count)
+
     def test_native_completed_index_reuse_and_graph_read_race(self):
         native = routing.load_native_bootstrap()
         project, checkout = "fixture", "/authorized/source"
