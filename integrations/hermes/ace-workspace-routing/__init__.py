@@ -725,7 +725,8 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
                     return native.refresh_workspace(native_binary, root, checkout)
 
                 project = refresh_bound()
-                freshness = native.NativeTurnFreshness(project, refresh_bound)
+                checkout = bound_checkout({"task_id": task, "session_id": scope_session(agent, session)})
+                freshness = native.NativeTurnFreshness(project, refresh_bound, checkout=checkout)
                 _FRESHNESS_SCOPE.set(freshness)
             return native_turn(*args, **kwargs)
         finally:

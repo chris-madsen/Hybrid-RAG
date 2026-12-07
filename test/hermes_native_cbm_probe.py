@@ -1094,6 +1094,30 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
             return payload
         assert contains_symbol(exact_graph(renamed), renamed)
         assert exact_graph(marker)["total"] == 0
+        # Reproduce the redundant refresh in the original shared profile:
+        # another native patch, explicit native indexing, then graph read.
+        # The host refresh callback must not run a second time.
+        next_marker = renamed + "_explicit"
+        result = json.loads(handle_function_call("patch", {
+            "mode": "replace", "path": str(checkout / "fixture.py"),
+            "old_string": "def " + renamed + "(", "new_string": "def " + next_marker + "(",
+        }, task_id=task_id, session_id=agent.session_id, turn_id="turn-" + task_id,
+           tool_call_id="explicit-" + task_id))
+        assert "error" not in result, result
+        state = routing._FRESHNESS_SCOPE.get()
+        assert state.dirty
+        refresh_calls = []
+        original_refresh = state.refresh
+        def counted_refresh():
+            refresh_calls.append(True)
+            return original_refresh()
+        state.refresh = counted_refresh
+        explicit = registry.dispatch(bootstrap.NATIVE_TOOL_PREFIX + bootstrap.INDEX_TOOL,
+            {"repo_path": str(checkout)}, task_id=task_id, session_id=agent.session_id)
+        assert state._completed_native_index(explicit), explicit
+        assert contains_symbol(exact_graph(next_marker), next_marker)
+        assert exact_graph(renamed)["total"] == 0
+        assert not refresh_calls, "successful explicit native index was redundantly refreshed"
         return {"context": context, "before": before,
                 "headers": auxiliary_client._relay_sync_completion(client, {"extra_headers": {}})}
 
@@ -1132,6 +1156,7 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     print(json.dumps({"shared_runtime_root_child_binding": "PASS",
                       "actual_native_pre_llm_dispatch": "PASS",
                       "native_bound_read_after_edit": "PASS",
+                      "native_explicit_index_reuse": "PASS",
                       "synthetic_relay_headers": "PASS", "provider_egress": "NOT_RUN"}), flush=True)
     shutdown_mcp_servers(names={NATIVE_ID})
     # This fixture process exits next; restore only the explicitly substituted

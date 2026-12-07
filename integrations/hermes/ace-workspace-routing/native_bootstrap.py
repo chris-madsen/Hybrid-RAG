@@ -380,13 +380,43 @@ class NativeTurnFreshness:
     writers. Never hold the state lock across native tool execution/delegation.
     """
 
-    def __init__(self, project, refresh):
+    def __init__(self, project, refresh, *, checkout=None):
         self.project = project
         self.refresh = refresh
+        self.checkout = str(checkout) if checkout is not None else None
         self.dirty = False
         self.active_effects = 0
+        self.effect_epoch = 0
         self.lock = threading.RLock()
         self.closed = threading.Event()
+
+    def _same_native_index(self, native_name, args):
+        # The pinned native schema's default is full, synchronous indexing.
+        # Do not credit async/status, alternate modes, custom project names,
+        # explicit semantic/doc settings or a different checkout.
+        return (native_name == INDEX_TOOL and self.checkout is not None
+                and isinstance(args, dict) and set(args) <= {"repo_path", "mode"}
+                and args.get("repo_path") == self.checkout
+                and args.get("mode", "full") == "full")
+
+    def _completed_native_index(self, result):
+        # Hermes' original registry returns a JSON envelope; its native
+        # index result is JSON (possibly nested as a string). Preserve bytes.
+        try:
+            envelope = json.loads(result) if isinstance(result, str) else result
+            if (not isinstance(envelope, dict) or "error" in envelope
+                    or envelope.get("isError") is True or envelope.get("is_error") is True):
+                return False
+            payload = envelope.get("result")
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+            return (isinstance(payload, dict) and "error" not in payload
+                    and payload.get("isError") is not True
+                    and payload.get("is_error") is not True
+                    and payload.get("status") == "indexed"
+                    and payload.get("project") == self.project)
+        except (ValueError, TypeError):
+            return False
 
     def invoke(self, name, args, dispatch, may_have_side_effect, tool_error):
         native_name = name.removeprefix(NATIVE_TOOL_PREFIX) if name.startswith(NATIVE_TOOL_PREFIX) else None
@@ -407,20 +437,38 @@ class NativeTurnFreshness:
                     if self.closed.is_set():
                         return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
                     self.dirty = False
-            return dispatch()
+                epoch = self.effect_epoch
+            result = dispatch()
+            with self.lock:
+                if self.closed.is_set():
+                    return tool_error("Bound CBM turn has ended; start a new turn before using its graph.")
+                if self.active_effects or self.effect_epoch != epoch:
+                    self.dirty = True
+                    return tool_error("Bound CBM graph read raced with another tool; retry after it completes.")
+            return result
         if native_name in READ_TOOLS or not may_have_side_effect(name):
             return dispatch()
         # Even a failed/partial effect can have changed source. Do not parse
         # terminal commands or assume tool errors mean no writes occurred.
+        # An exact, successful native index operation already did our refresh.
+        # Credit it only when no other effect was in flight or started.
+        exact_index = self._same_native_index(native_name, args)
         with self.lock:
+            alone = self.active_effects == 0
             self.active_effects += 1
+            self.effect_epoch += 1
+            epoch = self.effect_epoch
             self.dirty = True
+        indexed = False
         try:
-            return dispatch()
+            result = dispatch()
+            indexed = exact_index and self._completed_native_index(result)
+            return result
         finally:
             with self.lock:
                 self.active_effects -= 1
-                self.dirty = True
+                self.dirty = not (indexed and alone and not self.active_effects
+                                  and self.effect_epoch == epoch and not self.closed.is_set())
 
 
 def bind_native_freshness_dispatch(current):

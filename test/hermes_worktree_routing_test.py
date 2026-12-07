@@ -1,6 +1,7 @@
 from contextlib import closing
 import concurrent.futures
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -277,6 +278,51 @@ class WorktreeRouting(unittest.TestCase):
         self.assertEqual(invoke(graph, bound), "native result")
         state.closed.set()
         self.assertIn("turn has ended", invoke(graph, bound)["error"])
+
+    def test_native_completed_index_reuse_and_graph_read_race(self):
+        native = routing.load_native_bootstrap()
+        project, checkout = "fixture", "/authorized/source"
+        graph = native.NATIVE_TOOL_PREFIX + "search_graph"
+        index = native.NATIVE_TOOL_PREFIX + native.INDEX_TOOL
+        refreshes = []
+        def refresh():
+            refreshes.append(project)
+            return project
+        state = native.NativeTurnFreshness(project, refresh, checkout=checkout)
+        def invoke(name, args, action=lambda: "unchanged native bytes"):
+            return state.invoke(name, args, action, lambda _: True,
+                                lambda message: {"error": message})
+        bound = {"project": project}
+        args = {"repo_path": checkout}
+        result = json.dumps({"result": json.dumps({"status": "indexed", "project": project})})
+        invoke("patch", {})
+        self.assertEqual(invoke(index, args, lambda: result), result)
+        self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(refreshes, [])
+        # Only the exact native synchronous full index can satisfy the refresh.
+        for wrong in ({"mode": "fast"}, {"async": True}, {"status": True},
+                      {"doc_candidates": False}, {"repo_path": "/another/source"}):
+            self.assertEqual(invoke(index, {**args, **wrong}, lambda: result), result)
+            self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(len(refreshes), 5)
+        for payload in ({"status": "queued", "project": project},
+                        {"status": "degraded", "project": project},
+                        {"status": "indexed", "project": "other"},
+                        {"status": "indexed", "project": project, "isError": True}):
+            invoke(index, args, lambda: json.dumps({"result": payload}))
+            invoke(graph, bound)
+        self.assertEqual(len(refreshes), 9)
+        # A concurrent effect that starts and finishes during a graph read
+        # must not escape detection merely because active_effects is zero
+        # when the graph response returns.
+        self.assertIn("raced", invoke(graph, bound,
+            lambda: (invoke("patch", {}), "old native bytes")[1])["error"])
+        self.assertEqual(invoke(graph, bound), "unchanged native bytes")
+        self.assertEqual(len(refreshes), 10)
+        # Likewise, do not credit an index operation that overlaps another effect.
+        invoke(index, args, lambda: (invoke("terminal", {}), result)[1])
+        invoke(graph, bound)
+        self.assertEqual(len(refreshes), 11)
 
     def test_managed_cbm_storage_is_profile_private_and_nonshared(self):
         spec = importlib.util.spec_from_file_location(
