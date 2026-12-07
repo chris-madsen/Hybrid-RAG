@@ -394,6 +394,13 @@ class WorktreeRouting(unittest.TestCase):
                       "tools": {"include": [native.INDEX_TOOL]},
                       "env": {**environment, "CBM_ALLOWED_ROOT": str(root)}}
             self.assertTrue(native._connected_index_config_matches(config, binary, root, environment))
+            read_only = {**config, "tools": {"include": sorted(native.READ_TOOLS)}}
+            self.assertTrue(native._connected_index_config_matches(
+                read_only, binary, root, environment, host_only=True))
+            self.assertFalse(native._connected_index_config_matches(
+                read_only, binary, root, environment))
+            self.assertFalse(native._connected_index_config_matches(
+                config, binary, root, environment, host_only=True))
             for drift in ({"url": "https://example.invalid"}, {"cwd": str(base)}, {"lazy": True},
                           {"tools": {"include": []}}, {"command": str(base / "missing")},
                           {"env": {**config["env"], "CBM_WORKERS": "1"}},

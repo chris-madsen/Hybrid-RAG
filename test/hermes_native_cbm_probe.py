@@ -969,7 +969,6 @@ def native_client_probe(raw, checkout, project, marker, foreign_project, foreign
         else:
             print(json.dumps({"foreign_project_watch_observation": "UNKNOWN"}), flush=True)
         verify_native_spill(registry, checkout, project, prefix)
-        verify_harbor_turn_freshness(binary, checkout, project, bootstrap)
         compared = dispatch("compare_graphs", {"base_project": project, "target_project": foreign_project})
         assert marker in json.dumps(compared["nodes"]["removed"]), compared
         assert foreign_marker in json.dumps(compared["nodes"]["added"]), compared
@@ -1003,7 +1002,23 @@ def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
     from model_tools import handle_function_call
     from tools.registry import registry
     from tools.terminal_tool import record_session_cwd, clear_session_cwd
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
 
+    bootstrap.configure_native_profile(binary, os.environ["HERMES_HOME"], checkout,
+        os.environ["CBM_CACHE_DIR"], os.environ["CBM_RUNTIME_DIR"])
+    names = discover_mcp_tools([NATIVE_ID])
+    assert bootstrap.NATIVE_TOOL_PREFIX + "search_graph" in names
+    index_name = bootstrap.NATIVE_TOOL_PREFIX + bootstrap.INDEX_TOOL
+    assert index_name not in names and registry.get_schema(index_name) is None
+    original_refresh = bootstrap.refresh_connected_native
+    observed = []
+    def observe(*args, **kwargs):
+        result = original_refresh(*args, **kwargs)
+        if kwargs.get("host_only") and result is not None:
+            observed.append(result)
+        return result
+    bootstrap.refresh_connected_native = observe
     original_turn, original_dispatch = conversation_loop.run_conversation, registry.dispatch
     task = "harbor-standalone-fixture"
     agent = SimpleNamespace(session_id="harbor-fixture-session")
@@ -1037,13 +1052,19 @@ def verify_harbor_turn_freshness(binary, checkout, project, bootstrap):
     try:
         bootstrap.bind_harbor_turn_freshness(binary, checkout, project)
         assert conversation_loop.run_conversation(agent, "fixture", task_id=task) == "PASS"
+        assert observed == [project, project], observed
+        assert registry.get_schema(index_name) is None
         print(json.dumps({"standalone_harbor_native_read_after_edit": "PASS",
+                          "standalone_harbor_connected_maintenance": "PASS",
+                          "index_tool_model_visible": False,
                           "provider_egress": "NOT_RUN", "harbor_task_pod": "NOT_RUN"}), flush=True)
     finally:
         conversation_loop.run_conversation = original_turn
         registry.dispatch = original_dispatch
+        bootstrap.refresh_connected_native = original_refresh
         clear_session_cwd(task)
         source.unlink(missing_ok=True)
+        shutdown_mcp_servers(names={NATIVE_ID})
 
 
 def verify_runtime_binding(binary, workspaces, profile, bootstrap):
@@ -1523,6 +1544,7 @@ def main():
         }, sort_keys=True), flush=True)
         os.environ["CBM_ALLOWED_ROOT"] = str(left)
         native_foreign = native_client_probe(raw, left, projects[0], left_marker, projects[1], right_marker)
+        verify_harbor_turn_freshness(binary, left, projects[0], bootstrap)
         # Native Hermes shell-hook execution and parsing, not a handwritten
         # approximation of the CBM guidance.
         os.chdir(left)

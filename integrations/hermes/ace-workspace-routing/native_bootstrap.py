@@ -129,7 +129,7 @@ def install_original(binary, profile, cwd):
 
 
 def configure_native_profile(binary, profile, root, cache=None, runtime=None, *, include=READ_TOOLS,
-                             authorized_comparison=False, shared_worktrees=False):
+                             authorized_comparison=False, shared_worktrees=False, diagnostics=False):
     """Reuse the original entry and native writer; caller supplies a trusted view.
 
     Shared worktrees intentionally reuse the account cache. An indexing root
@@ -178,6 +178,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
             if values:
                 storage[name] = values.pop()
     env.update(storage)
+    if diagnostics:
+        env["CBM_DIAGNOSTICS"] = "1"
     env["CBM_ALLOWED_ROOT"] = str(root)
     entry.update({
         "enabled": True,
@@ -353,7 +355,7 @@ def _native_index_payload(result):
     return json.loads(payload) if isinstance(payload, str) else payload
 
 
-def _connected_index_config_matches(config, binary, root, environment):
+def _connected_index_config_matches(config, binary, root, environment, *, host_only=False):
     """Only reuse the same original, explicitly bound local server."""
     if not isinstance(config, dict):
         return False
@@ -364,7 +366,8 @@ def _connected_index_config_matches(config, binary, root, environment):
                 or config.get("lazy") is not False
                 or config.get("sampling", {}).get("enabled") is not False
                 or config.get("elicitation", {}).get("enabled") is not False
-                or INDEX_TOOL not in config.get("tools", {}).get("include", [])):
+                or (set(config.get("tools", {}).get("include", [])) != READ_TOOLS
+                    if host_only else INDEX_TOOL not in config.get("tools", {}).get("include", []))):
             return False
         env = config.get("env")
         if not isinstance(env, dict) or env.get("CBM_ALLOWED_ROOT") != str(root):
@@ -385,7 +388,7 @@ def _connected_index_config_matches(config, binary, root, environment):
         return False
 
 
-def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, session_id):
+def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, session_id, host_only=False):
     """Reuse the pinned Hermes registry's already connected shared CBM client.
 
     Return None only before dispatch when no equivalent live binding exists.
@@ -397,32 +400,49 @@ def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, sessi
     from hermes_cli.config import load_config_readonly
     from tools import mcp_tool
     from tools.registry import registry
-    if is_multiplex_active() or mcp_tool._mcp_registry_scope() is not None:
+    if (is_multiplex_active() or mcp_tool._mcp_registry_scope() is not None
+            or (host_only and checkout != root)):
         return None
     name = NATIVE_TOOL_PREFIX + INDEX_TOOL
     environment = dict(os.environ)
     config = load_config_readonly().get("mcp_servers", {}).get(NATIVE_ID)
-    if not _connected_index_config_matches(config, binary, root, environment):
+    if not _connected_index_config_matches(config, binary, root, environment, host_only=host_only):
         return None
     with mcp_tool._lock:
         server = mcp_tool._servers.get(NATIVE_ID)
         if (server is None or server.session is None
-                or name not in server._registered_tool_names
                 or server.tool_timeout != 300
-                or not _connected_index_config_matches(server._config, binary, root, environment)):
+                or not _connected_index_config_matches(server._config, binary, root, environment,
+                                                       host_only=host_only)):
             return None
-    if registry.get_schema(name) is None:
+        if host_only:
+            if name in server._registered_tool_names or not any(
+                    tool.name == INDEX_TOOL for tool in server._tools):
+                return None
+        elif name not in server._registered_tool_names:
+            return None
+    if host_only:
+        if registry.get_schema(name) is not None:
+            return None
+        # Hermes PluginContext.call_mcp uses this same native handler factory
+        # for host-initiated calls without adding a model tool. The fixed
+        # maintenance operation uses the existing trust/retry/timeout path.
+        from tools.mcp_tool_handlers import _make_tool_handler
+        handler = _make_tool_handler(NATIVE_ID, INDEX_TOOL, 300)
+    elif registry.get_schema(name) is None:
         return None
     # Native registry handler owns transport, timeout, serialization and
     # reconnect. This is the existing host maintenance index operation,
     # never a synthetic model tool call or alternative transport.
     try:
-        result = dispatch(name, {"repo_path": str(checkout)},
-                          task_id=task_id, session_id=session_id)
+        args = {"repo_path": str(checkout)}
+        result = (handler(args) if host_only else
+                  dispatch(name, args, task_id=task_id, session_id=session_id))
         project = _indexed_project(_native_index_payload(result))
         with mcp_tool._lock:
             if (mcp_tool._servers.get(NATIVE_ID) is not server
-                    or not _connected_index_config_matches(server._config, binary, root, environment)):
+                    or not _connected_index_config_matches(server._config, binary, root, environment,
+                                                           host_only=host_only)):
                 raise ValueError("Native connection binding changed")
         return project
     except Exception as exc:
@@ -430,7 +450,7 @@ def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, sessi
 
 
 def refresh_workspace(binary, root, checkout, *, environment=None, connected_dispatch=None,
-                      task_id=None, session_id=None):
+                      task_id=None, session_id=None, host_only=False):
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
@@ -440,9 +460,10 @@ def refresh_workspace(binary, root, checkout, *, environment=None, connected_dis
     root, checkout = Path(root).resolve(strict=True), Path(checkout).resolve(strict=True)
     if not checkout.is_relative_to(root):
         raise RuntimeError("Native CBM workspace is outside the configured repository")
-    if connected_dispatch is not None and environment is None:
+    if (connected_dispatch is not None or host_only) and environment is None:
         project = refresh_connected_native(binary, root, checkout, connected_dispatch,
-                                           task_id=task_id, session_id=session_id)
+                                           task_id=task_id, session_id=session_id,
+                                           host_only=host_only)
         if project is not None:
             return project
     try:
@@ -620,8 +641,9 @@ def bind_harbor_turn_freshness(binary, checkout, project):
     Each native turn owns its task state, including delegated turns. The
     single trusted task checkout is fixed by activation, not by tool args.
     Concurrent other-task writers remain outside the same-task guarantee.
-    The Harbor read-only tool profile does not expose index_repository, so
-    the existing native CLI maintenance route is used without registering it.
+    The Harbor read-only tool profile does not expose index_repository.
+    Host maintenance reuses the already connected native handler when its
+    binding matches; otherwise use the existing CLI before any dispatch.
     """
     from agent import conversation_loop
     from tools.process_registry import process_registry
@@ -646,7 +668,7 @@ def bind_harbor_turn_freshness(binary, checkout, project):
         return state
 
     def refresh():
-        return refresh_workspace(binary, checkout, checkout)
+        return refresh_workspace(binary, checkout, checkout, host_only=True)
 
     @functools.wraps(native_turn)
     def turn(*args, **kwargs):

@@ -441,6 +441,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "CBM_ALLOWED_ROOT": config["workspace_root"],
             "CBM_CACHE_DIR": "/tmp/cbm-cache",
             "CBM_RUNTIME_DIR": "/tmp/cbm-run",
+            "CBM_DIAGNOSTICS": "1",
         }
         args = [
             remote_activation, "--binary", remote_binary, "--profile", "/tmp/hermes",
