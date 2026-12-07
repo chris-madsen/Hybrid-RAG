@@ -134,8 +134,16 @@ async function main() {
     const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
     if (git.status === 0 && HEAD.test(git.stdout.trim())) report.sourceCommit = git.stdout.trim();
     else add({ id: 'source_identity', status: 'BLOCKED', reason: 'Not a valid Git checkout' });
+    if (config.mode !== 'offline' && report.sourceCommit !== 'UNKNOWN') {
+      const status = spawnSync('git', ['status', '--porcelain=v1', '--untracked-files=all'],
+        { cwd: ROOT, encoding: 'utf8' });
+      if (status.status !== 0 || status.stdout.trim().length > 0) {
+        add({ id: 'source_cleanliness', status: 'BLOCKED',
+          reason: 'Live E2E requires a clean exact Git worktree; commit or revert local changes' });
+      }
+    }
     if (!commandExists('pnpm')) add({ id: 'pnpm', status: 'BLOCKED', reason: 'Install the repository-pinned pnpm and dependencies' });
-    else if (report.sourceCommit !== 'UNKNOWN') {
+    else if (report.sourceCommit !== 'UNKNOWN' && outcome(report.steps) === 'PASS') {
       add(await runCommand('responses_contracts', 'pnpm', ['exec', 'tsx', '--test',
         'test/hermes-responses-agent-e2e.contracts.test.ts',
         'test/hermes-task-runtime-probe.contracts.test.ts',
