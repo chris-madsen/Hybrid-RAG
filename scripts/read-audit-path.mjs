@@ -56,8 +56,21 @@ export const resolveAuditComparison = (base, head) => {
         throw new Error('Audit merge base is not a verified descendant of the PR event base');
       }
     }
-  } else if (checkout === head) target = head;
-  else throw new Error('Audit checkout does not match PR head or bound merge tree');
+  } else if (checkout === head) {
+    // Direct-head checks must compare the PR's changes, not changes made
+    // independently on the base branch. Require a unique common ancestor.
+    let common;
+    try {
+      common = git('merge-base', '--all', base, head).trim().split(/\s+/u);
+    } catch {
+      throw new Error('Audit direct head has no verified common ancestor with the PR event base');
+    }
+    if (common.length !== 1 || !/^[0-9a-f]{40}$/u.test(common[0])) {
+      throw new Error('Audit direct head has no unique verified common ancestor');
+    }
+    target = head;
+    diffBase = common[0];
+  } else throw new Error('Audit checkout does not match PR head or bound merge tree');
   return { base: diffBase, target };
 };
 

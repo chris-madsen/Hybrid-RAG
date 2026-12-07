@@ -332,7 +332,25 @@ test('PR audit scope remains bound to its head when the merge base advances afte
     // A merge with the expected second parent alone is insufficient:
     // an unrelated first parent can absorb arbitrary source differences.
     const tree = git('rev-parse', 'HEAD^{tree}');
+    // Direct-head checkout against an advanced event base must still
+    // isolate only the PR's documentation change.
+    git('checkout', '--detach', prHead);
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, {
+        ...auditEnv, ACE_AUDIT_PR_BASE_SHA: advancedBase,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.scanned ?? report.checkedFiles, 1, JSON.stringify(report));
+    }
     const unrelated = git('commit-tree', tree, '-m', 'unrelated root');
+    for (const audit of scripts) {
+      const result = exec(process.execPath, [audit], root, {
+        ...auditEnv, ACE_AUDIT_PR_BASE_SHA: unrelated,
+      });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /Audit direct head has no verified common ancestor/u);
+    }
     const forgedMerge = git('commit-tree', tree, '-p', unrelated, '-p', prHead, '-m', 'unbound merge');
     git('checkout', '--detach', forgedMerge);
     for (const audit of scripts) {
