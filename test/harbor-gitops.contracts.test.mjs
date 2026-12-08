@@ -21,6 +21,10 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(policy.includes("'ace-harbor-runner' in object.metadata.labels"),
     'the collector must not turn a missing Runner label into a CEL evaluation error');
   assert.ok(policy.includes("v.persistentVolumeClaim.readOnly == true"));
+  assert.ok(policy.includes("has(v.persistentVolumeClaim.readOnly)"),
+    'omitted false PVC readOnly must deny rather than cause a CEL evaluation error');
+  assert.ok(policy.includes("has(m.readOnly)"),
+    'omitted false volume mount readOnly must deny rather than cause a CEL evaluation error');
   assert.ok(policy.includes("m.mountPath == '/output' && m.readOnly == true"));
   assert.ok(policy.includes("object.spec.automountServiceAccountToken == false"));
   assert.ok(policy.includes("kind: NetworkPolicy"));
