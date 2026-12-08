@@ -37,7 +37,29 @@ spec:
                   printf 'Oracle output from %s:\n' "$oracle_log"
                   cat "$oracle_log"
                 done < <(find /output/jobs -type f -path '*/agent/oracle.txt' -print | sort)
-                exit "$harbor_status"
+                if [[ "$harbor_status" != 0 ]]; then
+                  exit "$harbor_status"
+                fi
+                python3 - /input/job.json <<'PY'
+                import json
+                import sys
+                from pathlib import Path
+
+                job = json.loads(Path(sys.argv[1]).read_text())
+                if (len(job.get("tasks", [])) != 1
+                        or job.get("n_attempts") != 1
+                        or job.get("n_concurrent_trials") != 1):
+                    raise SystemExit("Harbor smoke requires exactly one trial")
+                results = list((Path(job["jobs_dir"]) / job["job_name"]).glob("*/result.json"))
+                if len(results) != 1:
+                    raise SystemExit("Harbor smoke did not produce exactly one task result")
+                data = json.loads(results[0].read_text())
+                verifier = data.get("verifier_result") or {}
+                rewards = verifier.get("rewards") or {}
+                if data.get("exception_info") is not None or rewards.get("reward") != 1.0:
+                    raise SystemExit("Harbor task exception or reward not 1.0")
+                print("PASS: Harbor task accepted with reward 1.0")
+                PY
     persistence:
       input:
         name: ace-harbor-input-${RUN_ID}
