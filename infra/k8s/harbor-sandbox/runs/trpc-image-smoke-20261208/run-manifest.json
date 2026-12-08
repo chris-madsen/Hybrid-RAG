@@ -1,0 +1,16 @@
+{
+    "schemaVersion":  1,
+    "purpose":  "harbor-kubernetes-private-cbm-task-image-smoke",
+    "queueBaseCommit":  "2fdc284a64fe676d23adc7e37e9c094f2a1e25a3",
+    "sourceCommit":  "dc668b8253cfc241fb935ffc2464cf37f8d367bb",
+    "runnerImage":  "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2856b8c6fc42c498015643152428ef5f54542ca4c898d71c7208ce7a7408446e",
+    "taskImage":  "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df041dd424034bef570147dd47908b60c3cc1d9a0e157ea2b749fae583818bd3",
+    "taskSourceRevision":  "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "taskSourceTree":  "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "taskSourceArchiveSha256":  "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+    "taskArchiveSha256":  "344f7610de90620155ca933be3cd053ca1eecabf86904a9233af11415d565af5",
+    "jobConfigSha256":  "0717ce9a15e82f20f165d599ee03e65bd3d46ee25285a67da5de16f000965a6f",
+    "taskNamespace":  "ace-harbor-trpc-smoke-20261208",
+    "taskPath":  "/work/tasks/ace-harbor-trpc-image-smoke",
+    "purposeLimit":  "infrastructure-smoke-only-not-token-savings-evidence"
+}

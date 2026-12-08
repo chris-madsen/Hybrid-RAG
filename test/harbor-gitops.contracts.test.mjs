@@ -25,7 +25,7 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
     'omitted false PVC readOnly must deny rather than cause a CEL evaluation error');
   assert.ok(policy.includes("has(m.readOnly)"),
     'omitted false volume mount readOnly must deny rather than cause a CEL evaluation error');
-  assert.ok(policy.includes("m.mountPath == '/output' && m.readOnly == true"));
+  assert.ok(policy.includes("m.mountPath == '/output' && has(m.readOnly) && m.readOnly == true"));
   assert.ok(policy.includes("object.spec.automountServiceAccountToken == false"));
   assert.ok(policy.includes("kind: NetworkPolicy"));
   assert.ok(policy.includes('ace-harbor-artifact-reader: "true"'));
@@ -67,7 +67,7 @@ test('real Harbor/k3s CI runs when its Kubernetes security policies or image bui
   }
 });
 
-test('Flux watches a Git-backed run queue without creating an idle Harbor Job', () => {
+test('Flux watches a Git-backed run queue with at most one explicitly pinned request', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
   assert.ok(flux.includes('name: ace-harbor-benchmark-runs'));
   assert.ok(flux.includes('path: ./infra/k8s/harbor-sandbox'));
@@ -85,9 +85,22 @@ test('Flux watches a Git-backed run queue without creating an idle Harbor Job', 
   assert.ok(rootKustomization.includes('    namespace: ace-harbor-trusted'));
 
   const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
-  assert.ok(queue.includes('resources: []'));
+  const runIds = Array.from(queue.matchAll(/^\s+- ([a-z0-9][a-z0-9-]*)\s*$/gmu), (match) => match[1]);
+  assert.ok(runIds.length <= 1, 'only one reviewed Harbor run may be queued on the owner cluster');
+  for (const runId of runIds) {
+    const path = `infra/k8s/harbor-sandbox/runs/${runId}`;
+    const request = read(`${path}/kustomization.yaml`);
+    for (const required of ['task-namespace.yaml', 'task-resources.yaml', 'task-pull-secret.yaml', 'input-configmap.yaml', 'run-helmrelease.yaml']) {
+      assert.ok(request.includes(required), `queued run ${runId} must include ${required}`);
+    }
+    const release = read(`${path}/run-helmrelease.yaml`);
+    assert.match(release, /digest: sha256:[a-f0-9]{64}/u);
+    assert.match(release, /retain: true/u);
+    const input = read(`${path}/input-configmap.yaml`);
+    assert.ok(input.includes('task.tar:'));
+    assert.ok(input.includes('run-manifest.json:'));
+  }
 });
-
 test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
   const root = read('infra/k8s/harbor-sandbox/kustomization.yaml');
   const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
