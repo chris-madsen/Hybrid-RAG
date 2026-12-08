@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-kubernetes-private-cbm-task-image-smoke",
+  "runId": "trpc-image-smoke-20261208-f3c0f1b6a82d479e",
+  "retryOf": "trpc-image-smoke-20261208-r2",
+  "retryReason": "The r2 Harbor trial exited from the Oracle solution before producing task evidence. This retry logs the observed workspace commit/tree and exposes its retained output PVC through the policy-constrained read-only artifact reader. No model or provider call is made.",
+  "queueBaseCommit": "3a9824392677915e01310b4be5ea7944854489f3",
+  "sourceCommit": "dc668b8253cfc241fb935ffc2464cf37f8d367bb",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2856b8c6fc42c498015643152428ef5f54542ca4c898d71c7208ce7a7408446e",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df041dd424034bef570147dd47908b60c3cc1d9a0e157ea2b749fae583818bd3",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "85fa1474724478d22c8f53eeb3cab35bbdf2c8672c4702c4cc3994521bd11cfd",
+  "jobConfigSha256": "5eeab94222a1c4cd198844aeac1f9b82fd2ef8b8be8eb61099d2a9b0fe888bf5",
+  "taskNamespace": "ace-harbor-trpc-f3c0f1b6a82d479e",
+  "taskPath": "/work/tasks/ace-harbor-trpc-image-smoke",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "purposeLimit": "infrastructure-smoke-only-not-token-savings-evidence",
+  "outputClaim": "ace-harbor-output-f3c0f1b6a82d479e"
+}

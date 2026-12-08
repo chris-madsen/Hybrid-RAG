@@ -100,6 +100,13 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(input.includes('task.tar:'));
     assert.ok(input.includes('run-manifest.json:'));
     const manifest = read(`${path}/run-manifest.json`);
+    const runManifest = JSON.parse(manifest);
+    assert.match(runManifest.outputClaim, /^ace-harbor-output-[a-f0-9]{16}$/u);
+    assert.ok(release.includes("find /output/jobs"));
+    assert.ok(release.includes("*/agent/oracle.txt"));
+    assert.ok(release.includes('cat "$oracle_log"'));
+    assert.ok(!release.includes("cat /output/jobs"),
+      "the diagnostic Runner may emit only the Oracle command output, not the retained job artifacts");
     assert.match(manifest, /"queueBaseCommit":\s*"[a-f0-9]{40}"/u);
     assert.match(manifest, /"taskArchiveSha256":\s*"[a-f0-9]{64}"/u);
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);

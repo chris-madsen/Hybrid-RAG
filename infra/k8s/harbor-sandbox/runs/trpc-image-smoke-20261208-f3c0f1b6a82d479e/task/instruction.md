@@ -1,0 +1,1 @@
+Infrastructure smoke only: verify that this task runs from the pinned tRPC image and that the checkout has the expected commit and tree. Do not edit the checkout. The task is not part of the CBM token-savings measurement.
