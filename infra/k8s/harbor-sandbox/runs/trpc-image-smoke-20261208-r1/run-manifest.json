@@ -1,0 +1,19 @@
+{
+    "schemaVersion":  1,
+    "purpose":  "harbor-kubernetes-private-cbm-task-image-smoke",
+    "runId":  "trpc-image-smoke-20261208-r1",
+    "retryOf":  "trpc-image-smoke-20261208",
+    "retryReason":  "Harbor 0.27.0 rejected network_mode none before creating a task Pod; no Hermes session or provider request was started.",
+    "queueBaseCommit":  "5ad0579ce2435766dcb6dd584e8e71390cc71450",
+    "sourceCommit":  "dc668b8253cfc241fb935ffc2464cf37f8d367bb",
+    "runnerImage":  "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2856b8c6fc42c498015643152428ef5f54542ca4c898d71c7208ce7a7408446e",
+    "taskImage":  "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df041dd424034bef570147dd47908b60c3cc1d9a0e157ea2b749fae583818bd3",
+    "taskSourceRevision":  "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "taskSourceTree":  "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "taskSourceArchiveSha256":  "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+    "taskArchiveSha256":  "d9d0bba7b0fc4b3b939a1e5e830bbbf2f11694c300aea432db6aad82b9fe5fe3",
+    "jobConfigSha256":  "0b92753b658599390b6290285bee83ae006c7bbbacd0bdba281b3efceacba00c",
+    "taskNamespace":  "ace-harbor-trpc-smoke-r1-20261208",
+    "taskPath":  "/work/tasks/ace-harbor-trpc-image-smoke",
+    "purposeLimit":  "infrastructure-smoke-only-not-token-savings-evidence"
+}
