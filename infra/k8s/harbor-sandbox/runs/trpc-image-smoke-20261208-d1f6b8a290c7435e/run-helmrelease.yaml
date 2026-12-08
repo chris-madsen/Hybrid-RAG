@@ -1,0 +1,46 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ace-harbor-run-trpc-image-smoke-d1f6b8a290c7435e
+  namespace: ace-harbor-trusted
+  labels:
+    ace.local/benchmark-run: trpc-image-smoke-20261208-d1f6b8a290c7435e
+  annotations:
+    ace.local/source-commit: c751690cdb1f6de7113ef2eb4fd7239cae164e8a
+    ace.local/task-manifest-sha256: fb6b662fc4c4132f6319e751a816f912104461d54ab43d85a311a0b8ef92d112
+spec:
+  interval: 1m
+  releaseName: ace-harbor-run-trpc-image-smoke-d1f6b8a290c7435e
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: flux-system
+  valuesFrom:
+    - kind: ConfigMap
+      name: ace-harbor-runner-values
+      valuesKey: runner-values.yaml
+  values:
+    controllers:
+      runner:
+        forceRename: ace-harbor-run-trpc-image-smoke-d1f6b8a290c7435e
+        containers:
+          main:
+            image:
+              digest: sha256:2939038be7dc53096c8c14221f75c4bee7fdfc030b2939d1d9e3be5c1b383da6
+            command: ["/bin/bash", "-ec"]
+            args:
+              - |
+                tar -xf /input/task.tar -C /work
+                harbor_status=0
+                /opt/harbor/bin/harbor run --config /input/job.json || harbor_status=$?
+                while IFS= read -r oracle_log; do
+                  printf 'Oracle output from %s:\n' "$oracle_log"
+                  cat "$oracle_log"
+                done < <(find /output/jobs -type f -path '*/agent/oracle.txt' -print | sort)
+                exit "$harbor_status"
+    persistence:
+      input:
+        name: ace-harbor-input-d1f6b8a290c7435e
+      output:
+        forceRename: ace-harbor-output-d1f6b8a290c7435e
+        retain: true

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ace-harbor-trpc-d1f6b8a290c7435e
+  labels:
+    ace-harbor-sandbox: candidate
+    ace.local/benchmark-run: trpc-image-smoke-20261208-d1f6b8a290c7435e
