@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "sourceRepository": "https://github.com/trpc/trpc.git",
+  "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "sourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "pythonImage": "docker.io/library/python@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d",
+  "platform": "linux/amd64",
+  "imageRepository": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task"
+}

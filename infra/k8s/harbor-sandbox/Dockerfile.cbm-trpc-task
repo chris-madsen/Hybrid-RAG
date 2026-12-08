@@ -1,0 +1,23 @@
+ARG PYTHON_IMAGE
+ARG TRPC_REVISION
+ARG TRPC_TREE
+FROM ${PYTHON_IMAGE}
+ARG TRPC_REVISION
+ARG TRPC_TREE
+RUN apt-get -o Acquire::Retries=3 update && \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+      bash ca-certificates git ripgrep && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 10001 agent && \
+    useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent
+COPY trpc/ /workspace/trpc/
+WORKDIR /workspace/trpc
+RUN test "$(git rev-parse HEAD)" = "$TRPC_REVISION" && \
+    test "$(git rev-parse HEAD^{tree})" = "$TRPC_TREE" && \
+    test -z "$(git status --porcelain=v1 --untracked-files=all)" && \
+    command -v python3 >/dev/null && \
+    command -v git >/dev/null && \
+    command -v rg >/dev/null && \
+    chown -R 10001:10001 /home/agent /workspace/trpc
+ENV HOME=/home/agent PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001

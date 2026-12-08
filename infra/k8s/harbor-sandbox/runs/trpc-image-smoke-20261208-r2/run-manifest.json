@@ -1,0 +1,22 @@
+{
+    "schemaVersion":  1,
+    "purpose":  "harbor-kubernetes-private-cbm-task-image-smoke",
+    "runId":  "trpc-image-smoke-20261208-r2",
+    "retryOf":  "trpc-image-smoke-20261208-r1",
+    "retryReason":  "Harbor 0.27.0 KubernetesEnvironment requires an egress-control sidecar for no-network; candidate admission rejects sidecars, so enforce egress through the namespace NetworkPolicy.",
+    "queueBaseCommit":  "3f716853b0a0522dd935922053f7b14784fae037",
+    "sourceCommit":  "dc668b8253cfc241fb935ffc2464cf37f8d367bb",
+    "runnerImage":  "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2856b8c6fc42c498015643152428ef5f54542ca4c898d71c7208ce7a7408446e",
+    "taskImage":  "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df041dd424034bef570147dd47908b60c3cc1d9a0e157ea2b749fae583818bd3",
+    "taskSourceRevision":  "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "taskSourceTree":  "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "taskSourceArchiveSha256":  "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+    "taskArchiveSha256":  "89e3e548c2f23fa1caa347d2eb8752a0e2ed4357395438be4e894ccd53ac51ad",
+    "jobConfigSha256":  "740972da090d663ffe0b780e440bd2f42e57dba61f0b77f0a9c83b79dd5306ee",
+    "taskNamespace":  "ace-harbor-trpc-smoke-r2-20261208",
+    "taskPath":  "/work/tasks/ace-harbor-trpc-image-smoke",
+    "taskNetworkMode":  "public",
+    "effectiveTaskEgress":  "denied-by-ace-harbor-task-namespace-networkpolicy",
+    "taskNetworkPolicy":  "deny-all",
+    "purposeLimit":  "infrastructure-smoke-only-not-token-savings-evidence"
+}
