@@ -1,79 +1,73 @@
-# Harbor Runner GitOps and Real Benchmark Plan
+# Harbor OAuth Isolation and GitOps Acceptance: Remaining Work
 
-## Goal
+## Purpose and authority
 
-Run the real Hermes + Bifröst + native Codebase Memory Harbor benchmark from a reproducible, Flux-managed k3s deployment, and report paired task quality and token usage from retained evidence. Publish this plan first as an ordinary PR. Then resume the benchmark and fix failures in focused PRs.
+This plan describes the remaining acceptance work after the trusted Hermes Runner and Flux integration merged. The accepted architecture remains in ADR-015, ADR-022, and OpenSpec change `017-harbor-oauth-runtime-isolation`; this plan does not introduce a new runtime or alter those decisions. `openspec/changes/017-harbor-oauth-runtime-isolation/tasks.md` remains the only acceptance-status ledger.
 
-## Authority and current state
+## Verified state at planning time
 
-- The owner selected Flux deployment after merge. No feature-branch preview or manual local containerd import is an accepted deployment path.
-- Baseline `main` at plan authoring: `29d77275a7e2b565af5fe1e1b4cd49ab10b46c72`.
-- The current deployment target and release bundle manage ACE, Bifröst, FalkorDB and External Secrets. They do not include a Harbor Runner.
-- `ace-gitops-images.yml` publishes ACE and Bifröst. `ace-harbor-kubernetes.yml` builds and imports the candidate Runner only inside its disposable CI k3s acceptance; it does not publish a local-cluster Runner artifact for Flux.
-- The local Harbor candidate runbook still describes a direct containerd import. Replace that path with the accepted post-merge GitOps procedure when implementation is complete.
-- `pnpm run e2e:local -- --mode benchmark` validates the frozen CBM cohort and grades collected results. It starts a live Harbor run only when an absolute runner is supplied using `--live-runner` or `ACE_E2E_LIVE_RUNNER`; `--benchmark-results` only points the grader at existing results.
-- PR #614 contains the Hermes workspace-routing fix. The historical `Minimal PR CI` failure at `751ec27a360258a5058555985578ac28f379931b` was due to an incorrect deployment-impact declaration, which was corrected and CI retriggered. Verify the **current** head and exact-head checks before considering it ready; historical run status is not the latest verdict.
-- PR #588 contains a trusted Runner and Flux candidate proposal, but is not merged. Its recorded local live trial reached Bifröst and received HTTP 429 before a model response, terminal tool execution or native CBM call. PR #613 is temporary disposable-CI evidence based on #588; it is not a production deployment trigger.
+- Repository `main`: `833383b755aaf25174b02f09391901930dd170b5`.
+- PR #588 (trusted Hermes Runner and Flux run queue) is merged as `327bd30619f0cf69f15fb39b5fc414fde5db87b0`. PRs #630 and #631 fixed the publisher's Nix and BuildKit setup. The Runner publication workflow and the reviewed Flux run template now exist on `main`.
+- OpenSpec acceptance tasks **3.2 and 3.4 remain unchecked**. The earlier trial at `b2e91dc99ac4482e1a5e6218ce91f6a51993913e` reached Bifröst but received HTTP 429 before a model response, terminal call, native CBM invocation, or successful task completion. This is historical evidence; current quota availability is unknown.
+- Publisher workflow run [48055297296](https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48055297296), source `337a1d509f04094c409711ea85a4ace2712f87ab`, built and pushed Runner digest `sha256:3af506a8a1cc355c47600c38d0f91e9728ec9651ce6b6b870c925f0d345d205f` and retained an SPDX SBOM, but failed at `Attest the published image digest` with `No credentials found for registry ghcr.io`. Do not promote that digest until registry attestation is verified or a new exact-source artifact is successfully published and attested.
+- The local k3s node `zoya` was `Ready`, but the observed `source-controller`, External Secrets pods, Bifröst and other workloads were not healthy. Flux Kustomizations `flux-system` and `ace-local-infrastructure` last applied `main@sha1:337a1d509f04094c409711ea85a4ace2712f87ab`; secrets, apps, and `ace-harbor-benchmark-runs` were not ready because `ace-local-infrastructure` was not ready. The current Kustomization at `main` still has `resources: []` for Harbor runs, so no reviewed Harbor Job has been queued.
+- Tracked local deployment state records bundle `0.20.6` active, `0.18.4` stable, and `337a1d509f04094c409711ea85a4ace2712f87ab` as its source. Preserve existing PVCs, benchmark evidence, Nix state, and cluster state while recovering reconciliation.
 
-## Work plan
+The cluster and provider observations are snapshots, not claims about their later state. Recheck them at execution time before making changes.
 
-### BENCH-01 — Establish one trustworthy candidate checkout
+## Remaining work and dependency order
 
-- Use one clean Linux checkout/worktree based on the current `origin/main`; preserve the dirty historical checkout and all unclassified legacy worktrees.
-- Reconcile the candidate PR heads against current `main`; identify the exact tested source SHA and retain the current exact-head CI results.
-- Do not repeat local install/uninstall or rebuild an artifact that already matches the selected source SHA and digest.
+The smallest useful plan is five slices. Slices R1 and R2 can proceed independently. R3 depends on both. R4 depends on R3 and a viable existing subscription quota. R5 follows only a passing R4 smoke.
 
-**Acceptance:** clean source identity, locked dependencies available once, active local services identified, and no unrelated changes included in the benchmark input.
+| Slice | Depends on | Work and acceptance | Forecast |
+|---|---|---|---:|
+| R1 — Restore local GitOps health | None | Diagnose controller and dependency failures, then reconcile the existing cluster to the current `main` source. All required Flux Kustomizations and dependencies become Ready; source revision reaches the current Git commit; core Runner prerequisites and OpenBao-backed pull Secret are verified. Preserve PVCs and release history. | 0 LOC unless a root-cause code/config repair is demonstrated; any such repair gets a focused PR. |
+| R2 — Complete Runner registry attestation | None | Add step-scoped GHCR login to `.github/workflows/ace-harbor-runner-publish.yml`, using the existing `GITHUB_TOKEN` with job-scoped `packages: write`. Extend `test/harbor-gitops.contracts.test.mjs` so it fails unless login precedes registry attestation. Publish from merged `main`, then verify exact digest, source/input manifest, SBOM, and registry provenance. No persistent credential or secret enters Git, task pods, or retained logs. | 15–35 workflow LOC + 10–25 test LOC. |
+| R3 — Queue one reviewed GitOps smoke run | R1, R2 | In one ordinary PR, promote the verified immutable Runner digest and add a unique run manifest plus its task input ConfigMap under `infra/k8s/harbor-sandbox/runs/`, following `runs/README.md` and `run-helmrelease.yaml.example`. Pin source commit and task-manifest SHA-256; use synthetic/public fixture data; keep OAuth, OpenBao, registry and Kubernetes credentials out of Git and task pods. Require a retained output PVC. Merge and wait for Flux to reconcile that exact commit. | 25–100 manifest/documentation LOC; no new runtime. |
+| R4 — Complete OpenSpec 3.2/3.4 with one controlled live trial | R3; verify current provider quota before the call | On the exact reconciled run, verify Runner and task Pod UIDs and runtime `imageID`s against the reviewed digests; task Pod has workspace-only mounts, no credentials or service-account token, and no outbound network. Exercise a Hermes terminal command through the trusted broker, native CBM discovery, and the existing Bifröst native Responses route. Verify actual final-send admission and `store:false`, task reward/output, Lease release, and redacted retained evidence. If Bifröst returns 429 or another pre-response failure, stop without retry and leave the corresponding acceptance unchecked. | No planned code; evidence only unless a deterministic defect is found. |
+| R5 — Run and report the paired CBM benchmark | R4 PASS; quota and budget available | Run the frozen upstream CBM v0.12.1 D1–D5 cohort of 15 matched pairs on the same recorded source/runtime identities. Retain raw results, command, run IDs, source/input SHA-256, Runner/task image digests, Flux revision, task outcomes, and token fields. Report accepted-task quality first, then input/output/cached tokens without double counting; report unknown cost as unknown. Do not claim the 5× hypothesis unless data supports it. | No planned code; benchmark/evidence only unless a defect is found. |
 
-### BENCH-02 — Execute the live paired benchmark
+## Executable sequence and gates
 
-- First run `pnpm run e2e:local -- --mode benchmark` on the selected clean source to record its current **offline/preflight** verdict. If no authorized Flux-reconciled live Runner is installed, record BENCH-02 live as BLOCKED rather than launching a feature-branch/manual local Runner. After CD-01 through CD-03, pass the installed reviewed Runner as an absolute `ACE_E2E_LIVE_RUNNER`; do not call the grader-only `--benchmark-results` path a live run.
-- Run the frozen upstream CBM v0.12.1 D1–D5 cohort with 15 matched pairs. Keep model/provider/reasoning identity and trial order matched; run pairs serially where required by the fixture.
-- Preserve raw Harbor results, receipt, run logs, task verification, exact source SHA, Runner/task image digests, Bifröst send evidence and total token usage. Keep provider/auth data out of retained artifacts.
-- On failure, identify the failing boundary, add a deterministic regression in the owning existing test, apply the smallest fix, run affected checks, commit and open/update a PR, then rerun the benchmark on the exact new SHA.
-- Report accepted-task quality first, then input/output/cached tokens without double counting. Keep judge and infrastructure costs separate and report unknown costs as unknown. Do not claim 5× savings unless the retained paired results support it.
+### R1 — Diagnose before repairing the cluster
 
-**Acceptance:** all required live evidence checks pass for the same source SHA and all frozen pairs complete, or the report names the exact blocker and records the partial trial without relabeling it PASS.
+1. Recheck `systemctl status ace-local-k3s.service`, node conditions, pod restarts, recent Kubernetes events, and `kubectl describe`/logs for `source-controller`, `external-secrets`, and the Kustomization dependency `ace-local-infrastructure`.
+2. Identify the first failing dependency and its concrete reason. Check source fetch freshness, host service state, storage pressure, and network/DNS only where the observed error points. Do not mask the error by applying manifests imperatively.
+3. Make the smallest repair through the existing Nix host configuration or merged Git source as appropriate. Do not reset k3s, delete resources, uninstall Helm releases, rotate OpenBao seal state, or remove PVCs as a speculative recovery step.
+4. Verify the Flux Git source reports current `main`, root and infrastructure Kustomizations are Ready, then secrets/apps/Harbor-run queue dependencies become Ready. Verify Bifröst and OpenBao-backed ESO resources before queueing work.
 
-### CD-01 — Publish the Harbor Runner as an immutable artifact
+**Stop condition:** if recovery would require deleting stateful data, replacing the k3s data directory, changing OpenBao recovery/seal configuration, or crossing an unapproved trust boundary, stop before that action and record the precise choice needed.
 
-- Extend the existing pinned Nix/BuildKit Runner build so the exact Harbor, Hermes, CBM and adapter inputs used by the local candidate are built in CI.
-- Publish the Runner OCI image to GHCR only from merged `main` source. PR CI may build and inspect it but must not publish or mutate the local cluster.
-- Emit immutable digest, source commit, build provenance and SBOM. Keep this experimental benchmark artifact separate from the production ACE deployment bundle so it does not become a required ACE runtime image.
-- Configure k3s image-pull access through the existing OpenBao/External Secrets boundary; never put registry credentials in Git or task-pod environment.
+### R2 — Repair and verify publisher attestation
 
-**Acceptance:** a merged source SHA produces one verifiable GHCR digest; PR workflows cannot publish it; the local cluster can pull the exact digest using the declared secret path.
+1. Add `docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550` (the repository's existing v4.8.0 pin) before the attestation step. Use `github.actor` and `${{ secrets.GITHUB_TOKEN }}`; keep the existing job-scoped `packages: write` permission. Scope Docker configuration to the runner job and do not persist or upload it.
+2. Extend `test/harbor-gitops.contracts.test.mjs` with a RED assertion that the GHCR login is present before `actions/attest-build-provenance` runs and that no pull-request trigger or long-lived package secret was introduced. Run `pnpm exec node --test test/harbor-gitops.contracts.test.mjs`, then make it GREEN.
+3. Run applicable workflow lint/security and focused Harbor contract checks, then submit an ordinary Ready-for-review PR with `Deployment impact: none` and `Major version: unchanged`. Do not deploy from the PR.
+4. After merge, inspect the exact main-only publisher run. Verify its image manifest digest equals the emitted `runner-image-inputs.json` digest; verify the retained SPDX SBOM and registry provenance for that digest. Verify GHCR pull access through the existing OpenBao/External Secrets path before promoting it.
 
-### CD-02 — Make Flux the only local deployment path
+**Acceptance:** the exact merged-source artifact is retrievable by digest, has its matching input/source identity, SBOM and verified provenance, and can be pulled by the trusted Runner. A green build or an image push without attestation is insufficient.
 
-- Add a separate, opt-in Harbor benchmark GitOps target in the existing local Flux tree, reusing the pinned upstream app-template/Helm job approach. Keep it outside the ACE production release-bundle required workloads.
-- Promote the Runner digest through an ordinary checked PR after its source merge. Flux must reconcile the merged digest; no `ctr images import`, `kubectl run`, or imperative Helm install is part of the local runbook.
-- Represent each benchmark invocation with a unique run identity and pinned task manifest so Flux creates a new finite Job for that run without replacing prior evidence.
-- Keep the Runner, task pods, workspace, Bifröst route and result PVCs within the accepted namespace and network policy boundaries. Grant only the Runner the API access its trusted broker requires; task pods receive workspace files, not OAuth, OpenBao or Kubernetes credentials.
-- Make the Helm Job deadline longer than the benchmark runner's current three-hour bound, set serial execution for paired trials, and remove artificial namespace constraints such as a two-pod quota. Derive CPU/memory/PVC quota values from measured node allocatable capacity and the actual Runner/task needs; retain enough capacity for cluster services and one full paired run.
-- Preserve result PVCs across Job/Helm cleanup. Define explicit retention separately; do not make a benchmark rerun silently delete prior artifacts.
+### R3 — Queue a single reviewed run
 
-**Acceptance:** Flux reports the expected source revision and digest; Harbor Job and pod imageIDs match the promoted immutable artifacts; the full Job completes under its deadline; output PVCs remain Bound after uninstall/reconcile.
+1. Generate a unique `RUN_ID`, `SOURCE_COMMIT`, `TASK_MANIFEST_SHA256`, and `RUNNER_IMAGE_DIGEST`. Include a run-specific input ConfigMap and HelmRelease in the same PR; use the repository's existing template and unique names for release, Job, ConfigMap, and PVC.
+2. Keep the queue empty until review and merge. Do not run `ctr import`, imperative Helm, `kubectl run`, or a feature-branch Runner against the owner cluster.
+3. Wait for Flux to report the merged source revision and Ready HelmRelease. Compare the created Job's annotations, Pod UIDs and `status.containerStatuses[].imageID` to the reviewed inputs. Confirm the output PVC remains Bound after the Job completes and that the input/output digests are retained with the evidence.
 
-### CD-03 — Verify GitOps end to end and retire the manual path
+### R4/R5 — Execute only against the exact deployed artifact
 
-- Test workflow selection, image publication gating, digest promotion, Helm rendering, Flux Kustomize rendering, namespace resources, RBAC, network policy and PVC retention with the narrow existing checks.
-- After merge and digest promotion, verify Flux reconciliation and Runner readiness in local k3s, then run one small live Harbor smoke before the full paired benchmark.
-- Update the Harbor operations runbook and release-target contract with the new ownership boundary and recovery steps. Remove the manual import instructions only after the Flux path passes.
-- After confirming Flux uses the published digest, remove only the unused image import and temporary routing Secret created by the interrupted manual attempt. Preserve all PVCs, existing benchmark results, Nix state and k3s data.
+1. Before model egress, confirm the cluster, GitOps source SHA, bundle, Runner digest, task manifest digest, and task image digest. Confirm the provider's current quota is viable; the earlier HTTP 429 does not prove current availability.
+2. Run one owner-authorized smoke using the existing Hermes subscription OAuth and Bifröst route. Do not add an API key, alternate endpoint, Chat Completions fallback, or automatic quota retry. If the run returns 429, preserve the redacted failure evidence and stop provider attempts.
+3. For task 3.2, require observed Runner/task identities and digests, the task security spec, and a successful actual trusted-broker terminal call. For task 3.4, additionally require a successful Hermes answer, native CBM operation/result, verified final Responses egress/admission and `store:false`, Lease cleanup, and a successful task result.
+4. Only after the smoke passes, run the 15 matched benchmark pairs. Grade retained results with `pnpm run e2e:local -- --mode benchmark --benchmark-results <collector-directory>`; `--benchmark-results` grades existing output and is not itself a live run. Preserve pair ordering and model/provider/reasoning identity.
+5. Update OpenSpec tasks 3.2 and 3.4 only with exact evidence from the source/configuration that ran. Update the Harbor runbook with actual recovery and cleanup commands. Keep historical 429 evidence and new results distinct; never overwrite or relabel prior evidence.
 
-**Acceptance:** a fresh run can be reproduced from merged Git state and immutable artifact digests; Flux, not host shell history, explains every active Harbor Kubernetes object.
+## Evidence required for each accepted stage
 
-## Verification commands and evidence
+For every command or live run retain the exact source SHA, PR/head and CI run ID where applicable, command, Flux revision, deployment bundle, Runner/task digest and runtime image IDs, Harbor Job/PVC identifiers, task result, redacted final-send proof, Lease release, raw artifact paths and checksums, and token fields. Record `NOT_RUN`, `BLOCKED`, or `FAILED` honestly. Mocks, Helm rendering, a successful image build, and a provider receipt alone do not satisfy agent-E2E or benchmark acceptance.
 
-- For source changes: `pnpm run test:affected`, relevant Helm/Flux render checks, workflow lint/security checks, and `pnpm run verify:pr` where the change scope requires it. Do not run full suites after each fix.
-- For the live evaluation: `pnpm run e2e:local -- --mode benchmark` with the selected absolute runner (or the equivalent configured `ACE_E2E_LIVE_RUNNER`), then retain and independently grade the resulting collector directory.
-- Record command, source SHA, PR/head SHA, workflow run IDs, image digests, Flux source revision, Harbor Job UID, task/verifier outcomes, raw-result paths and checksums, and exact token fields. State which stages were not run.
-- Required evidence stages remain separate: build/adapter checks do not imply real-provider, agent-E2E or benchmark acceptance.
+## Scope and delivery constraints
 
-## Delivery order and constraints
-
-1. Commit this plan on its feature branch and open an ordinary Ready-for-review PR to `main`.
-2. Resume BENCH-01 and the **offline/preflight** portion of BENCH-02 immediately; the command may legitimately report BLOCKED. Start **live** BENCH-02 only after a merged-source, digest-pinned Runner is published and reconciled through Flux (CD-01 through CD-03), followed by an authorized one-task smoke. No feature-branch or manual deployment shortcut.
-3. Implement CD-01 through CD-03 in focused reviewable PRs, respecting the existing open PRs and their exact-head checks. Do not merge any PR or deploy feature-branch manifests as part of this plan.
-4. Preserve all unrelated files, existing PVC data and legacy worktree state. Do not introduce Docker/Podman or another model endpoint.
+- R1 and R2 are independent; R3 must wait for both. R4 requires a merged and Flux-reconciled run. R5 requires R4 PASS.
+- Fix failures in focused ordinary PRs and retest the exact changed head. No automatic merge.
+- Preserve existing local data and all PVCs. No KMS, new model route, direct task-pod credentials, or imperative production-style deployment path is added.
+- Code fixes require separate BUILD, ARCH, SEC, and PLAN reviews. Provider egress, live task acceptance, and the benchmark remain distinct gates.
