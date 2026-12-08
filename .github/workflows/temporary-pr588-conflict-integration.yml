@@ -14,17 +14,17 @@ jobs:
         with:
           persist-credentials: true
           fetch-depth: 0
-          ref: 011109f59e9383b9e389a04e68e3de5a81409635
+          ref: 2c46421d25f2edd4e4f83b4c2aed8358bcd5a521
       - name: Three-way merge exact Harbor head with latest main into test-only branch
         run: |
           set -euo pipefail
           git config user.name "Temporary Harbor integration CI"
           git config user.email "noreply@example.invalid"
-          test "$(git rev-parse HEAD)" = "011109f59e9383b9e389a04e68e3de5a81409635"
+          test "$(git rev-parse HEAD)" = "2c46421d25f2edd4e4f83b4c2aed8358bcd5a521"
           git fetch origin 05e5008c7709caea896edfbce0b5587f2644e34c
           git merge -X ours --no-ff --no-edit 05e5008c7709caea896edfbce0b5587f2644e34c
           test -z "$(git ls-files -u)"
-          test "$(git rev-parse HEAD^1)" = "011109f59e9383b9e389a04e68e3de5a81409635"
+          test "$(git rev-parse HEAD^1)" = "2c46421d25f2edd4e4f83b4c2aed8358bcd5a521"
           test "$(git rev-parse HEAD^2)" = "05e5008c7709caea896edfbce0b5587f2644e34c"
           python3 -m py_compile scripts/activate_harbor_native_cbm.py scripts/harbor_hermes_codex_oauth.py integrations/hermes/harbor_task_terminal/transport.py
           node --test test/gateway-only-audit.test.mjs
