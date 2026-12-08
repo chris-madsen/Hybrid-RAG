@@ -151,6 +151,9 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
     const task = read(`${path}/task/task.toml`);
     assert.match(task, /^network_mode = "public"$/mu);
+    assert.match(task, /^cpus = 1$/mu, "the Harbor task must request bounded CPU");
+    assert.match(task, /^memory_mb = 2048$/mu, "the Harbor task must request bounded memory");
+    assert.match(task, /^storage_mb = 1024$/mu, "the Harbor task must request bounded ephemeral storage");
     assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
     const verifier = read(path + "/task/tests/test.sh");
     assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));

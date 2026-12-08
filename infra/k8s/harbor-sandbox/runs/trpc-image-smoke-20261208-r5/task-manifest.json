@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-kubernetes-private-cbm-task-image-smoke",
+  "taskId": "ace/harbor-trpc-image-pull-smoke",
+  "source": {
+    "repository": "https://github.com/trpc/trpc.git",
+    "revision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "tree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
+  },
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:7f7597dc75398a9b63986cc0b2a08c6dfff715994061ca355b06603e2542301e",
+  "taskArchiveSha256": "1f4283c6e38417bf5a665e34fd83a3124a2fbd7c2a56c7ad75945772fe2fab66"
+}
