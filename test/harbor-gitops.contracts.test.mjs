@@ -65,5 +65,8 @@ test('Runner publication is main-only, digest-preserving and attested', () => {
   assert.ok(workflow.includes('attest-build-provenance'));
   assert.ok(workflow.toLowerCase().includes('sbom'));
   assert.ok(workflow.includes('scripts/build-harbor-runner-image.sh'));
+  const bootstrapStep = workflow.slice(workflow.indexOf('- name: Bootstrap pinned Nix'), workflow.indexOf('- name: Fetch exact Harbor and Hermes source'));
+  assert.ok(bootstrapStep.includes('echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"'));
+  assert.ok(workflow.includes('nix develop .#harbor-kubernetes'));
   assert.ok(workflow.includes('steps.publish.outputs.digest'));
 });
