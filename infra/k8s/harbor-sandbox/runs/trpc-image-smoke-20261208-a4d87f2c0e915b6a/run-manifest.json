@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-kubernetes-private-cbm-task-image-smoke",
+  "runId": "trpc-image-smoke-20261208-a4d87f2c0e915b6a",
+  "retryOf": "trpc-image-smoke-20261208-f3c0f1b6a82d479e",
+  "retryReason": "The f3c0f1b6a82d479e ConfigMap placed task.tar under data instead of binaryData, so Kubernetes mounted base64 text and tar could not read it. This retry uses binaryData and a regression assertion.",
+  "queueBaseCommit": "da93bf73f205fbcc7eb34d05b5bb2d1f78e577cb",
+  "sourceCommit": "dc668b8253cfc241fb935ffc2464cf37f8d367bb",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2856b8c6fc42c498015643152428ef5f54542ca4c898d71c7208ce7a7408446e",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df041dd424034bef570147dd47908b60c3cc1d9a0e157ea2b749fae583818bd3",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "85fa1474724478d22c8f53eeb3cab35bbdf2c8672c4702c4cc3994521bd11cfd",
+  "jobConfigSha256": "dea10ec31fd99af57938d2e153a0ffea063449d57fbdcd6a395e7f4741b78896",
+  "taskNamespace": "ace-harbor-trpc-a4d87f2c0e915b6a",
+  "taskPath": "/work/tasks/ace-harbor-trpc-image-smoke",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "purposeLimit": "infrastructure-smoke-only-not-token-savings-evidence",
+  "outputClaim": "ace-harbor-output-a4d87f2c0e915b6a"
+}
