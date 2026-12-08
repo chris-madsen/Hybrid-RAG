@@ -1,0 +1,77 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ace-harbor-run-harbor-trpc-image-smoke-r8-20261209
+  namespace: ace-harbor-trusted
+  labels:
+    ace.local/benchmark-run: trpc-image-smoke-20261209-r8
+  annotations:
+    ace.local/source-commit: 3b698b527dd33abccf52bf67d2c69be027b02d1f
+    ace.local/task-manifest-sha256: 1d423a2553ab913b4ed406b8d6d9871713ec598b0de8da437255d27b4f11fdc1
+spec:
+  interval: 1m
+  releaseName: ace-harbor-run-harbor-trpc-image-smoke-r8-20261209
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: flux-system
+  valuesFrom:
+    - kind: ConfigMap
+      name: ace-harbor-runner-values
+      valuesKey: runner-values.yaml
+  values:
+    controllers:
+      runner:
+        forceRename: ace-harbor-run-harbor-trpc-image-smoke-r8-20261209
+        containers:
+          main:
+            image:
+              digest: sha256:19de4224071d450c3aa3a45abf1c6772067becbc1a773a93041489e695715e47
+            command: ["/bin/bash", "-ec"]
+            args:
+              - |
+                tar -xf /input/task.tar -C /work
+                harbor_status=0
+                /opt/harbor/bin/harbor run --config /input/job.json || harbor_status=$?
+                while IFS= read -r oracle_log; do
+                  printf 'Oracle output from %s:\n' "$oracle_log"
+                  cat "$oracle_log"
+                done < <(find /output/jobs -type f -path '*/agent/oracle.txt' -print | sort)
+                if [[ "$harbor_status" != 0 ]]; then
+                  exit "$harbor_status"
+                fi
+                python3 - /input/job.json /input/run-manifest.json <<'PY'
+                import json
+                import sys
+                from pathlib import Path
+
+                job = json.loads(Path(sys.argv[1]).read_text())
+                manifest = json.loads(Path(sys.argv[2]).read_text())
+                tasks, agents, attempts = job.get("tasks"), job.get("agents"), job.get("n_attempts")
+                if (not isinstance(tasks, list) or not tasks or not isinstance(agents, list)
+                        or not agents or type(attempts) is not int or attempts < 1):
+                    raise SystemExit("Harbor run has invalid task/agent/attempt counts")
+                purpose = manifest.get("purpose")
+                if not isinstance(purpose, str) or not purpose:
+                    raise SystemExit("Harbor run has no explicit purpose")
+                results = list((Path(job["jobs_dir"]) / job["job_name"]).glob("*/result.json"))
+                if len(results) != len(tasks) * len(agents) * attempts:
+                    raise SystemExit("Harbor run has missing or duplicate task results")
+                for path in results:
+                    data = json.loads(path.read_text())
+                    if "exception_info" not in data or data["exception_info"] is not None:
+                        raise SystemExit("Harbor task recorded an exception or an incomplete result")
+                    if purpose == "harbor-kubernetes-private-cbm-task-image-smoke":
+                        verifier = data.get("verifier_result") or {}
+                        rewards = verifier.get("rewards") or {}
+                        reward = rewards.get("reward")
+                        if type(reward) not in (int, float) or reward != 1.0:
+                            raise SystemExit("Harbor smoke task reward is not 1.0")
+                print("PASS: Harbor run has the expected exception-free task results")
+                PY
+    persistence:
+      input:
+        name: ace-harbor-input-harbor-trpc-image-smoke-r8-20261209
+      output:
+        forceRename: ace-harbor-output-5cf821556ce5e52f
+        retain: true
