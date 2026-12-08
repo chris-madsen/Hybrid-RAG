@@ -18,10 +18,10 @@
 
 - [x] 3.1 Separate trusted Runner namespace policy from task namespace policy; tasks receive workspace-only mounts, no credentials/token, and deny-all egress.
 - [ ] 3.2 Extend Harbor Kubernetes acceptance to observe Runner/task Pod UIDs and digests, inspect task mounts/env/service account/network, and prove command execution through the trusted broker.
-  - Current trial verified the task Pod identity and credential-free spec, but the quota response prevented observing a Hermes terminal call through the trusted broker.
+  - Do not close this from the historical trial alone. At planning snapshot `main` is `833383b755aaf25174b02f09391901930dd170b5`; local Flux last applied `337a1d509f04094c409711ea85a4ace2712f87ab`, required Kustomizations were not Ready, and the Harbor run queue was empty. First restore Flux and publish/verify the exact Runner artifact, then prove a successful real terminal call through the trusted broker. See [remaining acceptance plan](../../../docs/plans/2026-12-08-harbor-runner-gitops-benchmark.md).
 - [x] 3.3 Add deterministic positive/negative integration fixtures for OpenBao outage, stale CAS, competing Lease, lease loss, malformed auth, broker cancellation and cleanup.
 - [ ] 3.4 Run an owner-authorized live Harbor trial on the exact active version; verify native Responses/Bifrost final egress and preserve only redacted evidence.
-  - At source b2e91dc99ac4482e1a5e6218ce91f6a51993913e, the trusted Runner acquired and released the OpenBao refresh Lease, loaded the OAuth record, and reached the pinned Bifrost Codex route. The provider returned HTTP 429 quota exhausted before Hermes produced a response or invoked terminal. No retry was made. Native CBM and successful task completion remain unverified.
+  - Historical trial at `b2e91dc99ac4482e1a5e6218ce91f6a51993913e`: Runner acquired/released the OpenBao refresh Lease, loaded OAuth and reached the pinned Bifrost Codex route, then received HTTP 429 before a response, terminal call or native CBM invocation. No retry was made. Current quota availability is unknown; require a fresh exact-digest Flux run and successful terminal, native CBM, final-send admission, `store:false`, cleanup and task-result evidence. See [remaining acceptance plan](../../../docs/plans/2026-12-08-harbor-runner-gitops-benchmark.md).
 
 ## Phase 4 - Authority and documentation
 
