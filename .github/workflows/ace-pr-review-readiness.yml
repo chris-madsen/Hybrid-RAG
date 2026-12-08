@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   reviewable-pr:
+    # Editing a merged PR changes metadata, not a reviewable source tree.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.state == 'open' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
