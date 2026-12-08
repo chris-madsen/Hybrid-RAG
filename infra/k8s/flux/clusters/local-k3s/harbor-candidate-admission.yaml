@@ -1,6 +1,6 @@
 # Native Kubernetes admission; scoped to explicitly labeled candidate namespaces.
-# The pinned provider's 409 recovery and stop delete by name. Do not let it
-# delete unrelated pods, even inside its dedicated namespace.
+# The pinned Harbor provider maps storage_mb to an ephemeral-storage request.
+# LimitRange supplies and caps the storage limit; CEL checks the upstream-supported fields.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -35,24 +35,36 @@ spec:
         object.spec.serviceAccountName == 'ace-harbor-task' &&
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.hostPID) || !object.spec.hostPID) &&
-        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
-        has(object.spec.automountServiceAccountToken) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC))
+      message: Candidate tasks require the run namespace label, task service account, and no host namespaces.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
         has(object.spec.imagePullSecrets) &&
         size(object.spec.imagePullSecrets) == 1 &&
-        object.spec.imagePullSecrets[0].name == 'ace-harbor-pull' &&
-        size(object.spec.containers) == 1 &&
+        object.spec.imagePullSecrets[0].name == 'ace-harbor-pull')
+      message: Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        (size(object.spec.containers) == 1 &&
         (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
-        (!has(object.spec.volumes) || size(object.spec.volumes) == 0) &&
+        (!has(object.spec.volumes) || size(object.spec.volumes) == 0))
+      message: Candidate tasks require one container with no init containers or volumes.
+    - expression: >-
+        request.operation != 'CREATE' ||
         object.spec.containers.all(c,
           c.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
-          (c.imagePullPolicy == 'Never' || c.imagePullPolicy == 'IfNotPresent') &&
+          (c.imagePullPolicy == 'Never' || c.imagePullPolicy == 'IfNotPresent'))
+      message: Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.
+    - expression: >-
+        request.operation != 'CREATE' ||
+        object.spec.containers.all(c,
           has(c.resources) &&
           has(c.resources.limits) &&
           'cpu' in c.resources.limits &&
-          'memory' in c.resources.limits &&
-          'ephemeral-storage' in c.resources.limits))
-      message: Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent, bounded resources, no volumes and no API token.
+          'memory' in c.resources.limits)
+      message: Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

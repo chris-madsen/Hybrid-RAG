@@ -105,14 +105,22 @@ expected_candidate_match="request.userInfo.username == 'system:serviceaccount:ac
 admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
   --arg expected "$expected_candidate_match" \
   --arg delete_message 'Harbor may delete only pods labeled for its own run namespace.' \
-  --arg create_message 'Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent, bounded resources, no volumes and no API token.' \
+  --arg identity_message 'Candidate tasks require the run namespace label, task service account, and no host namespaces.' \
+  --arg token_message 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.' \
+  --arg shape_message 'Candidate tasks require one container with no init containers or volumes.' \
+  --arg image_message 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.' \
+  --arg resources_message 'Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.' \
   '.spec.failurePolicy == "Fail" and
    .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
    (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
      (.operations | index("CREATE")) != null and (.operations | index("DELETE")) != null)) and
    (.spec.matchConditions | any(.name == "harbor-controller" and .expression == $expected)) and
    (.spec.validations | any(.message == $delete_message and (.expression | contains("oldObject.metadata.labels")))) and
-   (.spec.validations | any(.message == $create_message and (.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC"))))' >/dev/null \
+   (.spec.validations | any(.message == $identity_message and (.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC")))) and
+   (.spec.validations | any(.message == $token_message and (.expression | contains("automountServiceAccountToken") and contains("imagePullSecrets")))) and
+   (.spec.validations | any(.message == $shape_message and (.expression | contains("initContainers") and contains("volumes")))) and
+   (.spec.validations | any(.message == $image_message and (.expression | contains("sha256") and contains("imagePullPolicy")))) and
+   (.spec.validations | any(.message == $resources_message and (.expression | contains("cpu") and contains("memory") and (contains("ephemeral-storage") | not))))' >/dev/null \
   || { printf '%s\n' 'Harbor candidate admission policy is stale or does not bind the trusted controller identity; reconcile the reviewed policy first.' >&2; exit 1; }
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods -o json | jq -e \
   '.spec.policyName == "ace-harbor-candidate-pods" and .spec.validationActions == ["Deny"]' >/dev/null \
@@ -150,7 +158,7 @@ if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unown
   printf '%s\n' 'Unsafe controller pod creation was admitted.' >&2
   exit 1
 fi
-grep -Fq 'Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent' "$output/create-policy-check.log"
+grep -Fq 'Candidate tasks require the run namespace label' "$output/create-policy-check.log"
 # Materialize a new synthetic task; do not modify any frozen benchmark.
 cp -R -- "$root/test/fixtures/harbor-kubernetes" "$output/task"
 cat > "$output/task/task.toml" <<EOF
