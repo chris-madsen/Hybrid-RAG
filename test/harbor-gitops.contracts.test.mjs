@@ -24,7 +24,9 @@ test('Flux watches a Git-backed run queue without creating an idle Harbor Job', 
   assert.ok(flux.includes('name: ace-harbor-benchmark-runs'));
   assert.ok(flux.includes('path: ./infra/k8s/harbor-sandbox'));
   assert.match(flux, /prune: true/u);
-  assert.ok(flux.includes('name: ace-local-secrets'));
+  const harborKustomization = flux.slice(flux.indexOf('name: ace-harbor-benchmark-runs'));
+  assert.ok(harborKustomization.includes('name: ace-local-infrastructure'));
+  assert.ok(!harborKustomization.includes('name: ace-local-secrets'));
 
   const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
   assert.ok(queue.includes('resources: []'));
@@ -65,5 +67,17 @@ test('Runner publication is main-only, digest-preserving and attested', () => {
   assert.ok(workflow.includes('attest-build-provenance'));
   assert.ok(workflow.toLowerCase().includes('sbom'));
   assert.ok(workflow.includes('scripts/build-harbor-runner-image.sh'));
+  assert.ok(workflow.includes('--group \"$(id -gn)\" --addr \"$BUILDKIT_HOST\"'),
+    'the BuildKit Unix socket must be owned by the caller group');
+  const builder = read('scripts/build-harbor-runner-image.sh');
+  assert.ok(builder.includes('! -e "$output" && ! -L "$output"'),
+    'the image builder must reject an existing output directory');
+  assert.ok(builder.includes('mkdir -- "$output"'),
+    'the image builder must create its own new output directory');
+  assert.doesNotMatch(workflow, /mkdir[^\n]*ace-harbor-runner-oci/u,
+    'the publisher must not precreate the image builder output directory');
+  const bootstrapStep = workflow.slice(workflow.indexOf('- name: Bootstrap pinned Nix'), workflow.indexOf('- name: Fetch exact Harbor and Hermes source'));
+  assert.ok(bootstrapStep.includes('echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"'));
+  assert.ok(workflow.includes('nix develop .#harbor-kubernetes'));
   assert.ok(workflow.includes('steps.publish.outputs.digest'));
 });
