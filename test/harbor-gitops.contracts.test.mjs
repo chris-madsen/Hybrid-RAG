@@ -34,6 +34,10 @@ test('Each reviewed GitOps run pins its own image, Helm Job and retained output 
   const root = read('infra/k8s/harbor-sandbox/kustomization.yaml');
   const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
   assert.ok(root.includes('name: ace-harbor-runner-values'));
+  assert.ok(root.includes('  - harbor-ghcr-pull-secret.yaml'));
+  const sharedSecrets = read('infra/k8s/flux/secrets/local-k3s/kustomization.yaml');
+  assert.ok(!sharedSecrets.includes('harbor-ghcr-pull-secret.yaml'),
+    'missing Harbor GHCR credentials must not gate ACE core secrets');
   assert.ok(root.includes('disableNameSuffixHash: true'));
   assert.ok(template.includes('releaseName: ace-harbor-run-${RUN_ID}'));
   assert.ok(template.includes('digest: ${RUNNER_IMAGE_DIGEST}'));
