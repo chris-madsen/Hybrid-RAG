@@ -27,6 +27,17 @@ spec:
           main:
             image:
               digest: ${RUNNER_IMAGE_DIGEST}
+            command: ["/bin/bash", "-ec"]
+            args:
+              - |
+                tar -xf /input/task.tar -C /work
+                harbor_status=0
+                /opt/harbor/bin/harbor run --config /input/job.json || harbor_status=$?
+                while IFS= read -r oracle_log; do
+                  printf 'Oracle output from %s:\n' "$oracle_log"
+                  cat "$oracle_log"
+                done < <(find /output/jobs -type f -path '*/agent/oracle.txt' -print | sort)
+                exit "$harbor_status"
     persistence:
       input:
         name: ace-harbor-input-${RUN_ID}
