@@ -144,16 +144,13 @@ class HermesCodexOAuth(Hermes):
 
     @staticmethod
     def _agent_gateway_environment(gateway_endpoint: str) -> dict[str, str]:
-        """Bind both native main and auxiliary Codex routes to the Gateway."""
-        # The singleton auxiliary credential path does not consult model.base_url;
-        # the pinned Hermes provider-wide override also wins over pooled row URLs.
-        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint,
-                "HERMES_CODEX_BASE_URL": gateway_endpoint}
+        """Pass the sole agent-neutral Gateway endpoint to native Hermes."""
+        return {"ACE_AGENT_GATEWAY_BASE_URL": gateway_endpoint}
 
     def _runtime_environment(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         env = os.environ.copy()
         for name in ("BAO_TOKEN", "VAULT_TOKEN", "ACE_HARBOR_OPENBAO_TOKEN",
-                     "HERMES_AUTH_JSON_PATH", "OPENAI_API_KEY"):
+                     "HERMES_AUTH_JSON_PATH", "OPENAI_API_KEY", "HERMES_CODEX_BASE_URL"):
             env.pop(name, None)
         env.update({
             "HERMES_HOME": "/run/ace/hermes",
@@ -162,6 +159,7 @@ class HermesCodexOAuth(Hermes):
         })
         if extra:
             env.update(extra)
+        env.pop("HERMES_CODEX_BASE_URL", None)
         return env
 
     @classmethod
@@ -393,8 +391,8 @@ if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
         or delegation.get("worktree_isolation") or get_fallback_chain(config)):
     raise RuntimeError("Hermes Gateway profile binding changed")
 profile_env = load_env()
-if profile_env.get("HERMES_CODEX_BASE_URL", expected) != expected:
-    raise RuntimeError("Hermes Gateway profile override changed")
+if "HERMES_CODEX_BASE_URL" in profile_env:
+    raise RuntimeError("Legacy Hermes provider-specific endpoint override is prohibited")
 row_base = "https://chatgpt.com/backend-api/codex"
 mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
 if (mode != "codex_responses" or pool_base != expected
