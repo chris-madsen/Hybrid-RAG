@@ -74,7 +74,7 @@ spec:
                 PY
     persistence:
       input:
-        name: ace-harbor-input-harbor-d1-cbm-live-smoke-r9-20261209
+        name: ace-harbor-input-cbm-d1-live-smoke-r9-20261209
       output:
         forceRename: ace-harbor-output-07d568ed9a09a0f0
         retain: true
