@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-kubernetes-private-cbm-task-image-smoke",
+  "runId": "trpc-image-smoke-20261208-d1f6b8a290c7435e",
+  "retryOf": "trpc-image-smoke-20261208-a4d87f2c0e915b6a",
+  "retryReason": "PR #651 rebuilt the task image with its Git workspace owned by Harbor's root-running task process. This run pins the publisher-attested image digest and uses ConfigMap binaryData for the tar archive.",
+  "queueBaseCommit": "c751690cdb1f6de7113ef2eb4fd7239cae164e8a",
+  "sourceCommit": "c751690cdb1f6de7113ef2eb4fd7239cae164e8a",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2939038be7dc53096c8c14221f75c4bee7fdfc030b2939d1d9e3be5c1b383da6",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:0c0e86bb75c608a453c0eb5116fd9129cb1b24188f9931449943389a83881314",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "fb6b662fc4c4132f6319e751a816f912104461d54ab43d85a311a0b8ef92d112",
+  "jobConfigSha256": "4e37d6e5c1c1bd066a3f8e6c2dd846373a2f6fd5718946ab7c07587f439f99ff",
+  "taskNamespace": "ace-harbor-trpc-d1f6b8a290c7435e",
+  "taskPath": "/work/tasks/ace-harbor-trpc-image-smoke",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "purposeLimit": "infrastructure-smoke-only-not-token-savings-evidence",
+  "outputClaim": "ace-harbor-output-d1f6b8a290c7435e"
+}

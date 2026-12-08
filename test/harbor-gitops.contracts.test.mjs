@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,7 +103,17 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(input.includes('run-manifest.json:'));
     const manifest = read(`${path}/run-manifest.json`);
     const runManifest = JSON.parse(manifest);
+    const taskArchiveBase64 = input.match(/^binaryData:\n  task\.tar: ([A-Za-z0-9+/=]+)$/mu)?.[1];
+    assert.ok(taskArchiveBase64, "task.tar must be stored as ConfigMap binaryData");
+    assert.equal(
+      createHash("sha256").update(Buffer.from(taskArchiveBase64, "base64")).digest("hex"),
+      runManifest.taskArchiveSha256,
+      "the mounted task archive must match its recorded digest",
+    );
     assert.match(runManifest.outputClaim, /^ace-harbor-output-[a-f0-9]{16}$/u);
+    const taskManifestSha = input.match(/^    ace.local\/task-manifest-sha256: ([a-f0-9]{64})$/mu)?.[1];
+    assert.equal(taskManifestSha, runManifest.taskArchiveSha256);
+    assert.ok(release.includes("ace.local/task-manifest-sha256: " + taskManifestSha));
     assert.ok(release.includes("find /output/jobs"));
     assert.ok(release.includes("*/agent/oracle.txt"));
     assert.ok(release.includes('cat "$oracle_log"'));
@@ -113,6 +124,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
     const task = read(`${path}/task/task.toml`);
     assert.match(task, /^network_mode = "public"$/mu);
+    assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
     const taskResources = read(`${path}/task-resources.yaml`);
     assert.ok(taskResources.includes('name: deny-all'));
     assert.ok(taskResources.includes('policyTypes: [Ingress, Egress]'));
