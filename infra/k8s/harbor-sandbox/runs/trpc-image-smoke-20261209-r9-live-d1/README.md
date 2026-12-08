@@ -11,3 +11,6 @@ The first reconciliation from PR #666 did not create a Runner Job: Helm rejected
 The corrected release from PR #667 then created a Runner Job, but its Pod stayed in ContainerCreating because the HelmRelease referenced a different input ConfigMap name than the one the run creates. The container never started, so no model request or CBM operation ran. PR #668 aligns the reference and tests that the release mounts the run's actual ConfigMap.
 
 The upstream question text is preserved verbatim; only a harness-level answer-file path is added for deterministic source-oracle checking. This smoke checks the live Hermes, Bifröst, native CBM and task path; it is not a matched pair or token-savings result. A provider failure is retained and ends this attempt without automatically starting the baseline arm. If it passes, the preregistered native baseline can run separately. Raw task/session/usage evidence remains on the retained PVC for the existing collector.
+
+
+After PR #668 changed the existing HelmRelease, Kubernetes rejected the Job update because its pod template is immutable. No model request or CBM operation ran. PR #669 replaces this provisioning attempt with the fresh R10 run identity and preserves the R9 output claim.
