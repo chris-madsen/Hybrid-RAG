@@ -97,7 +97,8 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(release, /digest: sha256:[a-f0-9]{64}/u);
     assert.match(release, /retain: true/u);
     const input = read(`${path}/input-configmap.yaml`);
-    assert.ok(input.includes('task.tar:'));
+    assert.match(input, /^binaryData:\n  task\.tar: [A-Za-z0-9+/=]+$/mu,
+      "the Harbor task archive must be mounted as binary bytes, not base64 text");
     assert.ok(input.includes('run-manifest.json:'));
     const manifest = read(`${path}/run-manifest.json`);
     const runManifest = JSON.parse(manifest);
