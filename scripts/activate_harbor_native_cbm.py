@@ -78,8 +78,11 @@ def _sha256(data: bytes) -> str:
 
 
 def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str]) -> str:
+    proxy = environment.get("ACE_HARBOR_CBM_CLI_PROXY")
+    command = ([environment.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy,
+                "cli", "--quiet", tool] if proxy else [str(binary), "cli", "--quiet", tool])
     result = subprocess.run(
-        [str(binary), "cli", "--quiet", tool],
+        command,
         input=json.dumps(arguments, separators=(",", ":")),
         text=True,
         encoding="utf-8",
@@ -112,49 +115,66 @@ def _contains_symbol(payload: Any, symbol: str) -> bool:
 
 
 def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
-    try:
-        canonical_root = root.resolve(strict=True)
-        git_environment = os.environ.copy()
-        git_environment["GIT_OPTIONAL_LOCKS"] = "0"
-
-        def inspect_git(arguments: list[str], *, timeout: int) -> str:
+    proxy = os.environ.get("ACE_HARBOR_CBM_CLI_PROXY")
+    if proxy:
+        try:
+            _set_activation_phase("workspace_git_snapshot")
             result = subprocess.run(
-                ["git", "-c", f"safe.directory={canonical_root}", "-C", str(canonical_root), *arguments],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=True,
-                env=git_environment,
+                [os.environ.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy, "snapshot"],
+                capture_output=True, text=True, timeout=30, check=True, env=os.environ,
             )
-            return result.stdout.strip()
+            rows = result.stdout.splitlines()
+            if len(rows) < 2:
+                raise RuntimeError("remote source identity response is incomplete")
+            top, head = rows[0], rows[1]
+            dirty = "\n".join(rows[2:])
+        except (OSError, subprocess.SubprocessError) as error:
+            _set_activation_phase("git_state_unavailable")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+    else:
+        try:
+            canonical_root = root.resolve(strict=True)
+            git_environment = os.environ.copy()
+            git_environment["GIT_OPTIONAL_LOCKS"] = "0"
 
-        _set_activation_phase("git_top_level")
-        top = inspect_git(["rev-parse", "--show-toplevel"], timeout=15)
-        _set_activation_phase("git_head")
-        head = inspect_git(["rev-parse", "HEAD"], timeout=15)
-        _set_activation_phase("git_working_tree_status")
-        dirty = inspect_git(["status", "--porcelain=v1", "--untracked-files=all"], timeout=30) if require_clean else ""
-    except subprocess.CalledProcessError as error:
-        detail = "\n".join(
-            value for value in (error.stderr, error.output)
-            if isinstance(value, str)
-        ).lower()
-        if "detected dubious ownership" in detail:
-            _set_activation_phase("git_safe_directory_denied")
-        elif "not a git repository" in detail:
-            _set_activation_phase("git_not_repository")
-        elif "permission denied" in detail:
-            _set_activation_phase("git_permission_denied")
-        else:
-            _set_activation_phase("git_command_failed")
-        raise RuntimeError("CBM workspace Git identity is unavailable") from error
-    except (OSError, subprocess.SubprocessError) as error:
-        _set_activation_phase("git_state_unavailable")
-        raise RuntimeError("CBM workspace Git identity is unavailable") from error
-    if Path(top).resolve(strict=True) != canonical_root:
+            def inspect_git(arguments: list[str], *, timeout: int) -> str:
+                result = subprocess.run(
+                    ["git", "-c", f"safe.directory={canonical_root}", "-C", str(canonical_root), *arguments],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=True,
+                    env=git_environment,
+                )
+                return result.stdout.strip()
+
+            _set_activation_phase("git_top_level")
+            top = inspect_git(["rev-parse", "--show-toplevel"], timeout=15)
+            _set_activation_phase("git_head")
+            head = inspect_git(["rev-parse", "HEAD"], timeout=15)
+            _set_activation_phase("git_working_tree_status")
+            dirty = inspect_git(["status", "--porcelain=v1", "--untracked-files=all"], timeout=30) if require_clean else ""
+        except subprocess.CalledProcessError as error:
+            detail = "\n".join(
+                value for value in (error.stderr, error.output)
+                if isinstance(value, str)
+            ).lower()
+            if "detected dubious ownership" in detail:
+                _set_activation_phase("git_safe_directory_denied")
+            elif "not a git repository" in detail:
+                _set_activation_phase("git_not_repository")
+            elif "permission denied" in detail:
+                _set_activation_phase("git_permission_denied")
+            else:
+                _set_activation_phase("git_command_failed")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+        except (OSError, subprocess.SubprocessError) as error:
+            _set_activation_phase("git_state_unavailable")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+    if Path(top).resolve(strict=True) != root.resolve(strict=True):
         _set_activation_phase("workspace_git_root_mismatch")
         raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
-    if dirty:
+    if require_clean and dirty:
         changes = dirty.splitlines()
         has_untracked = any(line.startswith("??") for line in changes)
         has_tracked = any(not line.startswith("??") for line in changes)

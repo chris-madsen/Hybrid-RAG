@@ -15,7 +15,7 @@ readonly app_template_chart
 [[ "$app_template_chart" =~ ^oci://ghcr\.io/bjw-s-labs/helm/app-template@sha256:[a-f0-9]{64}$ ]]
 [[ -f "$admin_config_source" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
-[[ "$runner_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+[[ "$runner_image" =~ ^ghcr\.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$ ]]
 command -v helm >/dev/null
 # Keep Helm pointed at the same explicitly selected cluster as kubectl.
 # Reuse the local installer boundary; environment overrides must not
@@ -24,7 +24,13 @@ unset HELM_KUBEAPISERVER HELM_KUBECAFILE HELM_KUBECONTEXT HELM_KUBEINSECURE_SKIP
 unset HELM_KUBETLS_SERVER_NAME HELM_KUBETOKEN HELM_KUBEASUSER HELM_KUBEASGROUPS
 mkdir -- "$output"
 namespace="ace-harbor-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
-readonly namespace
+readonly namespace runner_namespace=ace-harbor-trusted
+run_suffix="$(printf '%s' "$namespace" | sed 's/^ace-harbor-//')"
+readonly run_suffix
+input_name="ace-harbor-input-$run_suffix"
+output_claim="ace-harbor-output-$run_suffix"
+runner_release_installed=0
+input_created=0
 admin() { kubectl --kubeconfig "$admin_config" --request-timeout=30s "$@"; }
 ns_uid=''
 harbor_pid=''
@@ -36,6 +42,13 @@ cleanup() {
   if [[ -n "$harbor_pid" ]]; then
     kill -TERM "$harbor_pid" 2>/dev/null || true
     wait "$harbor_pid" 2>/dev/null || true
+  fi
+  if [[ "$runner_release_installed" == 1 ]]; then
+    helm --kubeconfig "$admin_config" --namespace "$runner_namespace" uninstall harbor-runner --wait --timeout 90s >/dev/null || status=1
+    runner_release_installed=0
+  fi
+  if [[ "$input_created" == 1 ]]; then
+    admin -n "$runner_namespace" delete configmap "$input_name" --ignore-not-found >/dev/null 2>&1 || status=1
   fi
   if [[ -n "$ns_uid" ]]; then
     # UID precondition prevents removal of an unrelated replacement namespace.
@@ -81,38 +94,38 @@ while IFS= read -r node; do
     exit 1
   fi
 done <<< "$nodes"
+admin get namespace "$runner_namespace" -o json | jq -e '.metadata.labels["ace-harbor-sandbox"]=="trusted"' >/dev/null
+admin get clusterrole ace-harbor-tokenreview >/dev/null
+admin get clusterrolebinding ace-harbor-tokenreview >/dev/null
 admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
+admin get validatingadmissionpolicy ace-harbor-trusted-runner >/dev/null
+admin get validatingadmissionpolicybinding ace-harbor-trusted-runner >/dev/null
+expected_candidate_match="request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"
+admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
+  --arg expected "$expected_candidate_match" \
+  --arg delete_message 'Harbor may delete only pods labeled for its own run namespace.' \
+  --arg create_message 'Candidate tasks require one locally preloaded digest-pinned container, bounded resources, no volumes and no API token.' \
+  '.spec.failurePolicy == "Fail" and
+   .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
+   (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
+     (.operations | index("CREATE")) != null and (.operations | index("DELETE")) != null)) and
+   (.spec.matchConditions | any(.name == "harbor-controller" and .expression == $expected)) and
+   (.spec.validations | any(.message == $delete_message and (.expression | contains("oldObject.metadata.labels")))) and
+   (.spec.validations | any(.message == $create_message and (.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC"))))' >/dev/null \
+  || { printf '%s\n' 'Harbor candidate admission policy is stale or does not bind the trusted controller identity; reconcile the reviewed policy first.' >&2; exit 1; }
+admin get validatingadmissionpolicybinding ace-harbor-candidate-pods -o json | jq -e \
+  '.spec.policyName == "ace-harbor-candidate-pods" and .spec.validationActions == ["Deny"]' >/dev/null \
+  || { printf '%s\n' 'Harbor candidate admission binding is not enforcing Deny.' >&2; exit 1; }
 ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
-printf '%s\n' "$namespace $ns_uid" > "$output/namespace-identity.txt"
+printf '%s %s\n' "$namespace" "$ns_uid" > "$output/namespace-identity.txt"
 admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37
 admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml"
-# Only the trusted Runner has a PVC; task pods cannot create or mount it.
-admin -n "$namespace" patch resourcequota ace-harbor-budget --type=merge -p '{"spec":{"hard":{"persistentvolumeclaims":"1"}}}'
-# Kubernetes NetworkPolicy has no portable service selector for an API
-# Service outside the pod network. Permit only the actual API ClusterIP
-# and endpoint addresses/ports, for the trusted Runner label alone.
-admin -n default get service kubernetes -o json > "$credential_directory/api-service.json"
-admin -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o json > "$credential_directory/api-endpoints.json"
-jq -n --slurpfile svc "$credential_directory/api-service.json" --slurpfile eps "$credential_directory/api-endpoints.json" '
-  def peer($ip): {ipBlock:{cidr:($ip + (if ($ip|contains(":")) then "/128" else "/32" end))}};
-  ($svc[0].spec.clusterIP) as $ip |
-  ([ $eps[0].items[] | .endpoints[] | .addresses[] ] | unique) as $endpoints |
-  ([ $eps[0].items[] | .ports[] | select(.protocol=="TCP") | .port ] | unique) as $ports |
-  if ($endpoints|length)==0 or ($ports|length)==0 or $ip=="None" then error("missing API endpoint evidence") else
-    {apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"runner-api-only"},
-     spec:{podSelector:{matchLabels:{"ace-harbor-runner":"true"}},policyTypes:["Egress"],egress:[
-       {to:[peer($ip)],ports:[{protocol:"TCP",port:443}]},
-       {to:[$endpoints[]|peer(.)],ports:[$ports[]|{protocol:"TCP",port:.}]}
-     ]}}
-  end' | admin create -n "$namespace" -f -
-# Use native Kubernetes token issuance and a kubeconfig containing only the
-# namespace-scoped service-account token, server and CA, not admin credentials.
+# The Runner identity is projected in its trusted namespace; tasks receive no API token.
 readonly restricted="$credential_directory/config.json"
 admin config view --raw --flatten --minify -o json | jq --arg ns "$namespace" '
   {apiVersion:"v1",kind:"Config",clusters:[{name:"ace-harbor",cluster:(.clusters[0].cluster|{server, "certificate-authority-data"})}],contexts:[{name:"ace-harbor",context:{cluster:"ace-harbor",user:"controller",namespace:$ns}}],"current-context":"ace-harbor",users:[{name:"controller",user:{}}]}' > "$restricted"
-# Read token from stdin, never as a process argument or in output artifacts.
-admin -n "$namespace" create token ace-harbor-controller --duration=20m \
+admin -n "$runner_namespace" create token ace-harbor-controller --duration=20m \
   | jq -R --slurpfile config "$restricted" '. as $token | $config[0] | .users[0].user.token = $token' > "$credential_directory/scoped.json"
 mv -- "$credential_directory/scoped.json" "$restricted"
 scoped() { kubectl --kubeconfig "$restricted" --context ace-harbor --request-timeout=30s "$@"; }
@@ -165,7 +178,7 @@ EOF
 jq -n --arg task "$output/task" --arg jobs "$output/jobs" --arg namespace "$namespace" '
   {job_name:"kubernetes",jobs_dir:$jobs,tasks:[{path:$task}],agents:[{name:"oracle"}],n_attempts:1,n_concurrent_trials:1,
    environment:{type:"kubernetes",force_build:false,delete:true,cpu_enforcement_policy:"guarantee",memory_enforcement_policy:"guarantee",
-    kwargs:{namespace:$namespace,context:"ace-harbor",image_mode:"prebuilt",image_builder:"none",image_pull_policy:"Never",compose_strategy:"pods",service_account:"ace-harbor-task",automount_service_account_token:false,pod_labels:{"ace-harbor-run":$namespace}}}}' > "$output/kubernetes-job.json"
+    kwargs:{namespace:$namespace,image_mode:"prebuilt",image_builder:"none",image_pull_policy:"Never",compose_strategy:"pods",service_account:"ace-harbor-task",automount_service_account_token:false,pod_labels:{"ace-harbor-run":$namespace}}}}' > "$output/kubernetes-job.json"
 # Harbor and task execution stay inside the Kubernetes Runner Job. The host
 # does not pass container-runtime sockets, kubeconfig or provider credentials.
 # Observe the admitted real Pod independently of Harbor's own result. The
@@ -174,22 +187,28 @@ jq -n --arg task "$output/task" --arg jobs "$output/jobs" --arg namespace "$name
 jq '.tasks[0].path="/work/task" | .jobs_dir="/output/jobs" | del(.environment.kwargs.context)' \
   "$output/kubernetes-job.json" > "$output/runner-job.json"
 tar -C "$output" -cf "$output/task.tar" task
-admin -n "$namespace" create configmap ace-harbor-input --from-file=task.tar="$output/task.tar" --from-file=job.json="$output/runner-job.json"
+admin -n "$runner_namespace" create configmap "$input_name" --from-file=task.tar="$output/task.tar" --from-file=job.json="$output/runner-job.json"
+input_created=1
 # Helm owns the Job/PVC; no local Harbor process is used in this arm.
-helm --kubeconfig "$admin_config" --namespace "$namespace" template harbor-runner "$app_template_chart" \
+helm --kubeconfig "$admin_config" --namespace "$runner_namespace" template harbor-runner "$app_template_chart" \
   -f "$root/infra/k8s/harbor-sandbox/runner-values.yaml" \
-  --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" > "$output/runner-rendered.yaml"
-admin -n "$namespace" create --dry-run=server -f "$output/runner-rendered.yaml" >/dev/null
-helm --kubeconfig "$admin_config" --namespace "$namespace" install harbor-runner "$app_template_chart" \
+  --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" \
+  --set-string "persistence.input.name=$input_name" \
+  --set-string "persistence.output.forceRename=$output_claim" > "$output/runner-rendered.yaml"
+admin -n "$runner_namespace" create --dry-run=server -f "$output/runner-rendered.yaml" >/dev/null
+helm --kubeconfig "$admin_config" --namespace "$runner_namespace" install harbor-runner "$app_template_chart" \
   -f "$root/infra/k8s/harbor-sandbox/runner-values.yaml" \
-  --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" --timeout 5m
-(admin -n "$namespace" wait --for=condition=complete job/ace-harbor-runner --timeout=250s) &
+  --set-string "controllers.runner.containers.main.image.digest=${runner_image##*@}" \
+  --set-string "persistence.input.name=$input_name" \
+  --set-string "persistence.output.forceRename=$output_claim" --timeout 5m
+runner_release_installed=1
+(admin -n "$runner_namespace" wait --for=condition=complete job/ace-harbor-runner --timeout=250s) &
 harbor_pid=$!
 pod_observed=0
 for ((attempt=0; attempt<90; attempt++)); do
   if ! kill -0 "$harbor_pid" 2>/dev/null; then break; fi
   if admin -n "$namespace" get pods -l "ace-harbor-run=$namespace" -o json \
-      | jq -e --arg image "$image" '.items[] | select(.spec.containers[0].image == $image and (.status.containerStatuses[0].imageID // "") != "") | {uid:.metadata.uid, image:.spec.containers[0].image, imageID:.status.containerStatuses[0].imageID,node:.spec.nodeName,resources:.spec.containers[0].resources,serviceAccount:.spec.serviceAccountName,tokenMounted:.spec.automountServiceAccountToken}' > "$output/pod-identity.json"; then
+      | jq -e --arg image "$image" '.items[] | select(.spec.containers[0].image == $image and (.status.containerStatuses[0].imageID // "") != "") | {uid:.metadata.uid,namespace:.metadata.namespace,image:.spec.containers[0].image,imagePullPolicy:.spec.containers[0].imagePullPolicy,imageID:.status.containerStatuses[0].imageID,node:.spec.nodeName,resources:.spec.containers[0].resources,serviceAccount:.spec.serviceAccountName,tokenMounted:.spec.automountServiceAccountToken,hostNetwork:(.spec.hostNetwork // false),volumes:(.spec.volumes // []),volumeMounts:(.spec.containers[0].volumeMounts // []),envNames:([.spec.containers[0].env[]?.name] // [])}' > "$output/pod-identity.json"; then
     pod_observed=1
     break
   fi
@@ -200,31 +219,38 @@ wait "$harbor_pid" || harbor_status=$?
 harbor_pid=''
 # Logs are synthetic here; the actual evidence is independently read from
 # the completed Job's PVC by a credential-free, read-only collector pod.
-admin -n "$namespace" logs job/ace-harbor-runner > "$output/runner.log" || true
+admin -n "$runner_namespace" logs job/ace-harbor-runner > "$output/runner.log" || true
 if [[ "$harbor_status" != 0 ]]; then
   admin -n "$namespace" get pods -o wide >&2
   cat "$output/runner.log" >&2
   exit 1
 fi
-admin -n "$namespace" get pods -l job-name=ace-harbor-runner -o json | jq -e --arg image "$runner_image" '
+admin -n "$runner_namespace" get pods -l job-name=ace-harbor-runner -o json | jq -e --arg image "$runner_image" '
   .items | select(length==1) | .[0] |
   select(.status.phase=="Succeeded" and .spec.containers[0].image==$image and .spec.serviceAccountName=="ace-harbor-controller" and .spec.automountServiceAccountToken==true and (.status.containerStatuses[0].imageID|length)>0) |
   {uid:.metadata.uid,image:.spec.containers[0].image,imageID:.status.containerStatuses[0].imageID,serviceAccount:.spec.serviceAccountName}' > "$output/runner-identity.json"
-admin -n "$namespace" get pvc ace-harbor-output -o json | jq -e '.status.phase=="Bound"' >/dev/null
-jq -n --arg image "$runner_image" '
-  {apiVersion:"v1",kind:"Pod",metadata:{name:"artifact-reader"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,
+admin -n "$runner_namespace" get pvc "$output_claim" -o json | jq -e '.status.phase=="Bound"' >/dev/null
+jq -n --arg image "$runner_image" --arg claim "$output_claim" '
+  {apiVersion:"v1",kind:"Pod",metadata:{name:"artifact-reader",labels:{"ace-harbor-runner":"true"}},spec:{serviceAccountName:"ace-harbor-controller",hostNetwork:true,dnsPolicy:"ClusterFirstWithHostNet",restartPolicy:"Never",automountServiceAccountToken:true,
     securityContext:{runAsNonRoot:true,runAsUser:10001,runAsGroup:10001,fsGroup:10001,seccompProfile:{type:"RuntimeDefault"}},
     containers:[{name:"reader",image:$image,imagePullPolicy:"Never",command:["sleep","120"],securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
       resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}},
       volumeMounts:[{name:"output",mountPath:"/output",readOnly:true}]}],
-    volumes:[{name:"output",persistentVolumeClaim:{claimName:"ace-harbor-output",readOnly:true}}]}}' | admin create -n "$namespace" -f -
-admin -n "$namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
-admin -n "$namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
-admin -n "$namespace" delete pod artifact-reader --wait=true --timeout=60s
+    volumes:[{name:"output",persistentVolumeClaim:{claimName:$claim,readOnly:true}}]}}' | admin create -n "$runner_namespace" -f -
+admin -n "$runner_namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
+admin -n "$runner_namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
+admin -n "$runner_namespace" delete pod artifact-reader --wait=true --timeout=60s
 test "$harbor_status" = 0
 test "$pod_observed" = 1
 # Harbor's pinned Kubernetes adapter requests storage_mb Mi; LimitRange
 # supplies the storage limit. The API canonicalizes 2048Mi to 2Gi.
+jq -e '
+  .serviceAccount == "ace-harbor-task" and .tokenMounted == false and
+  .hostNetwork == false and .imagePullPolicy == "Never" and
+  (.volumes | length == 0) and (.volumeMounts | length == 0) and
+  ([.envNames[] | select(test("(?i)(HERMES_AUTH|BAO_TOKEN|VAULT_TOKEN|OPENAI_API_KEY|KUBECONFIG|ACE_HARBOR_TASK_SOCKET)"))] | length == 0)
+' "$output/pod-identity.json" >/dev/null
+admin -n "$namespace" get networkpolicy deny-all -o json | jq -e '.spec.policyTypes | sort == ["Egress","Ingress"]' >/dev/null
 jq -e '.resources.requests["ephemeral-storage"] == "2Gi" and .resources.limits["ephemeral-storage"] == "2Gi"' \
   "$output/pod-identity.json" >/dev/null
 python3 - "$output/jobs" <<'PY'
@@ -247,6 +273,7 @@ print("PASS: real Harbor Kubernetes Oracle, verifier and exact binary artifact")
 PY
 test "$(admin -n "$namespace" get pods -l "ace-harbor-run=$namespace" -o json | jq '.items | length')" = 0
 # Only the synthetic run's owned namespace is deleted by the EXIT trap.
-helm --kubeconfig "$admin_config" --namespace "$namespace" uninstall harbor-runner --wait --timeout 90s
-admin -n "$namespace" get pvc ace-harbor-output -o json | jq -e '.status.phase=="Bound"' >/dev/null
+helm --kubeconfig "$admin_config" --namespace "$runner_namespace" uninstall harbor-runner --wait --timeout 90s
+runner_release_installed=0
+admin -n "$runner_namespace" get pvc "$output_claim" -o json | jq -e '.status.phase=="Bound"' >/dev/null
 printf '%s\n' 'PASS: Helm Job ran Harbor in k3s; artifact PVC retained across Helm uninstall'

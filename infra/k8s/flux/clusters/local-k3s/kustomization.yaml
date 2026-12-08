@@ -7,3 +7,5 @@ resources:
   - source-controller-memory.yaml
   - kustomizations.yaml
   - apps.yaml
+  - harbor-trusted-runner.yaml
+  - harbor-candidate-admission.yaml

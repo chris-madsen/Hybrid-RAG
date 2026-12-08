@@ -3,6 +3,13 @@ set -euo pipefail
 test "$(cat fixture.txt)" = 'ACE Harbor infrastructure fixture'
 test "$PWD" = /tmp
 test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+test ! -e /tmp/hermes/auth.json
+for name in HERMES_AUTH_JSON_PATH BAO_TOKEN VAULT_TOKEN OPENAI_API_KEY ACE_HARBOR_OPENBAO_TOKEN ACE_HARBOR_TASK_SOCKET; do
+  if [[ -v "$name" ]]; then
+    printf 'Unexpected task credential variable: %s\n' "$name" >&2
+    exit 1
+  fi
+done
 if [[ -n "${KUBERNETES_SERVICE_HOST:-}" ]]; then
   # The API endpoint is reachable from the host, but must be unreachable from
   # the task namespace. This probe sends no application data or credentials.

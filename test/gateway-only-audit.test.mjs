@@ -387,3 +387,50 @@ test('PR audit scope remains bound to its head when the merge base advances afte
     }
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
+
+
+test('native CBM selectors remain inventory-visible with either legacy or advisory enforcement', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-native-cbm-stdio-audit-'));
+  const git = (...args) => {
+    const result = exec('git', args, root);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const proxy = join(root, 'scripts', 'harbor_kubernetes_exec_proxy.py');
+  const regression = join(root, 'test', 'harbor_kubernetes_exec_proxy_test.py');
+  try {
+    git('init', '--quiet');
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, 'test'));
+    const selectors = [
+      'if mode not in {"' + retiredToken + '", "hook", "cli", "snapshot"}:',
+      'if mode == "' + retiredToken + '":',
+      'if mode == "' + retiredToken + '" and input_done.is_set():',
+      'parser.add_argument("mode", choices=("' + retiredToken + '", "hook", "cli", "snapshot"))',
+    ];
+    const checks = [
+      'def test_native_' + retiredToken + '_runs_the_original_binary_in_the_workspace_with_only_cbm_environment(self):',
+      'command = remote_command("' + retiredToken + '", self.environment)',
+      'remote_command("' + retiredToken + '", {**self.environment, **mutation})',
+    ];
+    writeFileSync(proxy, selectors.join('\n') + '\n');
+    writeFileSync(regression, checks.join('\n') + '\n');
+    git('add', '.');
+    const exact = exec(process.execPath, [script], root);
+    assert.equal(exact.status, 0, exact.stdout);
+    for (const [file, original] of [[proxy, selectors], [regression, checks]]) {
+      writeFileSync(file, [...original, 'mode = "extra_' + retiredToken + '_server"'].join('\n') + '\n');
+      const unexpected = exec(process.execPath, [script], root);
+      assert.equal(unexpected.status, JSON.parse(unexpected.stdout).enforcement === 'report-only' ? 0 : 1, unexpected.stdout);
+      assert.ok(JSON.parse(unexpected.stdout).matches.some((x) => x.path ===
+        (file === proxy ? 'scripts/harbor_kubernetes_exec_proxy.py' : 'test/harbor_kubernetes_exec_proxy_test.py')));
+      writeFileSync(file, original.join('\n') + '\n');
+    }
+    writeFileSync(proxy, selectors.map((line) => line.replace('if mode == "' + retiredToken + '":',
+      'if mode == "' + retiredToken + '": # unreviewed alternate')).join('\n') + '\n');
+    const comment = exec(process.execPath, [script], root);
+    assert.equal(comment.status, JSON.parse(comment.stdout).enforcement === 'report-only' ? 0 : 1);
+    assert.ok(JSON.parse(comment.stdout).matches.some((x) => x.path === 'scripts/harbor_kubernetes_exec_proxy.py'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

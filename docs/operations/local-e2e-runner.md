@@ -60,3 +60,20 @@ The baseline arm is ordinary Hermes **without** native CBM; treatment is identic
 The main outcome is **all model input+output tokens, including failed attempts, divided by independently accepted PASS tasks**, compared between arms. It reports accepted counts, the observed ratio, source/file identities and the 5x target. CBM's published [measurement guide](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md) explains the separate full-session versus answering-window metrics; this adaptation uses full-task usage and an accepted-task denominator. Cached-input and reasoning-output subsets are not added a second time. Any quality regression fails. Missing attempts, usage, grading, source bindings, or full provider-acceptance evidence produce BLOCKED rather than a false 5x PASS; below-target savings with accepted evidence produce FAIL. An observed ratio in a BLOCKED report is diagnostic only.
 
 With the approved live launcher, invoke it as `--mode benchmark --result /private/run/benchmark-run-result.json`. It must run the same frozen cohort through existing local Harbor, independently validate task/results, call the existing feedback collector, and write **only** `{"sourceCommit":"<exact current ACE HEAD>","resultDirectory":"/absolute/private/harbor/collected"}` to the result path. The collector inputs remain private. The runner checks source/CBM question hashes again before grading; it does not skip the local OAuth/Bifröst safety checks owned by the approved launcher. No local runner or accepted paired results available means BLOCKED (exit 2), not a green offline benchmark.
+
+## GitOps prerequisite for live Harbor runs
+
+The trusted Harbor Runner is published only from merged main source. The local
+Flux target watches infra/k8s/harbor-sandbox; its run queue is intentionally
+empty until a reviewed request pins a published Runner digest, frozen task
+manifest, unique release/Job name and retained output PVC. The request reaches
+the cluster only after merge and Flux reconciliation. Do not import a feature
+branch image, run an imperative Helm install, or create a Job directly in the
+owner cluster.
+
+The live launcher required by ACE_E2E_LIVE_RUNNER must submit or observe this
+reviewed GitOps run and return the independently collected evidence receipt.
+No live launcher is currently installed, and a rendered chart does not prove a
+GHCR pull or Flux-managed Harbor execution. Follow the post-merge smoke and
+paired-run sequence in the Harbor GitOps benchmark plan before using benchmark
+results as economic evidence.
