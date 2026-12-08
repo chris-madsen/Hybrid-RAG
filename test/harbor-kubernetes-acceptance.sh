@@ -109,7 +109,7 @@ admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
   --arg token_message 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.' \
   --arg shape_message 'Candidate tasks require one container with no init containers or volumes.' \
   --arg image_message 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.' \
-  --arg resources_message 'Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.' \
+  --arg resources_message 'Candidate task containers require CPU, memory, and ephemeral-storage limits.' \
   '.spec.failurePolicy == "Fail" and
    .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
    (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
@@ -120,7 +120,7 @@ admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
    (.spec.validations | any(.message == $token_message and (.expression | contains("automountServiceAccountToken") and contains("imagePullSecrets")))) and
    (.spec.validations | any(.message == $shape_message and (.expression | contains("initContainers") and contains("volumes")))) and
    (.spec.validations | any(.message == $image_message and (.expression | contains("sha256") and contains("imagePullPolicy")))) and
-   (.spec.validations | any(.message == $resources_message and (.expression | contains("cpu") and contains("memory") and (contains("ephemeral-storage") | not))))' >/dev/null \
+   (.spec.validations | any(.message == $resources_message and (.expression | contains("cpu") and contains("memory") and contains("ephemeral-storage"))))' >/dev/null \
   || { printf '%s\n' 'Harbor candidate admission policy is stale or does not bind the trusted controller identity; reconcile the reviewed policy first.' >&2; exit 1; }
 admin get validatingadmissionpolicybinding ace-harbor-candidate-pods -o json | jq -e \
   '.spec.policyName == "ace-harbor-candidate-pods" and .spec.validationActions == ["Deny"]' >/dev/null \

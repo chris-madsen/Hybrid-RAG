@@ -63,8 +63,9 @@ spec:
           has(c.resources) &&
           has(c.resources.limits) &&
           'cpu' in c.resources.limits &&
-          'memory' in c.resources.limits)
-      message: Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.
+          'memory' in c.resources.limits &&
+          'ephemeral-storage' in c.resources.limits)
+      message: Candidate task containers require CPU, memory, and ephemeral-storage limits.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -1,9 +1,7 @@
 # Harbor tRPC task-image pull smoke, retry 6
 
-This Flux-managed, model-free smoke retries R5 with separate candidate admission messages. It retains the strict run label, task service account, token, image digest, container count, no-volume, CPU/memory and image-pull constraints. The candidate namespace LimitRange defaults and caps ephemeral storage at 2Gi, matching the pinned Harbor provider, which sends the configured storage request.
+R6 reached Harbor but failed before task Pod creation. Runner Pod UID 54c64938-4d89-4beb-a9ec-cf3072216443 used the pinned Runner image sha256:19de4224071d450c3aa3a45abf1c6772067becbc1a773a93041489e695715e47. Runner Job UID 11ff3ee1-66d7-4da5-ab05-b9d903be96e5 recorded one exception. Harbor's rejected task Pod was ace-harbor-trpc-image-smoke-5cf2teu-env; Kubernetes returned HTTP 422 (Audit ID c49913f4-372c-4c10-9e2c-f70f405c15db) with the candidate run-identity denial.
 
-This run uses the merged attested Runner and digest-pinned tRPC task image, Harbor public task mode, and a dedicated namespace with Flux-managed deny-all NetworkPolicy. It is not CBM token-savings evidence.
+The standalone run job.json correctly labeled ace-harbor-run with namespace ace-harbor-trpc-smoke-r6-20261208, but the mounted input ConfigMap still contained the run name harbor-trpc-image-smoke-r6-20261208. Harbor reads the ConfigMap copy. R7 rebuilds the embedded job config from the reviewed standalone file and hashes the mounted bytes; the regression contract compares both copies.
 
-Acceptance requires a created task Pod, exact task image ID, applied deny-all policy, Harbor reward, completed Job, and retained Bound PVC. R5's output PVC remains retained.
-
-The Runner also checks the retained Harbor trial result: Kubernetes Job completion requires one exception-free result with verifier reward 1.0, not merely a successful Harbor CLI exit code.
+No task image was pulled, no reward was produced, and no model/provider request or token-savings evidence exists. R6 output PVC ace-harbor-output-0bb0b78956e48ef7 remains Bound (PVC UID b88f4bb1-4684-47c1-b633-1e7b159b4d7f, PV pvc-b88f4bb1-4684-47c1-b633-1e7b159b4d7f). R6 is no longer queued.
