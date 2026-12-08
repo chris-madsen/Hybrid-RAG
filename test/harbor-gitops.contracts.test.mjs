@@ -34,6 +34,17 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(acceptance.includes("'.spec.volumes[0].persistentVolumeClaim.readOnly = false'"));
 });
 
+test('Kubernetes acceptance binds the exact candidate admission denial message', () => {
+  const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
+  const acceptance = read('test/harbor-kubernetes-acceptance.sh');
+  const message = policy.match(/^      message: (Candidate tasks[^\\n]+)$/mu)?.[1];
+  assert.ok(message, 'the candidate create policy must provide an explicit denial message');
+  assert.ok(acceptance.includes(`--arg create_message '${message}'`),
+    'real k3s preflight must validate the current policy message');
+  assert.ok(acceptance.includes("grep -Fq 'Candidate tasks require one digest-pinned container"),
+    'real k3s negative-create check must recognize the updated policy denial');
+});
+
 test('real Harbor/k3s CI runs when its Kubernetes security policies or image builders change', () => {
   const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
   const pushTrigger = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('  schedule:'));

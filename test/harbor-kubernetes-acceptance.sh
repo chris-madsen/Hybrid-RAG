@@ -105,7 +105,7 @@ expected_candidate_match="request.userInfo.username == 'system:serviceaccount:ac
 admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
   --arg expected "$expected_candidate_match" \
   --arg delete_message 'Harbor may delete only pods labeled for its own run namespace.' \
-  --arg create_message 'Candidate tasks require one locally preloaded digest-pinned container, bounded resources, no volumes and no API token.' \
+  --arg create_message 'Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent, bounded resources, no volumes and no API token.' \
   '.spec.failurePolicy == "Fail" and
    .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
    (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
@@ -150,7 +150,7 @@ if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unown
   printf '%s\n' 'Unsafe controller pod creation was admitted.' >&2
   exit 1
 fi
-grep -Fq 'Candidate tasks require one locally preloaded digest-pinned container' "$output/create-policy-check.log"
+grep -Fq 'Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent' "$output/create-policy-check.log"
 # Materialize a new synthetic task; do not modify any frozen benchmark.
 cp -R -- "$root/test/fixtures/harbor-kubernetes" "$output/task"
 cat > "$output/task/task.toml" <<EOF
