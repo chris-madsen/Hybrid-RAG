@@ -134,6 +134,17 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
       runManifest.jobConfigSha256,
       "the job config digest must bind the mounted ConfigMap bytes",
     );
+    const embeddedRunManifestBlock = input.match(/^  run-manifest\.json: \|\n((?:    .*\n)+)/mu)?.[1];
+    assert.ok(embeddedRunManifestBlock, "the input ConfigMap must carry the run manifest");
+    const embeddedRunManifestText = embeddedRunManifestBlock
+      .split("\n")
+      .map((line) => line.slice(4))
+      .join("\n");
+    assert.deepEqual(
+      JSON.parse(embeddedRunManifestText),
+      runManifest,
+      "the Runner's mounted run manifest must match the reviewed manifest",
+    );
     assert.equal(
       createHash("sha256").update(jobConfigText, "utf8").digest("hex"),
       runManifest.jobConfigSha256,
@@ -168,6 +179,12 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     );
     assert.equal(taskManifestSha, runManifest.taskManifestSha256);
     assert.equal(JSON.parse(taskManifestText).taskArchiveSha256, runManifest.taskArchiveSha256);
+    const taskManifest = JSON.parse(taskManifestText);
+    const solution = read(path + "/task/solution/solve.sh");
+    assert.ok(
+      solution.includes("expected_commit=" + taskManifest.source.revision),
+      "the oracle must verify the exact source revision in the task manifest",
+    );
     assert.ok(release.includes("ace.local/task-manifest-sha256: " + taskManifestSha));
     assert.ok(release.includes(runManifest.outputClaim), "the release must retain the named output claim");
     assert.ok(release.includes("find /output/jobs"));
