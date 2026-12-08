@@ -901,14 +901,26 @@ export class DeploymentInspectionBlocked extends Error {
   }
 }
 
-// Missing privileged inspection evidence is not evidence that the image failed.
-export const requireContainerdInspection = (inspect) => {
+// Missing inspection evidence cannot justify a failed release or rollback.
+export const requireReadOnlyInspection = (label, inspect) => {
   try {
     return inspect();
   } catch (error) {
-    throw new DeploymentInspectionBlocked('containerd image inspection unavailable: ' + (error instanceof Error ? error.message : String(error)));
+    if (error instanceof DeploymentInspectionBlocked) throw error;
+    throw new DeploymentInspectionBlocked(label + ' unavailable: ' + (error instanceof Error ? error.message : String(error)));
   }
 };
+
+export const requirePrivateKubeconfig = (path) => {
+  const stat = requireReadOnlyInspection('ACE local kubeconfig', () => lstatSync(path));
+  if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o777) !== 0o600
+    || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+    throw new DeploymentInspectionBlocked('ACE local kubeconfig is not an owner-private mode-0600 file');
+  }
+  return path;
+};
+
+export const requireContainerdInspection = (inspect) => requireReadOnlyInspection('containerd image inspection', inspect);
 
 const requireReadyNames = (entries, names, description) => {
   if (!Array.isArray(entries)) throw new TypeError(`${description} snapshot must be an array`);

@@ -10,7 +10,18 @@ grep -Fq 'kind: Kustomization' <<<"$cluster_manifest"
 grep -Fq 'path: ./infra/k8s/ace-local' <<<"$cluster_manifest"
 grep -Fq 'ACE_IMAGE_PULL_POLICY: IfNotPresent' <<<"$cluster_manifest"
 grep -Fq 'path: ./infra/k8s/harbor-sandbox' <<<"$cluster_manifest"
-grep -Fq 'resources: []' "$repository_root/infra/k8s/harbor-sandbox/runs/kustomization.yaml"
+queue="$repository_root/infra/k8s/harbor-sandbox/runs/kustomization.yaml"
+mapfile -t queued_runs < <(awk '$1 == "-" && $2 ~ /^[a-z0-9][a-z0-9-]*$/ { print $2 }' "$queue")
+if (( ${#queued_runs[@]} > 1 )); then
+  printf '%s\n' 'Harbor GitOps queue must contain at most one reviewed run.' >&2
+  exit 1
+fi
+if (( ${#queued_runs[@]} == 0 )); then
+  grep -Fq 'resources: []' "$queue"
+else
+  grep -Fxq 'resources:' "$queue"
+  [[ -f "$repository_root/infra/k8s/harbor-sandbox/runs/${queued_runs[0]}/kustomization.yaml" ]]
+fi
 harbor_manifest="$(kubectl kustomize "$repository_root/infra/k8s/harbor-sandbox")"
 grep -Fq 'name: ace-harbor-runner-values' <<<"$harbor_manifest"
 grep -Fq 'kind: ClusterSecretStore' <<<"$harbor_manifest"
@@ -18,7 +29,8 @@ grep -Fq 'name: ace-openbao-harbor' <<<"$harbor_manifest"
 grep -Fq 'kind: ExternalSecret' <<<"$harbor_manifest"
 grep -Fq 'name: ace-harbor-pull' <<<"$harbor_manifest"
 grep -Fq 'namespace: ace-harbor-trusted' <<<"$harbor_manifest"
-! grep -Fq 'kind: HelmRelease' <<<"$harbor_manifest"
+harbor_helm_release_count="$(grep -c '^kind: HelmRelease$' <<<"$harbor_manifest" || true)"
+[[ "$harbor_helm_release_count" -eq "${#queued_runs[@]}" ]]
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
 [[ "$(grep -c '^kind: HelmRelease$' <<<"$application_manifest")" -eq 3 ]]
