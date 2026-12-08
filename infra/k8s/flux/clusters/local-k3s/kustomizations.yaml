@@ -54,3 +54,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: hybrid-rag
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: ace-local-target

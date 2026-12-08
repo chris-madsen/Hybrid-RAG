@@ -134,11 +134,19 @@ def read_key(path):
 
 def workspace_routing_key(key, workspace_id, root):
     """Derive a capability that cannot be replayed against a different host workspace."""
+    return workspace_routing_key_for_identity(key, workspace_id, str(Path(root).resolve(strict=True)))
+
+
+def workspace_routing_key_for_identity(key, workspace_id, root):
+    """Derive the same capability for a canonical workspace path unavailable in this process."""
     if not isinstance(workspace_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", workspace_id):
         raise RuntimeError("ACE_HERMES_WORKSPACE_ID_INVALID")
-    root = str(Path(root).resolve(strict=True))
-    if "\n" in root or "\r" in root:
+    if (not isinstance(root, str) or not root.startswith("/")
+            or str(Path(root)) != root or ".." in Path(root).parts
+            or "\n" in root or "\r" in root):
         raise RuntimeError("ACE_HERMES_WORKSPACE_ROOT_INVALID")
+    if not isinstance(key, bytes) or len(key) != 32:
+        raise RuntimeError("ACE_HERMES_ROUTING_KEY_INVALID")
     message = "\n".join(("ace-hermes-workspace-key-v1", workspace_id, root)).encode("utf-8")
     return hmac.new(key, message, hashlib.sha256).digest()
 
@@ -512,9 +520,11 @@ def active_terminal_backend(child, root=None):
             return backend
         if child:
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")
-        provider = get_provider(backend) if backend == "k3s-task-shell" else None
+        provider = get_provider(backend) if backend in {"k3s-task-shell", "ace_harbor_task"} else None
         if provider is None or provider.name != backend or not provider.is_available():
-            raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE")
+            code = ("K3S_TASK_SHELL_UNAVAILABLE" if backend == "k3s-task-shell"
+                    else "HARBOR_TASK_SHELL_UNAVAILABLE")
+            raise RuntimeError("ACE_HERMES_" + code)
         return backend
     except RuntimeError:
         raise
@@ -523,6 +533,23 @@ def active_terminal_backend(child, root=None):
 
 
 def selector_for_backend(root, task, child, child_id, backend):
+    if backend == "ace_harbor_task":
+        from agent.terminal_env_registry import get_provider
+
+        provider = get_provider(backend)
+        binding = provider.workspace_binding
+        if not isinstance(binding, dict) or binding.get("hostRoot") != str(root):
+            raise RuntimeError("ACE_HERMES_HARBOR_WORKSPACE_BINDING_MISMATCH")
+        remote_root = binding.get("remoteRoot")
+        cwd = Path(session_workspace_cwd(task, child))
+        remote = Path(remote_root) if isinstance(remote_root, str) else None
+        if (remote is None or not remote.is_absolute() or str(remote) != remote_root
+                or ".." in remote.parts or not cwd.is_absolute() or ".." in cwd.parts
+                or not cwd.is_relative_to(remote)):
+            raise RuntimeError("ACE_HERMES_HARBOR_WORKSPACE_PATH_MISMATCH")
+        if not provider.verify_workspace_binding():
+            raise RuntimeError("ACE_HERMES_HARBOR_WORKSPACE_SOURCE_MISMATCH")
+        return "root"
     if backend == "k3s-task-shell":
         if child:
             raise RuntimeError("ACE_HERMES_K3S_TASK_SHELL_CHILD_UNSUPPORTED")

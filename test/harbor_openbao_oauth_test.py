@@ -54,6 +54,8 @@ class OpenBaoFixture(BaseHTTPRequestHandler):
         type(self).requests.append(("GET", self.path, self.headers.get("X-Vault-Token"), None))
         if self.path == "/v1/kv/data/ace/local/harbor-hermes-oauth":
             self._respond(200, {"data": {"data": {"auth_json": json.dumps(VALID_AUTH)}, "metadata": {"version": 7}}})
+        elif self.path == "/v1/kv/data/ace/local/hermes-routing":
+            self._respond(200, {"data": {"data": {"workspace-routing-key": "ab" * 32}, "metadata": {"version": 4}}})
         else:
             self._respond(404, {"errors": ["not found"]})
 
@@ -100,6 +102,15 @@ class OpenBaoOAuthTests(unittest.TestCase):
         self.jwt.unlink()
         self.jwt.symlink_to(target)
         self.assertEqual(self.client.login().lease_duration, 60)
+
+    def test_workspace_routing_key_reads_only_the_pinned_openbao_property(self):
+        login = self.client.login()
+        self.assertEqual(self.client.read_workspace_routing_key(login.token), bytes.fromhex("ab" * 32))
+        reads = [row for row in OpenBaoFixture.requests
+                 if row[0] == "GET" and row[1] == "/v1/kv/data/ace/local/hermes-routing"]
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0][2], "fixture-openbao-token")
+        self.assertEqual(reads[0][3], None)
 
     def test_auth_json_validation_accepts_both_upstream_store_shapes(self):
         validate_auth_store(json.dumps(VALID_AUTH).encode())

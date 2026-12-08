@@ -59,6 +59,8 @@ terminal_plugin_manifest_sha256="$(sha256sum "$root/integrations/hermes/harbor_t
 kubernetes_exec_proxy_sha256="$(sha256sum "$root/scripts/harbor_kubernetes_exec_proxy.py" | cut -d ' ' -f 1)"
 activation_sha256="$(sha256sum "$root/scripts/activate_harbor_native_cbm.py" | cut -d ' ' -f 1)"
 bootstrap_sha256="$(sha256sum "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py" | cut -d ' ' -f 1)"
+workspace_routing_plugin_sha256="$(sha256sum "$root/integrations/hermes/ace-workspace-routing/__init__.py" | cut -d ' ' -f 1)"
+workspace_routing_plugin_manifest_sha256="$(sha256sum "$root/integrations/hermes/ace-workspace-routing/plugin.yaml" | cut -d ' ' -f 1)"
 mkdir -- "$output"
 context="$(mktemp -d)"
 trap 'rm -rf -- "$context"' EXIT
@@ -73,6 +75,10 @@ install -m 0555 "$root/scripts/harbor_kubernetes_exec_proxy.py" "$context/ace/sc
 install -m 0444 "$root/scripts/activate_harbor_native_cbm.py" "$context/ace/scripts/activate_harbor_native_cbm.py"
 install -m 0444 "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py" \
   "$context/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+install -m 0444 "$root/integrations/hermes/ace-workspace-routing/__init__.py" \
+  "$context/ace/integrations/hermes/ace-workspace-routing/__init__.py"
+install -m 0444 "$root/integrations/hermes/ace-workspace-routing/plugin.yaml" \
+  "$context/ace/integrations/hermes/ace-workspace-routing/plugin.yaml"
 install -m 0444 "$root/integrations/hermes/harbor_task_terminal/transport.py" \
   "$context/ace/integrations/hermes/harbor_task_terminal/transport.py"
 install -m 0444 "$root/integrations/hermes/harbor_task_terminal/__init__.py" \
@@ -88,13 +94,15 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
+  --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
+  --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
     terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,
-    nativeBootstrapSha256:$nativeBootstrapSha256}' > "$context/ace/runtime-manifest.json"
+    nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
 # Retain the pinned Hermes source for its supported editable installation.
 chmod -R a+rX "$context/ace" "$context/hermes"
@@ -115,10 +123,12 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
+  --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
+  --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
     terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,
-    activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256}' > "$output/inputs.json"
+    activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"

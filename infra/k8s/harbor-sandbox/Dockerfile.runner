@@ -47,6 +47,8 @@ RUN set -eux; test -r /src/hermes/hermes_cli/main.py && \
     test -r /opt/ace/integrations/hermes/harbor_task_terminal/transport.py && \
     test -r /opt/ace/integrations/hermes/harbor_task_terminal/plugin.yaml && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py && \
+    test -r /opt/ace/integrations/hermes/ace-workspace-routing/__init__.py && \
+    test -r /opt/ace/integrations/hermes/ace-workspace-routing/plugin.yaml && \
     /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
     /opt/hermes/bin/hermes --version >/dev/null && \
     /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; HermesCodexOAuth.verify_runner_image(); from scripts.harbor_oauth_lease import KubernetesLeaseLock; from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession; assert OpenBaoOAuthStoreSession.__name__ == "OpenBaoOAuthStoreSession"; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True; assert KubernetesLeaseLock.__name__ == "KubernetesLeaseLock"' && \

@@ -121,6 +121,15 @@ class OpenBaoClient:
             raise OpenBaoError("OpenBao Kubernetes login returned an invalid lease")
         return OpenBaoLogin(token=token, lease_duration=lease, renewable=renewable)
 
+    def read_workspace_routing_key(self, token: str) -> bytes:
+        response = self._request("GET", "kv/data/ace/local/hermes-routing", token=token)
+        data = response.get("data")
+        data = data.get("data") if isinstance(data, dict) else None
+        value = data.get("workspace-routing-key") if isinstance(data, dict) else None
+        if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+            raise OpenBaoError("OpenBao workspace routing key is malformed")
+        return bytes.fromhex(value)
+
     def read_auth_store(self, token: str) -> tuple[bytes, int]:
         response = self._request("GET", f"kv/data/{self.kv_path}", token=token)
         data = response.get("data")

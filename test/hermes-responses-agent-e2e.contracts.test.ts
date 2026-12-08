@@ -253,6 +253,24 @@ validate = module.HermesCodexOAuth._validate_bifrost_endpoint
 configure = module.HermesCodexOAuth._provider_config
 gateway_environment = module.HermesCodexOAuth._agent_gateway_environment
 cbm_config = module.HermesCodexOAuth._native_cbm_config
+key_client = module.OpenBaoClient("http://127.0.0.1:8200", "ace-harbor-hermes-oauth", "/unused/jwt")
+key_reads = []
+key_client._request = lambda method, path, token=None: (
+    key_reads.append((method, path, token))
+    or {"data": {"data": {"workspace-routing-key": "ab" * 32}}}
+)
+assert key_client.read_workspace_routing_key("fixture-token") == bytes.fromhex("ab" * 32)
+assert key_reads == [("GET", "kv/data/ace/local/hermes-routing", "fixture-token")]
+for malformed_key in ("", "ab", "AB" * 32, "zz" * 32):
+    key_client._request = lambda *args, value=malformed_key, **kwargs: {
+        "data": {"data": {"workspace-routing-key": value}}
+    }
+    try:
+        key_client.read_workspace_routing_key("fixture-token")
+    except module.OpenBaoError:
+        pass
+    else:
+        raise AssertionError("malformed Bifrost workspace key was accepted")
 assert cbm_config({"enabled": False}) is None
 valid_cbm = {
     "enabled": True,
@@ -311,6 +329,24 @@ grouped = {
 assert activation_module._contains_symbol(grouped, "initTRPC")
 assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
+# Harbor loads the existing signed workspace plugin and the exact source-bound task binding.
+adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
+assert "_stage_workspace_routing" in adapter_source
+assert "read_workspace_routing_key" in adapter_source
+assert "workspace_routing_key_for_identity" in adapter_source
+assert "ACE_AGENT_GATEWAY_WORKSPACE_ID" in adapter_source
+assert "ACE_AGENT_GATEWAY_WORKSPACE_ROOT" in adapter_source
+routing_bootstrap = Path("scripts/bootstrap-harbor-oauth-local.sh").read_text()
+assert 'path "kv/data/ace/local/hermes-routing" {' in routing_bootstrap
+routing_policy = routing_bootstrap.split('path "kv/data/ace/local/hermes-routing" {', 1)[1].split("}", 1)[0]
+assert 'capabilities = ["read"]' in routing_policy
+runner_build = Path("scripts/build-harbor-runner-image.sh").read_text()
+assert 'ace-workspace-routing/__init__.py' in runner_build
+assert 'workspaceRoutingPluginSha256' in runner_build
+flux_run = Path("infra/k8s/flux/clusters/local-k3s/kustomizations.yaml").read_text()
+assert "name: ace-harbor-benchmark-runs" in flux_run
+assert "name: ace-local-target" in flux_run
+
 # Hermes setup now stays inside the trusted Runner. Task execution is the only
 # operation crossing into the task Pod, and it is bound to the exact Pod UID.
 adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
@@ -615,9 +651,9 @@ configured = json.loads(configure(json.dumps({
     "plugins": {"enabled": ["fixture"], "disabled": ["ace_harbor_task"]},
 }), "high", False, endpoint, "/workspace/trpc"))
 assert configured["terminal"] == {"backend": "ace_harbor_task", "cwd": "/workspace/trpc"}
-assert configured["plugins"]["enabled"] == ["ace_harbor_task", "fixture"]
+assert set(configured["plugins"]["enabled"]) == {"ace_harbor_task", "ace-workspace-routing", "fixture"}
 assert configured["plugins"]["disabled"] == []
-assert "ace-workspace-routing" not in configured["plugins"]["enabled"]
+assert "ace-workspace-routing" in configured["plugins"]["enabled"]
 for bad in ({"enabled": "ace_harbor_task"}, {"disabled": "ace_harbor_task"}):
     try:
         configure(json.dumps({"plugins": bad}), "high", False, endpoint)
@@ -631,6 +667,8 @@ assert validate(endpoint, pin) == endpoint
 runner_env = {
     "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
     "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1",
+    "ACE_AGENT_GATEWAY_WORKSPACE_ID": "ace-local-workspace-v2",
+    "ACE_AGENT_GATEWAY_WORKSPACE_ROOT": "/home/fixture/Hybrid-RAG",
     "ACE_HARBOR_OPENBAO_ADDR": "http://127.0.0.1:8200",
     "ACE_HARBOR_OPENBAO_ROLE": "ace-harbor-hermes-oauth",
     "ACE_HARBOR_TRUSTED_NAMESPACE": "ace-harbor-trusted",
@@ -708,12 +746,31 @@ async def exercise_native_gateway_guard():
     import os
     import copy
     runner = module.HermesCodexOAuth()
+    runner._runtime_environment = lambda extra=None: dict(extra or {})
     expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
                        "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"},
+                       "plugins": {"enabled": ["ace_harbor_task", "ace-workspace-routing"]},
                        "auxiliary": {"vision": {"provider": "openai-codex", "base_url": endpoint,
                                                 "api_mode": "codex_responses"}}}
     effective = copy.deepcopy(expected_config)
     profile_env = {}
+    routing_tmp = tempfile.TemporaryDirectory()
+    hermes_home = Path(routing_tmp.name) / "hermes"
+    routing_plugin = hermes_home / "plugins/ace-workspace-routing"
+    task_plugin = hermes_home / "plugins/ace_harbor_task"
+    routing_plugin.mkdir(parents=True)
+    task_plugin.mkdir(parents=True)
+    key_path = hermes_home / "gateway-workspace-key"
+    key_path.write_text("a" * 64, encoding="ascii")
+    os.chmod(key_path, 0o600)
+    (routing_plugin / "binding.json").write_text(json.dumps({
+        "root": "/workspace", "endpoint": endpoint, "routingKeyFile": str(key_path),
+    }), encoding="utf-8")
+    (task_plugin / "task-binding.json").write_text(json.dumps({
+        "hostRoot": "/workspace", "remoteRoot": "/workspace/trpc",
+        "sourceCommit": "a" * 40, "sourceTree": "b" * 40,
+        "taskPodUid": "01234567-89ab-cdef-0123-456789abcdef",
+    }), encoding="utf-8")
     native_route = endpoint
     vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
     def stub(name, **values):
@@ -742,7 +799,9 @@ async def exercise_native_gateway_guard():
         with patch.dict(sys.modules, modules), patch.dict(os.environ, kwargs["env"]):
             exec(command[3], {})
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
-    env = gateway_environment(endpoint)
+    env = {**gateway_environment(endpoint), "HERMES_HOME": str(hermes_home),
+           "ACE_HARBOR_TASK_WORKSPACE_ROOT": "/workspace/trpc",
+           "ACE_HARBOR_TASK_POD_UID": "01234567-89ab-cdef-0123-456789abcdef"}
     with patch.object(module.subprocess, "run", side_effect=run_local):
         await runner._verify_native_gateway_profile(env)
     for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary",
@@ -781,7 +840,54 @@ async def exercise_native_gateway_guard():
             pass
         else:
             raise AssertionError("Gateway drift accepted: " + drift)
+    routing_tmp.cleanup()
 asyncio.run(exercise_native_gateway_guard())
+
+# Materialize the exact tmpfs workspace key and source binding without contacting OpenBao.
+with tempfile.TemporaryDirectory() as routing_directory:
+    profile = Path(routing_directory) / "hermes"
+    (profile / "plugins/ace-workspace-routing").mkdir(parents=True)
+    (profile / "plugins/ace_harbor_task").mkdir(parents=True)
+    manifest_path = Path(routing_directory) / "run-manifest.json"
+    manifest_path.write_text(json.dumps({
+        "taskSourceRevision": "a" * 40, "taskSourceTree": "b" * 40,
+    }), encoding="utf-8")
+    runner = module.HermesCodexOAuth()
+    runner._extra_env = {
+        "ACE_AGENT_GATEWAY_WORKSPACE_ID": "ace-local-workspace-v2",
+        "ACE_AGENT_GATEWAY_WORKSPACE_ROOT": "/home/fixture/Hybrid-RAG",
+    }
+    source_key = bytes(range(32))
+    oauth_fixture = types.SimpleNamespace(
+        token="fixture-token",
+        client=types.SimpleNamespace(read_workspace_routing_key=lambda token: source_key),
+    )
+    task_identity = {"uid": "01234567-89ab-cdef-0123-456789abcdef"}
+    runner._stage_workspace_routing(
+        endpoint, oauth_fixture, task_identity, "/workspace/trpc",
+        profile_home=profile, run_manifest_path=manifest_path,
+    )
+    route_binding = json.loads((profile / "plugins/ace-workspace-routing/binding.json").read_text())
+    route_key_path = Path(route_binding["routingKeyFile"])
+    assert route_binding == {
+        "root": "/workspace", "endpoint": endpoint, "routingKeyFile": str(route_key_path),
+    }
+    routing_spec = importlib.util.spec_from_file_location(
+        "ace_workspace_routing_expected", "integrations/hermes/ace-workspace-routing/__init__.py")
+    routing_module = importlib.util.module_from_spec(routing_spec)
+    routing_spec.loader.exec_module(routing_module)
+    expected_key = routing_module.workspace_routing_key_for_identity(
+        source_key, "ace-local-workspace-v2", "/home/fixture/Hybrid-RAG")
+    assert route_key_path.read_text() == expected_key.hex()
+    assert route_key_path.stat().st_mode & 0o777 == 0o600
+    task_binding = json.loads((profile / "plugins/ace_harbor_task/task-binding.json").read_text())
+    assert task_binding == {
+        "hostRoot": "/workspace", "remoteRoot": "/workspace/trpc",
+        "sourceCommit": "a" * 40, "sourceTree": "b" * 40,
+        "taskPodUid": task_identity["uid"],
+    }
+    runner._cleanup_workspace_routing(profile)
+    assert not route_key_path.exists()
 
 # Exercise the trusted Runner lifecycle without credentials, provider calls or a task pod.
 async def exercise_run(failure, arm=None, resume=False):
@@ -819,6 +925,11 @@ async def exercise_run(failure, arm=None, resume=False):
     async def activate(task, env):
         if arm and arm.get("enabled"): events.append("activate")
     runner._activate_native_cbm = activate
+    def stage_routing(endpoint, oauth, task, workspace_root, **options):
+        events.append("workspace-routing")
+        if failure == "workspace-routing": raise RuntimeError("routing binding failed")
+    runner._stage_workspace_routing = stage_routing
+    runner._cleanup_workspace_routing = lambda: events.append("routing-cleanup")
     async def verify(env):
         events.append("route")
         if failure == "route": raise RuntimeError("route drift")
@@ -857,18 +968,22 @@ async def exercise_run(failure, arm=None, resume=False):
         async def start(self): events.append("broker-start")
         async def close(self): events.append("broker-close")
     expected = ["identity", "profile"]
-    if failure == "profile":
-        pass
-    else:
+    if failure != "profile":
         if arm and arm.get("enabled"): expected.append("activate")
-        expected.append("route")
-        if failure != "route":
-            expected.extend(["broker-start", "oauth-enter", "run"])
-            if failure is None:
-                expected.extend(["logs", "oauth-healthy"])
-            expected.append("export")
-            if arm and arm.get("enabled"): expected.append("diagnostics")
-            expected.extend(["oauth-exit", "broker-close"])
+        expected.extend(["broker-start", "oauth-enter", "workspace-routing"])
+        if failure == "workspace-routing":
+            expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
+        else:
+            expected.append("route")
+            if failure == "route":
+                expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
+            else:
+                expected.append("run")
+                if failure is None:
+                    expected.extend(["logs", "oauth-healthy"])
+                expected.append("export")
+                if arm and arm.get("enabled"): expected.append("diagnostics")
+                expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
     with patch.object(module, "HarborTaskExecBroker", Broker):
         try:
             await runner.run("fixture task", types.SimpleNamespace(task_env_config=types.SimpleNamespace(workdir=workspace)), None)
@@ -880,7 +995,7 @@ async def exercise_run(failure, arm=None, resume=False):
     assert events == expected, (failure, arm, events, expected)
 
 for arm in (None, {"enabled": False}, valid_cbm):
-    for failure in ("profile", "route", "run", None):
+    for failure in ("profile", "workspace-routing", "route", "run", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
 
@@ -929,13 +1044,16 @@ for stderr, rows, expected in (
 # Trusted-runner OAuth configuration is required independently of task credentials.
 base_env = {
     "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
+    "ACE_AGENT_GATEWAY_WORKSPACE_ID": "ace-local-workspace-v2",
+    "ACE_AGENT_GATEWAY_WORKSPACE_ROOT": "/home/fixture/Hybrid-RAG",
     "ACE_HARBOR_OPENBAO_ADDR": "http://127.0.0.1:8200",
     "ACE_HARBOR_OPENBAO_ROLE": "ace-harbor-runner",
     "ACE_HARBOR_TRUSTED_NAMESPACE": "ace-harbor-trusted",
 }
 for arm in ({"enabled": False}, valid_cbm):
     module.HermesCodexOAuth.preflight({"cbm_native": arm, "bifrost_endpoint_sha256": pin}, base_env)
-for name in ("ACE_HARBOR_OPENBAO_ADDR", "ACE_HARBOR_OPENBAO_ROLE", "ACE_HARBOR_TRUSTED_NAMESPACE"):
+for name in ("ACE_HARBOR_OPENBAO_ADDR", "ACE_HARBOR_OPENBAO_ROLE", "ACE_HARBOR_TRUSTED_NAMESPACE",
+             "ACE_AGENT_GATEWAY_WORKSPACE_ID", "ACE_AGENT_GATEWAY_WORKSPACE_ROOT"):
     invalid_env = {**base_env}
     del invalid_env[name]
     try:

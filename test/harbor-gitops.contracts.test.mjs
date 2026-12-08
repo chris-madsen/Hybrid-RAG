@@ -233,6 +233,17 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   const taskBuilder = read('scripts/build-harbor-cbm-trpc-task-image.sh');
   assert.ok(taskBuilder.includes('type=oci,name=$tag'));
   assert.ok(taskBuilder.includes('TRPC_TREE'));
+  const runnerBuilder = read('scripts/build-harbor-runner-image.sh');
+  assert.ok(runnerBuilder.includes('ace-workspace-routing/__init__.py'));
+  assert.ok(runnerBuilder.includes('workspaceRoutingPluginSha256'));
+  assert.ok(runnerBuilder.includes('workspaceRoutingPluginManifestSha256'));
+  const runnerDockerfile = read('infra/k8s/harbor-sandbox/Dockerfile.runner');
+  assert.ok(runnerDockerfile.includes('/opt/ace/integrations/hermes/ace-workspace-routing/__init__.py'));
+  const runnerAdapter = read('scripts/harbor_hermes_codex_oauth.py');
+  assert.ok(runnerAdapter.includes('"ace_harbor_task", "ace-workspace-routing"'));
+  assert.ok(runnerAdapter.includes('read_workspace_routing_key'));
+  const runnerOpenBaoBootstrap = read('scripts/bootstrap-harbor-oauth-local.sh');
+  assert.ok(runnerOpenBaoBootstrap.includes('path "kv/data/ace/local/hermes-routing"'));
   const taskDockerfile = read('infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task');
   assert.ok(taskDockerfile.includes("Harbor Kubernetes task Pods run as root"));
   assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
