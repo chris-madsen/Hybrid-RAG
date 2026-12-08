@@ -104,7 +104,7 @@ jobs:
         with:
           ref: ${{ needs.select.outputs.head }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
           package-manager-cache: false
@@ -116,17 +116,17 @@ jobs:
           image=$(cat infra/release/ace-node-image.ref)
           [[ "$image" =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]
           echo "image=$image" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Login to GHCR for main builds
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build; publish only from main or manual dispatch
         id: build
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.ace
@@ -150,7 +150,7 @@ jobs:
         with:
           ref: ${{ needs.select.outputs.head }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
           package-manager-cache: false
@@ -162,9 +162,9 @@ jobs:
           image=$(cat infra/release/ace-node-image.ref)
           [[ "$image" =~ ^[^[:space:]]+@sha256:[a-f0-9]{64}$ ]]
           echo "image=$image" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build without registry credentials or publication
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.ace
@@ -206,17 +206,17 @@ jobs:
           install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
           test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
           test -s "$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Login to GHCR for main builds
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build; publish only from main or manual dispatch
         id: build
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/bifrost-context
           file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
@@ -256,9 +256,9 @@ jobs:
           install -m 644 infra/k8s/ace-local/Dockerfile.bifrost "$RUNNER_TEMP/bifrost-context/Dockerfile.bifrost"
           test -s "$RUNNER_TEMP/bifrost-context/bifrost-subscriber-server"
           test -s "$RUNNER_TEMP/bifrost-context/ace-bifrost-context.so"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build without registry credentials or publication
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ runner.temp }}/bifrost-context
           file: ${{ runner.temp }}/bifrost-context/Dockerfile.bifrost
@@ -366,7 +366,7 @@ jobs:
       - name: Create repository-scoped GitHub App token
         id: app-token
         if: steps.digests.outputs.changed == 'true'
-        uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.ACE_CICD_APP_ID }}
           private-key: ${{ secrets.ACE_CICD_APP_PRIVATE_KEY }}

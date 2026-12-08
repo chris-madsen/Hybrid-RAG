@@ -12,7 +12,7 @@ Run the real Hermes + Bifröst + native Codebase Memory Harbor benchmark from a 
 - `ace-gitops-images.yml` publishes ACE and Bifröst. `ace-harbor-kubernetes.yml` builds and imports the candidate Runner only inside its disposable CI k3s acceptance; it does not publish a local-cluster Runner artifact for Flux.
 - The local Harbor candidate runbook still describes a direct containerd import. Replace that path with the accepted post-merge GitOps procedure when implementation is complete.
 - `pnpm run e2e:local -- --mode benchmark` validates the frozen CBM cohort and grades collected results. It starts a live Harbor run only when an absolute runner is supplied using `--live-runner` or `ACE_E2E_LIVE_RUNNER`; `--benchmark-results` only points the grader at existing results.
-- PR #614 is open at `751ec27a360258a5058555985578ac28f379931b` and contains the Hermes workspace-routing fix. Its latest `Minimal PR CI` run failed in `Select affected PR language checks`; resolve the exact failure before treating the PR as ready.
+- PR #614 contains the Hermes workspace-routing fix. The historical `Minimal PR CI` failure at `751ec27a360258a5058555985578ac28f379931b` was due to an incorrect deployment-impact declaration, which was corrected and CI retriggered. Verify the **current** head and exact-head checks before considering it ready; historical run status is not the latest verdict.
 - PR #588 contains a trusted Runner and Flux candidate proposal, but is not merged. Its recorded local live trial reached Bifröst and received HTTP 429 before a model response, terminal tool execution or native CBM call. PR #613 is temporary disposable-CI evidence based on #588; it is not a production deployment trigger.
 
 ## Work plan
@@ -27,7 +27,7 @@ Run the real Hermes + Bifröst + native Codebase Memory Harbor benchmark from a 
 
 ### BENCH-02 — Execute the live paired benchmark
 
-- First run `pnpm run e2e:local -- --mode benchmark` on the selected clean source to record the current runner verdict. If no live runner is configured, implement or select the existing Harbor launch path and pass it as an absolute `ACE_E2E_LIVE_RUNNER`; do not call the grader-only `--benchmark-results` path a live run.
+- First run `pnpm run e2e:local -- --mode benchmark` on the selected clean source to record its current **offline/preflight** verdict. If no authorized Flux-reconciled live Runner is installed, record BENCH-02 live as BLOCKED rather than launching a feature-branch/manual local Runner. After CD-01 through CD-03, pass the installed reviewed Runner as an absolute `ACE_E2E_LIVE_RUNNER`; do not call the grader-only `--benchmark-results` path a live run.
 - Run the frozen upstream CBM v0.12.1 D1–D5 cohort with 15 matched pairs. Keep model/provider/reasoning identity and trial order matched; run pairs serially where required by the fixture.
 - Preserve raw Harbor results, receipt, run logs, task verification, exact source SHA, Runner/task image digests, Bifröst send evidence and total token usage. Keep provider/auth data out of retained artifacts.
 - On failure, identify the failing boundary, add a deterministic regression in the owning existing test, apply the smallest fix, run affected checks, commit and open/update a PR, then rerun the benchmark on the exact new SHA.
@@ -74,6 +74,6 @@ Run the real Hermes + Bifröst + native Codebase Memory Harbor benchmark from a 
 ## Delivery order and constraints
 
 1. Commit this plan on its feature branch and open an ordinary Ready-for-review PR to `main`.
-2. Resume BENCH-01 and BENCH-02 immediately; do not wait for the full CD implementation to start the benchmark command.
+2. Resume BENCH-01 and the **offline/preflight** portion of BENCH-02 immediately; the command may legitimately report BLOCKED. Start **live** BENCH-02 only after a merged-source, digest-pinned Runner is published and reconciled through Flux (CD-01 through CD-03), followed by an authorized one-task smoke. No feature-branch or manual deployment shortcut.
 3. Implement CD-01 through CD-03 in focused reviewable PRs, respecting the existing open PRs and their exact-head checks. Do not merge any PR or deploy feature-branch manifests as part of this plan.
 4. Preserve all unrelated files, existing PVC data and legacy worktree state. Do not introduce Docker/Podman or another model endpoint.

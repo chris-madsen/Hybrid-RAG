@@ -1,27 +1,55 @@
-# Only the trusted, exact upstream source and the pinned ACE adapter overlay
-# enter this build. All base-image arguments are immutable registry digests.
+# The Runner image pins Harbor and Hermes independently; neither is installed in task pods.
 ARG PYTHON_IMAGE
+ARG PYTHON_VERSION
 ARG UV_IMAGE
 FROM ${UV_IMAGE} AS uv
 FROM ${PYTHON_IMAGE} AS build
+ARG PYTHON_VERSION
+RUN test "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = "$PYTHON_VERSION"
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/harbor UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
 WORKDIR /src
+ARG HERMES_REVISION
 COPY . .
 RUN uv sync --locked --no-dev --no-editable --extra kubernetes --python /usr/local/bin/python3 && \
     /opt/harbor/bin/python -c 'from importlib.metadata import version; from harbor.environments.kubernetes import KubernetesEnvironment; assert version("harbor") == "0.27.0"; assert KubernetesEnvironment.type().value == "kubernetes"'
+RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --no-dev --python /usr/local/bin/python3 && \
+    /opt/hermes/bin/python /src/hermes/scripts/write_install_stamp.py \
+      --output /src/hermes/install-stamp.json --commit "$HERMES_REVISION" \
+      --source docker --distribution docker --update-mechanism external && \
+    /opt/hermes/bin/python -c 'import hermes_cli.main; from agent.terminal_env_provider import TerminalEnvironmentProvider; assert TerminalEnvironmentProvider.is_remote'
 FROM ${PYTHON_IMAGE}
+ARG PYTHON_VERSION
+RUN test "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = "$PYTHON_VERSION"
 ARG HARBOR_REVISION
-LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" org.opencontainers.image.revision="${HARBOR_REVISION}"
+ARG HERMES_REVISION
+LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" \
+      org.opencontainers.image.revision="${HARBOR_REVISION}" \
+      io.ace.hermes.source="https://github.com/NousResearch/hermes-agent" \
+      io.ace.hermes.revision="${HERMES_REVISION}"
 COPY --from=build /opt/harbor /opt/harbor
+COPY --from=build /opt/hermes /opt/hermes
+# Upstream Hermes blocks non-Nix wheel builds; retain the exact pinned source
+# at the immutable path referenced by the installed editable environment.
+COPY --from=build /src/hermes /src/hermes
 COPY ace /opt/ace
-ENV PATH="/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="/opt/ace"
+ENV PATH="/opt/hermes/bin:/opt/harbor/bin:$PATH" HOME=/work PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="/opt/ace"
 WORKDIR /work
+RUN mkdir -p /workspace && chown 10001:10001 /workspace
 USER 10001:10001
-RUN test -r /opt/ace/runtime-manifest.json && \
+RUN set -eux; test -r /src/hermes/hermes_cli/main.py && \
+    test -r /opt/ace/runtime-manifest.json && \
     test -r /opt/ace/scripts/harbor_hermes_codex_oauth.py && \
+    test -r /opt/ace/scripts/harbor_oauth_lease.py && \
+    test -r /opt/ace/scripts/harbor_openbao_oauth.py && \
+    test -x /opt/ace/scripts/harbor_kubernetes_exec_proxy.py && \
     test -r /opt/ace/scripts/activate_harbor_native_cbm.py && \
+    test -r /opt/ace/integrations/hermes/harbor_task_terminal/transport.py && \
+    test -r /opt/ace/integrations/hermes/harbor_task_terminal/plugin.yaml && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py && \
     /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
-    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True'
+    /opt/hermes/bin/hermes --version >/dev/null && \
+    /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; HermesCodexOAuth.verify_runner_image(); from scripts.harbor_oauth_lease import KubernetesLeaseLock; from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession; assert OpenBaoOAuthStoreSession.__name__ == "OpenBaoOAuthStoreSession"; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True; assert KubernetesLeaseLock.__name__ == "KubernetesLeaseLock"' && \
+    /opt/hermes/bin/python -c 'from integrations.hermes.harbor_task_terminal import register; class_context = type("Context", (), {"register_terminal_environment_provider": lambda self, provider: setattr(self, "provider", provider)})(); register(class_context); assert class_context.provider.name == "ace_harbor_task"' && \
+    /opt/hermes/bin/python -c "from hermes_cli.version_info import get_version_info; assert get_version_info().commit == '$HERMES_REVISION'"
 ENTRYPOINT ["/opt/harbor/bin/harbor"]

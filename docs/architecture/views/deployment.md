@@ -2,7 +2,7 @@
 
 **Governing viewpoint:** VP-06 v1.2 · **Model kinds:** MK-07 v1.2, MK-08 · **Concerns:** C-06, C-10.
 
-**Identity/version:** V-06 v1.10; ACE-AD-001 v1.11; 2026-12-07. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
+**Identity/version:** V-06 v1.12; ACE-AD-001 v1.12; 2026-12-08. **Perspectives:** SP-02, SP-03, SP-04. **Aspects:** AS-06, AS-04. **Scope:** the entity portion described below, within the [AD boundary](../architecture-description.md).
 
 ## Deployment topology and constraints
 
@@ -23,9 +23,11 @@ flowchart TD
             SQLite["Bifrost SQLite PVC"]
             F["FalkorDB StatefulSet and retained PVC"]
             ESO["External Secrets Operator"]
-            PullSecret["ace-ghcr-pull Secret"]
+            PullSecret["ace-ghcr-pull Secret in ace-local"]
+            HarborPullSecret["ace-harbor-pull Secret in ace-harbor-trusted"]
             GHCR["GHCR immutable image digests"]
-            Harbor["Harbor Runner Job candidate"]
+            TrustedRunner["Trusted Harbor Runner Job<br/>Hermes + OpenBao auth on tmpfs"]
+            TaskPod["Harbor task Pod<br/>workspace only; no API token"]
         end
         Git --> Flux
         Flux -->|"HelmRelease"| A
@@ -33,15 +35,20 @@ flowchart TD
         Flux -->|"HelmRelease"| F
         GHCR -->|"authenticated immutable-digest pulls"| A
         GHCR -->|"authenticated immutable-digest pulls"| B
+        GHCR -->|"authenticated immutable-digest pull after reviewed promotion"| TrustedRunner
         Flux -->|"infrastructure"| ESO
         Bao -->|"KV v2 over loopback"| ESO
         ESO -->|"Kubernetes Secret"| B
         ESO -->|"registry pull Secret in ace-local"| PullSecret
+        ESO -->|"registry pull Secret in trusted namespace"| HarborPullSecret
         PullSecret -->|"imagePullSecrets"| B
+        HarborPullSecret -->|"imagePullSecrets"| TrustedRunner
         BaoAgent -->|"KV v2 over loopback"| Bao
         Bao -->|"host-only release App key"| BaoAgent
         BaoAgent -->|"mode-0600 /run credential"| ReleaseE2E
-        B -. "preloaded experimental runner" .-> Harbor
+        Bao -->|"Kubernetes auth + KVv2 over host loopback"| TrustedRunner
+        TrustedRunner -->|"UID-bound UDS broker; Harbor Kubernetes exec"| TaskPod
+        TaskPod -. "deny-all egress; workspace only" .-> TrustedRunner
         Service --> B
         B <-->|"authenticated loopback RPC"| A
         A --> State
@@ -52,6 +59,8 @@ flowchart TD
     A --> CBM["Local Codebase Memory provider"]
     ReleaseE2E -->|"short-lived repository-scoped token"| GitHub["GitHub App API"]
 ~~~
+
+The Harbor boundary is split across the trusted Runner and the task Pod. Hermes and its mode-0600 OAuth file run in the Runner memory-backed /run/ace; the Runner authenticates to host OpenBao and is the only process that can read or CAS-write the OAuth record. Task commands are sent through a private Unix socket and Harbor Kubernetes exec API after validating the exact task Pod UID. Task pods receive no OAuth file, OpenBao credential, Hermes profile or service-account token, and their namespace denies egress. This target follows the accepted host-OS trust boundary and is not certified against a privileged host compromise.
 
 The diagram describes the selected Linux deployment target. It is not evidence
 that the host or Kubernetes workloads are currently deployed. The Bifrost and
@@ -94,14 +103,24 @@ host-encrypted credential; ordinary start requires no password. OpenBao data
 and credential backups/recovery remain host operations. This is a local host
 trust decision, not a claim against privileged host compromise.
 
-Changed image inputs select only ACE or Bifröst. PR selection and contracts do not publish; full OCI validation is nightly;
-main publishes the selected image and opens a digest-update PR using the
-repository-scoped GitHub App. Required checks run on the ordinary PR and the
-publisher merges through normal branch protection. The local target authenticates private GHCR pulls with a
-classic account PAT held in OpenBao; External Secrets renders the namespace-scoped Docker config Secret consumed by
-the Bifröst pod. GitHub App secrets still require repository configuration for promotion. Weekly retention removes old
-unreferenced versions while preserving declared active/pending digests, recent releases and reachable OCI dependencies.
-Manual dry-run remains available.
+ACE and Bifrost image inputs retain their existing publication path. The
+candidate Harbor Runner change adds a separate main-only workflow that builds
+the pinned OCI payload with Nix/BuildKit, publishes the exact digest to GHCR,
+retains an SPDX SBOM and pushes a GitHub provenance attestation. PR builds
+cannot publish. A reviewed run manifest pins the published digest. The change
+also adds a Flux target for Harbor runs, with an empty queue until a reviewed
+request adds a unique Helm release, Job, task manifest and retained output PVC.
+The Run Job deadline exceeds the benchmark wrapper's three-hour timeout.
+Publication and Flux reconciliation are not yet verified on the live cluster.
+
+The local target authenticates private GHCR pulls with a classic account PAT held
+in OpenBao. External Secrets renders separate namespace-scoped pull Secrets for
+ACE/Bifrost and the trusted Harbor Runner. CI has no OpenBao or cluster
+credential. A digest or run request still enters Git through an ordinary
+reviewed PR and Flux reconciles only merged Git state. Publication, digest
+promotion, live Flux pull and real Harbor execution remain separate evidence
+stages. Weekly registry retention preserves declared active/pending digests and
+reachable OCI dependencies.
 
 Each protected promotion records an immutable `major.infra.logic` deployment
 bundle containing component image digests/source SHAs, chart revisions, target
@@ -117,11 +136,17 @@ a stable bundle stops without manufacturing a rollback target.
 
 ## Owner-directed migration candidate (#408)
 
-The local installer builds and imports ACE, Bifröst and the experimental Harbor
-Runner; only ACE state, FalkorDB and Bifröst are deployed by normal installation.
-The Harbor Job and task-image registry/build-to-digest handoff, Compose execution,
-cancellation and production acceptance remain separately gated. The shared upstream
-Helm app-template is reused with separate values. See the [candidate runbook](../../operations/harbor-kubernetes-candidate.md). CR-08 is not satisfied by installation alone.
+The local installer builds and imports ACE and Bifrost. The trusted Harbor
+Runner is a separate GHCR artifact and is not installed by the ordinary ACE
+release. Flux manages an intentionally empty run queue in ace-harbor-trusted;
+a reviewed run manifest adds one digest-pinned upstream app-template Helm
+release with unique Job and output PVC identities. The local E2E runner must
+submit through reviewed Git state and observe Flux; direct imports or imperative
+Helm installs are not the owner-cluster path. A post-merge one-task smoke,
+task bundle handoff, live reconciliation and paired benchmark remain open.
+See the [candidate runbook](../../operations/harbor-kubernetes-candidate.md)
+and [local E2E runbook](../../operations/local-e2e-runner.md). CR-08 is not
+satisfied by installation or a green render alone.
 
 ## Current implementation and evidence
 
@@ -133,7 +158,7 @@ Helm app-template is reused with separate values. See the [candidate runbook](..
 | Graphiti | Locked host Python environment; driver import check; FalkorDB storage | Graphiti provider remains NOT_READY; no extraction/recall or model-backed E2E |
 | ACE/Bifröst k3s release | Pinned Bifröst, dynamically linked musl host/plugin, authenticated loopback ACE sidecar, retained state and SQLite PVCs | Native CBM retrieval readiness and live provider-wire/agent E2E |
 | FalkorDB | Upstream app-template StatefulSet and retained PVC | Database PING, backup/restore and restart/recovery behavior |
-| Harbor task runtime | Native Runner preloaded; independent synthetic Kubernetes build/Oracle tests | Production task execution, registry/digest handoff and Compose acceptance, #408 |
+| Harbor task runtime | Trusted Runner build contract, main-only GHCR publisher, OpenBao-backed pull Secret, empty Flux run queue and unique-run manifest template are proposed in PR #588; synthetic Kubernetes build/Oracle checks exist | Merge, exact digest publication/attestation/SBOM, reviewed digest promotion, Flux pull and reconcile, post-merge smoke, task package handoff, full paired benchmark and owner acceptance |
 | Persistence/uninstall | Nix, k3s/containerd data and retained claims survive uninstall by design | Exact combined-head host lifecycle and release-specific recovery |
 
 The [local install report in PR #414](https://github.com/chris-madsen/Hybrid-RAG/pull/414) records

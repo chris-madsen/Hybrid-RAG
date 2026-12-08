@@ -5,11 +5,11 @@ description = "Pinned host-side Python tools for local ACE infrastructure"
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "graphiti-core[falkordb]==0.32.1",
-  "harbor==0.24.0",
+  "harbor==0.28.0",
   "httpx==0.28.1",
   "certifi==2026.11.20",
-  "httpcore2==2.16.2",
-  "httpx2==2.16.2",
+  "httpcore2==2.18.0",
+  "httpx2==2.18.0",
   "requests==2.34.2",
 ]
 

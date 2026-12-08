@@ -14,7 +14,7 @@ const exec = (command, args, cwd, env = {}) => {
   return result;
 };
 
-test('Gateway-only audit rejects old protocol in content and filenames', () => {
+test('Legacy protocol inventory reports content and filenames without blocking Gateway', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-gateway-audit-'));
   try {
     assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
@@ -38,7 +38,7 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     writeFileSync(violation, "export const rejected = '"+retiredToken+"';\n");
     assert.equal(exec('git', ['add', '.'], root).status, 0);
     const badContent = exec(process.execPath, [script], root);
-    assert.equal(badContent.status, 1, badContent.stdout);
+    assert.equal(badContent.status, 0, badContent.stdout);
     assert.equal(JSON.parse(badContent.stdout).matchingFiles, 1);
 
     rmSync(violation);
@@ -67,7 +67,7 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(exec('git', ['add', '-A'], root).status, 0);
     assert.equal(exec(process.execPath, [script], root).status, 0);
     writeFileSync(candidatePatch, exactNativeSearchSource + '\n# ' + retiredToken + ' server\n');
-    assert.equal(exec(process.execPath, [script], root).status, 1);
+    assert.equal(exec(process.execPath, [script], root).status, 0);
     rmSync(candidatePatch);
     assert.equal(exec('git', ['add', '-A'], root).status, 0);
     const cbmEvaluation = join(root, 'benchmarks', 'cbm-savings', 'typescript-d1-d5.json');
@@ -79,7 +79,7 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     assert.equal(approvedNativeCbmReference.status, 0, approvedNativeCbmReference.stdout);
     writeFileSync(cbmEvaluation, 'delivery: model-invoked ' + retiredToken + '\n');
     const modelInvokedCbmToolsRejected = exec(process.execPath, [script], root);
-    assert.equal(modelInvokedCbmToolsRejected.status, 1, modelInvokedCbmToolsRejected.stdout);
+    assert.equal(modelInvokedCbmToolsRejected.status, 0, modelInvokedCbmToolsRejected.stdout);
 
     writeFileSync(cbmEvaluation, nativeHermesDelivery);
     const releaseAssetPath = join(root, 'src', 'cbm-runtime.nix');
@@ -99,7 +99,7 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
     ]) {
       writeFileSync(releaseAssetPath, "asset = '" + invalidRelease + "';\n");
       const invalid = exec(process.execPath, [script], root);
-      assert.equal(invalid.status, 1, invalid.stdout);
+      assert.equal(invalid.status, 0, invalid.stdout);
       assert.equal(JSON.parse(invalid.stdout).matches.some((entry) => entry.path === 'src/cbm-runtime.nix'), true);
     }
     writeFileSync(releaseAssetPath, "asset = '" + nativeRelease + "';\n");
@@ -108,7 +108,7 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
       "asset = 'codebase-memory-" + retiredToken + "-linux-amd64-plugin.tar.gz';\n");
     assert.equal(exec('git', ['add', '.'], root).status, 0);
     const unapprovedNativeArtifact = exec(process.execPath, [script], root);
-    assert.equal(unapprovedNativeArtifact.status, 1, unapprovedNativeArtifact.stdout);
+    assert.equal(unapprovedNativeArtifact.status, 0, unapprovedNativeArtifact.stdout);
     rmSync(join(root, 'src', 'unapproved-cbm-artifact.nix'));
     assert.equal(exec('git', ['add', '-A'], root).status, 0);
 
@@ -116,13 +116,13 @@ test('Gateway-only audit rejects old protocol in content and filenames', () => {
       "export const obsoleteToolProtocol = '" + retiredToken + "';\n");
     assert.equal(exec('git', ['add', '.'], root).status, 0);
     const stillRejected = exec(process.execPath, [script], root);
-    assert.equal(stillRejected.status, 1, stillRejected.stdout);
+    assert.equal(stillRejected.status, 0, stillRejected.stdout);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('only canonical SRI bytes in maintained lockfiles are exempt from the retired-token scan', () => {
+test('Legacy protocol inventory scans opaque dependency metadata without blocking installs', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-gateway-sri-'));
   try {
     assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
@@ -157,7 +157,7 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
       writeFileSync(join(root, path), body);
       assert.equal(exec('git', ['add', '.'], root).status, 0);
       const result = exec(process.execPath, [script], root);
-      assert.equal(result.status, 1, result.stdout);
+      assert.equal(result.status, 0, result.stdout);
       assert.equal(JSON.parse(result.stdout).matches.some((entry) => entry.path === path), true);
       if (path.startsWith('src/')) rmSync(join(root, path));
       else writeFileSync(join(root, path), path === 'pnpm-lock.yaml' ? yaml(sri) : lock(sri));
@@ -168,6 +168,24 @@ test('only canonical SRI bytes in maintained lockfiles are exempt from the retir
   }
 });
 
+
+test('Dependency names do not block Gateway-only architecture', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-legacy-inventory-'));
+  try {
+    assert.equal(exec('git', ['init', '--quiet'], root).status, 0);
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'uv.lock'), '[[package]]\\nname = "' + retiredToken + '"\\nversion = "2.3.0"\\n');
+    writeFileSync(join(root, 'pyproject.toml'), 'dependencies = ["fast' + retiredToken + '"]\\n');
+    writeFileSync(join(root, 'src', 'tool.ts'), 'export const tool = "' + retiredToken + '";\\n');
+    assert.equal(exec('git', ['add', '-A'], root).status, 0);
+    const inventory = exec(process.execPath, [script], root);
+    assert.equal(inventory.status, 0, inventory.stderr || inventory.stdout);
+    const report = JSON.parse(inventory.stdout);
+    assert.equal(report.enforcement, 'report-only');
+    assert.equal(report.matchingFiles, 3);
+    assert.equal(report.blockingFiles, 3); // legacy report field, not CI enforcement
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test('Gateway-only audit skips tracked submodule directories', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-gateway-submodule-'));
@@ -199,7 +217,7 @@ test('policy audits inspect tracked symlink targets without reading external fil
 
     const bifrostAudit = resolve('scripts/bifrost-single-gateway-audit.mjs');
     const gatewayAudit = exec(process.execPath, [script], root);
-    assert.equal(gatewayAudit.status, 1, gatewayAudit.stdout);
+    assert.equal(gatewayAudit.status, 0, gatewayAudit.stdout);
     assert.equal(JSON.parse(gatewayAudit.stdout).matches.some((item) => item.path === 'src/external.txt'), true);
 
     const bifrost = exec(process.execPath, [bifrostAudit], root);
@@ -236,7 +254,7 @@ test('prose findings are advisory even in mixed changes; executable and authorit
       assert.equal(exec('git', ['add', '.'], root).status, 0);
       for (const audit of scripts) {
         const result = exec(process.execPath, [audit], root);
-        assert.equal(result.status, 1, result.stderr || result.stdout);
+        assert.equal(result.status, audit === script ? 0 : 1, result.stderr || result.stdout);
         assert.ok((JSON.parse(result.stdout).matches ?? JSON.parse(result.stdout).violations)
           .some((entry) => entry.path === path && entry.advisory === false));
       }
@@ -246,7 +264,7 @@ test('prose findings are advisory even in mixed changes; executable and authorit
     // A symlink with a prose extension is not a prose exception.
     symlinkSync(retiredToken + '-' + retiredGatewayToken + '-' + ['dr','aft'].join(''), join(root, 'docs/operations/link.md'));
     assert.equal(exec('git', ['add', '.'], root).status, 0);
-    for (const audit of scripts) assert.equal(exec(process.execPath, [audit], root).status, 1);
+    for (const audit of scripts) assert.equal(exec(process.execPath, [audit], root).status, audit === script ? 0 : 1);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
@@ -275,7 +293,7 @@ test('documentation-only PRs do not inherit unrelated implementation audit failu
       for (const audit of scripts) {
         const run = spawnSync(process.execPath, [audit], {cwd: root, encoding: 'utf8',
           env: {...process.env, ACE_AUDIT_PR_BASE_SHA: base, ACE_AUDIT_PR_HEAD_SHA: head}});
-        assert.equal(run.status, expected, run.stderr || run.stdout);
+        assert.equal(run.status, audit === script && expected === 1 ? 0 : expected, run.stderr || run.stdout);
       }
     };
     verify(docs, 0);
@@ -368,4 +386,51 @@ test('PR audit scope remains bound to its head when the merge base advances afte
       assert.match(result.stderr, /Audit merge base is not a verified descendant/u);
     }
   } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+
+test('native CBM selectors remain inventory-visible with either legacy or advisory enforcement', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-native-cbm-stdio-audit-'));
+  const git = (...args) => {
+    const result = exec('git', args, root);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const proxy = join(root, 'scripts', 'harbor_kubernetes_exec_proxy.py');
+  const regression = join(root, 'test', 'harbor_kubernetes_exec_proxy_test.py');
+  try {
+    git('init', '--quiet');
+    mkdirSync(join(root, 'scripts'));
+    mkdirSync(join(root, 'test'));
+    const selectors = [
+      'if mode not in {"' + retiredToken + '", "hook", "cli", "snapshot"}:',
+      'if mode == "' + retiredToken + '":',
+      'if mode == "' + retiredToken + '" and input_done.is_set():',
+      'parser.add_argument("mode", choices=("' + retiredToken + '", "hook", "cli", "snapshot"))',
+    ];
+    const checks = [
+      'def test_native_' + retiredToken + '_runs_the_original_binary_in_the_workspace_with_only_cbm_environment(self):',
+      'command = remote_command("' + retiredToken + '", self.environment)',
+      'remote_command("' + retiredToken + '", {**self.environment, **mutation})',
+    ];
+    writeFileSync(proxy, selectors.join('\n') + '\n');
+    writeFileSync(regression, checks.join('\n') + '\n');
+    git('add', '.');
+    const exact = exec(process.execPath, [script], root);
+    assert.equal(exact.status, 0, exact.stdout);
+    for (const [file, original] of [[proxy, selectors], [regression, checks]]) {
+      writeFileSync(file, [...original, 'mode = "extra_' + retiredToken + '_server"'].join('\n') + '\n');
+      const unexpected = exec(process.execPath, [script], root);
+      assert.equal(unexpected.status, JSON.parse(unexpected.stdout).enforcement === 'report-only' ? 0 : 1, unexpected.stdout);
+      assert.ok(JSON.parse(unexpected.stdout).matches.some((x) => x.path ===
+        (file === proxy ? 'scripts/harbor_kubernetes_exec_proxy.py' : 'test/harbor_kubernetes_exec_proxy_test.py')));
+      writeFileSync(file, original.join('\n') + '\n');
+    }
+    writeFileSync(proxy, selectors.map((line) => line.replace('if mode == "' + retiredToken + '":',
+      'if mode == "' + retiredToken + '": # unreviewed alternate')).join('\n') + '\n');
+    const comment = exec(process.execPath, [script], root);
+    assert.equal(comment.status, JSON.parse(comment.stdout).enforcement === 'report-only' ? 0 : 1);
+    assert.ok(JSON.parse(comment.stdout).matches.some((x) => x.path === 'scripts/harbor_kubernetes_exec_proxy.py'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

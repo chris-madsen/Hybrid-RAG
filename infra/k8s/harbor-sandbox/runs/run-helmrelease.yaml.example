@@ -1,0 +1,35 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ace-harbor-run-${RUN_ID}
+  namespace: ace-harbor-trusted
+  labels:
+    ace.local/benchmark-run: ${RUN_ID}
+  annotations:
+    ace.local/source-commit: ${SOURCE_COMMIT}
+    ace.local/task-manifest-sha256: ${TASK_MANIFEST_SHA256}
+spec:
+  interval: 1m
+  releaseName: ace-harbor-run-${RUN_ID}
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: flux-system
+  valuesFrom:
+    - kind: ConfigMap
+      name: ace-harbor-runner-values
+      valuesKey: runner-values.yaml
+  values:
+    controllers:
+      runner:
+        forceRename: ace-harbor-run-${RUN_ID}
+        containers:
+          main:
+            image:
+              digest: ${RUNNER_IMAGE_DIGEST}
+    persistence:
+      input:
+        name: ace-harbor-input-${RUN_ID}
+      output:
+        forceRename: ace-harbor-output-${RUN_ID}
+        retain: true

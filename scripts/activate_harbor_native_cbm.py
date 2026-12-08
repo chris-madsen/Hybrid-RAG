@@ -18,6 +18,49 @@ import subprocess
 import sys
 from typing import Any
 
+_ACTIVATION_PHASE = "argument_validation"
+_ACTIVATION_PHASES = frozenset({
+    "argument_validation", "native_bootstrap_import", "binary_validation", "binary_pin",
+    "frozen_workspace_validation", "workspace_root_resolution", "workspace_root_directory",
+    "profile_path_resolution", "cache_path_resolution", "runtime_path_resolution",
+    "workspace_git_snapshot", "workspace_source_sha", "profile_install", "native_profile_configuration",
+    "native_hook_consent", "repository_index", "repository_index_response", "index_status",
+    "representative_search", "final_workspace_validation", "result_validation",
+    "resume_binding", "resume_refresh", "git_top_level", "git_head", "git_working_tree_status",
+    "workspace_git_root_mismatch", "workspace_dirty_tracked", "workspace_dirty_untracked",
+    "workspace_dirty_mixed", "git_state_unavailable", "git_safe_directory_denied",
+    "git_not_repository", "git_permission_denied", "git_command_failed",
+})
+
+
+def _set_activation_phase(phase: str) -> None:
+    global _ACTIVATION_PHASE
+    if phase not in _ACTIVATION_PHASES:
+        raise ValueError("unknown activation diagnostic phase")
+    _ACTIVATION_PHASE = phase
+
+
+def _failure_diagnostic(phase: str, error: BaseException) -> dict[str, Any]:
+    cause = error.__cause__
+    return {
+        "schemaVersion": 1,
+        "status": "FAILED",
+        "phase": phase if phase in _ACTIVATION_PHASES else "unknown",
+        "errorType": type(error).__name__,
+        **({"causeType": type(cause).__name__} if cause is not None else {}),
+    }
+
+
+def _write_failure_diagnostic(path: Path, phase: str, error: BaseException) -> None:
+    diagnostic = _failure_diagnostic(phase, error)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(json.dumps(diagnostic, sort_keys=True) + "\n", encoding="utf-8")
+        path.chmod(0o600)
+    except OSError:
+        # A diagnostic write must never mask the original activation error.
+        return
+
 
 def _load_native_bootstrap():
     path = (Path(__file__).resolve().parents[1] / "integrations" / "hermes"
@@ -35,8 +78,11 @@ def _sha256(data: bytes) -> str:
 
 
 def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: dict[str, str]) -> str:
+    proxy = environment.get("ACE_HARBOR_CBM_CLI_PROXY")
+    command = ([environment.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy,
+                "cli", "--quiet", tool] if proxy else [str(binary), "cli", "--quiet", tool])
     result = subprocess.run(
-        [str(binary), "cli", "--quiet", tool],
+        command,
         input=json.dumps(arguments, separators=(",", ":")),
         text=True,
         encoding="utf-8",
@@ -69,29 +115,84 @@ def _contains_symbol(payload: Any, symbol: str) -> bool:
 
 
 def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
-    try:
-        top = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, timeout=15, check=True,
-        ).stdout.strip()
-        head = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=15, check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain=v1", "--untracked-files=all"],
-            capture_output=True, text=True, timeout=30, check=True,
-        ).stdout if require_clean else ""
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError("CBM workspace Git identity is unavailable") from error
-    if Path(top).resolve(strict=True) != root or dirty:
+    proxy = os.environ.get("ACE_HARBOR_CBM_CLI_PROXY")
+    if proxy:
+        try:
+            _set_activation_phase("workspace_git_snapshot")
+            result = subprocess.run(
+                [os.environ.get("ACE_HARBOR_CBM_PROXY_PYTHON", sys.executable), proxy, "snapshot"],
+                capture_output=True, text=True, timeout=30, check=True, env=os.environ,
+            )
+            rows = result.stdout.splitlines()
+            if len(rows) < 2:
+                raise RuntimeError("remote source identity response is incomplete")
+            top, head = rows[0], rows[1]
+            dirty = "\n".join(rows[2:])
+        except (OSError, subprocess.SubprocessError) as error:
+            _set_activation_phase("git_state_unavailable")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+    else:
+        try:
+            canonical_root = root.resolve(strict=True)
+            git_environment = os.environ.copy()
+            git_environment["GIT_OPTIONAL_LOCKS"] = "0"
+
+            def inspect_git(arguments: list[str], *, timeout: int) -> str:
+                result = subprocess.run(
+                    ["git", "-c", f"safe.directory={canonical_root}", "-C", str(canonical_root), *arguments],
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=True,
+                    env=git_environment,
+                )
+                return result.stdout.strip()
+
+            _set_activation_phase("git_top_level")
+            top = inspect_git(["rev-parse", "--show-toplevel"], timeout=15)
+            _set_activation_phase("git_head")
+            head = inspect_git(["rev-parse", "HEAD"], timeout=15)
+            _set_activation_phase("git_working_tree_status")
+            dirty = inspect_git(["status", "--porcelain=v1", "--untracked-files=all"], timeout=30) if require_clean else ""
+        except subprocess.CalledProcessError as error:
+            detail = "\n".join(
+                value for value in (error.stderr, error.output)
+                if isinstance(value, str)
+            ).lower()
+            if "detected dubious ownership" in detail:
+                _set_activation_phase("git_safe_directory_denied")
+            elif "not a git repository" in detail:
+                _set_activation_phase("git_not_repository")
+            elif "permission denied" in detail:
+                _set_activation_phase("git_permission_denied")
+            else:
+                _set_activation_phase("git_command_failed")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+        except (OSError, subprocess.SubprocessError) as error:
+            _set_activation_phase("git_state_unavailable")
+            raise RuntimeError("CBM workspace Git identity is unavailable") from error
+    if Path(top).resolve(strict=True) != root.resolve(strict=True):
+        _set_activation_phase("workspace_git_root_mismatch")
+        raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
+    if require_clean and dirty:
+        changes = dirty.splitlines()
+        has_untracked = any(line.startswith("??") for line in changes)
+        has_tracked = any(not line.startswith("??") for line in changes)
+        _set_activation_phase(
+            "workspace_dirty_mixed" if has_tracked and has_untracked
+            else "workspace_dirty_untracked" if has_untracked
+            else "workspace_dirty_tracked"
+        )
         raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
     return head
 
 
 def _activate(args: argparse.Namespace) -> dict[str, Any]:
+    _set_activation_phase("native_bootstrap_import")
     bootstrap = _load_native_bootstrap()
+    _set_activation_phase("binary_validation")
     binary = bootstrap.verify_binary(Path(args.binary))
+    _set_activation_phase("binary_pin")
     if _sha256(binary.read_bytes()) != args.expected_binary_sha256:
         raise RuntimeError("native CBM binary does not match the Harbor job pin")
     if args.expected_version != "0.12.1":
@@ -103,7 +204,9 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]{0,127}", args.representative_symbol):
         raise RuntimeError("native CBM representative symbol is invalid")
 
+    _set_activation_phase("workspace_root_resolution")
     root = Path(args.workspace_root).resolve(strict=True)
+    _set_activation_phase("workspace_root_directory")
     if not root.is_dir():
         raise RuntimeError("native CBM workspace is unavailable")
     # Validate the original paths before resolution hides an alias. Resume
@@ -125,6 +228,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         # legitimately have changed HEAD, edited files or removed the original
         # representative symbol. The same native project is refreshed, not
         # reinstalled or fully reindexed against an obsolete source pin.
+        _set_activation_phase("resume_binding")
         receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
         if not isinstance(receipt, dict):
             raise RuntimeError("native CBM initial activation receipt is unavailable")
@@ -132,25 +236,33 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         bootstrap.verify_native_profile_binding(binary, root, {
             name: environment[name] for name in ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
         })
+        _set_activation_phase("resume_refresh")
         if bootstrap.refresh_workspace(binary, root, root, environment=environment) != args.project_name:
             raise RuntimeError("native CBM resumed a different project")
         return receipt
 
+    _set_activation_phase("workspace_git_snapshot")
     source_before = _source_snapshot(root)
+    _set_activation_phase("workspace_source_sha")
     if source_before != args.source_commit:
         raise RuntimeError("native CBM workspace SHA does not match the frozen task")
+    _set_activation_phase("profile_install")
     bootstrap.install_original(binary, profile, root)
+    _set_activation_phase("native_profile_configuration")
     selected_tools = bootstrap.configure_native_profile(
         binary, profile, root, cache, runtime, include=bootstrap.READ_TOOLS, diagnostics=True,
     )
+    _set_activation_phase("native_hook_consent")
     bootstrap.approve_original_hook(binary)
 
+    _set_activation_phase("repository_index")
     index_raw = _run_cli(binary, "index_repository", {
         "repo_path": str(root),
         # Omit the optional custom name: the native session owns its project
         # identity and watcher registration. The job name is an expected pin.
         "mode": "full",
     }, environment)
+    _set_activation_phase("repository_index_response")
     try:
         index = json.loads(index_raw)
     except json.JSONDecodeError as error:
@@ -158,6 +270,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(index, dict) or index.get("project") != args.project_name or index.get("status") != "indexed":
         raise RuntimeError("native CBM did not publish the expected native session project")
 
+    _set_activation_phase("index_status")
     status_raw = _run_cli(binary, "index_status", {
         "project": args.project_name,
         "verbose": True,
@@ -167,6 +280,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         status = json.loads(status_raw)
     except json.JSONDecodeError as error:
         raise RuntimeError("native CBM status response is malformed") from error
+    _set_activation_phase("representative_search")
     search_raw = _run_cli(binary, "search_graph", {
         "project": args.project_name,
         "name_pattern": "^" + re.escape(args.representative_symbol) + "$",
@@ -177,7 +291,9 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         search = json.loads(search_raw)
     except json.JSONDecodeError as error:
         raise RuntimeError("native CBM representative query response is malformed") from error
+    _set_activation_phase("final_workspace_validation")
     source_after = _source_snapshot(root)
+    _set_activation_phase("result_validation")
     if source_after != source_before:
         raise RuntimeError("native CBM source changed during the fresh index")
     if (not isinstance(status, dict) or status.get("isError") is True or "error" in status
@@ -262,5 +378,13 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         # Do not expose source paths, raw provider/tool output or OAuth state.
-        sys.stderr.write(f"native CBM activation failed: {type(error).__name__}\n")
+        _write_failure_diagnostic(
+            Path("/logs/artifacts/cbm-native-activation-failure.json"),
+            _ACTIVATION_PHASE,
+            error,
+        )
+        sys.stderr.write(
+            f"native CBM activation failed: phase={_ACTIVATION_PHASE} "
+            f"type={type(error).__name__}\n"
+        )
         raise SystemExit(2)

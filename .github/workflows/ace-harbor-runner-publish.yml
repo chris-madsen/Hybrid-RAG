@@ -1,0 +1,108 @@
+name: Publish trusted Harbor Runner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ace-harbor-runner-publish.yml
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - infra/k8s/harbor-sandbox/Dockerfile.runner
+      - infra/k8s/harbor-sandbox/runner-image-inputs.json
+      - scripts/build-harbor-runner-image.sh
+      - scripts/fetch-harbor-kubernetes-source.sh
+      - scripts/fetch-hermes-runtime-source.sh
+      - scripts/harbor_*.py
+      - scripts/activate_harbor_native_cbm.py
+      - integrations/hermes/ace-workspace-routing/**
+      - integrations/hermes/harbor_task_terminal/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ace-harbor-runner-publish-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish-runner:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Fetch exact Harbor and Hermes source
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-harbor-kubernetes-source.sh "$RUNNER_TEMP/harbor-source"
+          bash scripts/fetch-hermes-runtime-source.sh "$RUNNER_TEMP/hermes-source"
+      - name: Build and publish the exact Runner OCI artifact
+        id: publish
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          nix develop .#harbor-kubernetes --no-write-lock-file --command bash -s <<'PUBLISH'
+          set -euo pipefail
+          export BUILDKIT_HOST="unix://$RUNNER_TEMP/ace-harbor-buildkit.sock"
+          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/registry-auth.json"
+          sudo systemd-run --unit=ace-harbor-publish-buildkit --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity --setenv="PATH=$PATH" --setenv="SSL_CERT_FILE=${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" "$(command -v buildkitd)" --group "$(id -gn)" --addr "$BUILDKIT_HOST" --root "$RUNNER_TEMP/ace-harbor-buildkit-state" --oci-worker=true --oci-worker-binary="$(command -v runc)" --oci-worker-snapshotter=native --containerd-worker=false
+          stop_buildkit() { sudo systemctl stop ace-harbor-publish-buildkit.service || true; }
+          trap stop_buildkit EXIT
+          for _ in $(seq 1 60); do
+            if buildctl --addr "$BUILDKIT_HOST" debug workers >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          buildctl --addr "$BUILDKIT_HOST" debug workers
+          bash scripts/build-harbor-runner-image.sh \
+            "$RUNNER_TEMP/harbor-source" "$RUNNER_TEMP/hermes-source" \
+            "$RUNNER_TEMP/ace-harbor-runner-oci"
+          metadata="$RUNNER_TEMP/ace-harbor-runner-oci/inputs.json"
+          jq -e --arg sha "$GITHUB_SHA" '.aceSourceCommit == $sha and (.manifestDigest | test("^sha256:[a-f0-9]{64}$"))' "$metadata" >/dev/null
+          digest="$(jq -er .manifestDigest "$metadata")"
+          image="ghcr.io/chris-madsen/hybrid-rag-harbor-runner:sha-$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | skopeo login --authfile "$REGISTRY_AUTH_FILE" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          skopeo copy --all --preserve-digests --authfile "$REGISTRY_AUTH_FILE" \
+            "oci-archive:$RUNNER_TEMP/ace-harbor-runner-oci/runner.oci.tar" "docker://$image"
+          remote_digest="$(skopeo inspect --raw --authfile "$REGISTRY_AUTH_FILE" "docker://$image" | sha256sum | cut -d ' ' -f 1)"
+          [[ "sha256:$remote_digest" == "$digest" ]]
+          printf 'digest=%s\nimage=%s@%s\n' "$digest" "ghcr.io/chris-madsen/hybrid-rag-harbor-runner" "$digest" >> "$GITHUB_OUTPUT"
+          {
+            printf '## Harbor Runner publication\n\n'
+            printf -- '- Source commit: %s\n' "$GITHUB_SHA"
+            printf -- '- Immutable image: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@%s\n' "$digest"
+            printf -- '- Runner input manifest:\n\n'
+            cat "$metadata"
+            printf '\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          PUBLISH
+      - name: Generate and retain SPDX SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          image: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@${{ steps.publish.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          artifact-name: harbor-runner-${{ github.sha }}.spdx.json
+          output-file: ${{ runner.temp }}/harbor-runner.spdx.json
+          format: spdx-json
+          upload-artifact: true
+          upload-release-assets: false
+      - name: Attest the published image digest
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        with:
+          subject-name: ghcr.io/chris-madsen/hybrid-rag-harbor-runner
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true

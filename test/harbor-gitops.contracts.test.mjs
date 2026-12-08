@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (path) => readFileSync(join(repositoryRoot, path), 'utf8');
+
+test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secret', () => {
+  const values = read('infra/k8s/harbor-sandbox/runner-values.yaml');
+  assert.ok(values.includes('repository: ghcr.io/chris-madsen/hybrid-rag-harbor-runner'));
+  assert.ok(values.includes('pullPolicy: IfNotPresent'));
+  assert.ok(values.includes('name: ace-harbor-pull'));
+
+  const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
+  assert.ok(policy.includes('ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:'));
+  assert.ok(policy.includes("imagePullPolicy == 'IfNotPresent'"));
+  assert.ok(policy.includes('!c.image.endsWith'));
+});
+
+test('Flux watches a Git-backed run queue without creating an idle Harbor Job', () => {
+  const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
+  assert.ok(flux.includes('name: ace-harbor-benchmark-runs'));
+  assert.ok(flux.includes('path: ./infra/k8s/harbor-sandbox'));
+  assert.match(flux, /prune: true/u);
+  const harborKustomization = flux.slice(flux.indexOf('name: ace-harbor-benchmark-runs'));
+  assert.ok(harborKustomization.includes('name: ace-local-infrastructure'));
+  assert.ok(!harborKustomization.includes('name: ace-local-secrets'));
+
+  const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
+  assert.ok(queue.includes('resources: []'));
+});
+
+test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
+  const root = read('infra/k8s/harbor-sandbox/kustomization.yaml');
+  const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
+  assert.ok(root.includes('name: ace-harbor-runner-values'));
+  assert.ok(root.includes('  - harbor-ghcr-pull-secret.yaml'));
+  assert.ok(root.includes('  - harbor-secret-store.yaml'));
+  const harborStore = read('infra/k8s/harbor-sandbox/harbor-secret-store.yaml');
+  assert.ok(harborStore.includes('name: ace-openbao-harbor'));
+  assert.ok(harborStore.includes('        - ace-harbor-trusted'));
+  assert.ok(!harborStore.includes('        - ace-local'));
+  const harborSecret = read('infra/k8s/harbor-sandbox/harbor-ghcr-pull-secret.yaml');
+  assert.ok(harborSecret.includes('name: ace-openbao-harbor'));
+
+  const sharedSecrets = read('infra/k8s/flux/secrets/local-k3s/kustomization.yaml');
+  assert.ok(!sharedSecrets.includes('harbor-ghcr-pull-secret.yaml'),
+    'missing Harbor GHCR credentials must not gate ACE core secrets');
+  assert.ok(root.includes('disableNameSuffixHash: true'));
+  assert.ok(template.includes('releaseName: ace-harbor-run-${RUN_ID}'));
+  assert.ok(template.includes('digest: ${RUNNER_IMAGE_DIGEST}'));
+  assert.ok(template.includes('forceRename: ace-harbor-run-${RUN_ID}'));
+  assert.ok(template.includes('forceRename: ace-harbor-output-${RUN_ID}'));
+  assert.ok(template.includes('retain: true'));
+});
+
+test('Runner publication is main-only, digest-preserving and attested', () => {
+  const workflow = read('.github/workflows/ace-harbor-runner-publish.yml');
+  assert.ok(workflow.includes('push:\n    branches: [main]'));
+  assert.match(workflow, /^permissions:\n  contents: read$/mu);
+  assert.ok(!workflow.includes('pull_request:'));
+  assert.ok(workflow.includes('packages: write'));
+  assert.ok(workflow.includes('skopeo copy --all --preserve-digests'));
+  assert.ok(workflow.includes('ghcr.io/chris-madsen/hybrid-rag-harbor-runner'));
+  assert.ok(workflow.includes('attest-build-provenance'));
+  assert.ok(workflow.toLowerCase().includes('sbom'));
+  assert.ok(workflow.includes('scripts/build-harbor-runner-image.sh'));
+  assert.ok(workflow.includes('--group \"$(id -gn)\" --addr \"$BUILDKIT_HOST\"'),
+    'the BuildKit Unix socket must be owned by the caller group');
+  const builder = read('scripts/build-harbor-runner-image.sh');
+  assert.ok(builder.includes('! -e "$output" && ! -L "$output"'),
+    'the image builder must reject an existing output directory');
+  assert.ok(builder.includes('mkdir -- "$output"'),
+    'the image builder must create its own new output directory');
+  assert.doesNotMatch(workflow, /mkdir[^\n]*ace-harbor-runner-oci/u,
+    'the publisher must not precreate the image builder output directory');
+  const bootstrapStep = workflow.slice(workflow.indexOf('- name: Bootstrap pinned Nix'), workflow.indexOf('- name: Fetch exact Harbor and Hermes source'));
+  assert.ok(bootstrapStep.includes('echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"'));
+  assert.ok(workflow.includes('nix develop .#harbor-kubernetes'));
+  assert.ok(workflow.includes('steps.publish.outputs.digest'));
+});

@@ -19,14 +19,14 @@ spec:
   postBuild:
     substitute:
       ACE_LOCAL_IMAGE_TAG: flux-managed
-      ACE_DEPLOYMENT_VERSION: "0.18.6"
+      ACE_DEPLOYMENT_VERSION: "0.20.6"
       ACE_ACE_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-ace
       ACE_BIFROST_IMAGE_REPOSITORY: ghcr.io/chris-madsen/hybrid-rag-bifrost
       ACE_IMAGE_PULL_POLICY: IfNotPresent
-      ACE_IMAGE_DIGEST: "sha256:a3e1efa5d19844b7583cd4c93b774f1448ea2ca03b5cde1a2cce7694fa8ed02c"
-      BIFROST_IMAGE_DIGEST: "sha256:b172121dfd3ce1bb80f28b1e6b38b5ea7db653fecbb7008196e86fdbac435e8a"
-      ACE_IMAGE_SOURCE_SHA: "560f9c42afd66df38550a8bb57d968ee2fc74c68"
-      BIFROST_IMAGE_SOURCE_SHA: "4b53f61a8404e12d31309f9915dc2fe98d62ad2f"
+      ACE_IMAGE_DIGEST: "sha256:fb9eda2f270ace0cc558765ddece0524ec6f14898a56eff4e40909c9567afa7f"
+      BIFROST_IMAGE_DIGEST: "sha256:83727d3e9da7a713edd02a2fe5cc1ae0e47cb2072639a40741eac96494137f32"
+      ACE_IMAGE_SOURCE_SHA: "327bd30619f0cf69f15fb39b5fc414fde5db87b0"
+      BIFROST_IMAGE_SOURCE_SHA: "327bd30619f0cf69f15fb39b5fc414fde5db87b0"
     substituteFrom:
       - kind: ConfigMap
         name: ace-local-target
