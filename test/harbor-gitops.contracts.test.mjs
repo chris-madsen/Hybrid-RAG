@@ -34,6 +34,26 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(acceptance.includes("'.spec.volumes[0].persistentVolumeClaim.readOnly = false'"));
 });
 
+test('real Harbor/k3s CI runs when its Kubernetes security policies or image builders change', () => {
+  const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
+  const pushTrigger = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('  schedule:'));
+  assert.ok(pushTrigger.includes('branches: [main]'));
+  for (const requiredPath of [
+    'harbor-trusted-runner.yaml',
+    'harbor-candidate-admission.yaml',
+    'candidate-namespace-resources.yaml',
+    'runner-values.yaml',
+    'buildkit-values.yaml',
+    'buildkit-image.ref',
+    'test/harbor-kubernetes-acceptance.sh',
+    'scripts/build-local-images.sh',
+    'scripts/build-harbor-runner-image.sh',
+  ]) {
+    assert.ok(pushTrigger.includes(requiredPath),
+      `protected-main Harbor/k3s acceptance must cover ${requiredPath}`);
+  }
+});
+
 test('Flux watches a Git-backed run queue without creating an idle Harbor Job', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
   assert.ok(flux.includes('name: ace-harbor-benchmark-runs'));
