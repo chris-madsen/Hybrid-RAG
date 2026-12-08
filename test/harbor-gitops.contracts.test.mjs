@@ -79,5 +79,14 @@ test('Runner publication is main-only, digest-preserving and attested', () => {
   const bootstrapStep = workflow.slice(workflow.indexOf('- name: Bootstrap pinned Nix'), workflow.indexOf('- name: Fetch exact Harbor and Hermes source'));
   assert.ok(bootstrapStep.includes('echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"'));
   assert.ok(workflow.includes('nix develop .#harbor-kubernetes'));
+  const loginStart = workflow.indexOf('- name: Login to GHCR for provenance publication');
+  const attestStart = workflow.indexOf('- name: Attest the published image digest');
+  const loginStep = workflow.slice(loginStart, attestStart);
+  assert.ok(loginStart >= 0 && attestStart > loginStart
+    && loginStep.includes('uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550')
+    && loginStep.includes('registry: ghcr.io')
+    && loginStep.includes('username: ${{ github.actor }}')
+    && loginStep.includes('password: ${{ secrets.GITHUB_TOKEN }}'),
+  'the provenance action must inherit GHCR authentication from the pinned login action');
   assert.ok(workflow.includes('steps.publish.outputs.digest'));
 });
