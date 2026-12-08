@@ -111,6 +111,15 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(release, /digest: sha256:[a-f0-9]{64}/u);
     assert.match(release, /retain: true/u);
     const input = read(`${path}/input-configmap.yaml`);
+    const inputConfigMapName = input.match(/^  name: ([^\n]+)$/mu)?.[1];
+    const mountedInputConfigMapName = release.match(/^ {6}input:\n {8}name: ([^\n]+)$/mu)?.[1];
+    assert.ok(inputConfigMapName, `queued run ${runId} must name its input ConfigMap`);
+    assert.ok(mountedInputConfigMapName, `queued run ${runId} must configure its input volume`);
+    assert.equal(
+      mountedInputConfigMapName,
+      inputConfigMapName,
+      `queued run ${runId} must mount the ConfigMap it actually creates`,
+    );
     assert.match(input, /^binaryData:\n  task\.tar: [A-Za-z0-9+/=]+$/mu,
       "the Harbor task archive must be mounted as binary bytes, not base64 text");
     assert.ok(input.includes('run-manifest.json:'));

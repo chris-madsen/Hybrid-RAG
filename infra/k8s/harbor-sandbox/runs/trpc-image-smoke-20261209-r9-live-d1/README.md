@@ -8,4 +8,6 @@ ACE source: b529f30699b77a6a756ce108744abf958a7f3f78
 
 The first reconciliation from PR #666 did not create a Runner Job: Helm rejected the release because the Bifröst environment was nested under the container image values. No model request or CBM task ran. PR #667 moves the environment to the app-template container level and adds a regression assertion for that schema boundary.
 
+The corrected release from PR #667 then created a Runner Job, but its Pod stayed in ContainerCreating because the HelmRelease referenced a different input ConfigMap name than the one the run creates. The container never started, so no model request or CBM operation ran. PR #668 aligns the reference and tests that the release mounts the run's actual ConfigMap.
+
 The upstream question text is preserved verbatim; only a harness-level answer-file path is added for deterministic source-oracle checking. This smoke checks the live Hermes, Bifröst, native CBM and task path; it is not a matched pair or token-savings result. A provider failure is retained and ends this attempt without automatically starting the baseline arm. If it passes, the preregistered native baseline can run separately. Raw task/session/usage evidence remains on the retained PVC for the existing collector.
