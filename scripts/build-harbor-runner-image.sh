@@ -94,8 +94,8 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
---arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
---arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
+  --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
+  --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
     codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
@@ -123,8 +123,8 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
---arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
---arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
+  --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
+  --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.12.1",
     nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
