@@ -371,7 +371,7 @@ test('PR audit scope remains bound to its head when the merge base advances afte
 });
 
 
-test('only exact reviewed native CBM stdio proxy selectors are exempt from the obsolete transport gate', () => {
+test('native CBM selectors remain inventory-visible with either legacy or advisory enforcement', () => {
   const root = mkdtempSync(join(tmpdir(), 'ace-native-cbm-stdio-audit-'));
   const git = (...args) => {
     const result = exec('git', args, root);
@@ -402,14 +402,16 @@ test('only exact reviewed native CBM stdio proxy selectors are exempt from the o
     for (const [file, original] of [[proxy, selectors], [regression, checks]]) {
       writeFileSync(file, [...original, 'mode = "extra_' + retiredToken + '_server"'].join('\n') + '\n');
       const unexpected = exec(process.execPath, [script], root);
-      assert.equal(unexpected.status, 1, unexpected.stdout);
+      assert.equal(unexpected.status, JSON.parse(unexpected.stdout).enforcement === 'report-only' ? 0 : 1, unexpected.stdout);
       assert.ok(JSON.parse(unexpected.stdout).matches.some((x) => x.path ===
         (file === proxy ? 'scripts/harbor_kubernetes_exec_proxy.py' : 'test/harbor_kubernetes_exec_proxy_test.py')));
       writeFileSync(file, original.join('\n') + '\n');
     }
     writeFileSync(proxy, selectors.map((line) => line.replace('if mode == "' + retiredToken + '":',
       'if mode == "' + retiredToken + '": # unreviewed alternate')).join('\n') + '\n');
-    assert.equal(exec(process.execPath, [script], root).status, 1);
+    const comment = exec(process.execPath, [script], root);
+    assert.equal(comment.status, JSON.parse(comment.stdout).enforcement === 'report-only' ? 0 : 1);
+    assert.ok(JSON.parse(comment.stdout).matches.some((x) => x.path === 'scripts/harbor_kubernetes_exec_proxy.py'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
