@@ -80,6 +80,7 @@ spec:
     - expression: >-
         (
           has(object.metadata.labels) &&
+          'ace-harbor-runner' in object.metadata.labels &&
           object.metadata.labels['ace-harbor-runner'] == 'true' &&
           object.spec.serviceAccountName == 'ace-harbor-controller' &&
           object.spec.automountServiceAccountToken == true &&
