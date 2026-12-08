@@ -31,7 +31,7 @@ controllers:
         image:
           repository: ghcr.io/chris-madsen/hybrid-rag-harbor-runner
           # Replaced only by a reviewed digest-promotion change before a run is queued.
-          digest: sha256:d6e0bca3b8dcef222b83a7ca68ded10e92ab31c87e159de0b5035a6a0451b146
+          digest: sha256:19de4224071d450c3aa3a45abf1c6772067becbc1a773a93041489e695715e47
           pullPolicy: IfNotPresent
         command: ["/bin/bash", "-ec"]
         args:
