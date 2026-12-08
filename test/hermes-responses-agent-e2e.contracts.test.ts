@@ -382,6 +382,23 @@ with tempfile.TemporaryDirectory() as temporary:
         assert activation_module._ACTIVATION_PHASE == "workspace_dirty_tracked"
     else:
         raise AssertionError("initial frozen activation accepted dirty source")
+    untracked = checkout / "untracked.py"
+    source_file.write_text("def changed_symbol(): pass\n")
+    untracked.write_text("def new_symbol(): pass\n")
+    try:
+        activation_module._source_snapshot(checkout)
+    except RuntimeError:
+        assert activation_module._ACTIVATION_PHASE == "workspace_dirty_untracked"
+    else:
+        raise AssertionError("untracked source was accepted")
+    source_file.write_text("def unsaved_symbol(): pass\n")
+    try:
+        activation_module._source_snapshot(checkout)
+    except RuntimeError:
+        assert activation_module._ACTIVATION_PHASE == "workspace_dirty_mixed"
+    else:
+        raise AssertionError("mixed dirty source was accepted")
+    untracked.unlink()
     original_git_run = activation_module.subprocess.run
     activation_module.subprocess.run = lambda *args, **kwargs: (_ for _ in ()).throw(
         subprocess.CalledProcessError(128, args[0]))
@@ -405,6 +422,15 @@ with tempfile.TemporaryDirectory() as temporary:
     finally:
         activation_module.subprocess.run = original_git_run
     expected_head = git("rev-parse", "HEAD")
+    with patch.dict(os.environ, {"ACE_HARBOR_CBM_CLI_PROXY": str(root / "fixture-proxy")}), patch.object(
+            activation_module.subprocess, "run",
+            return_value=types.SimpleNamespace(stdout=f"{checkout}\n{expected_head}\n M fixture.py\n?? new.py\n")):
+        try:
+            activation_module._source_snapshot(checkout)
+        except RuntimeError:
+            assert activation_module._ACTIVATION_PHASE == "workspace_dirty_mixed"
+        else:
+            raise AssertionError("proxy accepted mixed dirty source")
     def require_scoped_git_trust(command, **kwargs):
         if isinstance(command, list) and command and command[0] == "git":
             if "safe.directory=" + str(checkout) not in command:

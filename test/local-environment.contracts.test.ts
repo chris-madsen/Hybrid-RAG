@@ -25,9 +25,9 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
   assert.match(nixSource, /pkgs\.kubernetes-helm/u);
   assert.match(makefile, /uv sync [^\n]*--locked/u);
   assert.match(pyproject, /graphiti-core\[falkordb\]==0\.32\.1/u);
-  assert.match(pyproject, /harbor==0\.24\.0/u);
+  assert.match(pyproject, /harbor==0\.28\.0/u);
   assert.match(lock, /name = "graphiti-core"[\s\S]*?version = "0\.32\.1"/u);
-  assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.24\.0"/u);
+  assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.28\.0"/u);
 });
 
 test('Harbor collision sentinel uses an existing namespace service account', () => {
