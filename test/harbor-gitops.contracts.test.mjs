@@ -104,7 +104,11 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(manifest, /"taskArchiveSha256":\s*"[a-f0-9]{64}"/u);
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
     const task = read(`${path}/task/task.toml`);
-    assert.match(task, /^network_mode = "no-network"$/mu);
+    assert.match(task, /^network_mode = "public"$/mu);
+    const taskResources = read(`${path}/task-resources.yaml`);
+    assert.ok(taskResources.includes('name: deny-all'));
+    assert.ok(taskResources.includes('policyTypes: [Ingress, Egress]'));
+    assert.ok(taskResources.includes('podSelector: {}'));
   }
 });
 test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
