@@ -1,7 +1,9 @@
 # Harbor tRPC task-image pull smoke, retry 4
 
-This Flux-managed infrastructure smoke retries R3 after the Harbor task Pod was denied because its ace-harbor-run label did not match its namespace. R4 sets the label to the exact task namespace and adds a contract that checks this binding and the mounted job configuration SHA.
+R4 reached Harbor but failed before task Pod creation. Harbor created Runner Pod UID 79f3b4db-1030-4130-bed6-e214d7a2aadc from image ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:19de4224071d450c3aa3a45abf1c6772067becbc1a773a93041489e695715e47. Runner Job UID e1f96fa7-eb10-4767-b21a-a277cb327685 completed with one Harbor exception; its zero exit status is not a successful task result.
 
-This run uses the merged, attested Runner and digest-pinned tRPC task image, Harbor's supported public mode, and a dedicated namespace with Flux-managed deny-all NetworkPolicy. No model or provider request is made; this smoke is not CBM token-savings evidence.
+The task Pod ace-harbor-trpc-image-smoke-vahrgtn-env was rejected by ace-harbor-candidate-pods with HTTP 422 (Audit ID c8a3ff41-7ffd-4444-a535-018e3fdc6b13). R4 had the corrected run label, but its task.toml did not declare CPU, memory, or storage. The policy requires CPU, memory, and ephemeral-storage limits. A server-side dry-run Pod with the matching namespace label, pinned image, pull secret, service account, and bounded resources passed admission.
 
-The previous R3 output PVC remains retained. R4 has a separate output PVC. Acceptance requires a created task Pod, exact task image ID, applied deny-all policy, Harbor reward, completed Job, and retained Bound PVC.
+No task image was pulled, no reward was produced, and no model/provider request or token-savings evidence exists. R4 output PVC ace-harbor-output-dc87c8b3fb5fce40 remains Bound (PVC UID 6dfd2503-9b9f-45a5-b190-d50db56e5bac, PV pvc-6dfd2503-9b9f-45a5-b190-d50db56e5bac).
+
+R5 declares 1 CPU, 2048 MB memory, and 1024 MB storage in the Harbor task and checks those values in the GitOps regression contract. R4 remains a failure record and is no longer queued.
