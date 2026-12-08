@@ -36,6 +36,14 @@ from harbor.agents.installed.hermes import Hermes, HermesOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+# Harbor 0.27.0's pinned Kubernetes backend runs task pods as uid 0. Keep
+# Hermes and CBM state under that account's private home tree; upstream CBM
+# refuses activation below shared world-writable ancestors such as /tmp.
+HERMES_PRIVATE_ROOT = "/root/.cache/ace-harbor"
+HERMES_HOME = f"{HERMES_PRIVATE_ROOT}/hermes"
+CBM_CACHE_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-cache"
+CBM_RUNTIME_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-runtime"
+
 
 class NativeCbmOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -145,7 +153,7 @@ class HermesCodexOAuth(Hermes):
             if self._requested_version is None:
                 await self.exec_as_agent(environment, command=self.get_version_command(), timeout_sec=30)
                 return True
-            env = {"HERMES_HOME": "/tmp/hermes"}
+            env = {"HERMES_HOME": HERMES_HOME}
             program = (
                 "from hermes_cli.version_info import get_version_info; "
                 "import json; info = get_version_info(); "
@@ -289,15 +297,14 @@ class HermesCodexOAuth(Hermes):
     async def _native_runtime_program(
         self, environment: BaseEnvironment, env: dict[str, str], program: str, args: list[str],
     ) -> str:
-        # The pinned POSIX Hermes launcher is a shell wrapper, not a Python
-        # entry point. Ask Hermes for its installation-bound command (including
-        # native bootstrap and dependency generation selection). Its CLI
-        # exposes a module entry, so replace only that exact terminal expression
-        # with our trusted external-file/read-only diagnostic entry.
+        # Hermes' launcher selects its isolated interpreter and dependency
+        # generation. Reuse that exact runtime, replacing only its terminal
+        # module entry with the trusted helper program supplied by this adapter.
         resolved = await self.exec_as_agent(
             environment,
             command='export PATH="$HOME/.local/bin:$PATH"; hermes --print-runtime-command',
-            env=env, timeout_sec=30,
+            env=env,
+            timeout_sec=30,
         )
         argv = json.loads(resolved.stdout)
         entry = "runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)"
@@ -402,11 +409,12 @@ if (vision_provider != "openai-codex" or vision_base != expected
         if config is None:
             return agent_environment
         binary, activation, bootstrap = self._verify_native_cbm_runtime(config)
-        remote_binary = "/tmp/hermes/native/codebase-memory-mcp"
+        await self._prepare_native_workspace_git(environment, config, agent_environment)
+        remote_binary = f"{HERMES_HOME}/native/codebase-memory-mcp"
         # Preserve the same relative layout in the task as in the Runner.
         # The activation helper resolves the bootstrap relative to its file.
-        remote_activation = "/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py"
-        remote_bootstrap = "/tmp/hermes/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
+        remote_activation = f"{HERMES_HOME}/ace-runtime/scripts/activate_harbor_native_cbm.py"
+        remote_bootstrap = f"{HERMES_HOME}/ace-runtime/integrations/hermes/ace-workspace-routing/native_bootstrap.py"
         # The Runner manifest has just validated these host artifacts. Check
         # their task copies before activation and again before native chat.
         self._native_cbm_artifact_pins = {
@@ -417,10 +425,11 @@ if (vision_provider != "openai-codex" or vision_base != expected
         if not self._resume:
             await self.exec_as_agent(
                 environment,
-                command=("mkdir -p /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
+                command=(f"mkdir -p -m 700 {HERMES_PRIVATE_ROOT} {HERMES_HOME}/native "
+                         f"{HERMES_HOME}/ace-runtime {CBM_CACHE_DIR} {CBM_RUNTIME_DIR} "
                          f"{str(Path(remote_activation).parent)} {str(Path(remote_bootstrap).parent)} "
-                         "&& chmod 700 /tmp/hermes /tmp/hermes/native /tmp/cbm-cache /tmp/cbm-run "
-                         "/tmp/hermes/ace-runtime"),
+                         f"&& chmod 700 {HERMES_PRIVATE_ROOT} {HERMES_HOME} {HERMES_HOME}/native "
+                         f"{CBM_CACHE_DIR} {CBM_RUNTIME_DIR} {HERMES_HOME}/ace-runtime"),
                 env=agent_environment,
                 timeout_sec=10,
             )
@@ -444,8 +453,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "CBM_DIAGNOSTICS": "1",
         }
         args = [
-            remote_activation, "--binary", remote_binary, "--profile", "/tmp/hermes",
-            "--cache", "/tmp/cbm-cache", "--runtime", "/tmp/cbm-run",
+            remote_activation, "--binary", remote_binary, "--profile", HERMES_HOME,
+            "--cache", CBM_CACHE_DIR, "--runtime", CBM_RUNTIME_DIR,
             "--workspace-root", config["workspace_root"], "--project-name", config["project_name"],
             "--source-commit", config["source_commit"], "--representative-symbol", config["representative_symbol"],
             "--expected-version", config["version"], "--expected-binary-sha256", config["binary_sha256"],
@@ -491,10 +500,118 @@ if (vision_provider != "openai-codex" or vision_base != expected
         return {
             **agent_environment,
             "CBM_ALLOWED_ROOT": config["workspace_root"],
-            "CBM_CACHE_DIR": "/tmp/cbm-cache",
-            "CBM_RUNTIME_DIR": "/tmp/cbm-run",
+            "CBM_CACHE_DIR": CBM_CACHE_DIR,
+            "CBM_RUNTIME_DIR": CBM_RUNTIME_DIR,
             "CBM_DIAGNOSTICS": "1",
         }
+
+    async def _prepare_native_workspace_git(
+        self,
+        environment: BaseEnvironment,
+        config: dict[str, Any],
+        agent_environment: Mapping[str, str],
+    ) -> None:
+        # Harbor's Kubernetes provider starts the pod as root and runs the
+        # agent as its configured default user. CBM deliberately strips Git
+        # config overrides before its own Git subprocesses, so the checkout
+        # root and .git directory must be owned by the actual agent UID. Only
+        # directory ownership changes; source files and Git objects stay intact.
+        identity = await self.exec_as_agent(
+            environment, command="id -u && id -g", env=dict(agent_environment), timeout_sec=10,
+        )
+        raw_identity = getattr(identity, "stdout", "")
+        fields = raw_identity.strip().splitlines() if isinstance(raw_identity, str) else []
+        if len(fields) != 2 or any(not field.isascii() or not field.isdigit() for field in fields):
+            raise RuntimeError("Harbor task agent identity is unavailable for native CBM workspace binding")
+        uid, gid = fields
+        workspace_root = config["workspace_root"]
+        git_directory = f"{workspace_root}/.git"
+        command = (
+            f"test -d {shlex.quote(workspace_root)} && test ! -L {shlex.quote(workspace_root)} && "
+            f"test -d {shlex.quote(git_directory)} && test ! -L {shlex.quote(git_directory)} && "
+            f"chown {uid}:{gid} -- {shlex.quote(workspace_root)} {shlex.quote(git_directory)}"
+        )
+        await self.exec_as_root(environment, command=command, timeout_sec=10)
+
+    async def _stage_gateway_workspace_binding(
+        self, environment: BaseEnvironment, agent_environment: Mapping[str, str],
+    ) -> dict[str, str]:
+        """Install the existing signed workspace-routing hook for this task profile."""
+        key_path_value = (
+            self._extra_env.get("ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE")
+            or os.environ.get("ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE")
+        )
+        workspace_id = (
+            self._extra_env.get("ACE_AGENT_GATEWAY_WORKSPACE_ID")
+            or os.environ.get("ACE_AGENT_GATEWAY_WORKSPACE_ID", "")
+        )
+        if not key_path_value or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", workspace_id):
+            raise RuntimeError("Bifröst workspace-routing key or workspace identity is unavailable")
+        key_path = Path(key_path_value)
+        try:
+            fd = os.open(key_path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    raise RuntimeError("Bifröst workspace-routing key is not a regular file")
+                routing_key = stream.read(65)
+        except OSError as error:
+            raise RuntimeError("Bifröst workspace-routing key is unavailable") from error
+        if not re.fullmatch(rb"[0-9a-f]{64}", routing_key):
+            raise RuntimeError("Bifröst workspace-routing key is malformed")
+
+        result = await self.exec_as_agent(
+            environment, command="git rev-parse --show-toplevel",
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        lines = getattr(result, "stdout", "").strip().splitlines()
+        if len(lines) != 1:
+            raise RuntimeError("Harbor task workspace root is unavailable for Bifröst binding")
+        workspace_root = lines[0]
+        if (not workspace_root.startswith("/") or Path(workspace_root).as_posix() != workspace_root
+                or ".." in Path(workspace_root).parts):
+            raise RuntimeError("Harbor task workspace root is not canonical")
+
+        source_root = Path(__file__).resolve().parents[1]
+        plugin_source = source_root / "integrations" / "hermes" / "ace-workspace-routing"
+        plugin_target = f"{HERMES_HOME}/plugins/ace-workspace-routing"
+        key_target = f"{plugin_target}/routing-key"
+        binding_target = f"{plugin_target}/binding.json"
+        await self.exec_as_agent(
+            environment,
+            command=(f"test -d {shlex.quote(HERMES_HOME)} && test ! -L {shlex.quote(HERMES_HOME)} && "
+                     f"mkdir -p -m 700 {shlex.quote(plugin_target)} && "
+                     f"test -d {shlex.quote(plugin_target)} && test ! -L {shlex.quote(plugin_target)} && "
+                     f"chmod 700 {shlex.quote(plugin_target)}"),
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        binding = {
+            "root": workspace_root,
+            "workspaceId": workspace_id,
+            "endpoint": agent_environment["ACE_AGENT_GATEWAY_BASE_URL"],
+            "routingKeyFile": key_target,
+        }
+        with tempfile.TemporaryDirectory(prefix="ace-gateway-binding-") as temporary:
+            temporary_root = Path(temporary)
+            local_key = temporary_root / "routing-key"
+            fd = os.open(local_key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(routing_key)
+            local_binding = temporary_root / "binding.json"
+            local_binding.write_text(json.dumps(binding, sort_keys=True), encoding="utf-8")
+            local_binding.chmod(0o600)
+            for name in ("__init__.py", "plugin.yaml"):
+                await self._upload_agent_owned_file(
+                    environment, plugin_source / name, f"{plugin_target}/{name}")
+            await self._upload_agent_owned_file(environment, local_key, key_target)
+            await self._upload_agent_owned_file(environment, local_binding, binding_target)
+        await self.exec_as_agent(
+            environment,
+            command=(f"chmod 600 {shlex.quote(plugin_target + '/__init__.py')} "
+                     f"{shlex.quote(plugin_target + '/plugin.yaml')} "
+                     f"{shlex.quote(key_target)} {shlex.quote(binding_target)}"),
+            env=dict(agent_environment), timeout_sec=10,
+        )
+        return {**agent_environment, "ACE_AGENT_TASK_WORKSPACE_ROOT": workspace_root}
 
     def _host_auth_path(self) -> Path:
         configured = self._extra_env.get("HERMES_AUTH_JSON_PATH") or os.environ.get("HERMES_AUTH_JSON_PATH")
@@ -551,8 +668,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
         await self.exec_as_agent(
             environment,
             command=(
-                "if [ -s /tmp/cbm-cache/logs/cbm-daemon.log ]; then "
-                "cp /tmp/cbm-cache/logs/cbm-daemon.log /logs/agent/cbm-daemon.log && "
+                f"if [ -s {CBM_CACHE_DIR}/logs/cbm-daemon.log ]; then "
+                f"cp {CBM_CACHE_DIR}/logs/cbm-daemon.log /logs/agent/cbm-daemon.log && "
                 "chmod 600 /logs/agent/cbm-daemon.log; "
                 "else printf '%s\\n' NOT_AVAILABLE "
                 "> /logs/agent/cbm-diagnostics-status.txt; fi"
@@ -566,9 +683,9 @@ if (vision_provider != "openai-codex" or vision_base != expected
         if not source.is_file():
             raise RuntimeError(f"Hermes openai-codex auth file is unavailable: {source}")
         self._validate_auth_store(source)
-        await self.exec_as_agent(environment, command="mkdir -p /tmp/hermes", timeout_sec=10)
-        await self._upload_agent_owned_file(environment, source, "/tmp/hermes/auth.json")
-        await self.exec_as_agent(environment, command="chmod 600 /tmp/hermes/auth.json", timeout_sec=10)
+        await self.exec_as_agent(environment, command=f"mkdir -p -m 700 {HERMES_HOME}", timeout_sec=10)
+        await self._upload_agent_owned_file(environment, source, f"{HERMES_HOME}/auth.json")
+        await self.exec_as_agent(environment, command=f"chmod 600 {HERMES_HOME}/auth.json", timeout_sec=10)
 
     async def _sync_hermes_auth(self, environment: BaseEnvironment) -> None:
         source = self._host_auth_path()
@@ -577,7 +694,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
         os.close(fd)
         temp_path = Path(temp_name)
         try:
-            await environment.download_file("/tmp/hermes/auth.json", temp_path)
+            await environment.download_file(f"{HERMES_HOME}/auth.json", temp_path)
             self._validate_auth_store(temp_path)
             temp_path.chmod(0o600)
             os.replace(temp_path, source)
@@ -645,6 +762,21 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "api_mode": "codex_responses",
         }
         config["auxiliary"] = auxiliary
+        plugins = config.get("plugins") or {}
+        if not isinstance(plugins, dict):
+            raise ValueError("Hermes plugins configuration must be a mapping")
+        enabled = plugins.get("enabled") or []
+        disabled = plugins.get("disabled") or []
+        if (not isinstance(enabled, list) or not all(isinstance(item, str) for item in enabled)
+                or not isinstance(disabled, list) or not all(isinstance(item, str) for item in disabled)):
+            raise ValueError("Hermes plugin enablement must be a list of plugin names")
+        if "ace-workspace-routing" not in enabled:
+            enabled.append("ace-workspace-routing")
+        config["plugins"] = {
+            **plugins,
+            "enabled": enabled,
+            "disabled": [item for item in disabled if item != "ace-workspace-routing"],
+        }
         if ace_context_enabled:
             raise ValueError("Retired direct ACE context injection is prohibited; configure the Bifrost LLM Gateway")
         return yaml.dump(config, default_flow_style=False)
@@ -680,7 +812,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
             bifrost_endpoint,
         )
         env = {
-            "HERMES_HOME": "/tmp/hermes",
+            "HERMES_HOME": HERMES_HOME,
             **self._agent_gateway_environment(bifrost_endpoint),
             "TERMINAL_ENV": "local",
             "HARBOR_INSTRUCTION": instruction,
@@ -698,16 +830,19 @@ if (vision_provider != "openai-codex" or vision_base != expected
         # and any native session configuration already written by Hermes.
         if self._resume:
             await self.exec_as_agent(
-                environment, command="test -s /tmp/hermes/config.yaml", env=env, timeout_sec=10,
+                environment, command=f"test -s {HERMES_HOME}/config.yaml", env=env, timeout_sec=10,
             )
         else:
             await self.exec_as_agent(
                 environment,
-                command=("mkdir -p /tmp/hermes && " + f"cat > /tmp/hermes/config.yaml << 'EOF'\n{config_yaml}EOF"),
+                command=(f"mkdir -p -m 700 {HERMES_PRIVATE_ROOT} {HERMES_HOME} {CBM_CACHE_DIR} {CBM_RUNTIME_DIR} "
+                         f"&& chmod 700 {HERMES_PRIVATE_ROOT} {HERMES_HOME} {CBM_CACHE_DIR} {CBM_RUNTIME_DIR} "
+                         f"&& cat > {HERMES_HOME}/config.yaml << 'EOF'\n{config_yaml}EOF"),
                 env=env,
                 timeout_sec=10,
             )
         env = await self._activate_native_cbm(environment, env)
+        env = await self._stage_gateway_workspace_binding(environment, env)
         skills_command = self._build_register_skills_command()
         if skills_command:
             await self.exec_as_agent(environment, command=skills_command, env=env, timeout_sec=10)
@@ -732,8 +867,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
                 self._pinned_native_program(self._native_cbm_artifact_pins,
                     "helper = runpy.run_path(sys.argv[1]); "
                     "helper['launch_bound_chat'](*sys.argv[2:5], sys.argv[5:])"),
-                ["/tmp/hermes/ace-runtime/scripts/activate_harbor_native_cbm.py",
-                 "/tmp/hermes/native/codebase-memory-mcp", cbm_config["workspace_root"],
+                [f"{HERMES_HOME}/ace-runtime/scripts/activate_harbor_native_cbm.py",
+                 f"{HERMES_HOME}/native/codebase-memory-mcp", cbm_config["workspace_root"],
                  cbm_config["project_name"], *cli_args],
             )
         # Do not pipe Hermes directly into tee: without a guaranteed pipefail
@@ -741,12 +876,13 @@ if (vision_provider != "openai-codex" or vision_base != expected
         # Quiet Hermes emits the current session ID on stderr (including after
         # native compression). Keep stderr separate until the session export has
         # its own identity, rather than parsing model text on stdout.
+        hermes_stderr = f"{HERMES_HOME}/harbor-turn.stderr"
         run_cmd = (
-            'rm -f /logs/agent/hermes-session.jsonl /logs/agent/hermes-auxiliary-usage.json /tmp/hermes/harbor-turn.stderr && '
+            f'rm -f /logs/agent/hermes-session.jsonl /logs/agent/hermes-auxiliary-usage.json {HERMES_HOME}/harbor-turn.stderr && '
             'export PATH="$HOME/.local/bin:$PATH" && '
             f"{chat_command} > /logs/agent/hermes.txt "
-            '2> /tmp/hermes/harbor-turn.stderr; status=$?; '
-            'cat /tmp/hermes/harbor-turn.stderr >> /logs/agent/hermes.txt; '
+            f'2> {HERMES_HOME}/harbor-turn.stderr; status=$?; '
+            f'cat {HERMES_HOME}/harbor-turn.stderr >> /logs/agent/hermes.txt; '
             'cat /logs/agent/hermes.txt; exit "$status"'
         )
 
@@ -773,7 +909,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
                     finally:
                         await self.exec_as_agent(
                             environment,
-                            command="rm -f /tmp/hermes/auth.json",
+                            command=f"rm -f {HERMES_HOME}/auth.json",
                             timeout_sec=10,
                         )
 
@@ -783,12 +919,12 @@ if (vision_provider != "openai-codex" or vision_base != expected
         # compression parents and delegated sessions). Never reuse an earlier
         # run's artifact or guess a resume ID when this turn did not report one.
         self._native_session_id = None
-        env = {"HERMES_HOME": "/tmp/hermes"}
+        env = {"HERMES_HOME": HERMES_HOME}
         footer = await self.exec_as_agent(
             environment,
             command=(
                 "rm -f /logs/agent/hermes-session.jsonl; "
-                "sed -n 's/^session_id: //p' /tmp/hermes/harbor-turn.stderr 2>/dev/null | sort -u"
+                f"sed -n 's/^session_id: //p' {HERMES_HOME}/harbor-turn.stderr 2>/dev/null | sort -u"
             ),
             env=env, timeout_sec=10,
         )
