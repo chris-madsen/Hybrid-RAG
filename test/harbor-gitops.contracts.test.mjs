@@ -103,6 +103,18 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(input.includes('run-manifest.json:'));
     const manifest = read(`${path}/run-manifest.json`);
     const runManifest = JSON.parse(manifest);
+    const jobConfigText = read(`${path}/job.json`);
+    const jobConfig = JSON.parse(jobConfigText);
+    assert.equal(
+      createHash("sha256").update(jobConfigText, "utf8").digest("hex"),
+      runManifest.jobConfigSha256,
+      "the recorded Job config SHA must match the mounted Harbor config",
+    );
+    assert.equal(
+      jobConfig.environment.kwargs.pod_labels["ace-harbor-run"],
+      runManifest.taskNamespace,
+      "Harbor cleanup admission binds the task Pod label to its dedicated namespace",
+    );
     const taskArchiveBase64 = input.match(/^binaryData:\n  task\.tar: ([A-Za-z0-9+/=]+)$/mu)?.[1];
     assert.ok(taskArchiveBase64, "task.tar must be stored as ConfigMap binaryData");
     assert.equal(
