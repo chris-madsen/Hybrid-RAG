@@ -99,6 +99,10 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     const input = read(`${path}/input-configmap.yaml`);
     assert.ok(input.includes('task.tar:'));
     assert.ok(input.includes('run-manifest.json:'));
+    const manifest = read(`${path}/run-manifest.json`);
+    assert.match(manifest, /"queueBaseCommit":\s*"[a-f0-9]{40}"/u);
+    assert.match(manifest, /"taskArchiveSha256":\s*"[a-f0-9]{64}"/u);
+    assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
   }
 });
 test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
