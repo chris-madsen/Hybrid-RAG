@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -31,6 +31,8 @@ import {
   assertDeploymentEvidenceBase,
   canonicalImageDigestReference,
   requireContainerdInspection,
+  requireReadOnlyInspection,
+  requirePrivateKubeconfig,
   DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
@@ -443,6 +445,28 @@ test('unavailable privileged image inspection is blocked, not a rejected source'
   assert.equal(canonicalImageDigestReference('registry.example:5000/org/image:tag@' + digest('a')),
     'registry.example:5000/org/image@' + digest('a'));
   assert.equal(canonicalImageDigestReference('falkordb/falkordb:latest'), null);
+});
+
+test('unavailable local deployment inspection blocks evidence instead of triggering rollback', () => {
+  assert.equal(requireReadOnlyInspection('Kubernetes API', () => 3), 3);
+  assert.throws(() => requireReadOnlyInspection('Kubernetes API', () => { throw new Error('connection refused'); }),
+    DeploymentInspectionBlocked);
+  const dir = mkdtempSync(join(tmpdir(), 'ace-kubeconfig-'));
+  try {
+    const path = join(dir, 'config');
+    const unsafe = join(dir, 'unsafe');
+    const symlink = join(dir, 'link');
+    assert.throws(() => requirePrivateKubeconfig(join(dir, 'missing')), DeploymentInspectionBlocked);
+    writeFileSync(path, 'apiVersion: v1\\n', { mode: 0o600 });
+    assert.equal(requirePrivateKubeconfig(path), path);
+    writeFileSync(unsafe, 'apiVersion: v1\\n');
+    chmodSync(unsafe, 0o644);
+    assert.throws(() => requirePrivateKubeconfig(unsafe), DeploymentInspectionBlocked);
+    symlinkSync(path, symlink);
+    assert.throws(() => requirePrivateKubeconfig(symlink), DeploymentInspectionBlocked);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('E2E publication rejects an advanced main even if release state is unchanged', () => {

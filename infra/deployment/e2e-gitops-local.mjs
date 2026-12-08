@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions, assertDeploymentEvidenceBase } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, requireReadOnlyInspection, requirePrivateKubeconfig, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions, assertDeploymentEvidenceBase } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -24,7 +24,8 @@ const runBytes = (binary, args, options = {}) => {
   return Buffer.from(result.stdout);
 };
 const git = (...args) => run('git', args);
-const kubectl = (...args) => run(process.env.ACE_KUBECTL ?? 'kubectl', ['--kubeconfig', process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`, ...args]);
+const kubectl = (...args) => requireReadOnlyInspection('Kubernetes API inspection', () =>
+  run(process.env.ACE_KUBECTL ?? 'kubectl', ['--kubeconfig', process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`, ...args]));
 const json = (value, label) => { try { return JSON.parse(value); } catch { fail(`${label} did not return valid JSON`); } };
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const conditionReady = (resource) => resource?.status?.conditions?.some((condition) => condition.type === 'Ready' && condition.status === 'True') === true;
@@ -43,10 +44,7 @@ const identitySnapshot = (snapshot) => ({
 
 const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
   const kubeconfig = process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`;
-  const kubeconfigStat = lstatSync(kubeconfig);
-  if (!kubeconfigStat.isFile() || kubeconfigStat.isSymbolicLink() || (kubeconfigStat.mode & 0o777) !== 0o600
-    || (typeof process.getuid === 'function' && kubeconfigStat.uid !== process.getuid())) fail('ACE local kubeconfig must be an owner-private mode-0600 file');
-  if (!existsSync(kubeconfig)) fail('ACE local kubeconfig is missing');
+  requirePrivateKubeconfig(kubeconfig);
   const source = json(kubectl('get', 'gitrepository', 'hybrid-rag', '-n', 'flux-system', '-o', 'json'), 'Flux GitRepository');
   const fluxSourceSha = revisionSha(source.status?.artifact?.revision);
   const sourceAncestor = sourceContainsDeploymentRevisions(fluxSourceSha, [bundle.sourceMainSha, requiredRevision]);
@@ -111,11 +109,13 @@ const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
   if (versionAnnotations.size !== 1) fail('Flux HelmRelease deployment version annotations are missing or inconsistent');
   const version = [...versionAnnotations][0];
   const actualK3s = [...nodeVersions][0].replace(/^v/u, '');
-  const baoStatus = json(run(process.env.ACE_BAO ?? 'bao', ['status', '-format=json'], {
-    env: { ...process.env, BAO_ADDR: process.env.BAO_ADDR ?? target.openbaoApiAddress },
-  }), 'OpenBao status');
+  const baoStatus = json(requireReadOnlyInspection('OpenBao status inspection', () =>
+    run(process.env.ACE_BAO ?? 'bao', ['status', '-format=json'], {
+      env: { ...process.env, BAO_ADDR: process.env.BAO_ADDR ?? target.openbaoApiAddress },
+    })), 'OpenBao status');
   const baoVersion = baoStatus.version?.replace(/^v/u, '');
-  const fluxVersion = run(process.env.ACE_FLUX ?? 'flux', ['--version']).match(/(?:flux version\s+)?v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?)/u)?.[1];
+  const fluxVersion = requireReadOnlyInspection('Flux CLI inspection', () =>
+    run(process.env.ACE_FLUX ?? 'flux', ['--version'])).match(/(?:flux version\s+)?v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?)/u)?.[1];
   if (!baoVersion || !fluxVersion) fail('OpenBao or Flux runtime version could not be determined');
   const runtimeVersions = { k3sVersion: actualK3s, openbaoVersion: baoVersion, fluxVersion };
   return {
