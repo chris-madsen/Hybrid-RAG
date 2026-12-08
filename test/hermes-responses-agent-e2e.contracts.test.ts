@@ -96,7 +96,7 @@ test('Harbor Hermes adapter requires a pinned Bifrost endpoint instead of direct
   assert.match(adapter, /_agent_gateway_environment/u);
   assert.match(adapter, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
   assert.match(adapter, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
-  assert.match(adapter, /"HERMES_CODEX_BASE_URL": gateway_endpoint/u);
+  assert.doesNotMatch(adapter, /"HERMES_CODEX_BASE_URL"\s*:/u);
   assert.match(adapter, /bifrost_endpoint_sha256/u);
   assert.match(adapter, /_validate_bifrost_endpoint/u);
   assert.match(preflight, /bifrostEndpoint/u);
@@ -635,8 +635,7 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
         "codex_responses_native": False,
         "codex_app_server_auto": "off",
     }
-assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint,
-                                         "HERMES_CODEX_BASE_URL": endpoint}
+assert gateway_environment(endpoint) == {"ACE_AGENT_GATEWAY_BASE_URL": endpoint}
 for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}, "invalid"):
     try:
         configure(json.dumps({"delegation": delegation, "model": {"default": "openai-codex/gpt-6-luna"}}), "high", False, endpoint)
@@ -674,9 +673,11 @@ runner_env = {
     "ACE_HARBOR_TRUSTED_NAMESPACE": "ace-harbor-trusted",
 }
 module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, runner_env)
+stale_environment = {**runner_env, "HERMES_CODEX_BASE_URL": "https://chatgpt.com/backend-api/codex"}
+child_environment = module.HermesCodexOAuth()._runtime_environment(stale_environment)
+assert "HERMES_CODEX_BASE_URL" not in child_environment
 assert module.HermesCodexOAuth._agent_gateway_environment(endpoint) == {
     "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
-    "HERMES_CODEX_BASE_URL": endpoint,
 }
 gateway_env = dict(runner_env)
 module.HermesCodexOAuth.preflight({"bifrost_endpoint_sha256": pin}, gateway_env)
