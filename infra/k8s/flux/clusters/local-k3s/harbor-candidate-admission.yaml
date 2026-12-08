@@ -38,18 +38,21 @@ spec:
         (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
         has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
+        has(object.spec.imagePullSecrets) &&
+        size(object.spec.imagePullSecrets) == 1 &&
+        object.spec.imagePullSecrets[0].name == 'ace-harbor-pull' &&
         size(object.spec.containers) == 1 &&
         (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
         (!has(object.spec.volumes) || size(object.spec.volumes) == 0) &&
         object.spec.containers.all(c,
           c.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
-          c.imagePullPolicy == 'Never' &&
+          (c.imagePullPolicy == 'Never' || c.imagePullPolicy == 'IfNotPresent') &&
           has(c.resources) &&
           has(c.resources.limits) &&
           'cpu' in c.resources.limits &&
           'memory' in c.resources.limits &&
           'ephemeral-storage' in c.resources.limits))
-      message: Candidate tasks require one locally preloaded digest-pinned container, bounded resources, no volumes and no API token.
+      message: Candidate tasks require one digest-pinned container, pulled only from ace-harbor-pull when absent, bounded resources, no volumes and no API token.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

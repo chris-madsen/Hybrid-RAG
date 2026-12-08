@@ -10,7 +10,11 @@ on:
       - nix/**
       - infra/k8s/harbor-sandbox/Dockerfile.runner
       - infra/k8s/harbor-sandbox/runner-image-inputs.json
+      - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
+      - benchmarks/cbm-savings/task-image-inputs.json
       - scripts/build-harbor-runner-image.sh
+      - scripts/build-harbor-cbm-trpc-task-image.sh
+      - scripts/fetch-cbm-trpc-source.sh
       - scripts/fetch-harbor-kubernetes-source.sh
       - scripts/fetch-hermes-runtime-source.sh
       - scripts/harbor_*.py
@@ -49,6 +53,7 @@ jobs:
           set -euo pipefail
           bash scripts/fetch-harbor-kubernetes-source.sh "$RUNNER_TEMP/harbor-source"
           bash scripts/fetch-hermes-runtime-source.sh "$RUNNER_TEMP/hermes-source"
+          bash scripts/fetch-cbm-trpc-source.sh "$RUNNER_TEMP/trpc-source"
       - name: Build and publish the exact Runner OCI artifact
         id: publish
         shell: bash
@@ -74,18 +79,36 @@ jobs:
           jq -e --arg sha "$GITHUB_SHA" '.aceSourceCommit == $sha and (.manifestDigest | test("^sha256:[a-f0-9]{64}$"))' "$metadata" >/dev/null
           digest="$(jq -er .manifestDigest "$metadata")"
           image="ghcr.io/chris-madsen/hybrid-rag-harbor-runner:sha-$GITHUB_SHA"
+          bash scripts/build-harbor-cbm-trpc-task-image.sh \
+            "$RUNNER_TEMP/trpc-source" "$RUNNER_TEMP/ace-harbor-task-oci"
+          task_metadata="$RUNNER_TEMP/ace-harbor-task-oci/task-image-inputs.json"
+          task_digest="$(jq -er .manifestDigest "$task_metadata")"
+          task_source_revision="$(jq -er .sourceRevision benchmarks/cbm-savings/task-image-inputs.json)"
+          jq -e --arg sha "$GITHUB_SHA" --arg revision "$task_source_revision" \
+            '.aceSourceCommit == $sha and .taskSourceRevision == $revision and (.manifestDigest | test("^sha256:[a-f0-9]{64}$"))' \
+            "$task_metadata" >/dev/null
+          task_image="ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task:sha-$GITHUB_SHA"
           printf '%s' "$GHCR_TOKEN" | skopeo login --authfile "$REGISTRY_AUTH_FILE" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           skopeo copy --all --preserve-digests --authfile "$REGISTRY_AUTH_FILE" \
             "oci-archive:$RUNNER_TEMP/ace-harbor-runner-oci/runner.oci.tar" "docker://$image"
           remote_digest="$(skopeo inspect --raw --authfile "$REGISTRY_AUTH_FILE" "docker://$image" | sha256sum | cut -d ' ' -f 1)"
           [[ "sha256:$remote_digest" == "$digest" ]]
-          printf 'digest=%s\nimage=%s@%s\n' "$digest" "ghcr.io/chris-madsen/hybrid-rag-harbor-runner" "$digest" >> "$GITHUB_OUTPUT"
+          skopeo copy --all --preserve-digests --authfile "$REGISTRY_AUTH_FILE" \
+            "oci-archive:$RUNNER_TEMP/ace-harbor-task-oci/task.oci.tar" "docker://$task_image"
+          task_remote_digest="$(skopeo inspect --raw --authfile "$REGISTRY_AUTH_FILE" "docker://$task_image" | sha256sum | cut -d ' ' -f 1)"
+          [[ "sha256:$task_remote_digest" == "$task_digest" ]]
+          printf 'digest=%s\nimage=%s@%s\ntask_digest=%s\ntask_image=%s@%s\n' \
+            "$digest" "ghcr.io/chris-madsen/hybrid-rag-harbor-runner" "$digest" \
+            "$task_digest" "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task" "$task_digest" >> "$GITHUB_OUTPUT"
           {
             printf '## Harbor Runner publication\n\n'
             printf -- '- Source commit: %s\n' "$GITHUB_SHA"
             printf -- '- Immutable image: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@%s\n' "$digest"
             printf -- '- Runner input manifest:\n\n'
             cat "$metadata"
+            printf '\n- Immutable CBM task image: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@%s\n' "$task_digest"
+            printf -- '- CBM task image inputs:\n\n'
+            cat "$task_metadata"
             printf '\n'
           } >> "$GITHUB_STEP_SUMMARY"
           PUBLISH
@@ -100,6 +123,17 @@ jobs:
           format: spdx-json
           upload-artifact: true
           upload-release-assets: false
+      - name: Generate and retain SPDX CBM task image SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          image: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@${{ steps.publish.outputs.task_digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          artifact-name: harbor-cbm-trpc-task-${{ github.sha }}.spdx.json
+          output-file: ${{ runner.temp }}/harbor-cbm-trpc-task.spdx.json
+          format: spdx-json
+          upload-artifact: true
+          upload-release-assets: false
       - name: Login to GHCR for provenance publication
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -111,4 +145,10 @@ jobs:
         with:
           subject-name: ghcr.io/chris-madsen/hybrid-rag-harbor-runner
           subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+      - name: Attest the published CBM task image digest
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        with:
+          subject-name: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task
+          subject-digest: ${{ steps.publish.outputs.task_digest }}
           push-to-registry: true
