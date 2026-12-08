@@ -103,7 +103,7 @@
     "test:cbm-savings-benchmark": "node --test test/cbm-savings-benchmark.test.mjs"
   },
   "dependencies": {
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "typescript": "6.0.3",
     "typescript-language-server": "6.1.0",
     "vscode-jsonrpc": "10.0.2",
