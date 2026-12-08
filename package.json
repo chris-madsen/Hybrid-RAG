@@ -118,7 +118,7 @@
     "eslint": "10.16.0",
     "eslint-import-resolver-typescript": "4.4.6",
     "eslint-plugin-import-x": "4.19.0",
-    "knip": "6.49.0",
+    "knip": "6.51.1",
     "tsx": "4.23.15",
     "typescript-native": "npm:typescript@7.0.2"
   },
