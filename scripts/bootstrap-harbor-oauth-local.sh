@@ -48,10 +48,18 @@ status="$temporary/status.json"
 bao status -format=json >"$status"
 jq -e '.initialized == true and .sealed == false' "$status" >/dev/null \
   || { printf '%s\n' 'Local OpenBao must be initialized and unsealed.' >&2; exit 2; }
+routing_record="$temporary/routing-key.json"
+bao kv get -mount=kv -format=json ace/local/hermes-routing >"$routing_record" 2>/dev/null \
+  || { printf '%s\n' 'The Bifrost workspace routing key is unavailable in OpenBao.' >&2; exit 2; }
+jq -e '.data.data["workspace-routing-key"] | strings | test("^[a-f0-9]{64}$")' "$routing_record" >/dev/null \
+  || { printf '%s\n' 'The Bifrost workspace routing key is malformed in OpenBao.' >&2; exit 2; }
 policy="$temporary/policy.hcl"
 cat >"$policy" <<'POLICY'
 path "kv/data/ace/local/harbor-hermes-oauth" {
   capabilities = ["create", "read", "update"]
+}
+path "kv/data/ace/local/hermes-routing" {
+  capabilities = ["read"]
 }
 path "auth/token/renew-self" {
   capabilities = ["update"]

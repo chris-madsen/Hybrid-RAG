@@ -44,6 +44,8 @@ controllers:
           ACE_HARBOR_OPENBAO_ROLE: ace-harbor-hermes-oauth
           ACE_HARBOR_OPENBAO_KV_PATH: ace/local/harbor-hermes-oauth
           ACE_HARBOR_TRUSTED_NAMESPACE: ace-harbor-trusted
+          ACE_AGENT_GATEWAY_WORKSPACE_ID: "${ACE_LOCAL_WORKSPACE_ID}"
+          ACE_AGENT_GATEWAY_WORKSPACE_ROOT: "${ACE_LOCAL_WORKSPACE_ROOT}"
           POD_UID:
             valueFrom:
               fieldRef:

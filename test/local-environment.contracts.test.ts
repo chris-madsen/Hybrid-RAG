@@ -692,6 +692,8 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
     '--arg', 'kubernetesExecProxySha256', '9'.repeat(64),
     '--arg', 'activationHelperSha256', '7'.repeat(64),
     '--arg', 'nativeBootstrapSha256', '8'.repeat(64),
+    '--arg', 'workspaceRoutingPluginSha256', 'a'.repeat(64),
+    '--arg', 'workspaceRoutingPluginManifestSha256', 'b'.repeat(64),
     expression,
   ];
   const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });

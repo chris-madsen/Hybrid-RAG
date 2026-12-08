@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,6 +146,47 @@ class WorktreeRouting(unittest.TestCase):
                 derived,
             )
 
+    def test_remote_workspace_routing_key_matches_the_canonical_host_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = str(Path(temporary).resolve())
+            key = bytes.fromhex("5a" * 32)
+            host_key = routing.workspace_routing_key(key, "ace-local-workspace-v2", root)
+            remote_key = routing.workspace_routing_key_for_identity(
+                key, "ace-local-workspace-v2", root)
+            self.assertEqual(remote_key, host_key)
+            for invalid in ("relative", "/workspace/../repo", "/workspace//repo", "/workspace/repo/"):
+                with self.subTest(root=invalid), self.assertRaisesRegex(
+                        RuntimeError, "ACE_HERMES_WORKSPACE_ROOT_INVALID"):
+                    routing.workspace_routing_key_for_identity(key, "ace-local-workspace-v2", invalid)
+
+    def test_harbor_workspace_signing_requires_the_bound_remote_task_root_and_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = str(Path(temporary).resolve())
+            provider = SimpleNamespace(
+                name="ace_harbor_task",
+                workspace_binding={"hostRoot": root, "remoteRoot": "/workspace/trpc",
+                                   "sourceCommit": "a" * 40, "sourceTree": "b" * 40,
+                                   "taskPodUid": "01234567-89ab-cdef-0123-456789abcdef"},
+                verify_workspace_binding=lambda: True,
+            )
+            agent = ModuleType("agent")
+            registry = ModuleType("agent.terminal_env_registry")
+            registry.get_provider = lambda name: provider
+            agent.terminal_env_registry = registry
+            modules = {"agent": agent, "agent.terminal_env_registry": registry}
+            with patch.dict("sys.modules", modules), patch.object(
+                    routing, "session_workspace_cwd", return_value="/workspace/trpc"):
+                self.assertEqual(
+                    routing.selector_for_backend(root, "task", False, None, "ace_harbor_task"),
+                    "root",
+                )
+                with patch.object(routing, "session_workspace_cwd", return_value="/workspace/other"):
+                    with self.assertRaisesRegex(RuntimeError, "ACE_HERMES_HARBOR_WORKSPACE_PATH_MISMATCH"):
+                        routing.selector_for_backend(root, "task", False, None, "ace_harbor_task")
+                provider.verify_workspace_binding = lambda: False
+                with self.assertRaisesRegex(RuntimeError, "ACE_HERMES_HARBOR_WORKSPACE_SOURCE_MISMATCH"):
+                    routing.selector_for_backend(root, "task", False, None, "ace_harbor_task")
+
     def test_managed_card_binding_rejects_reuse_and_stale_claim(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve() / "repo"
@@ -203,6 +244,69 @@ class WorktreeRouting(unittest.TestCase):
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             with self.assertRaisesRegex(RuntimeError, "BRANCH_MISMATCH"):
                 verify()
+
+    def test_harbor_terminal_workspace_binding_is_private_and_verified_through_uds(self):
+        source = ROOT / "integrations/hermes/harbor_task_terminal"
+        with tempfile.TemporaryDirectory() as temporary:
+            plugin = Path(temporary) / "plugins" / "ace_harbor_task"
+            plugin.mkdir(parents=True)
+            for name in ("__init__.py", "transport.py", "plugin.yaml"):
+                (plugin / name).write_bytes((source / name).read_bytes())
+            binding = {
+                "hostRoot": "/workspace",
+                "remoteRoot": "/workspace/trpc",
+                "sourceCommit": "a" * 40,
+                "sourceTree": "b" * 40,
+                "taskPodUid": "01234567-89ab-cdef-0123-456789abcdef",
+            }
+            binding_path = plugin / "task-binding.json"
+            binding_path.write_text(json.dumps(binding), encoding="utf-8")
+            os.chmod(binding_path, 0o600)
+            socket_path = Path(temporary) / "task.sock"
+            previous = {name: os.environ.get(name) for name in (
+                "ACE_HARBOR_TASK_SOCKET", "ACE_HARBOR_TASK_WORKSPACE_ROOT",
+                "ACE_HARBOR_TASK_POD_UID")}
+            os.environ["ACE_HARBOR_TASK_SOCKET"] = str(socket_path)
+            os.environ["ACE_HARBOR_TASK_WORKSPACE_ROOT"] = binding["remoteRoot"]
+            os.environ["ACE_HARBOR_TASK_POD_UID"] = binding["taskPodUid"]
+            try:
+                base = ModuleType("agent.terminal_env_provider")
+                base.TerminalEnvironmentProvider = type("TerminalEnvironmentProvider", (), {})
+                agent = ModuleType("agent")
+                agent.__path__ = []
+                modules = {"agent": agent, "agent.terminal_env_provider": base}
+                spec = importlib.util.spec_from_file_location("harbor_task_terminal_fixture", plugin / "__init__.py")
+                provider_module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(provider_module)
+                context = SimpleNamespace(register_terminal_environment_provider=lambda value: setattr(
+                    context, "provider", value))
+                with patch.dict("sys.modules", modules):
+                    provider_module.register(context)
+                provider = context.provider
+                self.assertEqual(provider.workspace_binding, binding)
+                calls = []
+                def request(path, value, **options):
+                    calls.append((path, value, options))
+                    return {"returnCode": 0, "stdout": "ACE_TASK_SOURCE_BOUND"}
+                provider_module.request_once = request
+                self.assertTrue(provider.verify_workspace_binding())
+                self.assertEqual(calls[0][0], socket_path)
+                self.assertEqual(calls[0][1]["cwd"], binding["remoteRoot"])
+                self.assertIn(binding["sourceCommit"], calls[0][1]["command"])
+                self.assertIn(binding["sourceTree"], calls[0][1]["command"])
+                self.assertEqual(calls[0][2]["workspace_root"], binding["remoteRoot"])
+                provider_module.request_once = lambda *args, **kwargs: {
+                    "returnCode": 1, "stdout": ""}
+                self.assertFalse(provider.verify_workspace_binding())
+                os.chmod(binding_path, 0o644)
+                with self.assertRaisesRegex(RuntimeError, "ACE_HARBOR_TASK_BINDING_INVALID"):
+                    provider.workspace_binding
+            finally:
+                for name, value in previous.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
 
     def test_auxiliary_route_uses_native_config_and_rejects_foreign_endpoint(self):
         endpoint = "http://127.0.0.1:8080/chatgpt_passthrough/backend-api/codex"
