@@ -22,9 +22,14 @@ grep -Fq 'name: falkordb' <<<"$application_manifest"
 grep -Fq 'name: bifrost' <<<"$application_manifest"
 
 secret_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/secrets/local-k3s")"
-[[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 3 ]]
+[[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 2 ]]
+! grep -Fq 'name: ace-harbor-pull' <<<"$secret_manifest"
+grep -Fq 'name: ace-harbor-pull' <<<"$harbor_manifest"
+grep -Fq 'name: ace-openbao-harbor' <<<"$harbor_manifest"
+grep -Fq -- '- ace-harbor-trusted' <<<"$harbor_manifest"
+! grep -Fq 'name: ace-openbao-harbor' <<<"$secret_manifest"
+grep -Fq 'namespace: ace-harbor-trusted' <<<"$harbor_manifest"
 grep -Fq 'name: ace-ghcr-pull' <<<"$secret_manifest"
-grep -Fq 'namespace: ace-harbor-trusted' <<<"$secret_manifest"
 grep -Fq 'conditions:' <<<"$secret_manifest"
 grep -Fq 'namespaces:' <<<"$secret_manifest"
 grep -Fq -- '- ace-local' <<<"$secret_manifest"
