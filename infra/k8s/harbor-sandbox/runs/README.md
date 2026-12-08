@@ -1,6 +1,6 @@
 # Flux-managed Harbor benchmark runs
 
-This directory is an intentionally empty GitOps queue. The parent Kustomize target publishes the pinned Runner values ConfigMap and includes only manifests explicitly added to this queue.
+This directory is a bounded GitOps queue. It is empty between runs; queue only one reviewed run at a time. The parent Kustomize target publishes the pinned Runner values ConfigMap and includes only manifests explicitly added to this queue.
 
 A run request copies run-helmrelease.yaml.example to a unique file and fills in a validated run ID, the source commit, the frozen task-manifest SHA-256, and the published Runner image digest. The associated run-specific input ConfigMap is part of the same reviewed Git change. Include the Namespace rendered from run-task-namespace.yaml.example. Include candidate-namespace-resources.yaml in the run-specific namespace overlay with its target namespace set to that task namespace, then copy run-task-pull-secret.yaml.example with the exact namespace. Flux applies all three resources. The task ServiceAccount uses the registry Secret only as an image pull reference; tasks have no Secret mount, environment credential, service-account token, or network egress. A run overlays unique Helm release, Job, input ConfigMap, and output PVC names; the output PVC keeps retain enabled. A digest promotion is reviewed in the same ordinary PR that queues the run.
 

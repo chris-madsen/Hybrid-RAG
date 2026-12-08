@@ -112,8 +112,23 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     );
     assert.match(runManifest.outputClaim, /^ace-harbor-output-[a-f0-9]{16}$/u);
     const taskManifestSha = input.match(/^    ace.local\/task-manifest-sha256: ([a-f0-9]{64})$/mu)?.[1];
-    assert.equal(taskManifestSha, runManifest.taskArchiveSha256);
+    const taskManifestText = read(`${path}/task-manifest.json`);
+    const embeddedTaskManifestBlock = input.match(/^  task-manifest.json: \|\n((?:    .*\n)+)/mu)?.[1];
+    assert.ok(embeddedTaskManifestBlock, "the input ConfigMap must carry the task manifest");
+    const embeddedTaskManifestText = embeddedTaskManifestBlock
+      .split("\n")
+      .map((line) => line.slice(4))
+      .join("\n");
+    assert.deepEqual(JSON.parse(embeddedTaskManifestText), JSON.parse(taskManifestText));
+    assert.equal(
+      createHash("sha256").update(taskManifestText, "utf8").digest("hex"),
+      taskManifestSha,
+      "the annotation must hash the task manifest, not the binary task archive",
+    );
+    assert.equal(taskManifestSha, runManifest.taskManifestSha256);
+    assert.equal(JSON.parse(taskManifestText).taskArchiveSha256, runManifest.taskArchiveSha256);
     assert.ok(release.includes("ace.local/task-manifest-sha256: " + taskManifestSha));
+    assert.ok(release.includes(runManifest.outputClaim), "the release must retain the named output claim");
     assert.ok(release.includes("find /output/jobs"));
     assert.ok(release.includes("*/agent/oracle.txt"));
     assert.ok(release.includes('cat "$oracle_log"'));
@@ -134,6 +149,16 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(taskResources.includes('podSelector: {}'));
   }
 });
+test('the run template invokes Harbor and logs only Oracle results', () => {
+  const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
+  assert.ok(template.includes('command: ["/bin/bash", "-ec"]'));
+  assert.ok(template.includes('tar -xf /input/task.tar -C /work'));
+  assert.ok(template.includes('/opt/harbor/bin/harbor run --config /input/job.json'));
+  assert.ok(template.includes("find /output/jobs -type f -path '*/agent/oracle.txt'"));
+  assert.ok(template.includes('cat "$oracle_log"'));
+  assert.ok(!template.includes('cat /output/jobs'));
+});
+
 test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
   const root = read('infra/k8s/harbor-sandbox/kustomization.yaml');
   const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
