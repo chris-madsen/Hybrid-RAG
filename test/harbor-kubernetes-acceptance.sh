@@ -243,7 +243,11 @@ if jq '.spec.volumes[0].persistentVolumeClaim.readOnly = false' "$output/artifac
   printf '%s\n' 'Writable artifact reader bypassed the trusted namespace admission policy.' >&2
   exit 1
 fi
-grep -Fq 'network-isolated read-only artifact reader' "$output/artifact-reader-policy-check.log"
+if ! grep -Fq 'network-isolated read-only artifact reader' "$output/artifact-reader-policy-check.log"; then
+  cat "$output/artifact-reader-policy-check.log" >&2
+  printf '%s\n' 'The rejected writable artifact reader did not fail the expected admission policy.' >&2
+  exit 1
+fi
 admin create -n "$runner_namespace" -f "$output/artifact-reader.json"
 admin -n "$runner_namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
 admin -n "$runner_namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
