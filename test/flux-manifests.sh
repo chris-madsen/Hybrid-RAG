@@ -9,6 +9,11 @@ grep -Fq 'kind: GitRepository' <<<"$cluster_manifest"
 grep -Fq 'kind: Kustomization' <<<"$cluster_manifest"
 grep -Fq 'path: ./infra/k8s/ace-local' <<<"$cluster_manifest"
 grep -Fq 'ACE_IMAGE_PULL_POLICY: IfNotPresent' <<<"$cluster_manifest"
+grep -Fq 'path: ./infra/k8s/harbor-sandbox' <<<"$cluster_manifest"
+grep -Fq 'resources: []' "$repository_root/infra/k8s/harbor-sandbox/runs/kustomization.yaml"
+harbor_manifest="$(kubectl kustomize "$repository_root/infra/k8s/harbor-sandbox")"
+grep -Fq 'name: ace-harbor-runner-values' <<<"$harbor_manifest"
+! grep -Fq 'kind: HelmRelease' <<<"$harbor_manifest"
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
 [[ "$(grep -c '^kind: HelmRelease$' <<<"$application_manifest")" -eq 3 ]]
@@ -17,8 +22,9 @@ grep -Fq 'name: falkordb' <<<"$application_manifest"
 grep -Fq 'name: bifrost' <<<"$application_manifest"
 
 secret_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/secrets/local-k3s")"
-[[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 2 ]]
+[[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 3 ]]
 grep -Fq 'name: ace-ghcr-pull' <<<"$secret_manifest"
+grep -Fq 'namespace: ace-harbor-trusted' <<<"$secret_manifest"
 grep -Fq 'conditions:' <<<"$secret_manifest"
 grep -Fq 'namespaces:' <<<"$secret_manifest"
 grep -Fq -- '- ace-local' <<<"$secret_manifest"

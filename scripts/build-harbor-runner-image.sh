@@ -16,7 +16,7 @@ uv_image="$(jq -er .uvImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.
 revision="$(jq -er .harborRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 hermes_revision="$(jq -er .hermesRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 readonly python_image python_version uv_image revision hermes_revision
-readonly tag=docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab
+readonly tag=ghcr.io/chris-madsen/hybrid-rag-harbor-runner:33e3a17-hermes-5b147ab
 [[ "$revision" =~ ^[a-f0-9]{40}$ && "$hermes_revision" =~ ^[a-f0-9]{40}$ ]]
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]

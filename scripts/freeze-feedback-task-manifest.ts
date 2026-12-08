@@ -11,7 +11,7 @@ const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes)
 
 const usage = (): never => {
   throw new Error(
-    'Usage: tsx scripts/freeze-feedback-task-manifest.ts --tasks <tasks.json|tasks.jsonl> --dataset-revision <40+hex> --dataset-sha256 <sha256> --output <external-dir> [--repetitions N] (--smoke-id <id> | --main-id <id> xN --holdout-id <id> xN | --holdout-only-id <id> xN)',
+    'Usage: tsx scripts/freeze-feedback-task-manifest.ts --tasks <tasks.json|tasks.jsonl> --dataset-revision <40+hex> --dataset-sha256 <sha256> --output <external-dir> [--repetitions N] (--smoke-id <id> | --main-id <id> xN --holdout-id <id> xN | --holdout-only-id <id> xN); only the fixed upstream D1-D5 main cohort may omit all --holdout-id flags',
   );
 };
 
@@ -69,7 +69,9 @@ const parseArgs = (): {
   const smokeSelection = smokeId !== undefined
     && mainIds.length === 0 && holdoutIds.length === 0 && holdoutOnlyIds.length === 0;
   const mainSelection = smokeId === undefined && baseTaskCount !== undefined
-    && mainIds.length === baseTaskCount && holdoutIds.length === baseTaskCount && holdoutOnlyIds.length === 0;
+    && mainIds.length === baseTaskCount && holdoutOnlyIds.length === 0
+    && (holdoutIds.length === baseTaskCount
+      || datasetId === 'upstream/codebase-memory-typescript' && holdoutIds.length === 0);
   const holdoutSelection = smokeId === undefined && baseTaskCount !== undefined
     && mainIds.length === 0 && holdoutIds.length === 0 && holdoutOnlyIds.length === baseTaskCount;
   if (tasksPath === undefined || datasetRevision === undefined || datasetSha256 === undefined || outputDirectory === undefined

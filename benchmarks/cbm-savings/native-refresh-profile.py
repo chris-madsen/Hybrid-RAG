@@ -31,12 +31,14 @@ parser.add_argument("--doc-candidates", action="store_true",
                     help="compare native document candidate rows")
 parser.add_argument("--migration-from-released", type=Path,
                     help="first reproduce damage with the exact released binary, then migrate")
+parser.add_argument("--ranked-search", action="store_true",
+                    help="compare native BM25 and vector search pages, including rank/score")
 parser.add_argument("--repetitions", type=int, default=3, choices=(1, 2, 3))
 args = parser.parse_args()
 if bool(args.experimental_sha256) != (args.expect_full_on_change or args.expect_semantic_repair):
     parser.error("experimental binary and explicit candidate route expectation must be paired")
-if args.doc_candidates and not args.semantic_artifacts:
-    parser.error("document candidates require semantic-artifact qualification")
+if (args.doc_candidates or args.ranked_search) and not args.semantic_artifacts:
+    parser.error("document candidates and ranked search require semantic-artifact qualification")
 if args.experimental_sha256 and not args.semantic_artifacts:
     parser.error("experimental qualification requires semantic artifacts")
 if args.migration_from_released and not args.experimental_sha256:
@@ -216,6 +218,21 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                         "FROM edges e JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id "
                         "WHERE e.project=? AND e.type IN ('SIMILAR_TO','SEMANTICALLY_RELATED')",
                         (project,)))
+            if args.ranked_search:
+                # The contentless FTS index's document-size table retains
+                # every indexed rowid, including deleted graph nodes. The
+                # stable-key join detects ghost documents that affect BM25.
+                fts_rows = Counter()
+                fts_orphans = 0
+                for row in db.execute(
+                    "SELECT n.qualified_name,n.label,n.file_path,hex(f.sz) "
+                    "FROM nodes_fts_docsize f LEFT JOIN nodes n ON n.id=f.id"
+                ):
+                    if row[0] is None:
+                        fts_orphans += 1
+                    else:
+                        fts_rows[row] += 1
+                artifacts["fts_documents"] = (fts_rows, fts_orphans)
             if args.doc_candidates:
                 artifacts["doc_link_candidates"] = Counter(db.execute(
                     "SELECT section_qn,target_qn,rank,score,p,evidence "
@@ -224,6 +241,71 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
         return nodes,edges,refs,artifacts
     initial=snapshot(cache)
     print(json.dumps({"surface_rows":initial[2][0],"populated_reference_blooms":initial[2][1],"scope":"stable native baseline"}),flush=True)
+    def ranked_search(invoke, artifacts):
+        symbol = marker.read_text().split("function ", 1)[1].split("(", 1)[0]
+        # Native semantic indexing splits camelCase; the query accepts
+        # individual keywords, not an identifier lookup. Keep the original
+        # raw identifier query as a diagnostic alongside the corrected form.
+        suffix = {"aceCostMarkerOriginal": "original", "aceCostMarkerRenamed": "renamed"}[symbol]
+        keywords = ["ace", "cost", "marker", suffix]
+        vocabulary = artifacts["token_vectors"][0]
+        membership = {term: (term,) in vocabulary for term in [symbol, *keywords]}
+        assert all(membership[word] for word in keywords), (symbol, membership)
+        queries = [
+            ("bm25_symbol", {"query": symbol, "label": "Function", "limit": 20}, False, True),
+            ("semantic_raw_identifier", {"semantic_query": [symbol], "semantic_limit": 20}, True, False),
+            ("semantic_symbol_keywords", {"semantic_query": keywords, "semantic_limit": 20}, True, False),
+            ("bm25_workspace", {"query": "workspace", "label": "Function", "limit": 20}, False, False),
+            ("semantic_workspace_refresh", {"semantic_query": ["workspace", "refresh"],
+                                            "semantic_limit": 20}, True, False),
+        ]
+        pages = {}
+        for name, query, semantic, positive in queries:
+            result = invoke("search_graph", {"project": project, "format": "json", **query})
+            assert not result.get("error") and not result.get("isError"), (name, result)
+            table = result["semantic"] if semantic else result
+            expected = ["qn", "label", "file", "score"] if semantic else ["qn", "label", "file", "lines", "rank"]
+            assert table["cols"] == expected, (name, table["cols"])
+            assert result.get("truncation_reason") != "output_budget", (name, result)
+            if not semantic:
+                assert result["total_relation"] == "eq" and not result.get("candidate_window_saturated"), (name, result)
+            assert result["returned"] == len(table["rows"]) and 0 < len(table["rows"]) <= 20, (name, result)
+            assert len({row[0] for row in table["rows"]}) == len(table["rows"]), (name, result)
+            marker_rank = next((i + 1 for i, row in enumerate(table["rows"])
+                                if row[0].endswith("." + symbol)), None)
+            # Follow the native continuation for all unsaturated BM25 pages.
+            # Do not sort the response or accept a repeated/missing row.
+            if not semantic:
+                all_rows = list(table["rows"])
+                next_page = result
+                while next_page["has_more"]:
+                    offset = next_page["next_offset"]
+                    assert offset == len(all_rows), (name, offset, len(all_rows))
+                    next_page = invoke("search_graph", {
+                        "project": project, "format": "json", **query, "offset": offset})
+                    assert not next_page.get("error") and not next_page.get("isError"), (name, next_page)
+                    assert next_page["cols"] == expected, (name, next_page)
+                    assert next_page["total_relation"] == "eq" and next_page["total"] == result["total"], (name, next_page)
+                    assert not next_page.get("candidate_window_saturated"), (name, next_page)
+                    assert next_page.get("truncation_reason") != "output_budget", (name, next_page)
+                    assert 0 < next_page["returned"] == len(next_page["rows"]) <= 20, (name, next_page)
+                    all_rows.extend(next_page["rows"])
+                    assert len(all_rows) <= result["total"], (name, len(all_rows))
+                assert len(all_rows) == result["total"], (name, len(all_rows), result["total"])
+                assert len({row[0] for row in all_rows}) == len(all_rows), (name, "duplicate across pages")
+                assert all(x[-1] <= y[-1] for x, y in zip(all_rows, all_rows[1:])), (name, "rank order")
+            pages[name] = {"cols": table["cols"], "rows": table["rows"],
+                "marker_rank": marker_rank, "positive_required": positive,
+                **{key: result[key] for key in ("total", "total_relation", "returned",
+                    "has_more", "next_offset", "truncated", "truncation_reason",
+                    "semantic_total", "semantic_total_relation", "semantic_returned",
+                    "semantic_has_more", "semantic_next_offset") if key in result}}
+            if not semantic:
+                pages[name]["all_rows"] = all_rows
+            if semantic and "semantic_query" in query:
+                pages[name]["query_token_membership"] = {
+                    token: (token,) in vocabulary for token in query["semantic_query"]}
+        return pages
     def cold_oracle(kind, repetition, previous_cold=None):
         # Keep Unix-domain socket paths short even for the confirmation run.
         # Each oracle gets distinct directories; never recycle a live daemon.
@@ -242,6 +324,12 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             assert result["project"]==project and result["status"]=="indexed",result
             warm_nodes,warm_edges,_,warm_artifacts=snapshot(cache)
             cold_nodes,cold_edges,_,cold_artifacts=snapshot(cold_cache)
+            if args.ranked_search:
+                warm_artifacts["ranked_search"] = ranked_search(call, warm_artifacts)
+                cold_artifacts["ranked_search"] = ranked_search(
+                    lambda tool, arguments: json.loads(cold_call(
+                        [binary, "cli", "--quiet", tool], json.dumps(arguments).encode()).stdout),
+                    cold_artifacts)
             # The independent cold graph is also a positive reference oracle:
             # equal graphs that both omit the intended edge are not a useful
             # qualification of the newly-resolvable-reference fixture.
@@ -307,6 +395,37 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
                     report["doc_link_candidates"] = {"warm_rows": sum(w.values()),
                         "cold_rows": sum(c.values()), "warm_only_rows": sum((w-c).values()),
                         "cold_only_rows": sum((c-w).values()), "equal": w == c}
+                if args.ranked_search:
+                    w, wo = warm_artifacts["fts_documents"]
+                    c, co = cold_artifacts["fts_documents"]
+                    assert sum(c.values()) > 0 and co == 0, "Invalid cold FTS oracle"
+                    report["fts_documents"] = {
+                        "warm_rows": sum(w.values()), "cold_rows": sum(c.values()),
+                        "warm_orphans": wo, "cold_orphans": co,
+                        "warm_only_rows": sum((w-c).values()),
+                        "cold_only_rows": sum((c-w).values()),
+                        "equal": wo == 0 and w == c,
+                    }
+                    for name, warm_page in warm_artifacts["ranked_search"].items():
+                        cold_page = cold_artifacts["ranked_search"][name]
+                        positive_ok = (not cold_page["positive_required"] or
+                            (warm_page["marker_rank"] is not None and cold_page["marker_rank"] is not None))
+                        report[name] = {"warm_rows": len(warm_page["rows"]),
+                            "cold_rows": len(cold_page["rows"]),
+                            "warm_marker_rank": warm_page["marker_rank"],
+                            "cold_marker_rank": cold_page["marker_rank"],
+                            "query_token_membership": cold_page.get("query_token_membership"),
+                            "positive_oracle": positive_ok,
+                            "ordered_page_equivalence": warm_page == cold_page,
+                            "equal": warm_page == cold_page and positive_ok}
+                        if name == "semantic_symbol_keywords":
+                            # Exact identifier recall is independent of generation equivalence.
+                            report[name]["identifier_top20_status"] = ("PASS" if
+                                warm_page["marker_rank"] is not None and cold_page["marker_rank"] is not None
+                                else "FAIL")
+                        if not report[name]["equal"] or report[name].get("identifier_top20_status") == "FAIL":
+                            report[name]["warm_page"] = warm_page
+                            report[name]["cold_page"] = cold_page
                 result["semantic_artifacts"] = report
                 result["semantic_equivalence"] = all(row["equal"] for row in report.values())
             if previous_cold is not None:
@@ -427,6 +546,11 @@ with tempfile.TemporaryDirectory(prefix="cbm-") as directory:
             "semantic_artifacts_required":args.semantic_artifacts,
             "experimental_candidate":bool(args.experimental_sha256),
             "document_candidates_required":args.doc_candidates,
+            "ranked_search_required":args.ranked_search,
+            "semantic_identifier_top20_status": ("PASS" if all(
+                row["semantic_artifacts"]["semantic_symbol_keywords"]["identifier_top20_status"] == "PASS"
+                for group in comparisons.values() for row in group) else "FAIL") if args.ranked_search else "NOT_RUN",
+            "semantic_quality_acceptance":"NOT_ESTABLISHED",
             "expected_semantic_repair":args.expect_semantic_repair,
             "medians_ms":{k:round(statistics.median(v),2) for k,v in samples.items()},
             "samples_ms":samples,"cold_comparisons":comparisons,

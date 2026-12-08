@@ -90,8 +90,9 @@ spec:
         size(object.spec.containers) == 1 &&
         (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
         object.spec.containers.all(c,
-          c.image.matches('^docker.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$') &&
-          c.imagePullPolicy == 'Never' &&
+          c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') &&
+          c.imagePullPolicy == 'IfNotPresent' &&
+          !c.image.endsWith('@sha256:0000000000000000000000000000000000000000000000000000000000000000') &&
           has(c.securityContext) &&
           (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
           c.securityContext.allowPrivilegeEscalation == false &&

@@ -100,7 +100,7 @@ jobs:
             image="$(cat "$RUNNER_TEMP/harbor-runner-oci/image.txt")"
             sudo k3s ctr images import --digests "$RUNNER_TEMP/harbor-runner-oci/runner.oci.tar"
             if ! sudo k3s ctr images ls -q | grep -Fxq "$image"; then
-              sudo k3s ctr images tag docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab "$image"
+              sudo k3s ctr images tag ghcr.io/chris-madsen/hybrid-rag-harbor-runner:33e3a17-hermes-5b147ab "$image"
             fi
             sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
           BUILD
@@ -160,7 +160,7 @@ jobs:
           # building a redundant second Runner in a separate namespace.
           /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' develop .#default --no-write-lock-file --command bash -ec 'npm ci --no-audit --no-fund; ACE_TEST_HELM_RENDER=1 node --import tsx --test --test-name-pattern="render the real pinned OCI chart" test/local-environment.contracts.test.ts; ACE_LOCAL_WITH_HARBOR=1 bash scripts/build-local-images.sh' | tee "$RUNNER_TEMP/local-oci-build.log"
           image="$(awk '/^Harbor Runner: / {print $3}' "$RUNNER_TEMP/local-oci-build.log")"
-          [[ "$image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+          [[ "$image" =~ ^ghcr\.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$ ]]
           sudo k3s ctr images ls | awk -v ref="$image" -v digest="${image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
           mkdir -- "$RUNNER_TEMP/harbor-runner-oci"
           printf '%s\n' "$image" > "$RUNNER_TEMP/harbor-runner-oci/image.txt"

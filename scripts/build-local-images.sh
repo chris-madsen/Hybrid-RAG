@@ -155,10 +155,10 @@ if [[ "$with_harbor" == '1' ]]; then
   bash "$repository_root/scripts/fetch-hermes-runtime-source.sh" "$build_directory/hermes-source"
   bash "$repository_root/scripts/build-harbor-runner-image.sh" "$build_directory/harbor-source" "$build_directory/hermes-source" "$build_directory/harbor-oci"
   harbor_image="$(cat "$build_directory/harbor-oci/image.txt")"
-  [[ "$harbor_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+  [[ "$harbor_image" =~ ^ghcr\.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$ ]]
   sudo -n -- "$k3s_binary" ctr --namespace k8s.io images import --digests "$build_directory/harbor-oci/runner.oci.tar"
   if ! sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls -q | grep -Fxq "$harbor_image"; then
-    sudo -n -- "$k3s_binary" ctr --namespace k8s.io images tag docker.io/library/ace-harbor-runner:33e3a17-hermes-5b147ab "$harbor_image"
+    sudo -n -- "$k3s_binary" ctr --namespace k8s.io images tag ghcr.io/chris-madsen/hybrid-rag-harbor-runner:33e3a17-hermes-5b147ab "$harbor_image"
   fi
   sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
     awk -v ref="$harbor_image" -v digest="${harbor_image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'

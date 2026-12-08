@@ -1,0 +1,403 @@
+{
+  "run_id": 47856370980,
+  "job_id": 146758316198,
+  "checkout": "c732e314285eb72ca33d7b7432e7bf60e3fc71b1",
+  "workflow_head": "067bffc268eeee2fd72463a19f7d60890b7496de",
+  "conclusion": "success",
+  "records": [
+    {
+      "baseline_native_cbm_disabled": "PASS",
+      "provider_egress": "NOT_RUN"
+    },
+    {
+      "model_spill_and_final_wire": "SEPARATE_PROBE_REQUIRED",
+      "native_cursor_pages": 5,
+      "native_long_source_bytes": 63225,
+      "native_long_source_sha256": "212eeb5053dbc2431a768761c379fc68574e287d6174595b56b0447cfd02c0a9",
+      "native_operation_oracles": "PASS",
+      "native_source_pages": 4,
+      "structural_paged_symbols": [
+        "ace_fixture_caller",
+        "ace_fixture_left_only",
+        "ace_fixture_long"
+      ]
+    },
+    {
+      "head_unchanged": true,
+      "native_same_task_freshness": "PASS",
+      "observations": [
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:38:48Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "initial",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:06Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 30,
+          "native_process_peak_rss_bytes": 120979456,
+          "refresh_child_cpu_ms": 320.7,
+          "refresh_elapsed_ms": 820.19,
+          "stage": "no_op_before_edit"
+        },
+        {
+          "coverage": {
+            "freshness": "metadata_changed",
+            "recommended_action": "read_source_and_reindex",
+            "status": "no_recorded_issue"
+          },
+          "detect_changes_fixture_changed": true,
+          "explicit_refresh_in_window": false,
+          "graph_barrier_certified": false,
+          "graph_current_after_read_diagnostics": false,
+          "graph_current_before_read_diagnostics": false,
+          "read_diagnostics_elapsed_ms": 101.85,
+          "stage": "rename_before_explicit_refresh"
+        },
+        {
+          "native_process_cpu_ms": 20,
+          "native_process_peak_rss_bytes": 134565888,
+          "refresh_child_cpu_ms": 324.08,
+          "refresh_elapsed_ms": 823.59,
+          "stage": "patch_rename"
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:08Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "rename_and_edit_without_head_change",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:06Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "coverage": {
+            "freshness": "metadata_match",
+            "recommended_action": "use_graph_with_best_effort_caveat",
+            "status": "no_recorded_issue"
+          },
+          "detect_changes_fixture_changed": true,
+          "explicit_refresh_in_window": false,
+          "graph_barrier_certified": false,
+          "graph_current_after_read_diagnostics": true,
+          "graph_current_before_read_diagnostics": true,
+          "read_diagnostics_elapsed_ms": 101.64,
+          "stage": "rename_after_explicit_refresh"
+        },
+        {
+          "native_process_cpu_ms": 10,
+          "native_process_peak_rss_bytes": 137621504,
+          "refresh_child_cpu_ms": 329.02,
+          "refresh_elapsed_ms": 828.44,
+          "stage": "terminal_generated_edit"
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:08Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "terminal_generated_edit",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:06Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 10,
+          "native_process_peak_rss_bytes": 131014656,
+          "refresh_child_cpu_ms": 321.57,
+          "refresh_elapsed_ms": 821.09,
+          "stage": "delete_and_update_caller"
+        },
+        {
+          "index_summary": {
+            "edges": 17,
+            "indexed_at": "2026-12-07T15:39:11Z",
+            "nodes": 18,
+            "status": "ready"
+          },
+          "stage": "delete_and_update_caller",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:11Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 0,
+          "native_process_peak_rss_bytes": 136527872,
+          "refresh_child_cpu_ms": 348.45,
+          "refresh_elapsed_ms": 600.88,
+          "stage": "edit_then_revert"
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:11Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "edit_then_revert",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:11Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 10,
+          "native_process_peak_rss_bytes": 138514432,
+          "refresh_child_cpu_ms": 322.19,
+          "refresh_elapsed_ms": 821.61,
+          "stage": "branch_switch_to_alternate"
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:12Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "branch_switch_to_alternate",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:11Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 20,
+          "native_process_peak_rss_bytes": 138653696,
+          "refresh_child_cpu_ms": 334.47,
+          "refresh_elapsed_ms": 833.97,
+          "stage": "branch_switch_back"
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:13Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "branch_switch_back",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:11Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:13Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "stage": "watcher_before_edit",
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:11Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "eventual_graph_current": true,
+          "explicit_refresh_in_window": false,
+          "immediate_graph_current": false,
+          "index_summary": {
+            "edges": 19,
+            "indexed_at": "2026-12-07T15:39:17Z",
+            "nodes": 19,
+            "status": "ready"
+          },
+          "observation_budget_ms": 20000,
+          "observed_elapsed_ms": 3404.71,
+          "stage": "watcher_only_rename",
+          "unknown_query_observations": 0,
+          "watch": {
+            "last_scan_at": "2026-12-07T15:39:16Z",
+            "poll_interval_ms": 5000,
+            "strategy": "git",
+            "watched": true
+          }
+        },
+        {
+          "native_process_cpu_ms": 20,
+          "native_process_peak_rss_bytes": 160595968,
+          "refresh_child_cpu_ms": 327.3,
+          "refresh_elapsed_ms": 826.96,
+          "stage": "restore_after_watcher_observation"
+        }
+      ]
+    },
+    {
+      "full_agent_compaction_final_wire": "NOT_RUN",
+      "native_sizes": [
+        {
+          "chars": 17808,
+          "source_bytes": 16791,
+          "spilled": false
+        },
+        {
+          "archive_sha256": "934a382ef20a2c866ecdefd370bae43dc845c6e961098df852fb4cfbe5fc6aee",
+          "chars": 50440,
+          "source_bytes": 48381,
+          "spilled": true
+        },
+        {
+          "archive_sha256": "b784ea717e115d6d8267768f6fa08399507ea2501a668e3e1675f5c248d53bf2",
+          "chars": 65674,
+          "source_bytes": 63225,
+          "spilled": true
+        }
+      ],
+      "native_spill_recovery": "PASS",
+      "upstream_renderer_cap_fixture": "PASS"
+    },
+    {
+      "authorized_fixture_comparison": "PASS"
+    },
+    {
+      "native_dispatcher_cbm_first": "PASS",
+      "policy_outcomes": [
+        "blocked_before_native_attempt",
+        "fallback_native_attempt",
+        "fallback_unqualified_after_redirect",
+        "foreign_project",
+        "foreign_project_blocked",
+        "native_attempt",
+        "redirect_blocked",
+        "uncontrolled_native_outcome"
+      ],
+      "security_boundary": "NOT_CERTIFIED"
+    },
+    {
+      "native_hermes_foreign_project_listed": true,
+      "native_hermes_foreign_project_query": "FOREIGN_QUERY_VISIBLE",
+      "native_hermes_tool_dispatch": "PASS",
+      "source_security_acceptance": "NOT_CERTIFIED"
+    },
+    {
+      "standalone_harbor_native_read_after_edit": "PASS",
+      "standalone_harbor_external_edit_within_turn": "PASS",
+      "standalone_harbor_connected_maintenance": "PASS",
+      "index_tool_model_visible": false,
+      "provider_egress": "NOT_RUN",
+      "harbor_task_pod": "NOT_RUN"
+    },
+    {
+      "hermes_native_compression_publication": "PASS",
+      "cbm_after_native_rotation_and_reopen": "PASS",
+      "summary_provider": "FIXTURE",
+      "actual_model_loop": "NOT_RUN",
+      "provider_egress": "NOT_RUN"
+    },
+    {
+      "shared_worktree_native_activation": "PASS",
+      "concurrent_task_hook_cwd": "PASS",
+      "stock_cbm_first_guidance": "PASS"
+    },
+    {
+      "foreign_project_query_observation": "FOREIGN_QUERY_VISIBLE",
+      "hermes_revision": "5b147ab036d6d19131bff8d20701b5001eab844a",
+      "mismatched_hook_cwd_observation": "PROCESS_CWD_FOREIGN_PROJECT_VISIBLE",
+      "native_cli_own_project": "PASS",
+      "native_hermes_foreign_project_query": "FOREIGN_QUERY_VISIBLE",
+      "native_hermes_tool_dispatch": "PASS",
+      "native_hook_execution": "PASS",
+      "native_installer_reinstall": "PASS",
+      "native_sha256": "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705",
+      "native_skill_load": "PASS",
+      "native_version": "0.12.1",
+      "probe": "NCBM-00/01",
+      "provider_egress": "NOT_RUN",
+      "same_uid_sibling_file_visible": true,
+      "source_security_acceptance": "NOT_CERTIFIED"
+    },
+    {
+      "shared_runtime_root_child_binding": "PASS",
+      "native_connected_refresh_reuse": "PASS",
+      "actual_native_pre_llm_dispatch": "PASS",
+      "native_bound_read_after_edit": "PASS",
+      "native_explicit_index_clears_dirty": "PASS",
+      "native_tracked_background_freshness": "PASS",
+      "native_project_path_freshness": "PASS",
+      "native_project_nul_freshness": "PASS",
+      "native_external_edit_within_turn": "PASS",
+      "native_external_edit_next_turn": "PASS",
+      "synthetic_relay_headers": "PASS",
+      "provider_egress": "NOT_RUN"
+    },
+    {
+      "file_terminal_code_scope": "PASS",
+      "foreign_actual_project": "workspaces-left",
+      "foreign_cache_visible": false,
+      "hook_project": "OWN",
+      "isolated_frozen_view": "PASS",
+      "native_foreign_visible": false,
+      "production_linked_worktree": "NOT_CERTIFIED",
+      "project": "workspaces-right",
+      "protected_board_and_candidate_scope": "FIXTURE_PASS",
+      "provider_egress": "NOT_RUN",
+      "side": "right"
+    },
+    {
+      "file_terminal_code_scope": "PASS",
+      "foreign_actual_project": "workspaces-right",
+      "foreign_cache_visible": false,
+      "hook_project": "OWN",
+      "isolated_frozen_view": "PASS",
+      "native_foreign_visible": false,
+      "production_linked_worktree": "NOT_CERTIFIED",
+      "project": "workspaces-left",
+      "protected_board_and_candidate_scope": "FIXTURE_PASS",
+      "provider_egress": "NOT_RUN",
+      "side": "left"
+    },
+    {
+      "parallel_child_cleanup": "PASS",
+      "sibling_processes_survived": true,
+      "native_clean_worktree_pruned": true,
+      "pnpm_global_store_shared": "PASS",
+      "pnpm_package_survived_child_prune": true
+    },
+    {
+      "pnpm_fresh_worktree_offline_install": "PASS",
+      "pnpm_store_survived_container_removal": "PASS",
+      "pnpm_reused_by_new_agent": "PASS",
+      "ephemeral_container_worktree_persistence": "PASS",
+      "old_container_removed": true,
+      "new_container": true,
+      "stock_docker_terminal": "PASS",
+      "native_child_worktree_seed": "PASS",
+      "native_file_tools": "PASS",
+      "nested_delegation": "PASS",
+      "shared_git_metadata": "PASS",
+      "provider_egress": "NOT_RUN",
+      "image": "mcr.microsoft.com/devcontainers/base@sha256:d94c97dd9cacf183d0a6fd12a8e87b526e9e928307674ae9c94139139c0c6eae"
+    }
+  ]
+}

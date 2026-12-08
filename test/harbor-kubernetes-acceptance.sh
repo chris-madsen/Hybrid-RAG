@@ -15,7 +15,7 @@ readonly app_template_chart
 [[ "$app_template_chart" =~ ^oci://ghcr\.io/bjw-s-labs/helm/app-template@sha256:[a-f0-9]{64}$ ]]
 [[ -f "$admin_config_source" && "$output" == /* && ! -e "$output" && ! -L "$output" ]]
 [[ "$image" =~ ^[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]]
-[[ "$runner_image" =~ ^docker\.io/library/ace-harbor-runner@sha256:[a-f0-9]{64}$ ]]
+[[ "$runner_image" =~ ^ghcr\.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$ ]]
 command -v helm >/dev/null
 # Keep Helm pointed at the same explicitly selected cluster as kubectl.
 # Reuse the local installer boundary; environment overrides must not

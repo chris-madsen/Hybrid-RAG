@@ -1504,6 +1504,198 @@ def verify_runtime_binding(binary, workspaces, profile, bootstrap):
     auxiliary_client._relay_sync_completion = original_relay
 
 
+def verify_cutover_rollback(released, candidate, candidate_digest, root, bootstrap):
+    """Exercise native migration and reversible cache replacement, not a live rollout."""
+    import sqlite3
+    from contextlib import closing
+
+    bootstrap.verify_binary(released)
+    candidate = candidate.resolve(strict=True)
+    with candidate.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    assert actual == candidate_digest and actual != bootstrap.PINNED_LINUX_AMD64_SHA256
+    assert run([candidate, "--version"]).stdout.strip() == NATIVE_ID + " " + NATIVE_VERSION
+    try:
+        bootstrap.verify_binary(candidate)
+    except RuntimeError as exc:
+        assert str(exc) == "Native CBM executable digest mismatch"
+    else:
+        raise AssertionError("Released verifier accepted experimental candidate")
+    source, cache, runtime, backup, migrated = (
+        root / name for name in ("source", "cache", "runtime", "released-backup", "migrated-cache"))
+    root.mkdir(mode=0o700)
+    for path in (source, cache, runtime):
+        path.mkdir(mode=0o700)
+    marker = "ace_cutover_known_symbol"
+    (source / "fixture.py").write_text(f"def {marker}():\n    return 17\n")
+    adr = "# Cutover fixture\n\n## Decision\n\nRetain this exact decision across migration and rollback.\n"
+    old_cwd = Path.cwd()
+    project = None
+    active = None
+
+    def start(binary):
+        nonlocal active
+        assert active is None
+        run([binary, "daemon", "start"], cwd=source, timeout=30)
+        active = binary
+
+    def stop():
+        nonlocal active
+        if active is not None:
+            run([active, "daemon", "stop"], cwd=source, timeout=30)
+            active = None
+
+    def index(binary):
+        _, payload = native_call(binary, bootstrap.INDEX_TOOL,
+                                 {"repo_path": str(source), "mode": "full"}, allowed_root=source)
+        assert payload["status"] == "indexed", payload
+        if project is not None:
+            assert payload["project"] == project, payload
+        return payload["project"]
+
+    def inspect(binary):
+        _, status = native_call(binary, "index_status", {"project": project, "verbose": True},
+                                allowed_root=source)
+        assert status["project"] == project and status["status"] == "ready", status
+        assert status["root_path"] == str(source), status
+        assert status["git"]["head_sha"] == source_sha, status
+        _, graph = search(binary, project, marker, source)
+        assert contains_symbol(graph, marker), graph
+        _, decision = native_call(binary, "manage_adr", {"project": project, "mode": "get"},
+                                  allowed_root=source)
+        assert decision["content_complete"] is True and decision["content"] == adr, decision
+
+    def database(directory):
+        matches = []
+        for path in directory.rglob("*.db"):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'").fetchone():
+                    if db.execute("SELECT 1 FROM projects WHERE name=?", (project,)).fetchone():
+                        matches.append((path, db.execute("PRAGMA user_version").fetchone()[0]))
+        assert len(matches) == 1, matches
+        return matches[0]
+
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    # These are disposable native state directories; no daemon or profile from
+    # the enclosing Hermes lifecycle fixture is running or reused.
+    with patch.dict(os.environ, {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
+                                 "CBM_ALLOWED_ROOT": str(source)}):
+        try:
+            os.chdir(source)
+            run(["git", "init", "-q"])
+            run(["git", "add", "fixture.py"])
+            run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "cutover fixture"])
+            source_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+            start(released)
+            project = index(released)
+            _, written = native_call(released, "manage_adr", {
+                "project": project, "mode": "update", "content": adr}, allowed_root=source)
+            assert written["status"] == "updated", written
+            inspect(released)
+            stop()
+            old_db, old_format = database(cache)
+            assert old_format == 3, old_format
+            old_relative = old_db.relative_to(cache)
+            old_digest = digest(old_db)
+            # Retain original closed state. The candidate sees only a copy at
+            # the same absolute cache path, including any native sidecars.
+            cache.rename(backup)
+            shutil.copytree(backup, cache)
+            assert digest(cache / old_relative) == old_digest
+            start(candidate)
+            index(candidate)
+            inspect(candidate)
+            migrated_db, new_format = database(cache)
+            assert new_format == 4, new_format
+            # A successful CLI response alone cannot establish a native no-op.
+            unchanged_generation = (digest(migrated_db), migrated_db.stat().st_mtime_ns)
+            index(candidate)
+            inspect(candidate)
+            assert (digest(migrated_db), migrated_db.stat().st_mtime_ns) == unchanged_generation, (
+                "Unchanged candidate index rewrote its persisted generation")
+            stop()
+            assert digest(backup / old_relative) == old_digest, "Original generation changed"
+            # Never open the migrated v4 cache using the released v3 executable.
+            cache.rename(migrated)
+            backup.rename(cache)
+            restored, restored_format = database(cache)
+            assert restored_format == 3 and digest(restored) == old_digest
+            start(released)
+            inspect(released)
+            index(released)
+            inspect(released)
+            stop()
+            assert database(cache)[1] == 3
+            assert database(migrated)[1] == 4
+
+            # Rehearse a second cutover with a later committed source revision.
+            # Restoring a compatible cache must never restore obsolete source.
+            original_source_sha = source_sha
+            old_db, _ = database(cache)
+            old_relative = old_db.relative_to(cache)
+            old_digest = digest(old_db)
+            cache.rename(backup)
+            shutil.copytree(backup, cache)
+            assert digest(cache / old_relative) == old_digest
+            start(candidate)
+            index(candidate)
+            inspect(candidate)
+            assert database(cache)[1] == 4
+            previous_marker = marker
+            marker = "ace_cutover_advanced_symbol"
+            updated_source = f"def {marker}():\n    return 23\n"
+            (source / "fixture.py").write_text(updated_source)
+            run(["git", "add", "fixture.py"])
+            run(["git", "-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "advance source during candidate use"])
+            source_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+            assert source_sha != original_source_sha
+            index(candidate)
+            inspect(candidate)
+            _, obsolete = search(candidate, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            stop()
+            assert digest(backup / old_relative) == old_digest
+            advanced_migrated = root / "advanced-migrated-cache"
+            cache.rename(advanced_migrated)
+            backup.rename(cache)
+            restored, restored_format = database(cache)
+            assert restored_format == 3 and digest(restored) == old_digest
+            start(released)
+            # Do not expose the restored stale index before native refresh.
+            index(released)
+            inspect(released)
+            _, obsolete = search(released, project, previous_marker, source)
+            assert not contains_symbol(obsolete, previous_marker), obsolete
+            assert (source / "fixture.py").read_text() == updated_source
+            assert run(["git", "rev-parse", "HEAD"]).stdout.strip() == source_sha
+            assert not run(["git", "status", "--porcelain"]).stdout.strip()
+            stop()
+            assert database(cache)[1] == 3
+            assert database(advanced_migrated)[1] == 4
+            print(json.dumps({"native_advanced_source_rollback": "PASS",
+                "original_source_sha": original_source_sha, "current_source_sha": source_sha,
+                "original_generation_unchanged": True, "old_symbol_absent": True,
+                "current_symbol_and_adr": "PASS", "restored_format": restored_format,
+                "provider_egress": "NOT_RUN"}), flush=True)
+            print(json.dumps({"native_cutover_rollback": "PASS",
+                "released_sha256": bootstrap.PINNED_LINUX_AMD64_SHA256,
+                "candidate_sha256": actual, "source_sha": original_source_sha,
+                "released_format": old_format, "candidate_format": new_format,
+                "restored_format": restored_format,
+                "original_generation_unchanged": True, "adr_roundtrip": "PASS",
+                "project_root_head_and_symbol": "PASS", "released_verifier_rejects_candidate": "PASS",
+                "scope": "disposable copied native cache; no live profile cutover",
+                "provider_egress": "NOT_RUN"}), flush=True)
+        finally:
+            stop()
+            os.chdir(old_cwd)
+
+
 def main():
     verify_search_table_oracle()
     verify_direct_callee_oracle()
@@ -1511,8 +1703,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--native", type=Path, required=True)
+    parser.add_argument("--cutover-candidate", type=Path)
+    parser.add_argument("--cutover-candidate-sha256")
     parser.add_argument("--isolated-fixture", action="store_true", required=True)
     args = parser.parse_args()
+    if bool(args.cutover_candidate) != bool(args.cutover_candidate_sha256):
+        parser.error("cutover candidate and its exact digest must be supplied together")
+    if args.cutover_candidate_sha256 and not re.fullmatch(r"[a-f0-9]{64}", args.cutover_candidate_sha256):
+        parser.error("cutover candidate digest must be a SHA-256")
     # Do not let a normal workstation invocation run account-level installation.
     assert os.geteuid() != 0, "use a dedicated unprivileged fixture identity"
     interfaces = {
@@ -1575,6 +1773,9 @@ def main():
         before_binary = hashlib.sha256(binary.read_bytes()).hexdigest()
         sys.path.insert(0, str(upstream))
         bootstrap = load_native_bootstrap()
+        if args.cutover_candidate:
+            verify_cutover_rollback(binary, args.cutover_candidate, args.cutover_candidate_sha256,
+                                    root / "cutover", bootstrap)
         # Observe the unrestricted baseline's actual native discovery before
         # changing the profile; B below uses the upstream installer and hooks.
         from hermes_cli.config import load_config_readonly

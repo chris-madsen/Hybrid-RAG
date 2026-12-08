@@ -1,0 +1,938 @@
+{
+  "run_id": 47853821717,
+  "job_id": 146749282491,
+  "source_head": "a078b6e775b4317a562b2310d0e4dea290fc6a8f",
+  "status": "FAIL",
+  "observation": "Equal ordered BM25 identities but unequal numeric scores; cold repeat agreed. Original semantic identifier miss remains.",
+  "primary_red": {
+    "kind": "body_edit",
+    "repetition": 0,
+    "wall_ms": 1960.91,
+    "native": {
+      "worker_logs": 1,
+      "routing": [
+        {
+          "event": "pipeline.route",
+          "path": "incremental_manifest"
+        },
+        {
+          "event": "incremental.closure_plan_done",
+          "closure": "1",
+          "elapsed_ms": "15"
+        },
+        {
+          "event": "incremental.route",
+          "route": "closure_repair",
+          "files": "1"
+        },
+        {
+          "event": "delta.semantic_rebuilt",
+          "elapsed_ms": "1036"
+        },
+        {
+          "event": "incremental.done_delta",
+          "elapsed_ms": "1319"
+        }
+      ],
+      "diagnostics": [
+        {
+          "level": "info",
+          "event": "delta.patch_done",
+          "elapsed_ms": "3"
+        },
+        {
+          "level": "info",
+          "event": "delta.semantic_check",
+          "phase": "load",
+          "loaded": "0",
+          "nodes": "18976",
+          "db_nodes": "18976",
+          "edges": "42295",
+          "db_edges": "42295"
+        }
+      ],
+      "worker_build_fingerprint_ms": [
+        205
+      ],
+      "top_timings": [
+        {
+          "event": "delta.semantic_rebuilt",
+          "phase": "",
+          "sub": "",
+          "ms": 1036
+        },
+        {
+          "event": "prof",
+          "phase": "semantic_edges",
+          "sub": "3b_corpus_finalize_seq",
+          "ms": 539
+        },
+        {
+          "event": "prof",
+          "phase": "index_startup",
+          "sub": "build_fingerprint",
+          "ms": 205
+        },
+        {
+          "event": "delta.repair",
+          "phase": "",
+          "sub": "",
+          "ms": 46
+        },
+        {
+          "event": "prof",
+          "phase": "semantic_edges",
+          "sub": "5_lsh_build",
+          "ms": 35
+        },
+        {
+          "event": "pass.timing",
+          "phase": "delta_importance_store",
+          "sub": "",
+          "ms": 34
+        },
+        {
+          "event": "delta.preseed_done",
+          "phase": "",
+          "sub": "",
+          "ms": 32
+        },
+        {
+          "event": "prof",
+          "phase": "semantic_edges",
+          "sub": "2_tokenize_parallel",
+          "ms": 30
+        },
+        {
+          "event": "pipeline.discover",
+          "phase": "",
+          "sub": "",
+          "ms": 27
+        },
+        {
+          "event": "prof",
+          "phase": "semantic_edges",
+          "sub": "1b_decode_build_parallel",
+          "ms": 26
+        },
+        {
+          "event": "pass.timing",
+          "phase": "incr_doclinks",
+          "sub": "",
+          "ms": 22
+        },
+        {
+          "event": "prof",
+          "phase": "semantic_edges",
+          "sub": "4_build_and_store_vec",
+          "ms": 22
+        },
+        {
+          "event": "prof",
+          "phase": "pipeline",
+          "sub": "1_discover",
+          "ms": 18
+        },
+        {
+          "event": "pass.timing",
+          "phase": "delta_complexity_store",
+          "sub": "",
+          "ms": 18
+        }
+      ]
+    },
+    "comparison": {
+      "cold_ms": 3718.17,
+      "node_counts": [
+        18976,
+        18976
+      ],
+      "edge_counts": [
+        42295,
+        42295
+      ],
+      "warm_only_nodes": 0,
+      "cold_only_nodes": 0,
+      "warm_only_edges": {},
+      "cold_only_edges": {},
+      "structural_equivalence": true,
+      "warm_only_edge_examples": [],
+      "cold_only_edge_examples": [],
+      "semantic_artifacts": {
+        "node_vectors": {
+          "warm_rows": 2838,
+          "warm_orphan_rows": 0,
+          "cold_orphan_rows": 0,
+          "cold_rows": 2838,
+          "missing_keys": 0,
+          "extra_keys": 0,
+          "missing_key_examples": [],
+          "extra_key_examples": [],
+          "warm_only_payloads": 0,
+          "cold_only_payloads": 0,
+          "equal": true
+        },
+        "token_vectors": {
+          "warm_rows": 3455,
+          "warm_orphan_rows": 0,
+          "cold_orphan_rows": 0,
+          "cold_rows": 3455,
+          "missing_keys": 0,
+          "extra_keys": 0,
+          "missing_key_examples": [],
+          "extra_key_examples": [],
+          "warm_only_payloads": 0,
+          "cold_only_payloads": 0,
+          "equal": true
+        },
+        "semantic_edge_properties": {
+          "warm_rows": 88,
+          "cold_rows": 88,
+          "warm_only_rows": 0,
+          "cold_only_rows": 0,
+          "warm_only_examples": [],
+          "cold_only_examples": [],
+          "equal": true
+        },
+        "doc_link_candidates": {
+          "warm_rows": 1062,
+          "cold_rows": 1062,
+          "warm_only_rows": 0,
+          "cold_only_rows": 0,
+          "equal": true
+        },
+        "bm25_symbol": {
+          "warm_rows": 1,
+          "cold_rows": 1,
+          "warm_marker_rank": 1,
+          "cold_marker_rank": 1,
+          "query_token_membership": null,
+          "positive_oracle": true,
+          "ordered_page_equivalence": false,
+          "equal": false,
+          "warm_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "lines",
+              "rank"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.src.ace_native_refresh_cost_fixture.aceCostMarkerOriginal",
+                "Function",
+                "src/ace_native_refresh_cost_fixture.ts",
+                "1-1",
+                -53.73381155206043
+              ]
+            ],
+            "marker_rank": 1,
+            "positive_required": true,
+            "total": 1,
+            "total_relation": "eq",
+            "returned": 1,
+            "has_more": false,
+            "truncated": false
+          },
+          "cold_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "lines",
+              "rank"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.src.ace_native_refresh_cost_fixture.aceCostMarkerOriginal",
+                "Function",
+                "src/ace_native_refresh_cost_fixture.ts",
+                "1-1",
+                -54.518946827878146
+              ]
+            ],
+            "marker_rank": 1,
+            "positive_required": true,
+            "total": 1,
+            "total_relation": "eq",
+            "returned": 1,
+            "has_more": false,
+            "truncated": false
+          }
+        },
+        "semantic_raw_identifier": {
+          "warm_rows": 20,
+          "cold_rows": 20,
+          "warm_marker_rank": null,
+          "cold_marker_rank": null,
+          "query_token_membership": {
+            "aceCostMarkerOriginal": false
+          },
+          "positive_oracle": true,
+          "ordered_page_equivalence": true,
+          "equal": true
+        },
+        "semantic_symbol_keywords": {
+          "warm_rows": 20,
+          "cold_rows": 20,
+          "warm_marker_rank": null,
+          "cold_marker_rank": null,
+          "query_token_membership": {
+            "ace": true,
+            "cost": true,
+            "marker": true,
+            "original": true
+          },
+          "positive_oracle": true,
+          "ordered_page_equivalence": true,
+          "equal": true,
+          "identifier_top20_status": "FAIL",
+          "warm_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "score"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.projection",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9141556181615126
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._require",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9139794853234269
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.binding_digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9133096204223583
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_runtime.review_path",
+                "Function",
+                "integrations/hermes/ace_sdlc_runtime.py",
+                0.9128118783964487
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.StageRequirement.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9122951793517825
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.Request.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9109170419897163
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.binding",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9107249963892626
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.hermes_sdlc_guard_test.GuardTest.setUp",
+                "Method",
+                "test/hermes_sdlc_guard_test.py",
+                0.9103694817500081
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.is_sealed",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9103160368257097
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.manifest_path",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9093405189015542
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._tokens",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9092861542259768
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.RouteManifest.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9075275572043711
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.governed",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9073165281988755
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._json",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9060667126005059
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._token",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9060290041534502
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.require",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9052393527646586
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.ace-sdlc-pipeline.test.gitBlob",
+                "Function",
+                "test/ace-sdlc-pipeline.test.mjs",
+                0.9047789699281747
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.ace-sdlc-pipeline.test.sha256",
+                "Function",
+                "test/ace-sdlc-pipeline.test.mjs",
+                0.9046397327540486
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_loop_policy.Decision.grants_transition",
+                "Method",
+                "integrations/hermes/ace_sdlc_loop_policy.py",
+                0.9040989382469352
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_synthesis.Candidate.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_synthesis.py",
+                0.9036048507987801
+              ]
+            ],
+            "marker_rank": null,
+            "positive_required": false,
+            "total": 21,
+            "returned": 20,
+            "has_more": true,
+            "next_offset": 20,
+            "truncated": true,
+            "truncation_reason": "page_limit",
+            "semantic_total": 21,
+            "semantic_total_relation": "gte",
+            "semantic_returned": 20,
+            "semantic_has_more": true,
+            "semantic_next_offset": 20,
+            "query_token_membership": {
+              "ace": true,
+              "cost": true,
+              "marker": true,
+              "original": true
+            }
+          },
+          "cold_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "score"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.projection",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9141556181615126
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._require",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9139794853234269
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.binding_digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9133096204223583
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_runtime.review_path",
+                "Function",
+                "integrations/hermes/ace_sdlc_runtime.py",
+                0.9128118783964487
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.StageRequirement.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9122951793517825
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.Request.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9109170419897163
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_binding.PreparedProjection.binding",
+                "Method",
+                "integrations/hermes/ace_sdlc_binding.py",
+                0.9107249963892626
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.hermes_sdlc_guard_test.GuardTest.setUp",
+                "Method",
+                "test/hermes_sdlc_guard_test.py",
+                0.9103694817500081
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.is_sealed",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9103160368257097
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.manifest_path",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9093405189015542
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._tokens",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9092861542259768
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_policy.RouteManifest.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_policy.py",
+                0.9075275572043711
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.governed",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9073165281988755
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._json",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9060667126005059
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-kanban.projector._token",
+                "Function",
+                "integrations/hermes/ace-sdlc-kanban/projector.py",
+                0.9060290041534502
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-sdlc-guard.ace_sdlc_guard.require",
+                "Function",
+                "integrations/hermes/ace-sdlc-guard/ace_sdlc_guard.py",
+                0.9052393527646586
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.ace-sdlc-pipeline.test.gitBlob",
+                "Function",
+                "test/ace-sdlc-pipeline.test.mjs",
+                0.9047789699281747
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.ace-sdlc-pipeline.test.sha256",
+                "Function",
+                "test/ace-sdlc-pipeline.test.mjs",
+                0.9046397327540486
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_loop_policy.Decision.grants_transition",
+                "Method",
+                "integrations/hermes/ace_sdlc_loop_policy.py",
+                0.9040989382469352
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace_sdlc_synthesis.Candidate.digest",
+                "Method",
+                "integrations/hermes/ace_sdlc_synthesis.py",
+                0.9036048507987801
+              ]
+            ],
+            "marker_rank": null,
+            "positive_required": false,
+            "total": 21,
+            "returned": 20,
+            "has_more": true,
+            "next_offset": 20,
+            "truncated": true,
+            "truncation_reason": "page_limit",
+            "semantic_total": 21,
+            "semantic_total_relation": "gte",
+            "semantic_returned": 20,
+            "semantic_has_more": true,
+            "semantic_next_offset": 20,
+            "query_token_membership": {
+              "ace": true,
+              "cost": true,
+              "marker": true,
+              "original": true
+            }
+          }
+        },
+        "bm25_workspace": {
+          "warm_rows": 20,
+          "cold_rows": 20,
+          "warm_marker_rank": null,
+          "cold_marker_rank": null,
+          "query_token_membership": null,
+          "positive_oracle": true,
+          "ordered_page_equivalence": false,
+          "equal": false,
+          "warm_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "lines",
+              "rank"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-workspace-routing.session_workspace_cwd",
+                "Function",
+                "integrations/hermes/ace-workspace-routing/__init__.py",
+                "139-158",
+                -16.00629876010305
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-workspace-routing.workspace_routing_key",
+                "Function",
+                "integrations/hermes/ace-workspace-routing/__init__.py",
+                "128-136",
+                -16.00629876010305
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace.makeWorkspaceId",
+                "Function",
+                "src/domain/workspace.ts",
+                "72-75",
+                -15.966522041503001
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.getWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "25-28",
+                -15.928947665478148
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.observeWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "88-122",
+                -15.928947665478148
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.registerWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "52-86",
+                -15.928947665478148
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.workspaceIdFrom",
+                "Function",
+                "src/application/workspace-service.ts",
+                "153-153",
+                -15.891843579613706
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-sync.observeWorkspaceManifest",
+                "Function",
+                "src/application/workspace-sync.ts",
+                "24-108",
+                -15.891843579613706
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.diffWorkspaceManifests",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "102-143",
+                -15.891843579613706
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestEqual",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "145-149",
+                -15.891843579613706
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestFromFiles",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "43-59",
+                -15.855201009420004
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestFromSnapshot",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "61-75",
+                -15.855201009420004
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceSnapshotFromManifest",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "77-92",
+                -15.855201009420004
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.file-workspace-store.makeFileWorkspaceStore",
+                "Function",
+                "src/adapters/file-workspace-store.ts",
+                "108-199",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.isWorkspaceGitBacked",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "342-358",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.makeNodeWorkspacePort",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "566-719",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.readStableWorkspaceFile",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "74-83",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.withStableWorkspaceFile",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "50-72",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.withoutExcludedWorkspacePaths",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "294-299",
+                -15.783266396084155
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.workspace-change-observation.contracts.test.createGitWorkspace",
+                "Function",
+                "test/workspace-change-observation.contracts.test.ts",
+                "22-34",
+                -15.747957862216225
+              ]
+            ],
+            "marker_rank": null,
+            "positive_required": false,
+            "total": 161,
+            "total_relation": "eq",
+            "returned": 20,
+            "has_more": true,
+            "next_offset": 20,
+            "truncated": true,
+            "truncation_reason": "page_limit"
+          },
+          "cold_page": {
+            "cols": [
+              "qn",
+              "label",
+              "file",
+              "lines",
+              "rank"
+            ],
+            "rows": [
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-workspace-routing.session_workspace_cwd",
+                "Function",
+                "integrations/hermes/ace-workspace-routing/__init__.py",
+                "139-158",
+                -16.006035563594388
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.integrations.hermes.ace-workspace-routing.workspace_routing_key",
+                "Function",
+                "integrations/hermes/ace-workspace-routing/__init__.py",
+                "128-136",
+                -16.006035563594388
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace.makeWorkspaceId",
+                "Function",
+                "src/domain/workspace.ts",
+                "72-75",
+                -15.966254023436957
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.getWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "25-28",
+                -15.928682578333316
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.observeWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "88-122",
+                -15.928682578333316
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.registerWorkspace",
+                "Function",
+                "src/application/workspace-service.ts",
+                "52-86",
+                -15.928682578333316
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-service.workspaceIdFrom",
+                "Function",
+                "src/application/workspace-service.ts",
+                "153-153",
+                -15.891581371245278
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.application.workspace-sync.observeWorkspaceManifest",
+                "Function",
+                "src/application/workspace-sync.ts",
+                "24-108",
+                -15.891581371245278
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.diffWorkspaceManifests",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "102-143",
+                -15.891581371245278
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestEqual",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "145-149",
+                -15.891581371245278
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestFromFiles",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "43-59",
+                -15.854941628942722
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceManifestFromSnapshot",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "61-75",
+                -15.854941628942722
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.domain.workspace-manifest.workspaceSnapshotFromManifest",
+                "Function",
+                "src/domain/workspace-manifest.ts",
+                "77-92",
+                -15.854941628942722
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.file-workspace-store.makeFileWorkspaceStore",
+                "Function",
+                "src/adapters/file-workspace-store.ts",
+                "108-199",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.isWorkspaceGitBacked",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "342-358",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.makeNodeWorkspacePort",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "566-719",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.readStableWorkspaceFile",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "74-83",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.withStableWorkspaceFile",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "50-72",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.src.adapters.node-workspace-port.withoutExcludedWorkspacePaths",
+                "Function",
+                "src/adapters/node-workspace-port.ts",
+                "294-299",
+                -15.783012523582098
+              ],
+              [
+                "tmp-cbm-fipno9q3-source.test.workspace-change-observation.contracts.test.createGitWorkspace",
+                "Function",
+                "test/workspace-change-observation.contracts.test.ts",
+                "22-34",
+                -15.747706672131928
+              ]
+            ],
+            "marker_rank": null,
+            "positive_required": false,
+            "total": 161,
+            "total_relation": "eq",
+            "returned": 20,
+            "has_more": true,
+            "next_offset": 20,
+            "truncated": true,
+            "truncation_reason": "page_limit"
+          }
+        },
+        "semantic_workspace_refresh": {
+          "warm_rows": 20,
+          "cold_rows": 20,
+          "warm_marker_rank": null,
+          "cold_marker_rank": null,
+          "query_token_membership": {
+            "workspace": true,
+            "refresh": true
+          },
+          "positive_oracle": true,
+          "ordered_page_equivalence": true,
+          "equal": true
+        }
+      },
+      "semantic_equivalence": false
+    },
+    "stage": "primary_red"
+  }
+}

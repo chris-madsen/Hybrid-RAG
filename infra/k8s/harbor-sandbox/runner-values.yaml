@@ -1,12 +1,12 @@
-# Values only, for the existing immutable bjw-s-labs app-template 4.5.0.
-# The operator supplies an admitted OCI image digest and a fresh namespace.
+# Base values for the pinned bjw-s-labs app-template 4.5.0.
+# A reviewed GitOps promotion replaces the image digest before a run is queued.
 controllers:
   runner:
     type: job
     forceRename: ace-harbor-runner
     job:
       backoffLimit: 0
-      activeDeadlineSeconds: 240
+      activeDeadlineSeconds: 14400
       completions: 1
       parallelism: 1
     serviceAccount:
@@ -29,10 +29,10 @@ controllers:
       main:
         nameOverride: harbor
         image:
-          repository: docker.io/library/ace-harbor-runner
-          # Deliberately invalid until an immutable build output is supplied.
+          repository: ghcr.io/chris-madsen/hybrid-rag-harbor-runner
+          # Replaced only by a reviewed digest-promotion change before a run is queued.
           digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
-          pullPolicy: Never
+          pullPolicy: IfNotPresent
         command: ["/bin/bash", "-ec"]
         args:
           - |
@@ -62,6 +62,9 @@ controllers:
             cpu: "1"
             memory: 2Gi
             ephemeral-storage: 1Gi
+defaultPodOptions:
+  imagePullSecrets:
+    - name: ace-harbor-pull
 persistence:
   input:
     type: configMap
@@ -82,7 +85,6 @@ persistence:
       - path: /run/ace
   output:
     type: persistentVolumeClaim
-    forceRename: ace-harbor-output
     storageClass: local-path
     size: 1Gi
     accessMode: ReadWriteOnce

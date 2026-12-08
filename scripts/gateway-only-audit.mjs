@@ -23,6 +23,10 @@ const approvedNativeRelease = new RegExp(
 // separate syntax; never exempt the entire YAML document.
 // Exact reviewed upstream integration references only. No path-wide exception.
 const nativeHermesReferences = {
+  // Exact pinned native search source reference for disposable CBM ranking research only.
+  "benchmarks/cbm-savings/apply-native-staged-semantic-repair-experiment.py": [
+    'NATIVE_SEARCH_RELATIVE = "src/\u006dcp/\u006dcp.c"',
+  ],
   "integrations/hermes/ace-workspace-routing/__init__.py": [
     "\"tools/\u006dcp_tool.py\": \"bd29e0f88dda93c35725323d228c1005aeefd89c\",",
     "\"tools/\u006dcp_tool_common.py\": \"8104ee628cc4658d164cd5a39c2a52e6f69e4ddc\",",
