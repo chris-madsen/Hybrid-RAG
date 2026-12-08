@@ -37,7 +37,9 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
 test('Kubernetes acceptance binds the exact candidate admission denial message', () => {
   const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
   const acceptance = read('test/harbor-kubernetes-acceptance.sh');
-  const message = policy.match(/^      message: (Candidate tasks[^\\n]+)$/mu)?.[1];
+  const message = policy.split(String.fromCharCode(10))
+    .map((text) => text.trim())
+    .find((text) => text.startsWith('message: Candidate tasks'))?.slice('message: '.length);
   assert.ok(message, 'the candidate create policy must provide an explicit denial message');
   assert.ok(acceptance.includes(`--arg create_message '${message}'`),
     'real k3s preflight must validate the current policy message');
