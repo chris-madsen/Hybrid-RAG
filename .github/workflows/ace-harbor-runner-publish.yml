@@ -41,7 +41,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Bootstrap pinned Nix
-        run: bash scripts/bootstrap-local-nix.sh
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
       - name: Fetch exact Harbor and Hermes source
         run: |
           set -euo pipefail
@@ -57,7 +59,6 @@ jobs:
           set -euo pipefail
           export BUILDKIT_HOST="unix://$RUNNER_TEMP/ace-harbor-buildkit.sock"
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/registry-auth.json"
-          mkdir -m 700 "$RUNNER_TEMP/ace-harbor-runner-oci"
           sudo systemd-run --unit=ace-harbor-publish-buildkit --property=Delegate=yes --property=KillMode=process --property=LimitNOFILE=1048576 --property=TasksMax=infinity --setenv="PATH=$PATH" --setenv="SSL_CERT_FILE=${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" "$(command -v buildkitd)" --addr "$BUILDKIT_HOST" --root "$RUNNER_TEMP/ace-harbor-buildkit-state" --oci-worker=true --oci-worker-binary="$(command -v runc)" --oci-worker-snapshotter=native --containerd-worker=false
           stop_buildkit() { sudo systemctl stop ace-harbor-publish-buildkit.service || true; }
           trap stop_buildkit EXIT
