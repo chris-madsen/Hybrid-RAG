@@ -75,6 +75,14 @@ test('Flux watches a Git-backed run queue without creating an idle Harbor Job', 
   const harborKustomization = flux.slice(flux.indexOf('name: ace-harbor-benchmark-runs'));
   assert.ok(harborKustomization.includes('name: ace-local-infrastructure'));
   assert.ok(!harborKustomization.includes('name: ace-local-secrets'));
+  assert.ok(!harborKustomization.includes('targetNamespace:'),
+    'the Harbor GitOps queue spans trusted and per-run candidate namespaces');
+  const trustedPull = read('infra/k8s/harbor-sandbox/harbor-ghcr-pull-secret.yaml');
+  assert.ok(trustedPull.includes('namespace: ace-harbor-trusted'));
+  const candidatePull = read('infra/k8s/harbor-sandbox/runs/run-task-pull-secret.yaml.example');
+  assert.ok(candidatePull.includes('namespace: ${TASK_NAMESPACE}'));
+  const rootKustomization = read('infra/k8s/harbor-sandbox/kustomization.yaml');
+  assert.ok(rootKustomization.includes('    namespace: ace-harbor-trusted'));
 
   const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
   assert.ok(queue.includes('resources: []'));

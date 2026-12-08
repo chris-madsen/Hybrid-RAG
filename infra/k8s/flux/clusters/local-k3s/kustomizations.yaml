@@ -54,4 +54,3 @@ spec:
   sourceRef:
     kind: GitRepository
     name: hybrid-rag
-  targetNamespace: ace-harbor-trusted
