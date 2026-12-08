@@ -218,4 +218,9 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   const taskBuilder = read('scripts/build-harbor-cbm-trpc-task-image.sh');
   assert.ok(taskBuilder.includes('type=oci,name=$tag'));
   assert.ok(taskBuilder.includes('TRPC_TREE'));
+  const taskDockerfile = read('infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task');
+  assert.ok(taskDockerfile.includes("Harbor Kubernetes task Pods run as root"));
+  assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
+  assert.ok(!taskDockerfile.includes('chown -R 10001:10001 /home/agent /workspace/trpc'),
+    'the task image must not change the Git workspace owner away from Harbor task runtime UID 0');
 });
