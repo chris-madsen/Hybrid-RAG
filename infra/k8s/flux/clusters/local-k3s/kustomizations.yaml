@@ -50,7 +50,7 @@ spec:
   prune: true
   wait: true
   dependsOn:
-    - name: ace-local-secrets
+    - name: ace-local-infrastructure
   sourceRef:
     kind: GitRepository
     name: hybrid-rag
