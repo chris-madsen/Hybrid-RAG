@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Repo-wide inventory and regression gate for rejected agent-invoked tool protocol.
+// Legacy tool-protocol inventory only. Gateway route enforcement has separate policy gates.
 // Construct the obsolete token rather than embedding it in the guard source itself.
 import { execFileSync } from 'node:child_process';
 import { isAdvisoryDocumentation, readAuditPathBytes, selectAuditPaths } from './read-audit-path.mjs';
@@ -138,6 +138,10 @@ for (const record of results) {
 const blocking = results.filter((record) => !record.advisory);
 const advisory = results.filter((record) => record.advisory);
 console.log(JSON.stringify({ scanned: paths.length, matchingFiles: results.length, byArea, matches: results,
-  blockingFiles: blocking.length, advisoryFiles: advisory.length }));
+  blockingFiles: blocking.length, advisoryFiles: advisory.length, enforcement: 'report-only' }));
 if (advisory.length) console.warn('[gateway-audit] Advisory documentation findings: ' + advisory.length);
-if (!process.argv.includes('--inventory') && blocking.length) process.exitCode = 1;
+// Owner decision: the obsolete protocol name is not a forbidden dependency,
+// tool name or byte pattern. Real model egress is enforced by Bifrost/ACE
+// per-send admission and native Responses route tests, not this inventory.
+// Retain stable report fields for consumers; findings never fail this command.
+if (blocking.length) console.warn('[gateway-audit] Informational legacy protocol findings: ' + blocking.length);
