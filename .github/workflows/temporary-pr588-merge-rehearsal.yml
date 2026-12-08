@@ -14,9 +14,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 84af5c96667715a50bf2848f858f4a2cc06ab354
+          ref: 011109f59e9383b9e389a04e68e3de5a81409635
       - name: Preview actual Git merge conflicts (no write)
         run: |
+          set +e
           set -uo pipefail
           git config user.name "Read-only merge preview"
           git config user.email "noreply@example.invalid"
