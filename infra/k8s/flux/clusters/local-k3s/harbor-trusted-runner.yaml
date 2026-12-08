@@ -130,7 +130,7 @@ spec:
           object.spec.volumes.all(v,
             v.name == 'output' &&
             has(v.persistentVolumeClaim) &&
-            v.persistentVolumeClaim.readOnly == true &&
+            has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly == true &&
             v.persistentVolumeClaim.claimName.matches('^ace-harbor-output-[a-f0-9]{16}$')) &&
           object.spec.containers.all(c,
             c.name == 'reader' &&
@@ -150,7 +150,7 @@ spec:
             'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
             'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
             size(c.volumeMounts) == 1 &&
-            c.volumeMounts.all(m, m.name == 'output' && m.mountPath == '/output' && m.readOnly == true))
+            c.volumeMounts.all(m, m.name == 'output' && m.mountPath == '/output' && has(m.readOnly) && m.readOnly == true))
         )
       message: Only the pinned trusted Runner or its network-isolated read-only artifact reader is permitted.
 ---
