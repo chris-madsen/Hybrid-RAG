@@ -1,0 +1,42 @@
+name: Temporary PR588 merge rehearsal
+on:
+  push:
+    branches:
+      - agent-b/temporary-pr588-merge-rehearsal-20261208
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: 84af5c96667715a50bf2848f858f4a2cc06ab354
+      - name: Preview actual Git merge conflicts (no write)
+        run: |
+          set -uo pipefail
+          git config user.name "Read-only merge preview"
+          git config user.email "noreply@example.invalid"
+          git fetch origin 05e5008c7709caea896edfbce0b5587f2644e34c
+          echo "SOURCE_HEAD=$(git rev-parse HEAD)"
+          echo "TARGET_MAIN=05e5008c7709caea896edfbce0b5587f2644e34c"
+          git merge --no-commit --no-ff --no-edit 05e5008c7709caea896edfbce0b5587f2644e34c
+          rc=$?
+          echo "NORMAL_MERGE_EXIT=$rc"
+          git diff --name-only --diff-filter=U
+          for file in $(git diff --name-only --diff-filter=U); do
+            echo "ACE_CONFLICT_FILE_BEGIN:$file"
+            grep -n -C 6 -E '^<{7}|^={7}$|^>{7}' "$file" | head -240 || true
+            echo "ACE_CONFLICT_FILE_END:$file"
+          done
+          git merge --abort || true
+          git merge -X ours --no-commit --no-ff --no-edit 05e5008c7709caea896edfbce0b5587f2644e34c
+          ours=$?
+          echo "OURS_STRATEGY_EXIT=$ours"
+          git diff --name-only --diff-filter=U
+          echo "Merged candidate changed-file summary:"
+          git diff --stat HEAD 05e5008c7709caea896edfbce0b5587f2644e34c | tail -15
+          exit 0
