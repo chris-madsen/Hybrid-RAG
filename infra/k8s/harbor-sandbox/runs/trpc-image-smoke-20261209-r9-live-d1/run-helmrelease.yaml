@@ -27,9 +27,9 @@ spec:
           main:
             image:
               digest: sha256:7d304c8fa05307679160b7a5eeb9d98f70ea9f4d9bf936e4375bbedf4196fa55
-              env:
-                ACE_AGENT_GATEWAY_BASE_URL: "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
-                ACE_AGENT_GATEWAY_ALLOWED_HOSTS: bifrost.ace-local.svc.cluster.local
+            env:
+              ACE_AGENT_GATEWAY_BASE_URL: "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
+              ACE_AGENT_GATEWAY_ALLOWED_HOSTS: bifrost.ace-local.svc.cluster.local
             command: ["/bin/bash", "-ec"]
             args:
               - |
