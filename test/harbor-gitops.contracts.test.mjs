@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -172,6 +174,59 @@ test('the run template invokes Harbor and logs only Oracle results', () => {
   assert.ok(template.includes("find /output/jobs -type f -path '*/agent/oracle.txt'"));
   assert.ok(template.includes('cat "$oracle_log"'));
   assert.ok(!template.includes('cat /output/jobs'));
+});
+
+test('future Harbor Job success requires one exception-free task with reward 1.0', () => {
+  const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
+  const startMarker = "                python3 - /input/job.json /input/run-manifest.json <<'PY'\n";
+  const start = template.indexOf(startMarker);
+  const end = template.indexOf('\n                PY', start + startMarker.length);
+  assert.ok(start !== -1 && end > start, 'the Runner must verify Harbor results in-place');
+  const pythonCode = template.slice(start + startMarker.length, end)
+    .split('\n').map((line) => line.startsWith('                ') ? line.slice(16) : line).join('\n');
+  const directory = mkdtempSync(join(tmpdir(), 'ace-harbor-result-'));
+  const jobsDir = join(directory, 'jobs');
+  const resultDir = join(jobsDir, 'one-task', 'trial-1');
+  const resultPath = join(resultDir, 'result.json');
+  const configPath = join(directory, 'job.json');
+  const manifestPath = join(directory, 'run-manifest.json');
+  try {
+    mkdirSync(resultDir, { recursive: true });
+    writeFileSync(configPath, JSON.stringify({
+      job_name: 'one-task', jobs_dir: jobsDir, tasks: [{}],
+      agents: [{ name: 'oracle' }], n_attempts: 1, n_concurrent_trials: 1,
+    }));
+    writeFileSync(manifestPath, JSON.stringify({
+      purpose: 'harbor-kubernetes-private-cbm-task-image-smoke',
+    }));
+    const verify = () => spawnSync('python3', ['-c', pythonCode, configPath, manifestPath],
+      { encoding: 'utf8' });
+    assert.notEqual(verify().status, 0, 'missing result must not pass');
+    const accepted = { exception_info: null, verifier_result: { rewards: { reward: 1 } } };
+    writeFileSync(resultPath, JSON.stringify(accepted));
+    assert.equal(verify().status, 0, 'the single accepted task must pass');
+    writeFileSync(resultPath, JSON.stringify({
+      exception_info: null, verifier_result: { rewards: { reward: 0 } },
+    }));
+    assert.notEqual(verify().status, 0, 'zero reward must not pass a smoke');
+    writeFileSync(manifestPath, JSON.stringify({ purpose: 'harbor-paired-benchmark' }));
+    assert.equal(verify().status, 0, 'a recorded zero reward is valid benchmark evidence');
+    writeFileSync(manifestPath, JSON.stringify({
+      purpose: 'harbor-kubernetes-private-cbm-task-image-smoke',
+    }));
+    writeFileSync(resultPath, JSON.stringify({
+      exception_info: { message: 'task failed' },
+      verifier_result: { rewards: { reward: 1 } },
+    }));
+    assert.notEqual(verify().status, 0, 'a task exception must not pass');
+    writeFileSync(resultPath, JSON.stringify(accepted));
+    mkdirSync(join(jobsDir, 'one-task', 'trial-2'), { recursive: true });
+    writeFileSync(join(jobsDir, 'one-task', 'trial-2', 'result.json'),
+      JSON.stringify(accepted));
+    assert.notEqual(verify().status, 0, 'multiple results must not pass');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('Each reviewed GitOps run pins its own image, Helm Job and retained output claim', () => {
