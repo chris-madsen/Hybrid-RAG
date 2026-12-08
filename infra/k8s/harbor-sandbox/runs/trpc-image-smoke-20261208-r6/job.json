@@ -1,0 +1,34 @@
+{
+  "job_name": "harbor-trpc-image-smoke-r6-20261208",
+  "jobs_dir": "/output/jobs",
+  "tasks": [
+    {
+      "path": "/work/tasks/ace-harbor-trpc-image-smoke"
+    }
+  ],
+  "agents": [
+    {
+      "name": "oracle"
+    }
+  ],
+  "n_attempts": 1,
+  "n_concurrent_trials": 1,
+  "environment": {
+    "type": "kubernetes",
+    "force_build": false,
+    "delete": true,
+    "kwargs": {
+      "namespace": "ace-harbor-trpc-smoke-r6-20261208",
+      "image_mode": "prebuilt",
+      "image_builder": "none",
+      "image_pull_policy": "IfNotPresent",
+      "compose_strategy": "pods",
+      "service_account": "ace-harbor-task",
+      "automount_service_account_token": false,
+      "pod_labels": {
+        "ace-harbor-run": "ace-harbor-trpc-smoke-r6-20261208"
+      }
+    }
+  },
+  "quiet": false
+}

@@ -37,17 +37,28 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(acceptance.includes("'.spec.volumes[0].persistentVolumeClaim.readOnly = false'"));
 });
 
-test('Kubernetes acceptance binds the exact candidate admission denial message', () => {
+test('Kubernetes acceptance binds granular candidate admission rules and native storage limits', () => {
   const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
   const acceptance = read('test/harbor-kubernetes-acceptance.sh');
-  const message = policy.split(String.fromCharCode(10))
-    .map((text) => text.trim())
-    .find((text) => text.startsWith('message: Candidate tasks'))?.slice('message: '.length);
-  assert.ok(message, 'the candidate create policy must provide an explicit denial message');
-  assert.ok(acceptance.includes(`--arg create_message '${message}'`),
-    'real k3s preflight must validate the current policy message');
-  assert.ok(acceptance.includes("grep -Fq 'Candidate tasks require one digest-pinned container"),
-    'real k3s negative-create check must recognize the updated policy denial');
+  const messages = [
+    ['identity', 'Candidate tasks require the run namespace label, task service account, and no host namespaces.'],
+    ['token', 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.'],
+    ['shape', 'Candidate tasks require one container with no init containers or volumes.'],
+    ['image', 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.'],
+    ['resources', 'Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.'],
+  ];
+  for (const [name, message] of messages) {
+    assert.ok(policy.includes('message: ' + message), 'the VAP must explain its ' + name + ' denial');
+    assert.ok(acceptance.includes("--arg " + name + "_message '" + message + "'"),
+      'real k3s preflight must validate the current ' + name + ' policy message');
+  }
+  assert.ok(!policy.includes("'ephemeral-storage' in c.resources.limits"),
+    'the pinned Harbor provider sends storage requests; the namespace LimitRange supplies and caps the limit');
+  const resources = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
+  assert.equal(Array.from(resources.matchAll(/ephemeral-storage: 2Gi/g)).length, 2,
+    'LimitRange must default and cap task ephemeral storage at 2Gi');
+  assert.ok(resources.includes('requests.ephemeral-storage: 4Gi'));
+  assert.ok(resources.includes('limits.ephemeral-storage: 4Gi'));
 });
 
 test('real Harbor/k3s CI runs when its Kubernetes security policies or image builders change', () => {
@@ -144,6 +155,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(release.includes("ace.local/task-manifest-sha256: " + taskManifestSha));
     assert.ok(release.includes(runManifest.outputClaim), "the release must retain the named output claim");
     assert.ok(release.includes("find /output/jobs"));
+    assert.ok(release.includes("python3 - /input/job.json /input/run-manifest.json"), "reviewed Harbor smoke must check result evidence before successful Job completion");
     assert.ok(release.includes("*/agent/oracle.txt"));
     assert.ok(release.includes('cat "$oracle_log"'));
     assert.ok(!release.includes("cat /output/jobs"),
