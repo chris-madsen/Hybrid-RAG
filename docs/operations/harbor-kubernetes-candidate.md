@@ -28,7 +28,7 @@ nix develop .#harbor-kubernetes --command bash test/harbor-kubernetes-acceptance
 ```
 
 The runner image must be built from the pinned Harbor checkout and imported into k3s containerd before this command. The job output directory must be new. It retains synthetic trial artifacts, source checksum, pod UID/imageID, and the namespace UID. A scoped service-account token is held outside outputs and removed on exit; the admin credential is never passed to Harbor. The dedicated namespace is created rather than adopted, and cleanup uses the Kubernetes DeleteOptions UID precondition. The native admission policy remains operator-managed. On a hard process kill, use the saved namespace name and UID to recover with the same API precondition; do not delete any existing namespace by name alone.
-The candidate ValidatingAdmissionPolicy reports separate failures for run identity, token isolation, Pod shape, image identity, and CPU/memory limits. Ephemeral storage is defaulted and capped by the per-task namespace LimitRange at 2Gi: the pinned Harbor Kubernetes provider maps task storage to a request and does not emit a storage limit. The acceptance script verifies the resulting admitted Pod has the 2Gi limit; do not require the provider to duplicate that limit in its Pod request.
+The candidate ValidatingAdmissionPolicy reports separate failures for run identity, token isolation, Pod shape, image identity, and resource limits. The pinned Harbor Kubernetes provider maps task storage to a request; the per-task namespace LimitRange defaults and caps its storage limit at 2Gi before the CEL validation checks the admitted Pod. The acceptance script verifies the resulting Pod retains that 2Gi limit.
 
 ## Trusted Hermes OAuth boundary
 

@@ -45,15 +45,15 @@ test('Kubernetes acceptance binds granular candidate admission rules and native 
     ['token', 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.'],
     ['shape', 'Candidate tasks require one container with no init containers or volumes.'],
     ['image', 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.'],
-    ['resources', 'Candidate task containers require CPU and memory limits; LimitRange bounds ephemeral storage.'],
+    ['resources', 'Candidate task containers require CPU, memory, and ephemeral-storage limits.'],
   ];
   for (const [name, message] of messages) {
     assert.ok(policy.includes('message: ' + message), 'the VAP must explain its ' + name + ' denial');
     assert.ok(acceptance.includes("--arg " + name + "_message '" + message + "'"),
       'real k3s preflight must validate the current ' + name + ' policy message');
   }
-  assert.ok(!policy.includes("'ephemeral-storage' in c.resources.limits"),
-    'the pinned Harbor provider sends storage requests; the namespace LimitRange supplies and caps the limit');
+  assert.ok(policy.includes("'ephemeral-storage' in c.resources.limits"),
+    'the CEL guard validates the ephemeral-storage limit defaulted by LimitRange');
   const resources = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
   assert.equal(Array.from(resources.matchAll(/ephemeral-storage: 2Gi/g)).length, 2,
     'LimitRange must default and cap task ephemeral storage at 2Gi');
@@ -118,6 +118,22 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     const runManifest = JSON.parse(manifest);
     const jobConfigText = read(`${path}/job.json`);
     const jobConfig = JSON.parse(jobConfigText);
+    const embeddedJobConfigBlock = input.match(/^  job\.json: \|\n((?:    .*\n)+)/mu)?.[1];
+    assert.ok(embeddedJobConfigBlock, "the input ConfigMap must carry the Harbor job config");
+    const embeddedJobConfigText = embeddedJobConfigBlock
+      .split("\n")
+      .map((line) => line.slice(4))
+      .join("\n");
+    assert.deepEqual(
+      JSON.parse(embeddedJobConfigText),
+      jobConfig,
+      "the ConfigMap Harbor actually reads must match the reviewed job config",
+    );
+    assert.equal(
+      createHash("sha256").update(embeddedJobConfigText, "utf8").digest("hex"),
+      runManifest.jobConfigSha256,
+      "the job config digest must bind the mounted ConfigMap bytes",
+    );
     assert.equal(
       createHash("sha256").update(jobConfigText, "utf8").digest("hex"),
       runManifest.jobConfigSha256,
