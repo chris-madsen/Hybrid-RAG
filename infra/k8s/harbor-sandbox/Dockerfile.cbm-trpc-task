@@ -12,12 +12,15 @@ RUN apt-get -o Acquire::Retries=3 update && \
     useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent
 COPY trpc/ /workspace/trpc/
 WORKDIR /workspace/trpc
+# Harbor Kubernetes task Pods run as root regardless of the image USER.
+# Keep this frozen Git workspace root-owned so Git accepts its repository metadata.
 RUN test "$(git rev-parse HEAD)" = "$TRPC_REVISION" && \
     test "$(git rev-parse HEAD^{tree})" = "$TRPC_TREE" && \
     test -z "$(git status --porcelain=v1 --untracked-files=all)" && \
+    test "$(stat -c '%u:%g' /workspace/trpc)" = "0:0" && \
     command -v python3 >/dev/null && \
     command -v git >/dev/null && \
     command -v rg >/dev/null && \
-    chown -R 10001:10001 /home/agent /workspace/trpc
+    chown -R 10001:10001 /home/agent
 ENV HOME=/home/agent PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
