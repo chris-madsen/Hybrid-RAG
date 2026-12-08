@@ -203,14 +203,57 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(task, /^storage_mb = 1024$/mu, "the Harbor task must request bounded ephemeral storage");
     assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
     const verifier = read(path + "/task/tests/test.sh");
-    assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
-    assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
+    if (runManifest.purpose === 'harbor-native-cbm-live-smoke') {
+      assert.ok(verifier.includes('Path("/logs/verifier/reward.txt").write_text'));
+      assert.ok(verifier.includes('initTRPC'));
+    } else {
+      assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
+      assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
+    }
     const taskResources = read(`${path}/task-resources.yaml`);
     assert.ok(taskResources.includes('name: deny-all'));
     assert.ok(taskResources.includes('policyTypes: [Ingress, Egress]'));
     assert.ok(taskResources.includes('podSelector: {}'));
   }
 });
+test('D1 live Harbor smoke queues only the preregistered CBM-first arm through Bifrost', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r9-live-d1';
+  const runManifest = JSON.parse(read(`${path}/run-manifest.json`));
+  const taskManifest = JSON.parse(read(`${path}/task-manifest.json`));
+  const job = JSON.parse(read(`${path}/job.json`));
+  const endpoint = 'http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex';
+  const endpointSha256 = createHash('sha256').update(endpoint).digest('hex');
+  const preregistration = JSON.parse(read('benchmarks/cbm-savings/native-d1-d5-preregistration-v2.json'));
+  const firstPair = preregistration.trialOrder.find((item) => item.taskId === 'D1' && item.repetitionIndex === 1);
+  assert.deepEqual(firstPair.armOrder, ['ace_optional', 'native']);
+  assert.equal(runManifest.purpose, 'harbor-native-cbm-live-smoke');
+  assert.equal(runManifest.runId, 'trpc-image-smoke-20261209-r9-live-d1');
+  assert.equal(runManifest.taskImage, taskManifest.taskImage);
+  assert.equal(taskManifest.source.revision, '05ad118fd697c28a596690cb6b071b6d5cb6dbd5');
+  assert.deepEqual(job.tasks.map((task) => task.path), ['/work/tasks/D1']);
+  assert.equal(runManifest.executedArm, firstPair.armOrder[0]);
+  assert.equal(job.agents.length, 1, 'stop after a provider failure before sending the matched second arm');
+  const [cbm] = job.agents;
+  assert.equal(cbm.import_path, 'scripts.harbor_hermes_codex_oauth:HermesCodexOAuth');
+  assert.equal(cbm.model_name, 'openai-codex/gpt-6-luna');
+  assert.equal(cbm.kwargs.reasoning_effort, 'xhigh');
+  assert.equal(cbm.kwargs.bifrost_endpoint_sha256, endpointSha256);
+  assert.equal(cbm.kwargs.cbm_native.enabled, true);
+  assert.equal(cbm.kwargs.cbm_native.binary_sha256, taskManifest.nativeCbm.binarySha256);
+  assert.match(read(`${path}/run-helmrelease.yaml`), /ACE_AGENT_GATEWAY_BASE_URL: "http:\/\/bifrost\.ace-local\.svc\.cluster\.local:8080\/chatgpt_passthrough\/backend-api\/codex"/u);
+  assert.match(read(`${path}/run-helmrelease.yaml`), /ACE_AGENT_GATEWAY_ALLOWED_HOSTS: bifrost\.ace-local\.svc\.cluster\.local/u);
+  assert.doesNotMatch(read(`${path}/run-helmrelease.yaml`), /HERMES_CODEX_BASE_URL/u);
+  const task = read(`${path}/task/instruction.md`);
+  const question = JSON.parse(read('benchmarks/cbm-savings/typescript-d1-d5.json')).questions.find((item) => item.id === 'D1');
+  assert.ok(task.includes(question.prompt), 'D1 must use the unchanged upstream question');
+  const verifier = read(`${path}/task/tests/test.sh`);
+  for (const expected of [
+    'initTRPC', 'packages/server/src/unstable-core-do-not-import/initTRPC.ts',
+    'TRPCError', 'packages/server/src/unstable-core-do-not-import/error/TRPCError.ts',
+    'callProcedure', 'packages/server/src/unstable-core-do-not-import/router.ts',
+  ]) assert.ok(verifier.includes(expected), `D1 verifier must bind ${expected} to the pinned source oracle`);
+});
+
 test('the run template invokes Harbor and logs only Oracle results', () => {
   const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
   assert.ok(template.includes('command: ["/bin/bash", "-ec"]'));
@@ -256,6 +299,10 @@ test('future Harbor Job success requires one exception-free task with reward 1.0
     assert.notEqual(verify().status, 0, 'zero reward must not pass a smoke');
     writeFileSync(manifestPath, JSON.stringify({ purpose: 'harbor-paired-benchmark' }));
     assert.equal(verify().status, 0, 'a recorded zero reward is valid benchmark evidence');
+    writeFileSync(manifestPath, JSON.stringify({ purpose: 'harbor-native-cbm-live-smoke' }));
+    assert.notEqual(verify().status, 0, 'zero reward must not pass a live integration smoke');
+    writeFileSync(resultPath, JSON.stringify(accepted));
+    assert.equal(verify().status, 0, 'a successful live integration smoke must require reward 1.0');
     writeFileSync(manifestPath, JSON.stringify({
       purpose: 'harbor-kubernetes-private-cbm-task-image-smoke',
     }));
