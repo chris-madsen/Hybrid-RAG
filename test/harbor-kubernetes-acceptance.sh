@@ -231,12 +231,20 @@ admin -n "$runner_namespace" get pods -l job-name=ace-harbor-runner -o json | jq
   {uid:.metadata.uid,image:.spec.containers[0].image,imageID:.status.containerStatuses[0].imageID,serviceAccount:.spec.serviceAccountName}' > "$output/runner-identity.json"
 admin -n "$runner_namespace" get pvc "$output_claim" -o json | jq -e '.status.phase=="Bound"' >/dev/null
 jq -n --arg image "$runner_image" --arg claim "$output_claim" '
-  {apiVersion:"v1",kind:"Pod",metadata:{name:"artifact-reader",labels:{"ace-harbor-runner":"true"}},spec:{serviceAccountName:"ace-harbor-controller",hostNetwork:true,dnsPolicy:"ClusterFirstWithHostNet",restartPolicy:"Never",automountServiceAccountToken:true,
+  {apiVersion:"v1",kind:"Pod",metadata:{name:"artifact-reader",labels:{"ace-harbor-artifact-reader":"true"}},spec:{serviceAccountName:"ace-harbor-controller",hostNetwork:false,dnsPolicy:"ClusterFirst",restartPolicy:"Never",automountServiceAccountToken:false,
     securityContext:{runAsNonRoot:true,runAsUser:10001,runAsGroup:10001,fsGroup:10001,seccompProfile:{type:"RuntimeDefault"}},
-    containers:[{name:"reader",image:$image,imagePullPolicy:"Never",command:["sleep","120"],securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
+    containers:[{name:"reader",image:$image,imagePullPolicy:"IfNotPresent",command:["sleep","120"],securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
       resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}},
       volumeMounts:[{name:"output",mountPath:"/output",readOnly:true}]}],
-    volumes:[{name:"output",persistentVolumeClaim:{claimName:$claim,readOnly:true}}]}}' | admin create -n "$runner_namespace" -f -
+    volumes:[{name:"output",persistentVolumeClaim:{claimName:$claim,readOnly:true}}]}}' > "$output/artifact-reader.json"
+# The verified output collector must never gain write access to the completed run.
+if jq '.spec.volumes[0].persistentVolumeClaim.readOnly = false' "$output/artifact-reader.json" |
+    admin create -n "$runner_namespace" -f - > "$output/artifact-reader-policy-check.log" 2>&1; then
+  printf '%s\n' 'Writable artifact reader bypassed the trusted namespace admission policy.' >&2
+  exit 1
+fi
+grep -Fq 'network-isolated read-only artifact reader' "$output/artifact-reader-policy-check.log"
+admin create -n "$runner_namespace" -f "$output/artifact-reader.json"
 admin -n "$runner_namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
 admin -n "$runner_namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
 admin -n "$runner_namespace" delete pod artifact-reader --wait=true --timeout=60s

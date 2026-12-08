@@ -1,5 +1,11 @@
 name: Harbor native k3s candidate acceptance
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
+      - test/harbor-kubernetes-acceptance.sh
   schedule:
     - cron: "47 1 * * *"
   workflow_dispatch:

@@ -17,6 +17,15 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(policy.includes('ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:'));
   assert.ok(policy.includes("imagePullPolicy == 'IfNotPresent'"));
   assert.ok(policy.includes('!c.image.endsWith'));
+  assert.ok(policy.includes("object.metadata.name == 'artifact-reader'"));
+  assert.ok(policy.includes("v.persistentVolumeClaim.readOnly == true"));
+  assert.ok(policy.includes("m.mountPath == '/output' && m.readOnly == true"));
+  assert.ok(policy.includes("object.spec.automountServiceAccountToken == false"));
+  assert.ok(policy.includes("kind: NetworkPolicy"));
+  assert.ok(policy.includes('ace-harbor-artifact-reader: "true"'));
+  const acceptance = read('test/harbor-kubernetes-acceptance.sh');
+  assert.ok(acceptance.includes('artifact-reader-policy-check.log'));
+  assert.ok(acceptance.includes("'.spec.volumes[0].persistentVolumeClaim.readOnly = false'"));
 });
 
 test('Flux watches a Git-backed run queue without creating an idle Harbor Job', () => {
