@@ -1,5 +1,7 @@
 # Harbor tRPC task-image pull smoke, retry 8
 
-This Flux-managed infrastructure smoke retries R7 after the mounted run manifest was malformed JSON. The standalone manifest was valid, but the Runner ConfigMap contained the retry reason as a bare line, so the task earned reward 1.0 while the Runner reported one exception and correctly failed the Job. R8 generates all mounted JSON blocks from the reviewed standalone files and binds them with the existing GitOps contract.
+R8 passed through Flux at main@7068c4e9290fa7cba70c14894b5757fcddc66f67. Harbor completed one Oracle trial with reward 1.0 and zero exceptions. The Oracle confirmed the full pinned tRPC commit 05ad118fd697c28a596690cb6b071b6d5cb6dbd5.
 
-The task oracle now checks the full 40-character pinned tRPC commit from `task-manifest.json` before Harbor accepts the task. The image remains digest-pinned; the task runs in a dedicated namespace with Flux-managed deny-all NetworkPolicy and retained output PVC. The Runner requires one exception-free result with verifier reward 1.0. No model or provider request is made; this smoke is not CBM token-savings evidence. R7's output PVC remains retained.
+Runner Job UID: be41ff95-93b8-41eb-bcf9-5ab88571d7f0; Runner Pod UID: 6a2de43f-e2c9-453c-8497-399b09ae946a; observed Runner imageID: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:19de4224071d450c3aa3a45abf1c6772067becbc1a773a93041489e695715e47. Retained output PVC UID d931d9a5-9a09-491c-a379-6f0cbf2825e1 is Bound to PV pvc-d931d9a5-9a09-491c-a379-6f0cbf2825e1.
+
+No model request ran; this confirms only the pinned task image and Harbor/k3s task path. It is not CBM token-savings evidence. R7's retained output PVC remains preserved.

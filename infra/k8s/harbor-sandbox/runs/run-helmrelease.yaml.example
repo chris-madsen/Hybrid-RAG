@@ -61,7 +61,7 @@ spec:
                     data = json.loads(path.read_text())
                     if "exception_info" not in data or data["exception_info"] is not None:
                         raise SystemExit("Harbor task recorded an exception or an incomplete result")
-                    if purpose == "harbor-kubernetes-private-cbm-task-image-smoke":
+                    if purpose in {"harbor-kubernetes-private-cbm-task-image-smoke", "harbor-native-cbm-live-smoke"}:
                         verifier = data.get("verifier_result") or {}
                         rewards = verifier.get("rewards") or {}
                         reward = rewards.get("reward")
