@@ -53,6 +53,7 @@ test('Each reviewed GitOps run pins its own image, Helm Job and retained output 
   assert.ok(root.includes('name: ace-harbor-runner-values'));
   assert.ok(root.includes('  - harbor-ghcr-pull-secret.yaml'));
   assert.ok(root.includes('  - harbor-secret-store.yaml'));
+  assert.ok(root.includes('  - harbor-task-pull-secret-store.yaml'));
   const harborStore = read('infra/k8s/harbor-sandbox/harbor-secret-store.yaml');
   assert.ok(harborStore.includes('name: ace-openbao-harbor'));
   assert.ok(harborStore.includes('        - ace-harbor-trusted'));
@@ -104,4 +105,45 @@ test('Runner publication is main-only, digest-preserving and attested', () => {
     && loginStep.includes('password: ${{ secrets.GITHUB_TOKEN }}'),
   'the provenance action must inherit GHCR authentication from the pinned login action');
   assert.ok(workflow.includes('steps.publish.outputs.digest'));
+});
+
+test('each GitOps run mounts the run-specific task input ConfigMap', () => {
+  const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
+  assert.ok(template.includes('name: ace-harbor-input-${RUN_ID}'));
+});
+
+test('candidate tasks pull only the pinned task image through a kubelet-only secret', () => {
+  const namespace = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
+  assert.match(namespace, /imagePullSecrets:\n\s+- name: ace-harbor-pull/u);
+  const admission = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
+  assert.ok(admission.includes("c.imagePullPolicy == 'IfNotPresent'"));
+  assert.ok(admission.includes("c.imagePullPolicy == 'Never'"));
+  assert.ok(admission.includes("object.spec.imagePullSecrets[0].name == 'ace-harbor-pull'"));
+  assert.equal(namespace.includes('automountServiceAccountToken: false'), true);
+  assert.equal(namespace.includes('imagePullSecrets:'), true);
+  const taskStore = read('infra/k8s/harbor-sandbox/harbor-task-pull-secret-store.yaml');
+  assert.ok(taskStore.includes('ace-harbor-sandbox: candidate'));
+  const namespaceTemplate = read('infra/k8s/harbor-sandbox/runs/run-task-namespace.yaml.example');
+  assert.ok(namespaceTemplate.includes('ace-harbor-sandbox: candidate'));
+  const pullSecret = read('infra/k8s/harbor-sandbox/runs/run-task-pull-secret.yaml.example');
+  assert.ok(pullSecret.includes('name: ace-harbor-pull'));
+  assert.ok(pullSecret.includes('name: ace-openbao-harbor-task-pull'));
+  assert.ok(pullSecret.includes('key: ace/local/ghcr-pull'));
+  const values = read('infra/k8s/harbor-sandbox/runner-values.yaml');
+  assert.ok(values.includes('activeDeadlineSeconds: 43200'));
+});
+
+test('main-only Runner publication builds and attests the pinned CBM task image', () => {
+  const workflow = read('.github/workflows/ace-harbor-runner-publish.yml');
+  assert.ok(workflow.includes('scripts/fetch-cbm-trpc-source.sh'));
+  assert.ok(workflow.includes('scripts/build-harbor-cbm-trpc-task-image.sh'));
+  assert.ok(workflow.includes('Attest the published CBM task image digest'));
+  assert.ok(workflow.includes('image: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@${{ steps.publish.outputs.task_digest }}'));
+  assert.ok(workflow.includes('task-image-inputs.json'));
+  const taskInputs = JSON.parse(read('benchmarks/cbm-savings/task-image-inputs.json'));
+  assert.equal(taskInputs.imageRepository, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task');
+  assert.equal(taskInputs.sourceRevision, '05ad118fd697c28a596690cb6b071b6d5cb6dbd5');
+  const taskBuilder = read('scripts/build-harbor-cbm-trpc-task-image.sh');
+  assert.ok(taskBuilder.includes('type=oci,name=$tag'));
+  assert.ok(taskBuilder.includes('TRPC_TREE'));
 });

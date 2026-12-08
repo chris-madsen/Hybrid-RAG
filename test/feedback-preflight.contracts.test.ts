@@ -256,7 +256,7 @@ test('exact-current preflight binds experiment identity to checkout, jobs, Harbo
 });
 
 test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhigh effort', () => {
-  const job = (aceContextEnabled: boolean, cbmNativeEnabled?: boolean) => ({
+  const job = (aceContextEnabled: boolean, cbmNativeEnabled?: boolean, imagePullPolicy: 'Never' | 'IfNotPresent' = 'Never') => ({
     tasks: [{ path: '/frozen/xhigh-task' }],
     agents: [{
       import_path: feedbackHermesAgentImportPath,
@@ -294,7 +294,7 @@ test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhi
         namespace: 'ace-harbor-cbm-test',
         image_mode: 'prebuilt',
         image_builder: 'none',
-        image_pull_policy: 'Never',
+        image_pull_policy: imagePullPolicy,
         compose_strategy: 'pods',
         service_account: 'ace-harbor-task',
         automount_service_account_token: false,
@@ -309,6 +309,12 @@ test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhi
     assert.equal(native.value.reasoningEffort, 'xhigh');
   }
   assert.equal(pair._tag, 'Ok');
+  const gitOps = validateMatchingFeedbackHarborJobs(
+    job(false, false, 'IfNotPresent'),
+    job(false, true, 'IfNotPresent'),
+  );
+  assert.equal(gitOps._tag, 'Ok');
+  if (gitOps._tag === 'Ok') assert.equal(gitOps.value.taskRuntime.imagePullPolicy, 'IfNotPresent');
   assert.equal(validateFeedbackHarborJob(job(true))._tag, 'Err');
 
   const manifest = validateFeedbackExperimentManifest({

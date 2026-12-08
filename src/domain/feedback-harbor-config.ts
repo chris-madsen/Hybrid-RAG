@@ -40,7 +40,7 @@ export interface FeedbackHarborPairIdentity extends FeedbackHarborJobIdentity {
     readonly namespace: string;
     readonly imageMode: 'prebuilt';
     readonly imageBuilder: 'none';
-    readonly imagePullPolicy: 'Never';
+    readonly imagePullPolicy: 'Never' | 'IfNotPresent';
     readonly composeStrategy: 'pods';
     readonly serviceAccount: string;
     readonly automountServiceAccountToken: false;
@@ -167,19 +167,20 @@ const validateKubernetesJobRuntime = (
   if (environment.force_build !== false || environment.delete !== true) {
     return invalid(path, 'paired Kubernetes environments must use a pinned prebuilt image and delete each task environment');
   }
+  const imagePullPolicy = kwargs?.image_pull_policy;
   if (kwargs?.image_mode !== 'prebuilt' || kwargs.image_builder !== 'none'
-    || kwargs.image_pull_policy !== 'Never' || kwargs.compose_strategy !== 'pods'
-    || kwargs.automount_service_account_token !== false
+    || (imagePullPolicy !== 'Never' && imagePullPolicy !== 'IfNotPresent')
+    || kwargs.compose_strategy !== 'pods' || kwargs.automount_service_account_token !== false
     || !nonEmpty(kwargs.namespace) || !nonEmpty(kwargs.service_account)) {
     return invalid(path + '.kwargs',
-      'paired Kubernetes runtime requires a preloaded digest-pinned image, pod composition, explicit namespace and no task service-account token');
+      'paired Kubernetes runtime requires a pinned prebuilt image, pod composition, explicit namespace and service account, and no task service-account token');
   }
   return ok({
     type: 'kubernetes',
     namespace: kwargs.namespace,
     imageMode: 'prebuilt',
     imageBuilder: 'none',
-    imagePullPolicy: 'Never',
+    imagePullPolicy,
     composeStrategy: 'pods',
     serviceAccount: kwargs.service_account,
     automountServiceAccountToken: false,

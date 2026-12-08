@@ -6,7 +6,7 @@ controllers:
     forceRename: ace-harbor-runner
     job:
       backoffLimit: 0
-      activeDeadlineSeconds: 14400
+      activeDeadlineSeconds: 43200
       completions: 1
       parallelism: 1
     serviceAccount:
