@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-kubernetes-private-cbm-task-image-smoke",
+  "runId": "trpc-image-smoke-20261208-7c93a4e1b06d52f8",
+  "retryOf": "trpc-image-smoke-20261208-d1f6b8a290c7435e",
+  "retryReason": "The r5 Oracle verified the pinned source, but the task fixture omitted Harbor's required verifier reward file. This retry follows the pinned Harbor test.sh contract and writes reward 1 or 0.",
+  "queueBaseCommit": "43d546f2ded7d71e790cf585bef472fd8a283d1f",
+  "sourceCommit": "c751690cdb1f6de7113ef2eb4fd7239cae164e8a",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:2939038be7dc53096c8c14221f75c4bee7fdfc030b2939d1d9e3be5c1b383da6",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:0c0e86bb75c608a453c0eb5116fd9129cb1b24188f9931449943389a83881314",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "e2ea5e874df06f7145a841d2d5bb1850ddcf74a0d6792d0f808186e3c4f9410f",
+  "jobConfigSha256": "a0364341b07d836463a809034af9d8c11d0cd2c996870023a7680cbbc96a10b2",
+  "taskNamespace": "ace-harbor-trpc-7c93a4e1b06d52f8",
+  "taskPath": "/work/tasks/ace-harbor-trpc-image-smoke",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "purposeLimit": "infrastructure-smoke-only-not-token-savings-evidence",
+  "outputClaim": "ace-harbor-output-7c93a4e1b06d52f8"
+}

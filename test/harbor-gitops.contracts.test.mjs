@@ -125,6 +125,9 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     const task = read(`${path}/task/task.toml`);
     assert.match(task, /^network_mode = "public"$/mu);
     assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
+    const verifier = read(path + "/task/tests/test.sh");
+    assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
+    assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
     const taskResources = read(`${path}/task-resources.yaml`);
     assert.ok(taskResources.includes('name: deny-all'));
     assert.ok(taskResources.includes('policyTypes: [Ingress, Egress]'));
