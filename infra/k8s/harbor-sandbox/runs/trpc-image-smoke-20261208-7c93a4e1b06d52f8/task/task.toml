@@ -1,0 +1,22 @@
+schema_version = "1.4"
+artifacts = []
+
+[task]
+name = "ace/harbor-trpc-image-pull-smoke"
+version = "1.0.0"
+description = "Verify the pinned private CBM task image in Harbor's Kubernetes runtime"
+authors = []
+keywords = ["harbor", "kubernetes", "image-smoke"]
+
+[verifier]
+timeout_sec = 120.0
+collect = []
+
+[agent]
+timeout_sec = 60.0
+
+[environment]
+docker_image = "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:0c0e86bb75c608a453c0eb5116fd9129cb1b24188f9931449943389a83881314"
+network_mode = "public"
+build_timeout_sec = 300.0
+os = "linux"
