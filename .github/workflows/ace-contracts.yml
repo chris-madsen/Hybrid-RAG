@@ -227,6 +227,9 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --offline --no-audit --no-fund
           git diff --exit-code -- package.json package-lock.json
+      - name: Verify Harbor GitOps and smoke contracts
+        if: needs.scope.outputs.node == 'true'
+        run: node --test test/harbor-gitops.contracts.test.mjs
       - name: Verify bounded deployment, release, and retention contracts
         if: needs.scope.outputs.local_environment == 'true'
         run: |

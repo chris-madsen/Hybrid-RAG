@@ -5,3 +5,5 @@ This Flux-managed, model-free smoke retries R5 with separate candidate admission
 This run uses the merged attested Runner and digest-pinned tRPC task image, Harbor public task mode, and a dedicated namespace with Flux-managed deny-all NetworkPolicy. It is not CBM token-savings evidence.
 
 Acceptance requires a created task Pod, exact task image ID, applied deny-all policy, Harbor reward, completed Job, and retained Bound PVC. R5's output PVC remains retained.
+
+The Runner also checks the retained Harbor trial result: Kubernetes Job completion requires one exception-free result with verifier reward 1.0, not merely a successful Harbor CLI exit code.

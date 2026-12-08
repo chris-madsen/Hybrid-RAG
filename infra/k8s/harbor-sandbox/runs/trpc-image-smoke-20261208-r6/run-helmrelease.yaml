@@ -37,7 +37,38 @@ spec:
                   printf 'Oracle output from %s:\n' "$oracle_log"
                   cat "$oracle_log"
                 done < <(find /output/jobs -type f -path '*/agent/oracle.txt' -print | sort)
-                exit "$harbor_status"
+                if [[ "$harbor_status" != 0 ]]; then
+                  exit "$harbor_status"
+                fi
+                python3 - /input/job.json /input/run-manifest.json <<'PY'
+                import json
+                import sys
+                from pathlib import Path
+
+                job = json.loads(Path(sys.argv[1]).read_text())
+                manifest = json.loads(Path(sys.argv[2]).read_text())
+                tasks, agents, attempts = job.get("tasks"), job.get("agents"), job.get("n_attempts")
+                if (not isinstance(tasks, list) or not tasks or not isinstance(agents, list)
+                        or not agents or type(attempts) is not int or attempts < 1):
+                    raise SystemExit("Harbor run has invalid task/agent/attempt counts")
+                purpose = manifest.get("purpose")
+                if not isinstance(purpose, str) or not purpose:
+                    raise SystemExit("Harbor run has no explicit purpose")
+                results = list((Path(job["jobs_dir"]) / job["job_name"]).glob("*/result.json"))
+                if len(results) != len(tasks) * len(agents) * attempts:
+                    raise SystemExit("Harbor run has missing or duplicate task results")
+                for path in results:
+                    data = json.loads(path.read_text())
+                    if "exception_info" not in data or data["exception_info"] is not None:
+                        raise SystemExit("Harbor task recorded an exception or an incomplete result")
+                    if purpose == "harbor-kubernetes-private-cbm-task-image-smoke":
+                        verifier = data.get("verifier_result") or {}
+                        rewards = verifier.get("rewards") or {}
+                        reward = rewards.get("reward")
+                        if type(reward) not in (int, float) or reward != 1.0:
+                            raise SystemExit("Harbor smoke task reward is not 1.0")
+                print("PASS: Harbor run has the expected exception-free task results")
+                PY
     persistence:
       input:
         name: ace-harbor-input-harbor-trpc-image-smoke-r6-20261208
