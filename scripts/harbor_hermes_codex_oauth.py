@@ -38,6 +38,14 @@ from integrations.hermes.harbor_task_terminal.transport import HarborTaskExecBro
 from scripts.harbor_oauth_lease import KubernetesLeaseLock
 from scripts.harbor_openbao_oauth import OpenBaoClient, OpenBaoError, OpenBaoOAuthStoreSession
 
+# Harbor 0.27.0's pinned Kubernetes backend runs task pods as uid 0. Keep
+# Hermes and CBM state under that account's private home tree; upstream CBM
+# refuses activation below shared world-writable ancestors such as /tmp.
+HERMES_PRIVATE_ROOT = "/root/.cache/ace-harbor"
+HERMES_HOME = f"{HERMES_PRIVATE_ROOT}/hermes"
+CBM_CACHE_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-cache"
+CBM_RUNTIME_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-runtime"
+
 
 class NativeCbmOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")

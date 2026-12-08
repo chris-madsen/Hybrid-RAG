@@ -135,6 +135,17 @@ class WorktreeRouting(unittest.TestCase):
                 routing.read_key(keyfile)
 
 
+    def test_prederived_gateway_workspace_key_is_loaded_without_rebinding_to_task_root(self):
+        derived = bytes.fromhex("a1" * 32)
+        with tempfile.TemporaryDirectory() as temporary:
+            keyfile = Path(temporary) / "workspace-routing-key"
+            keyfile.write_text(derived.hex())
+            os.chmod(keyfile, 0o600)
+            self.assertEqual(
+                routing.workspace_routing_key_for_binding({"routingKeyFile": str(keyfile)}),
+                derived,
+            )
+
     def test_managed_card_binding_rejects_reuse_and_stale_claim(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve() / "repo"

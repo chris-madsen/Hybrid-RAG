@@ -283,6 +283,27 @@ activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
 native_bootstrap = activation_module._load_native_bootstrap()
 assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
+private_error = RuntimeError("private path detail")
+private_error.__cause__ = FileNotFoundError("private path detail")
+failure = activation_module._failure_diagnostic("repository_index", private_error)
+assert failure == {
+    "schemaVersion": 1,
+    "status": "FAILED",
+    "phase": "repository_index",
+    "errorType": "RuntimeError",
+    "causeType": "FileNotFoundError",
+}
+assert "private path detail" not in json.dumps(failure)
+assert activation_module._failure_diagnostic(
+    "workspace_source_sha", RuntimeError("private path detail"))["phase"] == "workspace_source_sha"
+with tempfile.TemporaryDirectory() as diagnostic_root:
+    import stat
+    from pathlib import Path
+    diagnostic_path = Path(diagnostic_root) / "cbm-native-activation-failure.json"
+    activation_module._write_failure_diagnostic(
+        diagnostic_path, "repository_index", private_error)
+    assert json.loads(diagnostic_path.read_text()) == failure
+    assert stat.S_IMODE(diagnostic_path.stat().st_mode) == 0o600
 grouped = {
     "cols": ["name", "label", "lines"],
     "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],
@@ -358,9 +379,45 @@ with tempfile.TemporaryDirectory() as temporary:
     try:
         activation_module._source_snapshot(checkout)
     except RuntimeError:
-        pass
+        assert activation_module._ACTIVATION_PHASE == "workspace_dirty_tracked"
     else:
         raise AssertionError("initial frozen activation accepted dirty source")
+    original_git_run = activation_module.subprocess.run
+    activation_module.subprocess.run = lambda *args, **kwargs: (_ for _ in ()).throw(
+        subprocess.CalledProcessError(128, args[0]))
+    try:
+        activation_module._source_snapshot(checkout)
+    except RuntimeError:
+        assert activation_module._ACTIVATION_PHASE == "git_command_failed"
+    else:
+        raise AssertionError("failed Git root lookup was accepted")
+    finally:
+        activation_module.subprocess.run = original_git_run
+    activation_module.subprocess.run = lambda *args, **kwargs: (_ for _ in ()).throw(
+        subprocess.CalledProcessError(
+            128, args[0], stderr="fatal: detected dubious ownership in repository at '/private/path'"))
+    try:
+        activation_module._source_snapshot(checkout)
+    except RuntimeError:
+        assert activation_module._ACTIVATION_PHASE == "git_safe_directory_denied"
+    else:
+        raise AssertionError("unsafe Git ownership was accepted")
+    finally:
+        activation_module.subprocess.run = original_git_run
+    expected_head = git("rev-parse", "HEAD")
+    def require_scoped_git_trust(command, **kwargs):
+        if isinstance(command, list) and command and command[0] == "git":
+            if "safe.directory=" + str(checkout) not in command:
+                raise subprocess.CalledProcessError(
+                    128, command, stderr="fatal: detected dubious ownership")
+            if kwargs.get("env", {}).get("GIT_OPTIONAL_LOCKS") != "0":
+                raise AssertionError("frozen-source Git probe must be read-only")
+        return original_git_run(command, **kwargs)
+    activation_module.subprocess.run = require_scoped_git_trust
+    try:
+        assert activation_module._source_snapshot(checkout, require_clean=False) == expected_head
+    finally:
+        activation_module.subprocess.run = original_git_run
     binary = root / "cbm"
     binary.write_bytes(b"fixture")
     profile, cache, runtime = [root / name for name in ("profile", "cache", "runtime")]
@@ -508,6 +565,8 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert result["auxiliary"]["vision"] == {
         "provider": "openai-codex", "base_url": endpoint, "api_mode": "codex_responses",
     }
+    assert "ace-workspace-routing" in result["plugins"]["enabled"]
+    assert "ace-workspace-routing" not in result["plugins"].get("disabled", [])
     # No historical ACE threshold or pruning overrides in either arm.
     assert result["compression"] == {
         "codex_responses_native": False,
@@ -522,6 +581,43 @@ for delegation in ({"worktree_isolation": True}, {"worktree_isolation": "false"}
         pass
     else:
         raise AssertionError("unsupported delegation workspace configuration was accepted")
+async def exercise_gateway_workspace_binding_stage():
+    runner = module.HermesCodexOAuth()
+    runner._extra_env = {
+        "ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE": key_path,
+        "ACE_AGENT_GATEWAY_WORKSPACE_ID": "fixture-workspace",
+    }
+    uploads = {}
+    commands = []
+    async def upload(environment, source, target):
+        uploads[target] = Path(source).read_bytes()
+    async def execute(environment, command, **kwargs):
+        commands.append(command)
+        if command == "git rev-parse --show-toplevel":
+            return types.SimpleNamespace(stdout="/workspace/trpc\n")
+        return types.SimpleNamespace(stdout="")
+    runner._upload_agent_owned_file = upload
+    runner.exec_as_agent = execute
+    staged = await runner._stage_gateway_workspace_binding(
+        None, {"HERMES_HOME": module.HERMES_HOME, "ACE_AGENT_GATEWAY_BASE_URL": endpoint})
+    binding_path = f"{module.HERMES_HOME}/plugins/ace-workspace-routing/binding.json"
+    key_target = f"{module.HERMES_HOME}/plugins/ace-workspace-routing/routing-key"
+    binding = json.loads(uploads[binding_path])
+    assert binding == {
+        "root": "/workspace/trpc", "workspaceId": "fixture-workspace", "endpoint": endpoint,
+        "routingKeyFile": key_target,
+    }
+    assert uploads[key_target] == b"a" * 64
+    assert uploads[f"{module.HERMES_HOME}/plugins/ace-workspace-routing/__init__.py"]
+    assert uploads[f"{module.HERMES_HOME}/plugins/ace-workspace-routing/plugin.yaml"]
+    assert staged["ACE_AGENT_TASK_WORKSPACE_ROOT"] == "/workspace/trpc"
+    assert "ACE_AGENT_GATEWAY_WORKSPACE_ROUTING_KEY_FILE" not in staged
+    assert any("chmod 600" in command and key_target in command for command in commands)
+with tempfile.TemporaryDirectory() as key_directory:
+    key_path = str(Path(key_directory) / "workspace-routing-key")
+    Path(key_path).write_text("a" * 64)
+    asyncio.run(exercise_gateway_workspace_binding_stage())
+
 pin = hashlib.sha256(endpoint.encode()).hexdigest()
 assert validate(endpoint, pin) == endpoint
 runner_env = {
@@ -616,11 +712,15 @@ async def exercise_native_gateway_guard():
         target = types.ModuleType(name)
         target.__dict__.update(values)
         return target
+    agent_package = stub("agent")
+    agent_package.__path__ = []
+    hermes_package = stub("hermes_cli")
+    hermes_package.__path__ = []
     modules = {
-        "agent": stub("agent"),
+        "agent": agent_package,
         "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route,
                                        _resolve_task_provider_model=lambda task: vision_route),
-        "hermes_cli": stub("hermes_cli"),
+        "hermes_cli": hermes_package,
         "hermes_cli.auth_codex": stub("hermes_cli.auth_codex", _codex_base_url=lambda: native_route,
                                       _codex_pool_route_base_url=lambda base: native_route),
         "hermes_cli.config": stub("hermes_cli.config", load_config_readonly=lambda: effective,
