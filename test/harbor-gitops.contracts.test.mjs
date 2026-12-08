@@ -241,6 +241,11 @@ test('D1 live Harbor smoke queues only the preregistered CBM-first arm through B
   assert.equal(cbm.kwargs.cbm_native.enabled, true);
   assert.equal(cbm.kwargs.cbm_native.binary_sha256, taskManifest.nativeCbm.binarySha256);
   assert.match(read(`${path}/run-helmrelease.yaml`), /ACE_AGENT_GATEWAY_BASE_URL: "http:\/\/bifrost\.ace-local\.svc\.cluster\.local:8080\/chatgpt_passthrough\/backend-api\/codex"/u);
+  assert.match(
+    read(`${path}/run-helmrelease.yaml`),
+    /^ {12}image:\n {14}digest: sha256:[0-9a-f]{64}\n {12}env:\n {14}ACE_AGENT_GATEWAY_BASE_URL:/mu,
+    'container environment must be a sibling of image, as required by app-template schema',
+  );
   assert.match(read(`${path}/run-helmrelease.yaml`), /ACE_AGENT_GATEWAY_ALLOWED_HOSTS: bifrost\.ace-local\.svc\.cluster\.local/u);
   assert.doesNotMatch(read(`${path}/run-helmrelease.yaml`), /HERMES_CODEX_BASE_URL/u);
   const task = read(`${path}/task/instruction.md`);
