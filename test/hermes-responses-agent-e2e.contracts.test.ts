@@ -815,7 +815,7 @@ async def exercise_native_gateway_guard():
         if drift == "model endpoint":
             effective["model"]["base_url"] = "https://chatgpt.com/backend-api/codex"
         elif drift == "profile override":
-            profile_env["HERMES_CODEX_BASE_URL"] = "https://chatgpt.com/backend-api/codex"
+            profile_env["HERMES_CODEX_BASE_URL"] = endpoint
         elif drift == "native route":
             native_route = "https://chatgpt.com/backend-api/codex"
         elif drift == "fallback":
