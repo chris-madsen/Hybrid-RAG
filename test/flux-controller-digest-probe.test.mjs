@@ -60,7 +60,7 @@ test('approved OCI indexes pin four controllers exactly once, idempotently and f
   const expected = pins.controllers.map(p => 'image: ' + p.tag + '@' + p.indexDigest + '\n').join('');
   assert.equal(pinFluxControllers(input), expected);
   assert.equal(pinFluxControllers(expected), expected);
-  assert.throws(() => pinFluxControllers(input.replace(pins.controllers[0].tag, pins.controllers[0].tag.replace('v1.7.1','v1.7.2'))), /Expected exactly four/u);
+  assert.throws(() => pinFluxControllers(input.replace(pins.controllers[0].tag, pins.controllers[0].tag.replace('v1.7.1','v1.7.2'))), /Unapproved or duplicate/u);
   assert.throws(() => pinFluxControllers(expected.replace(pins.controllers[0].indexDigest, 'sha256:' + '0'.repeat(64))), /Unapproved or duplicate/u);
   assert.throws(() => pinFluxControllers(input + 'image: ' + pins.controllers[0].tag + '\n'), /Unapproved or duplicate/u);
   assert.throws(() => pinFluxControllers(input.replace('image: ' + pins.controllers[3].tag, 'image: busybox:latest')), /Expected exactly four/u);
