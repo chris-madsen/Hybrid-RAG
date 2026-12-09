@@ -133,7 +133,7 @@ admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namesp
 # and installs the second candidate isolation policy. The legacy policy is
 # controller-specific; testing as its controller would miss the bypass.
 if grep -Fq 'name: ace-harbor-candidate-isolation' \
-  "$root/infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml"; then
+  "$root/infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml"; then
   admin get validatingadmissionpolicy ace-harbor-candidate-isolation >/dev/null
   admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation -o json \
     | jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' >/dev/null
@@ -146,13 +146,27 @@ if grep -Fq 'name: ace-harbor-candidate-isolation' \
         command:["sleep","1"],
         resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}
   }')"
-  if jq '.spec.automountServiceAccountToken = true' <<< "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-token-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor Pod with API-token mount escaped candidate admission.' >&2
+  # A newly installed VAP/binding is not immediately enforced by the API
+  # server. Poll only dry-run requests, require the intended denial, and
+  # fail closed on unrelated errors or expiry of the propagation deadline.
+  enforced=false
+  for _ in $(seq 1 30); do
+    if jq '.spec.automountServiceAccountToken = true' <<< "$cross_actor_pod" \
+      | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-token-deny.log" 2>&1; then
+      sleep 1
+    elif grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
+      "$output/cross-actor-token-deny.log"; then
+      enforced=true
+      break
+    else
+      cat "$output/cross-actor-token-deny.log" >&2
+      exit 1
+    fi
+  done
+  if [[ "$enforced" != true ]]; then
+    printf '%s\n' 'Cross-actor admission did not enforce the reviewed policy within the deadline.' >&2
     exit 1
   fi
-  grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
-    "$output/cross-actor-token-deny.log"
   if jq '.spec.containers[0].image = "ubuntu:latest"' <<< "$cross_actor_pod" \
     | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-image-deny.log" 2>&1; then
     printf '%s\n' 'Cross-actor Pod with mutable image tag escaped candidate admission.' >&2
@@ -160,6 +174,30 @@ if grep -Fq 'name: ace-harbor-candidate-isolation' \
   fi
   grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
     "$output/cross-actor-image-deny.log"
+  # Verify that unrelated creators cannot bypass admission using allowed
+  # PodSecurity-baseline features. emptyDir and NET_BIND_SERVICE are not
+  # forbidden by baseline Pod Security but our candidate VAP denies both.
+  if jq '.spec.volumes = [{name:"tmp",emptyDir:{}}]' <<< "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-volume-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor Pod with unexpected volume escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
+    "$output/cross-actor-volume-deny.log"
+  if jq '.spec.containers[0].securityContext.capabilities.add = ["NET_BIND_SERVICE"]' <<< "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-capability-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor Pod with added capability escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
+    "$output/cross-actor-capability-deny.log"
+  if jq '.spec.serviceAccountName = "default"' <<< "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-serviceaccount-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor Pod with foreign service account escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
+    "$output/cross-actor-serviceaccount-deny.log"
   # A valid, non-controller Pod is allowed by the universal sandbox baseline.
   jq -e '.spec.automountServiceAccountToken == false' <<< "$cross_actor_pod" >/dev/null
   printf '%s\n' "$cross_actor_pod" \
@@ -188,6 +226,22 @@ if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/co
 fi
 grep -Fq 'Harbor may delete only pods labeled for its own run namespace' "$output/collision-check.log"
 admin -n "$namespace" get pod foreign-sentinel >/dev/null
+if [[ -f "$root/infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml" ]]; then
+  # Update is a separate admission path from CREATE, including the ephemeral
+  # containers subresource. A valid ordinary metadata update must still work.
+  admin -n "$namespace" annotate pod foreign-sentinel ace.local/acceptance-probe=true --dry-run=server >/dev/null
+  if admin -n "$namespace" set image pod/foreign-sentinel sentinel=ubuntu:latest --dry-run=server > "$output/cross-actor-image-update-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor mutable image UPDATE escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-image-update-deny.log"
+  ephemeral_patch="$(jq -nc --arg image "$image" '{spec:{ephemeralContainers:[{name:"debug-probe",image:$image,imagePullPolicy:"Never",command:["true"],targetContainerName:"sentinel"}]}}')"
+  if admin -n "$namespace" patch pod foreign-sentinel --subresource=ephemeralcontainers --type=merge -p "$ephemeral_patch" --dry-run=server > "$output/cross-actor-ephemeral-deny.log" 2>&1; then
+    printf '%s\n' 'Ephemeral container UPDATE escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-ephemeral-deny.log"
+fi
 admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
 # Prove the CREATE policy too; a digest-pinned but unlabelled task pod is not
 # permitted even when its resource requests satisfy the namespace quota.

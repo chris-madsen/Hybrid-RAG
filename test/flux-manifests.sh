@@ -4,6 +4,19 @@ set -euo pipefail
 repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 command -v kubectl >/dev/null
 
+# `! grep` is exempt from Bash errexit: a forbidden match could be ignored.
+# Return an ordinary failure, including grep I/O/regex errors, so CI stops.
+assert_absent() {
+  local result
+  if grep "$@"; then
+    printf '%s\n' 'Unexpected forbidden match in Flux manifest contract.' >&2
+    return 1
+  else
+    result=$?
+    [[ "$result" == 1 ]]
+  fi
+}
+
 cluster_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/clusters/local-k3s")"
 grep -Fq 'kind: GitRepository' <<<"$cluster_manifest"
 grep -Fq 'kind: Kustomization' <<<"$cluster_manifest"
@@ -87,14 +100,14 @@ grep -Fq 'name: bifrost' <<<"$application_manifest"
 
 secret_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/secrets/local-k3s")"
 [[ "$(grep -c '^kind: ExternalSecret$' <<<"$secret_manifest")" -eq 2 ]]
-! grep -Fq 'name: ace-harbor-pull' <<<"$secret_manifest"
+assert_absent -Fq 'name: ace-harbor-pull' <<<"$secret_manifest"
 grep -Fq 'name: ace-harbor-pull' <<<"$harbor_manifest"
 grep -Fq 'name: ace-openbao-harbor' <<<"$harbor_manifest"
 grep -Fq -- '- ace-harbor-trusted' <<<"$harbor_manifest"
-! grep -Fq 'name: ace-openbao-harbor' <<<"$secret_manifest"
+assert_absent -Fq 'name: ace-openbao-harbor' <<<"$secret_manifest"
 grep -Fq 'namespace: ace-harbor-trusted' <<<"$harbor_manifest"
 grep -Fq 'name: ace-ghcr-pull' <<<"$secret_manifest"
-! grep -Fq 'namespace: ace-harbor-trusted' <<<"$secret_manifest"
+assert_absent -Fq 'namespace: ace-harbor-trusted' <<<"$secret_manifest"
 grep -Fq 'conditions:' <<<"$secret_manifest"
 grep -Fq 'namespaces:' <<<"$secret_manifest"
 grep -Fq -- '- ace-local' <<<"$secret_manifest"
@@ -103,9 +116,9 @@ grep -Fq 'type: kubernetes.io/dockerconfigjson' <<<"$secret_manifest"
 grep -Fq 'key: ace/local/ghcr-pull' <<<"$secret_manifest"
 grep -Fq '.dockerconfigjson:' <<<"$secret_manifest"
 grep -Fq 'imagePullSecrets:' <<<"$application_manifest"
-! grep -Fq 'imagePullSecrets:' "$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in"
+assert_absent -Fq 'imagePullSecrets:' "$repository_root/infra/k8s/ace-local/bifrost-values.yaml.in"
 grep -Fq 'name: ace-ghcr-pull' <<<"$application_manifest"
-! grep -Eq 'token:[[:space:]]+[[:alnum:]]{20,}' <<<"$secret_manifest"
+assert_absent -Eq 'token:[[:space:]]+[[:alnum:]]{20,}' <<<"$secret_manifest"
 
 source_controller_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/clusters/local-k3s")"
 grep -Fq 'name: source-controller' <<<"$source_controller_manifest"
@@ -163,7 +176,23 @@ jq -e '
 platform_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/platform/local-k3s")"
 grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
 grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
-! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
-! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicy$' <<<"$platform_manifest")" -eq 1 ]]
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' <<<"$platform_manifest")" -eq 1 ]]
+assert_absent -Fq 'name: ace-harbor-candidate-isolation' <<<"$cluster_manifest"
+assert_absent -Fq 'name: ace-harbor-candidate-pods' <<<"$platform_manifest"
+
+# Candidate network/token/OCI safety applies to ALL creators, including admin;
+# controller-specific run-label checks remain in the original VAP.
+candidate_policy_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
+candidate_binding_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
+jq -e '
+  .spec.failurePolicy == "Fail" and
+  .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
+  (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and (.resources | index("pods/ephemeralcontainers")) != null and (.operations | index("CREATE")) != null and (.operations | index("UPDATE")) != null)) and
+  (.spec.matchConditions == null) and
+  (.spec.validations | any(.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC") and contains("automountServiceAccountToken") and contains("ace-harbor-task"))) and
+  (.spec.validations | any(.expression | contains("sha256") and contains("initContainers") and contains("ephemeralContainers") and contains("volumes") and contains("privileged")))
+' <<<"$candidate_policy_json" >/dev/null
+jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' <<<"$candidate_binding_json" >/dev/null
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
