@@ -81,11 +81,7 @@ SCENARIO=stale-flux PATH="$temp/bin:$PATH" bash "$script" >"$temp/stale-flux"
 grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/stale-flux"
 for scenario in missing-flux-root missing-flux-queue; do
   SCENARIO="$scenario" PATH="$temp/bin:$PATH" bash "$script" >"$temp/$scenario"
-  grep -Fxq  bash "$script" >"$temp/incomplete-eso"
-grep -Fxq $'eso_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-eso"
-! grep -Eiq 'token|password|credential|private-key|\.dockerconfigjson' "$temp/normal"
-printf '%s\n' 'Read-only platform observer classifies normal, sealed and missing ESO status; no secret payloads printed.'
-flux_ready\tFAIL\tkubernetes-not-ready' "$temp/$scenario"
+  grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/$scenario"
 done
 SCENARIO=incomplete-eso PATH="$temp/bin:$PATH" bash "$script" >"$temp/incomplete-eso"
 grep -Fxq $'eso_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-eso"
