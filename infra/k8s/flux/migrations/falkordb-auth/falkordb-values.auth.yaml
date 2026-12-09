@@ -1,0 +1,17 @@
+# OPT-IN values overlay (NOT loaded by any HelmRelease yet).
+# Needs explicit review of client permissions and probe behaviour.
+controllers:
+  main:
+    containers:
+      main:
+        env:
+          REDIS_ARGS:
+            valueFrom:
+              secretKeyRef:
+                name: ace-falkordb-auth
+                key: REDIS_ARGS
+          REDISCLI_AUTH:
+            valueFrom:
+              secretKeyRef:
+                name: ace-falkordb-auth
+                key: REDISCLI_AUTH
