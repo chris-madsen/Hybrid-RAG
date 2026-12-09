@@ -1,0 +1,49 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: artifact-reader-r19
+  namespace: ace-harbor-trusted
+  labels:
+    ace-harbor-artifact-reader: "true"
+    ace.local/benchmark-run: trpc-image-smoke-20261209-r19-live-d1
+spec:
+  serviceAccountName: ace-harbor-controller
+  imagePullSecrets:
+    - name: ace-harbor-pull
+  hostNetwork: false
+  dnsPolicy: ClusterFirst
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: reader
+      image: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:f2346f23eb98188797bef608c446a7e19ca8b251d4f56c9af4f297b3eeca6e9a
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "120"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+      volumeMounts:
+        - name: output
+          mountPath: /output
+          readOnly: true
+  volumes:
+    - name: output
+      persistentVolumeClaim:
+        claimName: ace-harbor-output-1a17975f9d460e1c
+        readOnly: true

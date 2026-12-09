@@ -108,7 +108,8 @@ spec:
             'cpu' in c.resources.limits && 'memory' in c.resources.limits) &&
           (!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) && !has(v.secret)))
         ) || (
-          object.metadata.name == 'artifact-reader' &&
+          (object.metadata.name == 'artifact-reader' ||
+           object.metadata.name.matches('^artifact-reader-r[0-9]+$')) &&
           has(object.metadata.labels) &&
           'ace-harbor-artifact-reader' in object.metadata.labels &&
           object.metadata.labels['ace-harbor-artifact-reader'] == 'true' &&
