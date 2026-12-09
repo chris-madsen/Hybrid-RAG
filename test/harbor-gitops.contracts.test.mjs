@@ -563,11 +563,11 @@ test('R12 artifact reader mounts only its retained output claim read-only', () =
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const reader = read(path + '/artifact-reader.yaml');
   assert.match(reader, /^kind: Pod$/mu);
-  assert.match(reader, /^  name: artifact-reader-r12$/mu);
+  assert.match(reader, /^  name: artifact-reader$/mu);
   assert.ok(reader.includes(manifest.runnerImage));
   assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
   assert.ok(reader.includes('automountServiceAccountToken: false'));
-  assert.ok(reader.includes('command: ["sleep", "900"]'));
+  assert.ok(reader.includes('command: ["sleep", "120"]'));
   assert.ok(reader.includes('mountPath: /output'));
   assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
   assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
