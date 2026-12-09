@@ -89,8 +89,8 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["v1"]
-        operations: ["CREATE"]
-        resources: ["pods"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
     namespaceSelector:
       matchLabels:
         ace-harbor-sandbox: candidate
@@ -106,6 +106,7 @@ spec:
     - expression: >-
         size(object.spec.containers) == 1 &&
         (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) &&
         (!has(object.spec.volumes) || size(object.spec.volumes) == 0) &&
         object.spec.containers.all(c,
           c.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
@@ -115,7 +116,7 @@ spec:
               (!has(c.securityContext.capabilities) ||
                 !has(c.securityContext.capabilities.add) ||
                 size(c.securityContext.capabilities.add) == 0))))
-      message: Candidate Pods from every actor require a single digest-pinned nonprivileged container with no volumes.
+      message: Candidate Pods from every actor require a single digest-pinned nonprivileged container with no init, ephemeral containers or volumes.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
