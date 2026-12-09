@@ -343,6 +343,13 @@ test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
   assert.doesNotMatch(overlay, /--requirepass\s+\S+/u);
 });
 
+test('Flux controller digest resolution validates GHCR index and linux/amd64 without network', () => {
+  const result = spawnSync(process.execPath, ['--test', join(repositoryRoot, 'test', 'flux-controller-digest-probe.test.mjs')], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
