@@ -113,4 +113,18 @@ grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
 
+# Candidate network/token/OCI safety applies to ALL creators, including admin;
+# controller-specific run-label checks remain in the original VAP.
+candidate_policy_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$cluster_manifest")"
+candidate_binding_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$cluster_manifest")"
+jq -e '
+  .spec.failurePolicy == "Fail" and
+  .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
+  (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and (.operations | index("CREATE")) != null)) and
+  (.spec.matchConditions == null) and
+  (.spec.validations | any(.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC") and contains("automountServiceAccountToken") and contains("ace-harbor-task"))) and
+  (.spec.validations | any(.expression | contains("sha256") and contains("initContainers") and contains("volumes") and contains("privileged")))
+' <<<"$candidate_policy_json" >/dev/null
+jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' <<<"$candidate_binding_json" >/dev/null
+
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
