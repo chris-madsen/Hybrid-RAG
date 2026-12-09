@@ -352,13 +352,98 @@ class HermesCodexOAuth(Hermes):
     def _native_runtime_program(program: str, args: list[str] | None = None) -> list[str]:
         return ["/opt/hermes/bin/python", "-I", "-c", program, *(args or [])]
 
+    @staticmethod
+    def _stage_gateway_credentials(
+        auth_path: Path, oauth: OpenBaoOAuthStoreSession, endpoint: str,
+    ) -> None:
+        """Stage subscription OAuth as a pinned Hermes pool route without provider env overrides."""
+        from scripts.harbor_openbao_oauth import validate_auth_store
+
+        raw = auth_path.read_bytes()
+        validate_auth_store(raw)
+        auth_store = json.loads(raw)
+        providers = auth_store.get("providers")
+        provider_state = providers.get("openai-codex") if isinstance(providers, dict) else None
+        tokens = provider_state.get("tokens") if isinstance(provider_state, dict) else None
+        pool = auth_store.setdefault("credential_pool", {})
+        if not isinstance(pool, dict):
+            raise RuntimeError("Hermes credential pool is malformed")
+        entries = pool.get("openai-codex")
+        entries = entries if isinstance(entries, list) else []
+        if isinstance(tokens, dict):
+            access_token, refresh_token = tokens.get("access_token"), tokens.get("refresh_token")
+            if not all(isinstance(value, str) and value.strip() for value in (access_token, refresh_token)):
+                raise RuntimeError("Hermes subscription OAuth credentials are malformed")
+            match = next(
+                (entry for entry in entries
+                 if isinstance(entry, dict) and entry.get("access_token") == access_token),
+                None,
+            )
+            if match is None:
+                match = {
+                    "id": uuid.uuid4().hex[:12],
+                    "label": "ACE Bifrost",
+                    "auth_type": "oauth",
+                    "priority": 0,
+                    "source": "manual:device_code",
+                    "access_token": access_token,
+                    "refresh_token": refresh_token,
+                }
+                entries.insert(0, match)
+            else:
+                match["refresh_token"] = refresh_token
+                match["auth_type"] = "oauth"
+        if not entries:
+            raise RuntimeError("Hermes subscription OAuth credential pool is unavailable")
+        for entry in entries:
+            if (not isinstance(entry, dict)
+                    or not isinstance(entry.get("access_token"), str) or not entry["access_token"].strip()
+                    or not isinstance(entry.get("refresh_token"), str) or not entry["refresh_token"].strip()):
+                raise RuntimeError("Hermes subscription OAuth pool entry is malformed")
+            entry["base_url"] = endpoint
+            entry["auth_type"] = "oauth"
+        pool["openai-codex"] = entries
+        if isinstance(providers, dict):
+            providers.pop("openai-codex", None)
+            if not providers:
+                auth_store.pop("providers", None)
+
+        encoded = (json.dumps(auth_store, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        validate_auth_store(encoded)
+        try:
+            info = auth_path.lstat()
+        except OSError:
+            raise RuntimeError("Hermes OAuth profile file is unavailable") from None
+        if (auth_path.is_symlink() or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+            raise RuntimeError("Hermes OAuth profile file is not private")
+        temporary = auth_path.parent / (".auth-route-" + uuid.uuid4().hex + ".tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(temporary, flags, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, auth_path)
+            os.chmod(auth_path, 0o600)
+        except BaseException:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+            raise
+        # Treat route-only staging as baseline so OpenBao receives only token
+        # refreshes, never a formatting/configuration-only rewrite.
+        oauth.initial_auth = encoded
+
     async def _verify_native_gateway_profile(self, env: dict[str, str]) -> None:
-        """Check Hermes' effective native routing without resolving OAuth or sending a request."""
+        """Check Hermes' effective native route without refreshing credentials or sending a request."""
         program = """
 import json, os, re, stat
 from pathlib import Path
 from agent.auxiliary_client import _codex_base_url_override, _resolve_task_provider_model
-from hermes_cli.auth_codex import _codex_base_url, _codex_pool_route_base_url
+from hermes_cli.auth_codex import _codex_pool_route_base_url, resolve_codex_runtime_credentials
 from hermes_cli.config import load_config_readonly, load_env
 from hermes_cli.fallback_config import get_fallback_chain
 from hermes_cli.runtime_provider import _pool_entry_mode_and_url
@@ -405,11 +490,23 @@ if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
 profile_env = load_env()
 if "HERMES_CODEX_BASE_URL" in profile_env:
     raise RuntimeError("Legacy Hermes provider-specific endpoint override is prohibited")
+auth_store = json.loads((home / "auth.json").read_text(encoding="utf-8"))
+provider_state = (auth_store.get("providers") or {}).get("openai-codex", {})
+if isinstance(provider_state, dict) and provider_state.get("tokens"):
+    raise RuntimeError("Hermes singleton OAuth route bypasses the pinned profile endpoint")
+pool = auth_store.get("credential_pool") or {}
+entries = pool.get("openai-codex") if isinstance(pool, dict) else None
+if (not isinstance(entries, list) or not entries
+        or any(not isinstance(entry, dict) or entry.get("base_url") != expected for entry in entries)):
+    raise RuntimeError("Hermes pooled OAuth routes do not match the pinned Gateway endpoint")
+runtime = resolve_codex_runtime_credentials(read_only=True)
+if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expected
+        or not runtime.get("api_key")):
+    raise RuntimeError("Hermes effective native OAuth route does not match the pinned Gateway endpoint")
 row_base = "https://chatgpt.com/backend-api/codex"
 mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
 if (mode != "codex_responses" or pool_base != expected
-        or _codex_pool_route_base_url(row_base) != expected
-        or _codex_base_url() != expected or _codex_base_url_override() != expected):
+        or _codex_pool_route_base_url(row_base) != expected or _codex_base_url_override() != expected):
     raise RuntimeError("Hermes native Gateway routing does not match the pin")
 auxiliary = config.get("auxiliary") or {}
 if not isinstance(auxiliary, dict):
@@ -947,6 +1044,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
                     endpoint, oauth, task, workspace_root, profile_home=Path("/run/ace/hermes"),
                     run_manifest_path=Path("/input/run-manifest.json"),
                 )
+                self._stage_gateway_credentials(Path("/run/ace/hermes/auth.json"), oauth, endpoint)
                 await self._verify_native_gateway_profile(env)
                 try:
                     return_code, stdout, stderr = await self._run_hermes(cli_args, env, oauth)
