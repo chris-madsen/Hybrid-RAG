@@ -38,7 +38,14 @@ systemd_unit k3s ace-local-k3s.service
 systemd_unit openbao ace-openbao.service
 if ! command -v jq >/dev/null 2>&1; then
   report openbao_unsealed BLOCKED jq-not-installed
-  report kubernetes_status BLOCKED jq-not-installed
+  report node_ready BLOCKED jq-not-installed
+  report flux_ready BLOCKED jq-not-installed
+  report eso_ready BLOCKED jq-not-installed
+  report ace_pvcs_bound BLOCKED jq-not-installed
+  # Return a complete fixed-field report even if the JSON parser is absent.
+  report cni_network_isolation UNKNOWN requires-disposable-positive-and-negative-pod-tests
+  report hostnetwork_provider_egress UNKNOWN requires-node-level-provider-deny-evidence
+  report offhost_restore UNKNOWN requires-isolated-restore-and-integrity-evidence
   exit 0
 fi
 if ! command -v bao >/dev/null 2>&1; then
