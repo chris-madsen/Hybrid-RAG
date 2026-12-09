@@ -768,6 +768,18 @@ if (vision_provider != "openai-codex" or vision_base != expected
         if any(receipt.get(key) != value for key, value in expected.items()):
             raise RuntimeError("Native CBM activation receipt did not match the pinned Harbor treatment")
 
+    async def _activate_native_cbm_with_diagnostics(
+        self, task: Mapping[str, Any], env: dict[str, str], environment: BaseEnvironment,
+    ) -> None:
+        try:
+            await self._activate_native_cbm(task, env)
+        except Exception:
+            try:
+                await self._archive_native_cbm_diagnostics(environment)
+            except Exception:
+                pass
+            raise
+
     async def _archive_native_cbm_diagnostics(self, environment: BaseEnvironment) -> None:
         result = await environment.exec(
             f"cat {HARBOR_TASK_CBM_CACHE_DIR}/logs/cbm-daemon.log",
@@ -909,7 +921,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
             if value:
                 env[name] = value
         self._prepare_trusted_profile(config_yaml, resume=self._resume)
-        await self._activate_native_cbm(task, env)
+        await self._activate_native_cbm_with_diagnostics(task, env, environment)
 
         async def execute(command: str, cwd: str, timeout: float, stdin_data: bytes | None):
             return await self._execute_task_command(environment, task, command, cwd, timeout, stdin_data)
