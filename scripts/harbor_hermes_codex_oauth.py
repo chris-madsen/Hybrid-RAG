@@ -770,7 +770,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
 
     async def _archive_native_cbm_diagnostics(self, environment: BaseEnvironment) -> None:
         result = await environment.exec(
-            "cat /tmp/cbm-cache/logs/cbm-daemon.log", cwd=self.options.ace_workspace_root, timeout_sec=10,
+            f"cat {HARBOR_TASK_CBM_CACHE_DIR}/logs/cbm-daemon.log",
+            cwd=self.options.ace_workspace_root, timeout_sec=10,
         )
         if result.return_code == 0 and result.stdout:
             self._write_private_artifact(Path(self.logs_dir) / "cbm-daemon.log", result.stdout.encode())

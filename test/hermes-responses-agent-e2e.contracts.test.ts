@@ -1235,6 +1235,24 @@ for stderr, rows, expected in (
 ):
     exercise_exact_export(stderr, rows, expected)
 
+# CBM daemon diagnostics must be read from the task pod's configured private cache.
+with tempfile.TemporaryDirectory() as logs_dir:
+    runner = module.HermesCodexOAuth()
+    runner.logs_dir = Path(logs_dir)
+    runner.options = types.SimpleNamespace(ace_workspace_root="/workspace")
+    observed = []
+    class DiagnosticsEnvironment:
+        async def exec(self, command, *, cwd, timeout_sec):
+            observed.append((command, cwd, timeout_sec))
+            return types.SimpleNamespace(return_code=0, stdout="diagnostic detail", stderr="")
+    asyncio.run(runner._archive_native_cbm_diagnostics(DiagnosticsEnvironment()))
+    assert observed == [(
+        f"cat {module.HARBOR_TASK_CBM_CACHE_DIR}/logs/cbm-daemon.log", "/workspace", 10,
+    )]
+    archived = Path(logs_dir) / "cbm-daemon.log"
+    assert archived.read_text() == "diagnostic detail"
+    assert archived.stat().st_mode & 0o777 == 0o600
+
 # Trusted-runner OAuth configuration is required independently of task credentials.
 base_env = {
     "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
