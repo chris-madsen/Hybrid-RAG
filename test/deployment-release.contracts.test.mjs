@@ -640,3 +640,21 @@ test('release external evidence rejects path traversal, symlinks and reused proo
       wrap([{ ...entry, path: 'proof/link.json' }]), repositoryRoot));
   } finally { rmSync(repositoryRoot, { recursive: true, force: true }); }
 });
+
+
+test('stale automated deployment promotions are retired without bypassing protected main or touching an updated PR', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ace-gitops-images.yml', import.meta.url), 'utf8');
+  const step = workflow.slice(workflow.indexOf('      - name: Verify the exact promotion and merge through branch protection'));
+  assert.ok(step.includes('gh pr checks "$PR_URL" --required --watch --fail-fast'));
+  const checkAt = step.indexOf('if [[ "$(git rev-parse origin/main)" != "$PROMOTION_BASE" ]]');
+  const closeAt = step.indexOf('gh pr close "$PR_URL" --comment');
+  const mergeAt = step.indexOf('gh pr merge "$PR_URL" --squash --delete-branch --match-head-commit "$PROMOTION_HEAD"');
+  assert.ok(checkAt >= 0 && closeAt > checkAt && mergeAt > closeAt);
+  const guarded = step.slice(checkAt, mergeAt);
+  assert.ok(guarded.includes('observed_head="$(gh pr view "$PR_URL" --json headRefOid --jq'));
+  assert.ok(guarded.includes('if [[ "$observed_head" == "$PROMOTION_HEAD" ]]; then'));
+  assert.ok(guarded.includes('exit 1'), 'stale promotion must fail even after successfully closing its PR');
+  assert.ok(!guarded.includes('gh pr merge'), 'stale branch must not merge or rebase');
+  assert.equal(step.split('gh pr close "$PR_URL" --comment').length - 1, 1, 'only a single head-pinned stale promotion can be closed');
+  assert.ok(!guarded.includes('--delete-branch'), 'keep the immutable rejected branch available for audit');
+});
