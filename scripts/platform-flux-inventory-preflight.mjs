@@ -31,9 +31,11 @@ export function assess(snapshot) {
   // Require exact policy identity, not merely another VAP/Binding owned by
   // the root Kustomization. Otherwise unrelated admission resources can
   // produce a false PASS while the Harbor policy has been orphaned.
+  // Flux inventory IDs contain an empty namespace field for cluster-scoped
+  // resources: _NAME_GROUP_KIND (not NAME_GROUP_KIND).
   const expectedRootPolicyIds = [
-    'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy',
-    'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding',
+    '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy',
+    '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding',
   ];
   if (!expectedRootPolicyIds.every(id => a.includes(id)))
     return result('BLOCKED', 'root-policy-owner-not-observed');

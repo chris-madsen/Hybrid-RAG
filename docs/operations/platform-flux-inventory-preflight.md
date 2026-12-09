@@ -22,3 +22,5 @@ Do not merge or automatically apply a destructive migration on PASS alone.
 
 Offline regression: `node --test test/local-environment.flux-inventory.test.mjs`.
 Runtime impact: NO_RUNTIME_EFFECT.
+
+**Observed live regression (2026-12-09):** Flux encodes cluster-scoped VAP/Binding inventory IDs with an initial underscore for the absent namespace. Earlier fixture data omitted that underscore, producing a false BLOCKED result on an otherwise current, nonoverlapping cluster. This parser now matches actual Flux inventory IDs and rejects the malformed old fixture.

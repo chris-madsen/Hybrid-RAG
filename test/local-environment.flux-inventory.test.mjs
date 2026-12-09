@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assess } from '../scripts/platform-flux-inventory-preflight.mjs';
 
-const vap = 'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy';
-const binding = 'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding';
+const vap = '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy';
+const binding = '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding';
 const owner = (name, prune, ids) => ({
   metadata: { name, generation: 2 },
   spec: { prune },
@@ -68,4 +68,14 @@ test('CLI is read-only, needs explicit source and sanitizes invalid JSON', () =>
     assert.equal(bad.status, 2);
     assert.equal(JSON.parse(bad.stdout).reason, 'source-unavailable');
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('real Flux inventory uses leading empty-namespace field for cluster-wide VAPs', () => {
+  const real = fresh();
+  assert.equal(assess(real).status, 'PASS');
+  const invalid = fresh();
+  invalid.items[0].status.inventory.entries = [
+    { id: vap.substring(1) }, { id: binding.substring(1) },
+  ];
+  assert.equal(assess(invalid).reason, 'root-policy-owner-not-observed');
 });
