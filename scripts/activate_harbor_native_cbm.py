@@ -171,7 +171,9 @@ def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
         except (OSError, subprocess.SubprocessError) as error:
             _set_activation_phase("git_state_unavailable")
             raise RuntimeError("CBM workspace Git identity is unavailable") from error
-    if Path(top).resolve(strict=True) != root.resolve(strict=True):
+    proxy = os.environ.get("ACE_HARBOR_CBM_CLI_PROXY")
+    same_root = top == str(root) if proxy else Path(top).resolve(strict=True) == root.resolve(strict=True)
+    if not same_root:
         _set_activation_phase("workspace_git_root_mismatch")
         raise RuntimeError("CBM workspace must be the exact clean frozen Git checkout")
     if require_clean and dirty:
@@ -205,14 +207,17 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("native CBM representative symbol is invalid")
 
     _set_activation_phase("workspace_root_resolution")
-    root = Path(args.workspace_root).resolve(strict=True)
+    remote_workspace = bool(os.environ.get("ACE_HARBOR_CBM_CLI_PROXY"))
+    root = bootstrap.canonical_workspace_root(
+        args.workspace_root, remote_workspace=remote_workspace)
     _set_activation_phase("workspace_root_directory")
-    if not root.is_dir():
+    if not remote_workspace and not root.is_dir():
         raise RuntimeError("native CBM workspace is unavailable")
     # Validate the original paths before resolution hides an alias. Resume
     # must recheck the same owner-private/disjoint storage as fresh activation.
     profile, cache, runtime = bootstrap.verify_native_storage(
-        Path(args.profile), root, Path(args.cache), Path(args.runtime))
+        Path(args.profile), root, Path(args.cache), Path(args.runtime),
+        remote_workspace=remote_workspace)
     bootstrap.verify_profile(profile)
     environment = {
         **os.environ,
@@ -237,7 +242,8 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
             name: environment[name] for name in ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")
         })
         _set_activation_phase("resume_refresh")
-        if bootstrap.refresh_workspace(binary, root, root, environment=environment) != args.project_name:
+        if bootstrap.refresh_workspace(binary, root, root, environment=environment,
+                                         remote_workspace=remote_workspace) != args.project_name:
             raise RuntimeError("native CBM resumed a different project")
         return receipt
 
@@ -247,7 +253,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     if source_before != args.source_commit:
         raise RuntimeError("native CBM workspace SHA does not match the frozen task")
     _set_activation_phase("profile_install")
-    bootstrap.install_original(binary, profile, root)
+    bootstrap.install_original(binary, profile, Path.cwd() if remote_workspace else root)
     _set_activation_phase("native_profile_configuration")
     selected_tools = bootstrap.configure_native_profile(
         binary, profile, root, cache, runtime, include=bootstrap.READ_TOOLS, diagnostics=True,
@@ -334,13 +340,17 @@ def launch_bound_chat(binary_path: str, workspace_root: str, project: str, cli_a
     import runpy
     bootstrap = _load_native_bootstrap()
     binary = bootstrap.verify_binary(Path(binary_path))
-    root = Path(workspace_root).resolve(strict=True)
+    remote_workspace = bool(os.environ.get("ACE_HARBOR_CBM_CLI_PROXY"))
+    root = bootstrap.canonical_workspace_root(
+        workspace_root, remote_workspace=remote_workspace)
     storage = {name: os.environ[name] for name in
                ("CBM_ALLOWED_ROOT", "CBM_CACHE_DIR", "CBM_RUNTIME_DIR")}
     if storage["CBM_ALLOWED_ROOT"] != str(root):
         raise RuntimeError("Harbor native workspace binding changed")
-    bootstrap.verify_native_storage(Path(os.environ["HERMES_HOME"]), root,
-                                    Path(storage["CBM_CACHE_DIR"]), Path(storage["CBM_RUNTIME_DIR"]))
+    bootstrap.verify_native_storage(
+        Path(os.environ["HERMES_HOME"]), root,
+        Path(storage["CBM_CACHE_DIR"]), Path(storage["CBM_RUNTIME_DIR"]),
+        remote_workspace=remote_workspace)
     bootstrap.verify_native_profile_binding(binary, root, storage)
     bootstrap.bind_harbor_turn_freshness(binary, root, project)
     # Pass the prompt as one argv element, never as interpolated Python/shell
