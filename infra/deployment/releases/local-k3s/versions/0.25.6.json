@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "targetKey": "local-k3s",
+  "version": "0.25.6",
+  "impact": "infrastructure",
+  "sourceMainSha": "23a5e99d441777db5e2087da90da97b54ae7978e",
+  "selectedImages": [
+    "ace"
+  ],
+  "gitopsConfigSha256": "5cf42acc0b7d4125a6fdb228fa0d9bb5712ff36b3c32f702d5a2dc3c5fb08fb7",
+  "configurationFiles": [
+    {
+      "path": "flake.lock",
+      "sha256": "0d554cefad767d90cb8e5cadce5d2f3f6aa5f9b62482619600045f0c913e6dc6"
+    },
+    {
+      "path": "flake.nix",
+      "sha256": "f53a49e57ce1a1e35ed71b03cfa6f7b47d8d54403eb0b430b2ecd4a5696bb18b"
+    },
+    {
+      "path": "infra/deployment/deployment-targets.json",
+      "sha256": "dea9e7ceb926a04fc9759a915e9401197ddc3f8e0c6512cb2663b2955c98bf4f"
+    },
+    {
+      "path": "infra/deployment/platform-runtime.json",
+      "sha256": "55c9427eaf4a02613263e12f06fb934c2dce5bdec4a88b5a1017d4144f121617"
+    },
+    {
+      "path": "infra/deployment/release-automation-app.json",
+      "sha256": "fe630e26701fc3ad9d6fd790badc9a95b53280b7b887bc04419ce5bb31e379cf"
+    },
+    {
+      "path": "infra/k8s/ace-local/Dockerfile.bifrost",
+      "sha256": "cc79fd03fc32a5ab86b782546845a4799adda6b13560c7b3e2dccaa5954caab5"
+    },
+    {
+      "path": "infra/k8s/ace-local/HOST-WORKTREE-HELPER.md",
+      "sha256": "20bd071f9251ee81995724f93bba81ef035f637a26d2c40c3b0f1703703d87ca"
+    },
+    {
+      "path": "infra/k8s/ace-local/README.md",
+      "sha256": "8b2818cd3c202d235311ed9b181d208717978f113603126d2f2b359b2f183b51"
+    },
+    {
+      "path": "infra/k8s/ace-local/ace-state-values.yaml",
+      "sha256": "77882fa8994b1e63362006b43fcd50e900f4c5e176559a5389004db3e4174b58"
+    },
+    {
+      "path": "infra/k8s/ace-local/bifrost-values.yaml.in",
+      "sha256": "1962fa15f0ae87deb36290ad0b05445157413e6a9dc0a62b5c17763fbff903f4"
+    },
+    {
+      "path": "infra/k8s/ace-local/falkordb-values.yaml",
+      "sha256": "3bfab5427c1cee2e732e1f8d196aed190e4ae7dd35ba410d6fed8aa17a3d4843"
+    },
+    {
+      "path": "infra/k8s/ace-local/flux/helmreleases.yaml",
+      "sha256": "a860e25ee37423d13785408b24cb2d1b78e3279bd658aa4a33bb6706fb14c259"
+    },
+    {
+      "path": "infra/k8s/ace-local/kustomization.yaml",
+      "sha256": "d45883bda6d1108d8ab493a3ac2034bc9053703f4dc0957ea1c03806fd992568"
+    },
+    {
+      "path": "infra/k8s/app-template.oci-ref",
+      "sha256": "4610c90064d97510fa0276c117116f079879d08234759a1fffffea67328e86c3"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/deployment-owner.yaml",
+      "sha256": "ecf539979e8bb2f67f14b225f744b8212158d44d3c11fb944b99588121060898"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml",
+      "sha256": "85cad2c2e233c2367ff22d86b798b6ea3f2e3755d96574ed138d1ee8396aab25"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/flux-system/kustomization.yaml",
+      "sha256": "6751e6ee32f72afa6a9f37817513081b9c17d319a1ff33cdb44f1b71266df504"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/kustomizations.yaml",
+      "sha256": "010cdee862da5f8c9816ed93860352fc0bc8e98b9981f7504163d408544c565d"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/namespace.yaml",
+      "sha256": "a5684b13e14d558cd4805a20eea0a63aa9b72048a627183d27b4a13cb5c52d9e"
+    },
+    {
+      "path": "infra/k8s/flux/clusters/local-k3s/sources.yaml",
+      "sha256": "8ecd89aa6a32981d0e7da97c1f8312a302a170404e520e4ae430f0841f18caca"
+    },
+    {
+      "path": "infra/k8s/flux/infrastructure/local-k3s/external-secrets.yaml",
+      "sha256": "aedd0ba5c9f5cf55287fe564e45122bcb8f0d16d5e240515cfef363b980b4bbf"
+    },
+    {
+      "path": "infra/k8s/flux/infrastructure/local-k3s/kustomization.yaml",
+      "sha256": "2ee0bdac43e1b0c3f824abbfe54835bfa372d97e863cfc0321c180d1a7f2c627"
+    },
+    {
+      "path": "infra/k8s/flux/infrastructure/local-k3s/namespace.yaml",
+      "sha256": "9ed0ab628cd33d59c0f421c063a862b79f7b91f907b86566eca36912da0b0e61"
+    },
+    {
+      "path": "infra/k8s/flux/secrets/local-k3s/external-secret.yaml",
+      "sha256": "414003ad3dc10b7c4a03bff325c280f63b7771458aac276c9629cb49fb998383"
+    },
+    {
+      "path": "infra/k8s/flux/secrets/local-k3s/ghcr-pull-secret.yaml",
+      "sha256": "d1bf6040a5b9dd3003d660c3cf5a3c2499afb2e3809e8ccaee2e1b44c035cb9d"
+    },
+    {
+      "path": "infra/k8s/flux/secrets/local-k3s/kustomization.yaml",
+      "sha256": "22818dde97accdff3e6202f3922696398f9eba0405fdee87a2147778ec0c6de4"
+    },
+    {
+      "path": "infra/k8s/flux/secrets/local-k3s/secret-store.yaml",
+      "sha256": "3e57b8204b2ab153289bfa9aa49a22b6482b177a73ce011c6042909d16d523e5"
+    },
+    {
+      "path": "nix/local-environment.nix",
+      "sha256": "cb2e33f310269c29b36b7a24e2304dc534e9f0fdbd439f0df4441ccd1fd18736"
+    },
+    {
+      "path": "scripts/bootstrap-flux-local.sh",
+      "sha256": "bcab72e582c11f22ff4ec2d97d7934e27a13be3840723cc087ebb3f285e4c528"
+    },
+    {
+      "path": "scripts/bootstrap-openbao-local.sh",
+      "sha256": "59855b32e8e73c8ebfe52f0f694bd7c8c28683425a1854e37d929dd72e3ed1fe"
+    },
+    {
+      "path": "scripts/openbao-host-manager.sh",
+      "sha256": "1a08c7f73538861f0a577705d596bea651887858708d23af67b8c1c1bb76d85e"
+    },
+    {
+      "path": "scripts/openbao-local-root-token.sh",
+      "sha256": "a6dc189610d2d634c83112ce03aa6ca8a95ad17715d148af624c5993c547e37a"
+    }
+  ],
+  "images": [
+    {
+      "name": "ace",
+      "reference": "ghcr.io/chris-madsen/hybrid-rag-ace@sha256:5e0e5175b3b4ffb3aaa4d80af91cb43d8ca1650c338c92248c46bc25f36e0219",
+      "sourceSha": "23a5e99d441777db5e2087da90da97b54ae7978e"
+    },
+    {
+      "name": "bifrost",
+      "reference": "ghcr.io/chris-madsen/hybrid-rag-bifrost@sha256:83727d3e9da7a713edd02a2fe5cc1ae0e47cb2072639a40741eac96494137f32",
+      "sourceSha": "327bd30619f0cf69f15fb39b5fc414fde5db87b0"
+    },
+    {
+      "name": "falkordb",
+      "reference": "falkordb/falkordb@sha256:a16ba21f78a6f265fce14e8c245e08de07fa51b5513261f1a8cea52854f9d19e"
+    },
+    {
+      "name": "external-secrets",
+      "reference": "ghcr.io/external-secrets/external-secrets@sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31"
+    }
+  ],
+  "charts": [
+    {
+      "name": "bifrost",
+      "sourceName": "bifrost-chart",
+      "version": "2.1.49",
+      "reference": "oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86"
+    },
+    {
+      "name": "app-template",
+      "sourceName": "app-template",
+      "version": "4.5.0",
+      "reference": "oci://ghcr.io/bjw-s-labs/helm/app-template@sha256:1a39cfda7c319682a75f6aa59769327b9d0224e364f822d058d24874fcae4822"
+    },
+    {
+      "name": "external-secrets",
+      "sourceName": "external-secrets-chart",
+      "version": "2.15.0",
+      "reference": "oci://ghcr.io/external-secrets/charts/external-secrets@sha256:839666a0c7dd395b4c6bdc616e31b3a839407afbedf33620696578ab6f2268cb"
+    }
+  ],
+  "platform": {
+    "targetPlatform": "linux/amd64",
+    "nixFlakeLockSha256": "0d554cefad767d90cb8e5cadce5d2f3f6aa5f9b62482619600045f0c913e6dc6",
+    "runtimeVersions": {
+      "k3sVersion": "1.37.2+k3s1",
+      "openbaoVersion": "2.7.3",
+      "fluxVersion": "2.10.0"
+    },
+    "fluxControllerImages": [
+      "ghcr.io/fluxcd/helm-controller:v1.7.1",
+      "ghcr.io/fluxcd/kustomize-controller:v1.10.1",
+      "ghcr.io/fluxcd/notification-controller:v1.10.0",
+      "ghcr.io/fluxcd/source-controller:v1.10.1"
+    ]
+  }
+}
