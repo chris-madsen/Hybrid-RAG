@@ -52,11 +52,11 @@ ln -s "$(command -v date)" "$temp/no-jq/date"
 ln -s "$temp/bin/systemctl" "$temp/no-jq/systemctl"
 PATH="$temp/no-jq" /bin/bash "$script" >"$temp/no-jq-observation"
 for field in openbao_unsealed node_ready flux_ready eso_ready ace_pvcs_bound; do
-  grep -Fxq "$(printf '%s\\tBLOCKED\\tjq-not-installed' "$field")" "$temp/no-jq-observation"
+  grep -Fxq "$(printf '%s\tBLOCKED\tjq-not-installed' "$field")" "$temp/no-jq-observation"
 done
-grep -Fxq "$(printf 'cni_network_isolation\\tUNKNOWN\\trequires-disposable-positive-and-negative-pod-tests')" "$temp/no-jq-observation"
-grep -Fxq "$(printf 'hostnetwork_provider_egress\\tUNKNOWN\\trequires-node-level-provider-deny-evidence')" "$temp/no-jq-observation"
-grep -Fxq "$(printf 'offhost_restore\\tUNKNOWN\\trequires-isolated-restore-and-integrity-evidence')" "$temp/no-jq-observation"
+grep -Fxq "$(printf 'cni_network_isolation\tUNKNOWN\trequires-disposable-positive-and-negative-pod-tests')" "$temp/no-jq-observation"
+grep -Fxq "$(printf 'hostnetwork_provider_egress\tUNKNOWN\trequires-node-level-provider-deny-evidence')" "$temp/no-jq-observation"
+grep -Fxq "$(printf 'offhost_restore\tUNKNOWN\trequires-isolated-restore-and-integrity-evidence')" "$temp/no-jq-observation"
 
 SCENARIO=sealed PATH="$temp/bin:$PATH" bash "$script" >"$temp/sealed"
 grep -Fxq $'openbao_unsealed\tFAIL\tinitialized-but-sealed' "$temp/sealed"
