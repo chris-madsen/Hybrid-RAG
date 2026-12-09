@@ -667,8 +667,8 @@ test('R12 artifact reader mounts only its retained output claim read-only', () =
 });
 
 
-test('R21 queues a pinned native CBM D1 smoke with retained diagnostic access', () => {
-  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r21-live-d1';
+test('R22 queues the fixed native CBM D1 smoke with retained diagnostic access', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r22-live-d1';
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const job = JSON.parse(read(path + '/job.json'));
@@ -676,7 +676,7 @@ test('R21 queues a pinned native CBM D1 smoke with retained diagnostic access', 
   const trustedPolicy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
   assert.match(trustedPolicy, /c\.command == \['sleep', '120'\]\s*\|\|\s*c\.command == \['sleep', '21600'\]/u);
   assert.ok(request.includes('diagnostic-reader.yaml'));
-  assert.match(reader, /^  name: artifact-reader-r22$/mu);
+  assert.match(reader, /^  name: artifact-reader-r23$/mu);
   assert.ok(reader.includes(manifest.runnerImage));
   assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
   assert.ok(reader.includes('automountServiceAccountToken: false'));
@@ -684,12 +684,12 @@ test('R21 queues a pinned native CBM D1 smoke with retained diagnostic access', 
   assert.ok(reader.includes('mountPath: /output'));
   assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
   assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
-  assert.equal(job.job_name, 'harbor-d1-cbm-live-smoke-r21-20261209');
+  assert.equal(job.job_name, 'harbor-d1-cbm-live-smoke-r22-20261209');
   assert.equal(job.agents[0].kwargs.cbm_native.enabled, true);
   assert.equal(job.agents[0].kwargs.reasoning_effort, 'xhigh');
   assert.equal(manifest.sourceCommit, '25859dc0339b69c631e094fa88644769d0c109fc');
   assert.equal(manifest.questionId, 'D1');
   assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:c441b78f535be1d44cf04001e64965b5e3df89e527fffd30a365b5e698d42ccf');
-  assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:3086d030f832156f8280002209277453df75abcd32cf7a03a6b09a2053d81e85');
-  assert.equal(manifest.taskArchiveSha256, '41d0c5401a155eb294d90efb3979ac85d73861f003c7b2c540618d5955bf0c5e');
+  assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8');
+  assert.equal(manifest.taskArchiveSha256, '6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0');
 });
