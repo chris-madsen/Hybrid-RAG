@@ -482,6 +482,10 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   assert.ok(runnerBuilder.includes('workspaceRoutingPluginSha256'));
   assert.ok(runnerBuilder.includes('workspaceRoutingPluginManifestSha256'));
   const runnerDockerfile = read('infra/k8s/harbor-sandbox/Dockerfile.runner');
+  assert.ok(runnerDockerfile.includes('apt-get install -y --no-install-recommends bash'),
+    'the Runner image must install bash because the Flux Job executes /bin/bash');
+  assert.ok(runnerDockerfile.includes('test -x /bin/bash'),
+    'the built Runner image must verify the shell required by its Job command');
   assert.ok(runnerDockerfile.includes('/opt/ace/integrations/hermes/ace-workspace-routing/__init__.py'));
   const runnerAdapter = read('scripts/harbor_hermes_codex_oauth.py');
   assert.ok(runnerAdapter.includes('"ace_harbor_task", "ace-workspace-routing"'));
