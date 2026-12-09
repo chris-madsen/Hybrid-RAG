@@ -459,9 +459,17 @@ jobs:
           done
           gh pr checks "$PR_URL" --required --watch --fail-fast
           git fetch --no-tags origin main
-          test "$(git rev-parse origin/main)" = "$PROMOTION_BASE" || {
-            echo 'main advanced during checks; leaving the promotion open without rebasing. Build current main again.' >&2
+          if [[ "$(git rev-parse origin/main)" != "$PROMOTION_BASE" ]]; then
+            # An unrelated main push invalidates the immutable bundle. Retire
+            # only this run's exact PR head; never close a human-updated PR.
+            echo 'main advanced during checks; closing the obsolete promotion without rebasing.' >&2
+            observed_head="$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')"
+            if [[ "$observed_head" == "$PROMOTION_HEAD" ]]; then
+              gh pr close "$PR_URL" --comment 'Superseded: main advanced during required checks. Rebuild and promote from the current protected main; this release was not merged.'
+            else
+              echo 'promotion head changed; refusing to close an unrelated updated PR.' >&2
+            fi
             exit 1
-          }
+          fi
           test "$(gh pr view "$PR_URL" --json headRefOid --jq '.headRefOid')" = "$PROMOTION_HEAD"
           gh pr merge "$PR_URL" --squash --delete-branch --match-head-commit "$PROMOTION_HEAD"
