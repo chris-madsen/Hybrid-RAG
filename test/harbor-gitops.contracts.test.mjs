@@ -557,3 +557,18 @@ test('future D1 verifier refuses incorrect source, dirty checkout and missing an
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('R12 artifact reader mounts only its retained output claim read-only', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r12-live-d1';
+  const manifest = JSON.parse(read(path + '/run-manifest.json'));
+  const reader = read(path + '/artifact-reader.yaml');
+  assert.match(reader, /^kind: Pod$/mu);
+  assert.match(reader, /^  name: artifact-reader-r12$/mu);
+  assert.ok(reader.includes(manifest.runnerImage));
+  assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
+  assert.ok(reader.includes('automountServiceAccountToken: false'));
+  assert.ok(reader.includes('command: ["sleep", "900"]'));
+  assert.ok(reader.includes('mountPath: /output'));
+  assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
+  assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
+});
