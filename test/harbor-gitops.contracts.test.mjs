@@ -509,7 +509,7 @@ test('future D1 verifier refuses incorrect source, dirty checkout and missing an
       '    --show-toplevel) printf "%s\\n" "$FAKE_TOP"; exit 0 ;;',
       '    HEAD) printf "%s\\n" "$FAKE_HEAD"; exit 0 ;;',
       '    HEAD^{tree}) printf "%s\\n" "$FAKE_TREE"; exit 0 ;;',
-      '    --porcelain=v1) printf "%s" "$FAKE_DIRTY"; exit 0 ;;',
+      '    --porcelain=v1) if [ "$FAKE_STATUS_FAIL" = 1 ]; then exit 2; fi; printf "%s" "$FAKE_DIRTY"; exit 0 ;;',
       '  esac',
       'done',
       'exit 2',
@@ -539,6 +539,7 @@ test('future D1 verifier refuses incorrect source, dirty checkout and missing an
           FAKE_HEAD: options.head ?? goodHead,
           FAKE_TREE: options.tree ?? goodTree,
           FAKE_DIRTY: options.dirty ?? '',
+          FAKE_STATUS_FAIL: options.statusFail ? '1' : '0',
         },
       });
       assert.equal(result.status, 0, result.stderr);
@@ -550,6 +551,7 @@ test('future D1 verifier refuses incorrect source, dirty checkout and missing an
     assert.equal(run({ top: '/wrong/workspace' }), '0', 'wrong repository root must fail');
     assert.equal(run({ dirty: ' M changed.ts' }), '0', 'modified tracked files must fail');
     assert.equal(run({ dirty: '?? extra.ts' }), '0', 'untracked files must fail');
+    assert.equal(run({ statusFail: true }), '0', 'Git status errors must fail closed');
     assert.equal(run({ answer: false }), '0', 'missing answer must fail');
   } finally {
     rmSync(root, { recursive: true, force: true });

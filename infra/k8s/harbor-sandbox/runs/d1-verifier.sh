@@ -7,7 +7,8 @@ status=0
 [[ "$(git --no-optional-locks -C "$root" rev-parse --show-toplevel)" == "$root" ]] || status=1
 [[ "$(git --no-optional-locks -C "$root" rev-parse HEAD)" == "05ad118fd697c28a596690cb6b071b6d5cb6dbd5" ]] || status=1
 [[ "$(git --no-optional-locks -C "$root" rev-parse 'HEAD^{tree}')" == "ad7627ec2208b0d37965e53c6fba996fe520ef2c" ]] || status=1
-[[ -z "$(git --no-optional-locks -C "$root" status --porcelain=v1 --untracked-files=all)" ]] || status=1
+worktree_status="$(git --no-optional-locks -C "$root" status --porcelain=v1 --untracked-files=all)" || status=1
+[[ -z "$worktree_status" ]] || status=1
 python3 - "$answer" "$status" <<'PY'
 import sys
 from pathlib import Path
