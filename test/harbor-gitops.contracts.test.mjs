@@ -64,8 +64,12 @@ test('Kubernetes acceptance binds granular candidate admission rules and native 
 test('real Harbor PR matrix includes rootless BuildKit before merge when its inputs change', async () => {
   const { selectHarborK3sModes } = await import('../scripts/select-harbor-k3s-modes.mjs');
   assert.deepEqual(selectHarborK3sModes(['infra/k8s/harbor-sandbox/runs/run-1/values.yaml']), ['helm']);
-  assert.deepEqual(selectHarborK3sModes(['scripts/harbor_kubernetes_exec_proxy.py']), ['helm']);
   for (const path of [
+    'scripts/harbor_hermes_codex_oauth.py',
+    'scripts/harbor_openbao_oauth.py',
+    'scripts/harbor_oauth_lease.py',
+    'scripts/harbor_kubernetes_exec_proxy.py',
+    'scripts/activate_harbor_native_cbm.py',
     'scripts/build-local-images.sh',
     'scripts/build-ace-oci.sh',
     'scripts/build-bifrost-subscriber-server.sh',
