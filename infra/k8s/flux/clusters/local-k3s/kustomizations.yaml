@@ -48,7 +48,8 @@ spec:
   timeout: 4h
   path: ./infra/k8s/harbor-sandbox
   prune: true
-  wait: true
+  # A failed run is evidence, not Flux health; keep the reviewed queue moving.
+  wait: false
   dependsOn:
     - name: ace-local-infrastructure
   sourceRef:

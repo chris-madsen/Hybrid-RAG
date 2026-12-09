@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, symlinkSync, linkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -36,6 +36,7 @@ import {
   DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
+import { verifyReleaseAggregateArtifactBytes } from '../scripts/release-external-artifacts.mjs';
 import { buildGitReleaseVisibility, parseHarborRunQueue, readGitReleaseVisibility }
   from '../infra/deployment/releases/release-visibility.mjs';
 
@@ -574,4 +575,68 @@ test('release visibility reads the real Git tree without probing or authorizing 
   assert.equal(report.harbor.providerWireDelivery, 'UNKNOWN');
   assert.equal(report.harbor.confirmedFiveXSavings, 'UNKNOWN');
   assert.equal(report.decision.liveOrBillableRunAuthorized, false);
+});
+
+
+test('release preflight independently hashes OPS/K3S evidence, not reported hash strings', async () => {
+  const repositoryRoot = mkdtempSync(join(tmpdir(), 'ace-release-external-'));
+  const sha256Of = (value) => createHash('sha256').update(value).digest('hex');
+  try {
+    mkdirSync(join(repositoryRoot, 'evidence'));
+    const bytes = Buffer.from([0, 255, 7, 42, 3]);
+    const artifactPath = 'evidence/ops01.bin';
+    writeFileSync(join(repositoryRoot, artifactPath), bytes);
+    const rawPath = 'evidence/raw-run.json';
+    const raw = Buffer.from('{"schemaVersion":1,"result":"saved"}\n');
+    writeFileSync(join(repositoryRoot, rawPath), raw);
+    const check = {
+      id: 'OPS-01', verdict: 'PASS',
+      artifacts: [{ path: artifactPath, sha256: sha256Of(bytes), kind: 'retained' }],
+    };
+    const report = { checks: [check], rawRun: { path: rawPath, sha256: sha256Of(raw) } };
+    const good = await verifyReleaseAggregateArtifactBytes('backup-restore', report, repositoryRoot);
+    assert.deepEqual(good, { checkedCount: 2, rawRunVerified: true });
+    const goodK3s = await verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      { checks: [check] }, repositoryRoot);
+    assert.deepEqual(goodK3s, { checkedCount: 1, rawRunVerified: false });
+
+    // The JSON still states PASS but the underlying retained file changed.
+    writeFileSync(join(repositoryRoot, artifactPath), 'replacement after acceptance');
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('backup-restore', report, repositoryRoot),
+      /digest mismatch/u);
+    writeFileSync(join(repositoryRoot, artifactPath), bytes);
+    writeFileSync(join(repositoryRoot, rawPath), 'substituted raw restore run');
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('backup-restore', report, repositoryRoot),
+      /digest mismatch/u);
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('backup-restore',
+      { checks: [check] }, repositoryRoot), /invalid retained artifact reference/u);
+  } finally { rmSync(repositoryRoot, { recursive: true, force: true }); }
+});
+
+test('release external evidence rejects path traversal, symlinks and reused proof', async () => {
+  const repositoryRoot = mkdtempSync(join(tmpdir(), 'ace-release-evidence-paths-'));
+  try {
+    mkdirSync(join(repositoryRoot, 'proof'));
+    const relativePath = 'proof/pass.json';
+    const bytes = Buffer.from('{"verified":true}\n');
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    writeFileSync(join(repositoryRoot, relativePath), bytes);
+    const entry = { path: relativePath, sha256: hash, kind: 'retained' };
+    const wrap = (artifacts) => ({ checks: [{ id: 'K3S-01', verdict: 'PASS', artifacts }] });
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([{ ...entry, path: '../escape' }]), repositoryRoot), /invalid retained artifact reference/u);
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([{ ...entry, path: '/etc/passwd' }]), repositoryRoot), /invalid retained artifact reference/u);
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([entry, entry]), repositoryRoot), /repeated retained artifact path/u);
+    const alias = 'proof/alternate-hardlink.json';
+    linkSync(join(repositoryRoot, relativePath), join(repositoryRoot, alias));
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([entry, { ...entry, path: alias }]), repositoryRoot), /repeated retained artifact inode/u);
+    const outside = join(repositoryRoot, 'external.bin');
+    writeFileSync(outside, bytes);
+    symlinkSync(outside, join(repositoryRoot, 'proof', 'link.json'));
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([{ ...entry, path: 'proof/link.json' }]), repositoryRoot));
+  } finally { rmSync(repositoryRoot, { recursive: true, force: true }); }
 });

@@ -226,6 +226,22 @@ if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/co
 fi
 grep -Fq 'Harbor may delete only pods labeled for its own run namespace' "$output/collision-check.log"
 admin -n "$namespace" get pod foreign-sentinel >/dev/null
+if [[ -f "$root/infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml" ]]; then
+  # Update is a separate admission path from CREATE, including the ephemeral
+  # containers subresource. A valid ordinary metadata update must still work.
+  admin -n "$namespace" annotate pod foreign-sentinel ace.local/acceptance-probe=true --dry-run=server >/dev/null
+  if admin -n "$namespace" set image pod/foreign-sentinel sentinel=ubuntu:latest --dry-run=server > "$output/cross-actor-image-update-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor mutable image UPDATE escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-image-update-deny.log"
+  ephemeral_patch="$(jq -nc --arg image "$image" '{spec:{ephemeralContainers:[{name:"debug-probe",image:$image,imagePullPolicy:"Never",command:["true"],targetContainerName:"sentinel"}]}}')"
+  if admin -n "$namespace" patch pod foreign-sentinel --subresource=ephemeralcontainers --type=merge -p "$ephemeral_patch" --dry-run=server > "$output/cross-actor-ephemeral-deny.log" 2>&1; then
+    printf '%s\n' 'Ephemeral container UPDATE escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-ephemeral-deny.log"
+fi
 admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
 # Prove the CREATE policy too; a digest-pinned but unlabelled task pod is not
 # permitted even when its resource requests satisfy the namespace quota.
