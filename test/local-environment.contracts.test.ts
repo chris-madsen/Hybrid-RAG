@@ -327,6 +327,17 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(workload, /livenessProbe:/u);
 });
 
+
+test('read-only host readiness observer classifies sealed OpenBao and missing ESO', () => {
+  const script = readFileSync(join(repositoryRoot, 'scripts', 'platform-host-readiness.sh'), 'utf8');
+  assert.match(script, /hostnetwork_provider_egress UNKNOWN/u);
+  assert.match(script, /offhost_restore UNKNOWN/u);
+  const result = spawnSync('bash', ['test/platform-host-readiness.sh'], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
