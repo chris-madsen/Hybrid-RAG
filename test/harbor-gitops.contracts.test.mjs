@@ -581,6 +581,25 @@ test('R13 artifact reader mounts only its retained output claim read-only', () =
   assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
 });
 
+test('R15 diagnostic reader mounts only its retained output claim read-only', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r15-live-d1';
+  const manifest = JSON.parse(read(path + '/run-manifest.json'));
+  const request = read(path + '/kustomization.yaml');
+  const reader = read(path + '/artifact-reader.yaml');
+  assert.ok(request.includes('artifact-reader.yaml'));
+  assert.match(reader, /^kind: Pod$/mu);
+  assert.match(reader, /^  name: artifact-reader$/mu);
+  assert.match(reader, /^  namespace: ace-harbor-trusted$/mu);
+  assert.ok(reader.includes('ace.local/benchmark-run: trpc-image-smoke-20261209-r15-live-d1'));
+  assert.ok(reader.includes(manifest.runnerImage));
+  assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
+  assert.ok(reader.includes('automountServiceAccountToken: false'));
+  assert.ok(reader.includes('command: ["sleep", "120"]'));
+  assert.ok(reader.includes('mountPath: /output'));
+  assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
+  assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
+});
+
 test('R14 diagnostic reader mounts only its retained output claim read-only', () => {
   const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r14-live-d1';
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
