@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -212,10 +212,42 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(task, /^memory_mb = 2048$/mu, "the Harbor task must request bounded memory");
     assert.match(task, /^storage_mb = 1024$/mu, "the Harbor task must request bounded ephemeral storage");
     assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
+    // A correct task.tar hash alone does not prove that the reviewer-checked
+    // standalone verifier, task metadata, or instructions were actually packed.
+    // Read the mounted archive's regular file entries without extracting it.
+    const archive = Buffer.from(taskArchiveBase64, 'base64');
+    const archiveEntry = (expected) => {
+      let offset = 0;
+      while (offset + 512 <= archive.length) {
+        const name = archive.subarray(offset, offset + 100).toString('utf8').split('\0', 1)[0];
+        if (!name) return null;
+        const sizeText = archive.subarray(offset + 124, offset + 136)
+          .toString('ascii').split('\0', 1)[0].trim();
+        assert.match(sizeText, /^[0-7]+$/u, 'task tar has malformed octal file size');
+        const size = Number.parseInt(sizeText, 8);
+        const start = offset + 512;
+        const end = start + size;
+        assert.ok(Number.isSafeInteger(size) && end <= archive.length,
+          'task tar member exceeds the recorded archive length');
+        if (name === expected) return archive.subarray(start, end).toString('utf8');
+        offset = start + Math.ceil(size / 512) * 512;
+      }
+      return null;
+    };
+    assert.match(runManifest.taskPath, /^\/work\/tasks\/[A-Za-z0-9._-]+$/u);
+    const taskPrefix = runManifest.taskPath.slice('/work/'.length);
+    for (const member of ['task.toml', 'instruction.md', 'solution/solve.sh', 'tests/test.sh']) {
+      assert.equal(archiveEntry(taskPrefix + '/' + member), read(path + '/task/' + member),
+        'mounted task.tar must contain the reviewed ' + member + ' bytes');
+    }
     const verifier = read(path + "/task/tests/test.sh");
     if (runManifest.purpose === 'harbor-native-cbm-live-smoke') {
       assert.ok(verifier.includes('Path("/logs/verifier/reward.txt").write_text'));
       assert.ok(verifier.includes('initTRPC'));
+      if (runManifest.questionId === 'D1' && runManifest.runId !== 'trpc-image-smoke-20261209-r11-live-d1') {
+        assert.equal(verifier, read('infra/k8s/harbor-sandbox/runs/d1-verifier.sh'),
+          'new queued D1 smokes must copy the exact source-bound verifier before hashing the archive');
+      }
     } else {
       assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
       assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
@@ -451,4 +483,77 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
   assert.ok(!taskDockerfile.includes('chown -R 10001:10001 /home/agent /workspace/trpc'),
     'the task image must not change the Git workspace owner away from Harbor task runtime UID 0');
+});
+
+
+test('future D1 verifier refuses incorrect source, dirty checkout and missing answer', () => {
+  const script = read('infra/k8s/harbor-sandbox/runs/d1-verifier.sh');
+  const root = mkdtempSync(join(tmpdir(), 'ace-harbor-d1-oracle-'));
+  try {
+    const bin = join(root, 'bin');
+    const checkout = join(root, 'checkout');
+    const answer = join(root, 'answer.md');
+    const reward = join(root, 'logs', 'verifier', 'reward.txt');
+    mkdirSync(bin);
+    mkdirSync(checkout);
+    const verifier = script
+      .replace('answer=/tmp/ace-d1-answer.md', 'answer=' + answer)
+      .replace('root=/workspace/trpc', 'root=' + checkout)
+      .replaceAll('/logs/verifier', join(root, 'logs', 'verifier'));
+    assert.notEqual(verifier, script);
+    const fakeGit = join(bin, 'git');
+    writeFileSync(fakeGit, [
+      '#!/bin/sh',
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      '    --show-toplevel) printf "%s\\n" "$FAKE_TOP"; exit 0 ;;',
+      '    HEAD) printf "%s\\n" "$FAKE_HEAD"; exit 0 ;;',
+      '    HEAD^{tree}) printf "%s\\n" "$FAKE_TREE"; exit 0 ;;',
+      '    --porcelain=v1) if [ "$FAKE_STATUS_FAIL" = 1 ]; then exit 2; fi; printf "%s" "$FAKE_DIRTY"; exit 0 ;;',
+      '  esac',
+      'done',
+      'exit 2',
+      '',
+    ].join('\n'));
+    chmodSync(fakeGit, 0o755);
+    const fullAnswer = [
+      'initTRPC const builder',
+      'packages/server/src/unstable-core-do-not-import/initTRPC.ts',
+      'TRPCError class',
+      'packages/server/src/unstable-core-do-not-import/error/TRPCError.ts',
+      'callProcedure function',
+      'packages/server/src/unstable-core-do-not-import/router.ts',
+      '',
+    ].join('\n');
+    const goodHead = '05ad118fd697c28a596690cb6b071b6d5cb6dbd5';
+    const goodTree = 'ad7627ec2208b0d37965e53c6fba996fe520ef2c';
+    const run = (options = {}) => {
+      if (options.answer !== false) writeFileSync(answer, fullAnswer);
+      else rmSync(answer, { force: true });
+      const result = spawnSync('bash', ['-c', verifier], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: bin + ':' + process.env.PATH,
+          FAKE_TOP: options.top ?? checkout,
+          FAKE_HEAD: options.head ?? goodHead,
+          FAKE_TREE: options.tree ?? goodTree,
+          FAKE_DIRTY: options.dirty ?? '',
+          FAKE_STATUS_FAIL: options.statusFail ? '1' : '0',
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(reward, 'utf8').trim();
+    };
+    assert.equal(run(), '1', 'correct answer on clean pinned checkout should pass');
+    assert.equal(run({ head: '0'.repeat(40) }), '0', 'wrong HEAD must fail');
+    assert.equal(run({ tree: '0'.repeat(40) }), '0', 'wrong tree must fail');
+    assert.equal(run({ top: '/wrong/workspace' }), '0', 'wrong repository root must fail');
+    assert.equal(run({ dirty: ' M changed.ts' }), '0', 'modified tracked files must fail');
+    assert.equal(run({ dirty: '?? extra.ts' }), '0', 'untracked files must fail');
+    assert.equal(run({ statusFail: true }), '0', 'Git status errors must fail closed');
+    assert.equal(run({ answer: false }), '0', 'missing answer must fail');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
