@@ -14,7 +14,7 @@ TASK_NAMESPACE = "ACE_HARBOR_TASK_NAMESPACE"
 TASK_POD = "ACE_HARBOR_TASK_POD"
 TASK_UID = "ACE_HARBOR_TASK_POD_UID"
 MAX_HOOK_REQUEST_BYTES = 8 * 1024 * 1024
-_REMOTE_BINARY = "/tmp/hermes/native/codebase-memory-mcp"
+_REMOTE_BINARY = "/usr/local/bin/codebase-memory-mcp"
 _NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?\Z")
 _ALLOWED_CLI_TOOLS = {"index_repository", "index_status", "search_graph"}
 

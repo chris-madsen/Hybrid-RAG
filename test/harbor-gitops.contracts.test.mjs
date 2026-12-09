@@ -474,6 +474,9 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   const taskBuilder = read('scripts/build-harbor-cbm-trpc-task-image.sh');
   assert.ok(taskBuilder.includes('type=oci,name=$tag'));
   assert.ok(taskBuilder.includes('TRPC_TREE'));
+  assert.ok(taskBuilder.includes('ace-codebase-memory-cli'));
+  assert.ok(taskBuilder.includes('nativeBinarySha256'));
+  assert.ok(taskBuilder.includes('PINNED_LINUX_AMD64_SHA256'));
   const runnerBuilder = read('scripts/build-harbor-runner-image.sh');
   assert.ok(runnerBuilder.includes('ace-workspace-routing/__init__.py'));
   assert.ok(runnerBuilder.includes('workspaceRoutingPluginSha256'));
@@ -488,6 +491,10 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   const taskDockerfile = read('infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task');
   assert.ok(taskDockerfile.includes("Harbor Kubernetes task Pods run as root"));
   assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
+  assert.ok(taskDockerfile.includes('/usr/local/bin/codebase-memory-mcp'));
+  assert.ok(taskDockerfile.includes('codebase-memory-mcp 0.12.1'));
+  const taskProxy = read('scripts/harbor_kubernetes_exec_proxy.py');
+  assert.ok(taskProxy.includes('_REMOTE_BINARY = "/usr/local/bin/codebase-memory-mcp"'));
   assert.ok(!taskDockerfile.includes('chown -R 10001:10001 /home/agent /workspace/trpc'),
     'the task image must not change the Git workspace owner away from Harbor task runtime UID 0');
 });
