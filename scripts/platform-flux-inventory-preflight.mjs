@@ -28,10 +28,16 @@ export function assess(snapshot) {
   if (new Set(a).size !== a.length || new Set(b).size !== b.length)
     return result('FAIL', 'duplicate-inventory-id');
   if (b.some(id => a.includes(id))) return result('FAIL', 'overlapping-flux-inventories');
-  if (!a.some(id => id.endsWith('_ValidatingAdmissionPolicy')) ||
-      !a.some(id => id.endsWith('_ValidatingAdmissionPolicyBinding')))
+  // Require exact policy identity, not merely another VAP/Binding owned by
+  // the root Kustomization. Otherwise unrelated admission resources can
+  // produce a false PASS while the Harbor policy has been orphaned.
+  const expectedRootPolicyIds = [
+    'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy',
+    'ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding',
+  ];
+  if (!expectedRootPolicyIds.every(id => a.includes(id)))
     return result('BLOCKED', 'root-policy-owner-not-observed');
-  if (b.length !== 1 || !b[0].includes('ace-platform-ownership') || !b[0].endsWith('_ConfigMap'))
+  if (b.length !== 1 || b[0] !== 'flux-system_ace-platform-ownership__ConfigMap')
     return result('BLOCKED', 'stage-one-marker-not-exclusive');
   return result('PASS', 'nonoverlapping-stage-one', { rootResources: a.length, childResources: b.length,
     stageTwoTransfer: 'NOT_RUN', admissionLiveProof: 'NOT_VERIFIED' });

@@ -39,6 +39,17 @@ test('unreconciled generation, unobserved policies and missing marker block phas
   assert.equal(assess(y).status, 'BLOCKED');
   const z = fresh(); z.items[0].status.inventory.entries = [{ id: 'random_ConfigMap' }];
   assert.equal(assess(z).reason, 'root-policy-owner-not-observed');
+  const impostor = fresh();
+  impostor.items[0].status.inventory.entries = [
+    { id: 'unrelated-policy_admissionregistration.k8s.io_ValidatingAdmissionPolicy' },
+    { id: 'unrelated-policy_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding' },
+  ];
+  assert.equal(assess(impostor).reason, 'root-policy-owner-not-observed');
+  const unrelatedMarker = fresh();
+  unrelatedMarker.items[1].status.inventory.entries = [
+    { id: 'flux-system_ace-platform-ownership-other__ConfigMap' },
+  ];
+  assert.equal(assess(unrelatedMarker).reason, 'stage-one-marker-not-exclusive');
   const w = fresh(); w.items[1].status.inventory.entries.push({ id: 'extra_ConfigMap' });
   assert.equal(assess(w).reason, 'stage-one-marker-not-exclusive');
 });
