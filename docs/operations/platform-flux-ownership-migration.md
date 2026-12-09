@@ -43,3 +43,7 @@ Stage 2 and real cluster results remain `BLOCKED` without operator access.
 **Runtime impact:** REQUIRES_OWNER_ROLLOUT (even though the stage-1 child adds only a marker).
 **Rollback:** revert this PR after confirming child inventory; if Flux root still has
 `prune:false`, the marker/child may require a UID-checked manual removal.
+
+## Source identity and evidence retention
+
+Record the exact Flux GitRepository revision and each policy/Binding UID before and after the ownership transfer. A matching YAML file without matching observed inventory and admission behaviour is not a successful migration.
