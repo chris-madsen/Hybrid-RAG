@@ -1,4 +1,4 @@
-# F05 Flux stage-one inventory preflight
+# F05 Flux policy ownership inventory preflight
 
 Before scheduling transfer of admission policies into the new prune-owned Flux
 child, observe the existing ownership with an explicit kubeconfig:
@@ -9,16 +9,19 @@ node scripts/platform-flux-inventory-preflight.mjs --kubeconfig "$HOME/.config/a
 
 This command is **read-only**. The optional `--snapshot FILE` mode works with
 sanitized `kubectl -n flux-system get kustomizations -o json` inventory fixtures.
-It checks root `prune:false`, child `prune:true`, current `observedGeneration`,
-non-overlapping inventory resource IDs, root ownership of a ValidatingAdmissionPolicy
-and Binding, and a single child-owned ConfigMap marker. It fails closed for
-stale/missing objects or unexpected inventory overlap.
+It checks root `prune:false`, child `prune:true`, current
+`observedGeneration`, matching applied revisions, non-overlapping inventory
+IDs, exact policy/binding families and the trusted artifact-reader NetworkPolicy.
+The existing candidate isolation family must belong to the child. Both legacy
+families may be root- or child-owned during transfer. The child inventory must
+contain only its marker and the expected complete families. Missing or split
+pairs, unknown admission policies, stale revisions and overlap fail closed.
 
-**PASS proves only clean phase one**, never actual phase-two transfer, verified
-admission, Kubernetes runtime readiness, or completed rollback. Before moving a
-VAP/Binding, separately inspect live UIDs and server-side field managers, prove
-the admission deny/allow cases in disposable k3s, and check no Harbor run is active.
-Do not merge or automatically apply a destructive migration on PASS alone.
+**PASS proves only the observed inventory partition**. The transfer state
+(`NOT_RUN`, `PARTIAL`, `INVENTORY_OBSERVED`) is reported separately from
+live admission and rollback proof. Inspect actual UIDs, specs and SSA field
+managers and prove positive/negative admission and isolated pruning before
+claiming rollout acceptance. Do not merge a migration on preflight alone.
 
 Offline regression: `node --test test/local-environment.flux-inventory.test.mjs`.
 Runtime impact: NO_RUNTIME_EFFECT.

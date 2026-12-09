@@ -18,7 +18,7 @@ on:
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
       - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
-      - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+      - infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
       - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
       - infra/k8s/harbor-sandbox/runner-values.yaml
       - infra/k8s/harbor-sandbox/buildkit-values.yaml
@@ -69,7 +69,7 @@ on:
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
       - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
-      - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+      - infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
       - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
       - infra/k8s/harbor-sandbox/runner-values.yaml
       - infra/k8s/harbor-sandbox/buildkit-values.yaml
@@ -198,7 +198,8 @@ jobs:
           node="$(k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get nodes -o jsonpath='{.items[0].metadata.name}')"
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" get --raw "/api/v1/nodes/$node/proxy/configz" | jq -e '.kubeletconfig.podPidsLimit == 256'
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
-          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml
+          k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" create -f infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml
           k3s kubectl --kubeconfig "$RUNNER_TEMP/harbor-admin.yaml" version
       - name: Preload the synthetic task image through containerd alone

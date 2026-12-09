@@ -1,0 +1,26 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ${PROBE_NAME}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        ace.local/flux-ownership-probe: "${PROBE_NAME}"
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["configmaps"]
+  validations:
+    - expression: object.metadata.name != 'forbidden-probe'
+      message: Isolated Flux ownership probe denied this ConfigMap.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ${PROBE_NAME}
+spec:
+  policyName: ${PROBE_NAME}
+  validationActions: [Deny]

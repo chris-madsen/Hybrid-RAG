@@ -1,0 +1,112 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ace-harbor-trusted-runner
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels:
+        ace-harbor-sandbox: trusted
+  validations:
+    - expression: >-
+        (
+          has(object.metadata.labels) &&
+          'ace-harbor-runner' in object.metadata.labels &&
+          object.metadata.labels['ace-harbor-runner'] == 'true' &&
+          object.spec.serviceAccountName == 'ace-harbor-controller' &&
+          object.spec.automountServiceAccountToken == true &&
+          object.spec.hostNetwork == true &&
+          object.spec.dnsPolicy == 'ClusterFirstWithHostNet' &&
+          (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+          (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+          object.spec.restartPolicy == 'Never' &&
+          size(object.spec.containers) == 1 &&
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+          object.spec.containers.all(c,
+            c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') &&
+            c.imagePullPolicy == 'IfNotPresent' &&
+            !c.image.endsWith('@sha256:0000000000000000000000000000000000000000000000000000000000000000') &&
+            has(c.securityContext) &&
+            (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+            c.securityContext.allowPrivilegeEscalation == false &&
+            c.securityContext.readOnlyRootFilesystem == true &&
+            has(c.securityContext.capabilities) &&
+            'ALL' in c.securityContext.capabilities.drop &&
+            has(c.resources) &&
+            has(c.resources.requests) &&
+            has(c.resources.limits) &&
+            'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+            'cpu' in c.resources.limits && 'memory' in c.resources.limits) &&
+          (!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) && !has(v.secret)))
+        ) || (
+          (object.metadata.name == 'artifact-reader' ||
+           object.metadata.name.matches('^artifact-reader-r[0-9]+$')) &&
+          has(object.metadata.labels) &&
+          'ace-harbor-artifact-reader' in object.metadata.labels &&
+          object.metadata.labels['ace-harbor-artifact-reader'] == 'true' &&
+          object.spec.serviceAccountName == 'ace-harbor-controller' &&
+          object.spec.automountServiceAccountToken == false &&
+          (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+          (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+          (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+          object.spec.dnsPolicy == 'ClusterFirst' &&
+          object.spec.restartPolicy == 'Never' &&
+          has(object.spec.securityContext) &&
+          object.spec.securityContext.runAsNonRoot == true &&
+          object.spec.securityContext.runAsUser == 10001 &&
+          object.spec.securityContext.runAsGroup == 10001 &&
+          object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+          size(object.spec.containers) == 1 &&
+          (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+          size(object.spec.volumes) == 1 &&
+          object.spec.volumes.all(v,
+            v.name == 'output' &&
+            has(v.persistentVolumeClaim) &&
+            has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly == true &&
+            v.persistentVolumeClaim.claimName.matches('^ace-harbor-output-[a-f0-9]{16}$')) &&
+          object.spec.containers.all(c,
+            c.name == 'reader' &&
+            c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') &&
+            c.imagePullPolicy == 'IfNotPresent' &&
+            (c.command == ['sleep', '120'] || c.command == ['sleep', '21600']) &&
+            (!has(c.env) || size(c.env) == 0) &&
+            (!has(c.envFrom) || size(c.envFrom) == 0) &&
+            has(c.securityContext) &&
+            c.securityContext.allowPrivilegeEscalation == false &&
+            c.securityContext.readOnlyRootFilesystem == true &&
+            has(c.securityContext.capabilities) &&
+            'ALL' in c.securityContext.capabilities.drop &&
+            has(c.resources) &&
+            has(c.resources.requests) &&
+            has(c.resources.limits) &&
+            'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+            'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
+            size(c.volumeMounts) == 1 &&
+            c.volumeMounts.all(m, m.name == 'output' && m.mountPath == '/output' && has(m.readOnly) && m.readOnly == true))
+        )
+      message: Only the pinned trusted Runner or its network-isolated read-only artifact reader is permitted.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ace-harbor-trusted-runner
+spec:
+  policyName: ace-harbor-trusted-runner
+  validationActions: [Deny]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ace-harbor-artifact-reader
+  namespace: ace-harbor-trusted
+spec:
+  podSelector:
+    matchLabels:
+      ace-harbor-artifact-reader: "true"
+  policyTypes: [Ingress, Egress]
