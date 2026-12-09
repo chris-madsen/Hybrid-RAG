@@ -1094,6 +1094,20 @@ async def exercise_native_gateway_guard():
             pass
         else:
             raise AssertionError("Gateway drift accepted: " + drift)
+    # The subprocess can fail with arbitrary native diagnostics. Only
+    # reviewed phase names may cross into the retained Harbor exception.
+    for stderr, phase in (
+        ("RuntimeError: Hermes native Gateway routing does not match the pin\n", "native-route"),
+        ("RuntimeError: private fixture diagnostic\n", "unclassified"),
+    ):
+        failure = types.SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+        with patch.object(module.subprocess, "run", return_value=failure):
+            try:
+                await runner._verify_native_gateway_profile(env)
+            except RuntimeError as error:
+                assert str(error) == "Hermes native Bifrost route verification failed: " + phase
+            else:
+                raise AssertionError("Native subprocess failure was accepted")
     routing_tmp.cleanup()
 asyncio.run(exercise_native_gateway_guard())
 
