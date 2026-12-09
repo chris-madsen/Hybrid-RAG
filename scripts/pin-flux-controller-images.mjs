@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Pins exact Flux 2.10.0 controller image references in flux install --export.
 // Fail closed for unknown tags, missing/duplicated images and altered digests.
-import { readFileSync, writeFileSync, lstatSync } from 'node:fs';
+import { constants, readFileSync, openSync, fstatSync, writeSync, ftruncateSync, fsyncSync, closeSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,10 +45,26 @@ export function pinFluxControllers(source, fixture = pins) {
 const entry = process.argv[1];
 if (entry && resolve(entry) === fileURLToPath(import.meta.url)) {
   const file = process.argv[2];
-  if (process.argv.length !== 3 || !file || lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile()) {
+  if (process.argv.length !== 3 || !file) {
     throw new Error('Usage: pin-flux-controller-images.mjs <regular-export-yaml>');
   }
-  const original = readFileSync(file, 'utf8');
-  writeFileSync(file, pinFluxControllers(original));
+  // Check and operate on the SAME fd; a path lstat followed by a later
+  // path read/write is a symlink-swap (TOCTOU) race.
+  const fd = openSync(file, constants.O_RDWR | constants.O_NOFOLLOW);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error('Regular Flux export required');
+    const original = readFileSync(fd, 'utf8');
+    const data = Buffer.from(pinFluxControllers(original), 'utf8');
+    let position = 0;
+    while (position < data.length) {
+      const n = writeSync(fd, data, position, data.length - position, position);
+      if (n <= 0) throw new Error('Flux export write incomplete');
+      position += n;
+    }
+    ftruncateSync(fd, data.length);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   process.stdout.write('PASS: all four approved Flux OCI index digests pinned\n');
 }
