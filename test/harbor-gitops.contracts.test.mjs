@@ -597,7 +597,7 @@ test('R14 diagnostic reader mounts only its retained output claim read-only', ()
   assert.ok(reader.includes('command: ["sleep", "120"]'));
   assert.ok(reader.includes('mountPath: /output'));
   assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
-  assert.doesNotMatch(reader, /^\\s+env(From)?:/mu);
+  assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
 });
 
 test('R12 artifact reader mounts only its retained output claim read-only', () => {
