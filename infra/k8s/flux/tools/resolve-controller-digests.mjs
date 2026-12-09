@@ -11,7 +11,8 @@ const format = /^ghcr\.io\/fluxcd\/(helm-controller|kustomize-controller|notific
 
 export function validateManifest(raw, contentDigest) {
   const calculated = 'sha256:' + createHash('sha256').update(raw).digest('hex');
-  if (contentDigest && contentDigest !== calculated) throw new Error('registry manifest digest does not match fetched bytes');
+  if (typeof contentDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(contentDigest)) throw new Error('registry manifest SHA-256 header is missing or malformed');
+  if (contentDigest !== calculated) throw new Error('registry manifest digest does not match fetched bytes');
   const data = JSON.parse(raw.toString('utf8'));
   if (!['application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json'].includes(data.mediaType)) {
     throw new Error('registry did not return a multiarchitecture manifest index');

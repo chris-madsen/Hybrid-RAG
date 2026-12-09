@@ -10,7 +10,10 @@ const raw = Buffer.from(JSON.stringify({ mediaType: 'application/vnd.oci.image.i
 test('registry SHA-256 rejects tampering or absent linux/amd64', () => {
   assert.equal(validateManifest(raw, sha(raw)).manifestDigest, sha(raw));
   assert.throws(() => validateManifest(raw, sha('wrong')), /does not match/u);
-  assert.throws(() => validateManifest(Buffer.from(JSON.stringify({ mediaType:'application/vnd.oci.image.index.v1+json', manifests: [] })), null), /empty/u);
+  assert.throws(() => validateManifest(raw, null), /header is missing/u);
+  assert.throws(() => validateManifest(raw, 'sha256:bad'), /header is missing/u);
+  const empty = Buffer.from(JSON.stringify({ mediaType:'application/vnd.oci.image.index.v1+json', manifests: [] }));
+  assert.throws(() => validateManifest(empty, sha(empty)), /empty/u);
 });
 test('four exact images resolve to verified OCI index digests', async () => {
   const runtime = { fluxVersion: '2.10.0', fluxControllerImages: [
