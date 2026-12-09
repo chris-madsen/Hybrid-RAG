@@ -749,5 +749,23 @@ test('R24 pins the observed native CBM session project', () => {
   const activeQueue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
   assert.equal(job.agents[0].kwargs.cbm_native.project_name, 'workspace-trpc');
   assert.equal(manifest.nativeCbm.projectName, 'workspace-trpc');
-  assert.ok(activeQueue.includes('trpc-image-smoke-20261209-r24-live-d1'));
+  assert.ok(!activeQueue.includes('trpc-image-smoke-20261209-r24-live-d1'));
+  assert.ok(activeQueue.includes('trpc-image-smoke-20261209-r25-live-d1'));
+});
+
+
+test('R25 pins the safe Runner digest and observed native CBM project', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r25-live-d1';
+  const manifest = JSON.parse(read(path + '/run-manifest.json'));
+  const job = JSON.parse(read(path + '/job.json'));
+  const reader = read(path + '/diagnostic-reader.yaml');
+  const activeQueue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
+  assert.ok(activeQueue.includes('trpc-image-smoke-20261209-r25-live-d1'));
+  assert.equal(manifest.sourceCommit, '0c0447fa14b11efaa0555c2c3b7dc586877664e2');
+  assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:ea6c3bcc9e11203b171ede4d8254f9f2841e0aa6dbbca3b7dcae38f2abdc108a');
+  assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8');
+  assert.equal(job.agents[0].kwargs.cbm_native.project_name, 'workspace-trpc');
+  assert.equal(manifest.taskArchiveSha256, '6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0');
+  assert.match(reader, /^  name: artifact-reader-r26$/mu);
+  assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
 });
