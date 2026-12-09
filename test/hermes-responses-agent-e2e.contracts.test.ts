@@ -957,6 +957,29 @@ with tempfile.TemporaryDirectory() as auth_directory:
     assert rows[0]["base_url"] == endpoint
     assert oauth.initial_auth == auth_path.read_bytes()
 
+    # A stale incomplete singleton may coexist with a valid upstream pool row.
+    # The route adapter must discard only the unusable singleton and keep the pool.
+    initial_store = {
+        "providers": {"openai-codex": {"auth_mode": "chatgpt", "tokens": {
+            "access_token": "", "refresh_token": "fixture-stale-refresh",
+        }}},
+        "credential_pool": {"openai-codex": [{
+            "id": "fixture-pool", "label": "fixture", "auth_type": "oauth",
+            "priority": 0, "source": "manual:device_code",
+            "access_token": "fixture-pool-access", "refresh_token": "fixture-pool-refresh",
+            "base_url": "https://chatgpt.com/backend-api/codex",
+        }]},
+    }
+    auth_path.write_text(json.dumps(initial_store), encoding="utf-8")
+    os.chmod(auth_path, 0o600)
+    oauth.initial_auth = auth_path.read_bytes()
+    module.HermesCodexOAuth._stage_gateway_credentials(auth_path, oauth, endpoint)
+    staged_store = json.loads(auth_path.read_text(encoding="utf-8"))
+    rows = staged_store["credential_pool"]["openai-codex"]
+    assert "openai-codex" not in staged_store.get("providers", {})
+    assert len(rows) == 1 and rows[0]["access_token"] == "fixture-pool-access"
+    assert rows[0]["base_url"] == endpoint
+
 # Execute the actual read-only route verification program with deterministic
 # native API boundary doubles. Credential resolution is read-only here; the
 # exact provider route and credentials are established by the live Harbor run.
