@@ -89,6 +89,49 @@ test('real Harbor PR matrix includes rootless BuildKit before merge when its inp
   assert.ok(workflow.includes('modes=\x27["helm","helm-rootless-builder"]\x27'));
 });
 
+test('real-k3s mode selector binds to exact Git commits and rejects invalid identities', () => {
+  const working = mkdtempSync(join(tmpdir(), 'ace-harbor-k3s-modes-'));
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: working, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const script = resolve(repositoryRoot, 'scripts/select-harbor-k3s-modes.mjs');
+  const select = (base, head) => spawnSync(process.execPath, [script, base, head],
+    { cwd: working, encoding: 'utf8' });
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'ci-fixture@example.invalid');
+    git('config', 'user.name', 'CI Fixture');
+    writeFileSync(join(working, 'notes.txt'), 'original\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD');
+
+    writeFileSync(join(working, 'notes.txt'), 'changed\n');
+    git('commit', '-qam', 'non-rootless');
+    const ordinary = git('rev-parse', 'HEAD');
+    const minimal = select(base, ordinary);
+    assert.equal(minimal.status, 0, minimal.stderr);
+    assert.deepEqual(JSON.parse(minimal.stdout), ['helm']);
+
+    mkdirSync(join(working, 'scripts'));
+    writeFileSync(join(working, 'scripts/build-local-images.sh'), 'echo test-only\n');
+    git('add', '.');
+    git('commit', '-qm', 'rootless image build changed');
+    const rootless = select(ordinary, git('rev-parse', 'HEAD'));
+    assert.equal(rootless.status, 0, rootless.stderr);
+    assert.deepEqual(JSON.parse(rootless.stdout), ['helm', 'helm-rootless-builder']);
+
+    const absent = select(base, base);
+    assert.notEqual(absent.status, 0);
+    assert.match(absent.stderr, /nonempty changed-path set/u);
+    assert.notEqual(select('bad-commit', ordinary).status, 0);
+  } finally {
+    rmSync(working, { recursive: true, force: true });
+  }
+});
+
 test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image changes', () => {
   const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
   const prTrigger = workflow.slice(workflow.indexOf('  pull_request:'), workflow.indexOf('  push:'));
