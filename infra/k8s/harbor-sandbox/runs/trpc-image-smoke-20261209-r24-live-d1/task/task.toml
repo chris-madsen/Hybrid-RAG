@@ -1,0 +1,21 @@
+schema_version = "1.4"
+artifacts = []
+[task]
+name = "chris-madsen/hybrid-rag-cbm__d1"
+version = "1.0.0"
+description = "Upstream CBM D1 API discovery on pinned tRPC"
+authors = []
+keywords = ["codebase-memory", "typescript", "D1"]
+[verifier]
+timeout_sec = 300.0
+collect = []
+[agent]
+timeout_sec = 900.0
+[environment]
+docker_image = "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8"
+network_mode = "public"
+cpus = 1
+memory_mb = 2048
+storage_mb = 1024
+build_timeout_sec = 300.0
+os = "linux"

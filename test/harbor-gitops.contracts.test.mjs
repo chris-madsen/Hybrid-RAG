@@ -693,3 +693,12 @@ test('R23 queues the fixed native CBM D1 smoke with retained diagnostic access',
   assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8');
   assert.equal(manifest.taskArchiveSha256, '6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0');
 });
+test('R24 pins the observed native CBM session project', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r24-live-d1';
+  const job = JSON.parse(read(path + '/job.json'));
+  const manifest = JSON.parse(read(path + '/task-manifest.json'));
+  const activeQueue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
+  assert.equal(job.agents[0].kwargs.cbm_native.project_name, 'workspace-trpc');
+  assert.equal(manifest.nativeCbm.projectName, 'workspace-trpc');
+  assert.ok(activeQueue.includes('trpc-image-smoke-20261209-r24-live-d1'));
+});
