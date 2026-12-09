@@ -22,8 +22,19 @@ export const feedbackPreflightRequiredChecks = (scope: FeedbackPreflightScope): 
 export const feedbackPreflightBlockedChecks = (
   scope: FeedbackPreflightScope,
   checks: Readonly<Record<string, { readonly status: FeedbackPreflightCheckStatus }>>,
-): readonly string[] => feedbackPreflightRequiredChecks(scope).filter((name) =>
-  checks[name]?.status !== 'ready');
+): readonly string[] => {
+  const blocked = feedbackPreflightRequiredChecks(scope).filter((name) =>
+    checks[name]?.status !== 'ready');
+  // A treatment declaration is optional, but once the operator supplies it,
+  // malformed or mismatched arm identities must fail the paired run preflight.
+  // An unchecked optional failure must never be downgraded to READY.
+  if (scope === 'paired-harbor-benchmark'
+    && checks.harborTreatmentDeclaration?.status !== 'not_required'
+    && checks.harborTreatmentDeclaration?.status !== 'ready') {
+    blocked.push('harborTreatmentDeclaration');
+  }
+  return blocked;
+};
 
 export type FeedbackVerifierReadinessStatus =
   | 'ready'
