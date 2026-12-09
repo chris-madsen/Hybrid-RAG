@@ -589,6 +589,8 @@ test('R14 diagnostic reader mounts only its retained output claim read-only', ()
   assert.ok(request.includes('artifact-reader.yaml'));
   assert.match(reader, /^kind: Pod$/mu);
   assert.match(reader, /^  name: artifact-reader$/mu);
+  assert.match(reader, /^  namespace: ace-harbor-trusted$/mu);
+  assert.ok(reader.includes('ace.local/benchmark-run: trpc-image-smoke-20261209-r14-live-d1'));
   assert.ok(reader.includes(manifest.runnerImage));
   assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
   assert.ok(reader.includes('automountServiceAccountToken: false'));
