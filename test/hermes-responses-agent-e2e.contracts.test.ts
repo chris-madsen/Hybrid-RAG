@@ -412,11 +412,15 @@ with tempfile.TemporaryDirectory() as activation_fixture:
         representative_symbol="initTRPC", workspace_root=remote_root, profile=str(profile),
         cache=str(cache), runtime=str(runtime), receipt=str(fixture / "receipt.json"), resume=False,
     )
+    storage_bindings = []
+    def verify_remote_storage(p, root, c, r, **kwargs):
+        storage_bindings.append((root, kwargs.get("remote_workspace")))
+        return Path(p), Path(c), Path(r)
     bootstrap = types.SimpleNamespace(
         READ_TOOLS=native_bootstrap.READ_TOOLS,
         canonical_workspace_root=native_bootstrap.canonical_workspace_root,
         verify_binary=lambda value: Path(value),
-        verify_native_storage=lambda p, root, c, r, **kwargs: (Path(p), Path(c), Path(r)),
+        verify_native_storage=verify_remote_storage,
         verify_profile=lambda value: Path(value),
         install_original=lambda *args: None,
         configure_native_profile=lambda *args, **kwargs: native_bootstrap.READ_TOOLS,
@@ -436,6 +440,7 @@ with tempfile.TemporaryDirectory() as activation_fixture:
             receipt = activation_module._activate(args)
     assert receipt["status"] == "READY"
     assert receipt["sourceCommit"] == commit
+    assert storage_bindings == [(Path(remote_root), True)]
 private_error = RuntimeError("private path detail")
 private_error.__cause__ = FileNotFoundError("private path detail")
 failure = activation_module._failure_diagnostic("repository_index", private_error)
