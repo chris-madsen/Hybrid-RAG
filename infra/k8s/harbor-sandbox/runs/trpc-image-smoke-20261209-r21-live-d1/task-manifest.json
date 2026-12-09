@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-native-cbm-live-smoke",
+  "taskId": "D1",
+  "source": {
+    "repository": "https://github.com/trpc/trpc.git",
+    "revision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "tree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
+  },
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:3086d030f832156f8280002209277453df75abcd32cf7a03a6b09a2053d81e85",
+  "taskArchiveSha256": "41d0c5401a155eb294d90efb3979ac85d73861f003c7b2c540618d5955bf0c5e",
+  "nativeCbm": {
+    "version": "0.12.1",
+    "binarySha256": "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705",
+    "projectName": "trpc-05ad118",
+    "workspaceRoot": "/workspace/trpc",
+    "sourceCommit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "representativeSymbol": "initTRPC"
+  },
+  "questionManifestSha256": "3699481ece540129b4456afb5e2172ce6af14a0c57e6fc355dc1b9b496054258",
+  "oracleSha256": "b6d46b08ee9a9e9c954234b210171373778c3d5d13c919e3975eb21e9cec9369",
+  "preregistrationSha256": "3170785731e626526d634dfbeb4960e0dc3ad8bc1d66d3195ceffd24f9c3f28d"
+}
