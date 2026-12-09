@@ -540,6 +540,10 @@ export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact,
   }
   const fluxIdentity = buildFluxControllerIdentity(runtimeVersions,
     readJson('infra/k8s/flux/controller-image-pins.json'), target.platform);
+  const sourceController = fileAtWorkspace('infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml').toString('utf8');
+  if (uniqueYamlScalar(sourceController, 'image') !== fluxIdentity.fluxControllerImages.find((reference) => fluxControllerIndex.exec(reference)?.[1] === 'source-controller')) {
+    throw new Error('source-controller overlay does not match the reviewed Flux image pin');
+  }
   if (!Array.isArray(selectedImages) || selectedImages.some((image) => !['ace', 'bifrost'].includes(image))
     || new Set(selectedImages).size !== selectedImages.length) throw new TypeError('selected image list is invalid');
   const bundle = {
