@@ -25,6 +25,7 @@ export const verifyReleaseAggregateArtifactBytes = async (kind, document, reposi
   }
   const root = await realpath(repositoryRoot);
   const seenPaths = new Set();
+  const seenFileIdentities = new Set();
   let checkedCount = 0;
   const verify = async (entry, field) => {
     const artifact = object(entry);
@@ -50,6 +51,11 @@ export const verifyReleaseAggregateArtifactBytes = async (kind, document, reposi
       if (!stat.isFile() || !inside(resolved)) {
         throw new Error('BLOCKED: retained evidence is not a regular in-workspace file: ' + field);
       }
+      const identity = stat.dev + ':' + stat.ino;
+      if (seenFileIdentities.has(identity)) {
+        throw new Error('BLOCKED: repeated retained artifact inode: ' + field);
+      }
+      seenFileIdentities.add(identity);
       const hash = createHash('sha256');
       for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
       if (hash.digest('hex') !== artifact.sha256) {

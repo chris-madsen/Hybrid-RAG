@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync, symlinkSync, linkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -629,6 +629,10 @@ test('release external evidence rejects path traversal, symlinks and reused proo
       wrap([{ ...entry, path: '/etc/passwd' }]), repositoryRoot), /invalid retained artifact reference/u);
     await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
       wrap([entry, entry]), repositoryRoot), /repeated retained artifact path/u);
+    const alias = 'proof/alternate-hardlink.json';
+    linkSync(join(repositoryRoot, relativePath), join(repositoryRoot, alias));
+    await assert.rejects(verifyReleaseAggregateArtifactBytes('k3s-worktree',
+      wrap([entry, { ...entry, path: alias }]), repositoryRoot), /repeated retained artifact inode/u);
     const outside = join(repositoryRoot, 'external.bin');
     writeFileSync(outside, bytes);
     symlinkSync(outside, join(repositoryRoot, 'proof', 'link.json'));
