@@ -933,9 +933,33 @@ async def exercise_pinned_install():
             raise AssertionError("resume accepted a mismatched pinned runtime")
 asyncio.run(exercise_pinned_install())
 
+# The isolated Hermes profile must use the native credential-pool route so its
+# effective Responses endpoint can come from the pinned model config without a
+# provider-specific endpoint environment override.
+with tempfile.TemporaryDirectory() as auth_directory:
+    auth_path = Path(auth_directory) / "auth.json"
+    initial_store = {
+        "active_provider": "openai-codex",
+        "providers": {"openai-codex": {"auth_mode": "chatgpt", "tokens": {
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+        }}},
+    }
+    auth_path.write_text(json.dumps(initial_store), encoding="utf-8")
+    os.chmod(auth_path, 0o600)
+    oauth = types.SimpleNamespace(initial_auth=auth_path.read_bytes())
+    module.HermesCodexOAuth._stage_gateway_credentials(auth_path, oauth, endpoint)
+    staged_store = json.loads(auth_path.read_text(encoding="utf-8"))
+    rows = staged_store["credential_pool"]["openai-codex"]
+    assert "openai-codex" not in staged_store.get("providers", {})
+    assert len(rows) == 1 and rows[0]["auth_type"] == "oauth"
+    assert rows[0]["access_token"] == "fixture-access"
+    assert rows[0]["refresh_token"] == "fixture-refresh"
+    assert rows[0]["base_url"] == endpoint
+    assert oauth.initial_auth == auth_path.read_bytes()
+
 # Execute the actual read-only route verification program with deterministic
-# native API boundary doubles. The pinned upstream functions are inspected
-# separately; this is not a real provider or credential-resolution test.
+# native API boundary doubles. Credential resolution is read-only here; the
+# exact provider route and credentials are established by the live Harbor run.
 async def exercise_native_gateway_guard():
     import os
     import copy
@@ -965,6 +989,12 @@ async def exercise_native_gateway_guard():
         "sourceCommit": "a" * 40, "sourceTree": "b" * 40,
         "taskPodUid": "01234567-89ab-cdef-0123-456789abcdef",
     }), encoding="utf-8")
+    (hermes_home / "auth.json").write_text(json.dumps({"credential_pool": {
+        "openai-codex": [{"id": "fixture", "label": "fixture", "auth_type": "oauth",
+            "priority": 0, "source": "manual:device_code", "access_token": "fixture-access",
+            "refresh_token": "fixture-refresh", "base_url": endpoint}],
+    }}), encoding="utf-8")
+    os.chmod(hermes_home / "auth.json", 0o600)
     native_route = endpoint
     vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
     def stub(name, **values):
@@ -980,8 +1010,11 @@ async def exercise_native_gateway_guard():
         "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route,
                                        _resolve_task_provider_model=lambda task: vision_route),
         "hermes_cli": hermes_package,
-        "hermes_cli.auth_codex": stub("hermes_cli.auth_codex", _codex_base_url=lambda: native_route,
-                                      _codex_pool_route_base_url=lambda base: native_route),
+        "hermes_cli.auth_codex": stub("hermes_cli.auth_codex",
+            _codex_pool_route_base_url=lambda base: native_route,
+            resolve_codex_runtime_credentials=lambda **kwargs: {
+                "provider": "openai-codex", "base_url": native_route, "api_key": "fixture",
+            }),
         "hermes_cli.config": stub("hermes_cli.config", load_config_readonly=lambda: effective,
                                   load_env=lambda: profile_env),
         "hermes_cli.fallback_config": stub("hermes_cli.fallback_config", get_fallback_chain=lambda cfg: cfg.get("fallback_providers", [])),
@@ -1151,6 +1184,11 @@ async def exercise_run(failure, arm=None, resume=False):
         events.append("workspace-routing")
         if failure == "workspace-routing": raise RuntimeError("routing binding failed")
     runner._stage_workspace_routing = stage_routing
+    def stage_gateway_credentials(path, oauth, endpoint):
+        assert str(path) == "/run/ace/hermes/auth.json"
+        assert endpoint == globals()["endpoint"]
+        events.append("gateway-credentials")
+    runner._stage_gateway_credentials = stage_gateway_credentials
     runner._cleanup_workspace_routing = lambda: events.append("routing-cleanup")
     async def verify(env):
         events.append("route")
@@ -1196,7 +1234,7 @@ async def exercise_run(failure, arm=None, resume=False):
         if failure == "workspace-routing":
             expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
         else:
-            expected.append("route")
+            expected.extend(["gateway-credentials", "route"])
             if failure == "route":
                 expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
             else:

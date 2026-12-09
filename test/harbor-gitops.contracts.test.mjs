@@ -136,6 +136,8 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
   assert.ok(flux.includes('path: ./infra/k8s/harbor-sandbox'));
   assert.match(flux, /prune: true/u);
   const harborKustomization = flux.slice(flux.indexOf('name: ace-harbor-benchmark-runs'));
+  assert.match(harborKustomization, /\n  wait: false\n/u,
+    'a failed one-off Harbor run must not block Flux from applying the next reviewed queue entry');
   assert.ok(harborKustomization.includes('name: ace-local-infrastructure'));
   assert.ok(!harborKustomization.includes('name: ace-local-secrets'));
   assert.ok(!harborKustomization.includes('targetNamespace:'),
