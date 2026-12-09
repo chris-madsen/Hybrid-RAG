@@ -5,6 +5,7 @@ on:
       - .github/workflows/ace-harbor-kubernetes.yml
       - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
       - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/harbor-sandbox-overlays/**
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
       - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
@@ -40,6 +41,7 @@ on:
       - .github/workflows/ace-harbor-kubernetes.yml
       - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
       - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/harbor-sandbox-overlays/**
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
       - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml

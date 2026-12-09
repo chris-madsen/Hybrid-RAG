@@ -133,7 +133,9 @@ test('disposable k3s acceptance checks cross-actor admission without creating Po
 test('Flux watches a Git-backed run queue with at most one explicitly pinned request', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
   assert.ok(flux.includes('name: ace-harbor-benchmark-runs'));
-  assert.ok(flux.includes('path: ./infra/k8s/harbor-sandbox'));
+  assert.ok(flux.includes('path: ./infra/k8s/flux/harbor-sandbox-overlays/prerequisites'));
+  assert.ok(flux.includes('path: ./infra/k8s/flux/harbor-sandbox-overlays/queue'));
+  assert.ok(flux.includes('name: ace-harbor-run-queue'));
   assert.match(flux, /prune: true/u);
   const harborKustomization = flux.slice(flux.indexOf('name: ace-harbor-benchmark-runs'));
   assert.match(harborKustomization, /\n  wait: false\n/u,

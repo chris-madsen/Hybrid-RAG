@@ -46,12 +46,46 @@ spec:
   interval: 1m
   retryInterval: 30s
   timeout: 4h
-  path: ./infra/k8s/harbor-sandbox
-  prune: true
-  # A failed run is evidence, not Flux health; keep the reviewed queue moving.
-  wait: false
+  path: ./infra/k8s/flux/harbor-sandbox-overlays/prerequisites
+  # Temporarily retain previously managed Job/reader objects during handoff.
+  # Restore prune after the old inventory is clear and the new owner is verified.
+  prune: false
+  # Both trusted and per-run candidate ExternalSecrets must be current.
+  # This overlay excludes all workload objects, so a failed run cannot block it.
+  wait: true
+  healthCheckExprs:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      current: >-
+        has(status.conditions) && has(status.syncedResourceVersion) &&
+        status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+        status.syncedResourceVersion.startsWith(string(metadata.generation) + '-')
   dependsOn:
     - name: ace-local-infrastructure
+  sourceRef:
+    kind: GitRepository
+    name: hybrid-rag
+  postBuild:
+    substituteFrom:
+      - kind: ConfigMap
+        name: ace-local-target
+
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ace-harbor-run-queue
+  namespace: flux-system
+spec:
+  interval: 1m
+  retryInterval: 30s
+  timeout: 4h
+  path: ./infra/k8s/flux/harbor-sandbox-overlays/queue
+  prune: true
+  # A failed run is evidence, not Flux health; the next reviewed run must progress.
+  wait: false
+  dependsOn:
+    - name: ace-harbor-benchmark-runs
   sourceRef:
     kind: GitRepository
     name: hybrid-rag
