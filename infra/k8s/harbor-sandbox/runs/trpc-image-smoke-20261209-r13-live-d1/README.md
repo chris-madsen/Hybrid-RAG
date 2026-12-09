@@ -9,3 +9,5 @@ This is one provisional D1 ACE arm through Hermes, native CBM, and Bifröst. It 
 - Task namespace: ace-harbor-cbm-d1-r13-20261209
 - Output PVC: ace-harbor-output-8410ea1e74e45379
 - Provider route: Bifröst only
+
+A short-lived, read-only artifact-reader Pod is included for collecting redacted run diagnostics from the retained output PVC. It has no environment variables, no writable mount, and no service-account token.
