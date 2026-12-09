@@ -7,7 +7,7 @@ metadata:
     ace.local/benchmark-run: trpc-image-smoke-20261209-r11-live-d1
   annotations:
     ace.local/source-commit: b529f30699b77a6a756ce108744abf958a7f3f78
-    ace.local/task-manifest-sha256: 13686c1273cfa77a549a4ab76f0fa7a8a7ba7ca11c3e5a730e9cccb497ad4f51
+    ace.local/task-manifest-sha256: 9afc4b5c5bc0e753c824d589b76ea3d5276c689896c8c7fec2310ae20bf5b074
 spec:
   interval: 1m
   releaseName: ace-harbor-run-harbor-d1-cbm-live-smoke-r11-20261209

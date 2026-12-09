@@ -10,3 +10,7 @@ Keep OAuth and OpenBao tokens in the trusted Runner boundary. Registry pull cred
 The GitOps queue tracks pending or running requests, not an archive of completed Jobs. After a run completes and its required evidence is retained, remove its run path from `runs/kustomization.yaml` in an ordinary PR. Flux then prunes the HelmRelease and Job. The run template sets `persistence.output.retain: true`; the live output claim also has `helm.sh/resource-policy: keep`, so retiring the release preserves the bound PVC and its files. Keep each later request under unique release, Job, namespace, and output-claim names.
 
 Do not leave a completed release in the active queue when shared Runner values change. Kubernetes rejects updates to a completed Job's pod template; retire the prior release before promoting shared Runner configuration.
+
+## D1 live-smoke verifier (future runs)
+
+For **new** D1 native-CBM smoke requests, copy [d1-verifier.sh](d1-verifier.sh) exactly into the task's `tests/test.sh` **before** creating `task.tar`, the input ConfigMap or SHA-256 manifests. The verifier binds the reward to a nonempty answer, the exact clean tRPC Git checkout (top-level, HEAD, tree and worktree), and the fixed D1 answer criteria. The GitOps contract rejects a different verifier for any new queued D1 smoke. Do not edit historical R9–R11 archives or already-created Kubernetes Jobs. Live provider/native-CBM evidence still requires separate inspection.

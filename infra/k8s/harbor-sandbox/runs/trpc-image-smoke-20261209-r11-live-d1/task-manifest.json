@@ -9,7 +9,7 @@
     "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
   },
   "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:a67e24b45cebf318d4b13d8fb6bffadb7727e40143034f45baa2a2ee30ed6ac4",
-  "taskArchiveSha256": "0ae0952a4dce3189ab0570848e384879f83061c0b9271746afcd883863e8725e",
+  "taskArchiveSha256": "309297151978730d1d46e4b481b6e30b5a85272b0568da457dfccef8ab81b1ea",
   "nativeCbm": {
     "version": "0.12.1",
     "binarySha256": "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705",

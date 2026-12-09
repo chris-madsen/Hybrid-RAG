@@ -206,6 +206,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(manifest, /"taskArchiveSha256":\s*"[a-f0-9]{64}"/u);
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
     const task = read(`${path}/task/task.toml`);
+    assert.match(task, /^name = "[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+"$/mu, "Harbor task package names must be namespaced");
     assert.match(task, /^network_mode = "public"$/mu);
     assert.match(task, /^cpus = 1$/mu, "the Harbor task must request bounded CPU");
     assert.match(task, /^memory_mb = 2048$/mu, "the Harbor task must request bounded memory");
@@ -215,8 +216,10 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     if (runManifest.purpose === 'harbor-native-cbm-live-smoke') {
       assert.ok(verifier.includes('Path("/logs/verifier/reward.txt").write_text'));
       assert.ok(verifier.includes('initTRPC'));
-      assert.ok(verifier.includes('python3 - "$answer" "$status" <<\'PY\''), 'D1 verifier must send the Git status to reward logic');
-      assert.ok(verifier.includes('sys.argv[2] == "0" and all('), 'D1 reward must require a valid pinned source');
+      if (runManifest.questionId === 'D1' && runManifest.runId !== 'trpc-image-smoke-20261209-r11-live-d1') {
+        assert.equal(verifier, read('infra/k8s/harbor-sandbox/runs/d1-verifier.sh'),
+          'new queued D1 smokes must copy the exact source-bound verifier before hashing the archive');
+      }
     } else {
       assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
       assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
@@ -455,31 +458,37 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
 });
 
 
-test('D1 Harbor verifier rejects a wrong HEAD or tree despite a complete answer', () => {
-  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r11-live-d1';
-  const original = read(path + '/task/tests/test.sh');
+test('future D1 verifier refuses incorrect source, dirty checkout and missing answer', () => {
+  const script = read('infra/k8s/harbor-sandbox/runs/d1-verifier.sh');
   const root = mkdtempSync(join(tmpdir(), 'ace-harbor-d1-oracle-'));
   try {
-    mkdirSync(join(root, 'bin'));
-    const answerPath = join(root, 'answer.md');
-    const rewardPath = join(root, 'logs', 'verifier', 'reward.txt');
-    const verifier = original
-      .replace('answer=/tmp/ace-d1-answer.md', 'answer=' + answerPath)
-      .replace('root=/workspace/trpc', 'root=' + join(root, 'checkout'))
-      .replace('Path("/logs/verifier")', 'Path("' + join(root, 'logs', 'verifier') + '")')
-      .replace('Path("/logs/verifier/reward.txt")', 'Path("' + rewardPath + '")');
-    assert.notEqual(verifier, original);
-    const fakeGit = join(root, 'bin', 'git');
+    const bin = join(root, 'bin');
+    const checkout = join(root, 'checkout');
+    const answer = join(root, 'answer.md');
+    const reward = join(root, 'logs', 'verifier', 'reward.txt');
+    mkdirSync(bin);
+    mkdirSync(checkout);
+    const verifier = script
+      .replace('answer=/tmp/ace-d1-answer.md', 'answer=' + answer)
+      .replace('root=/workspace/trpc', 'root=' + checkout)
+      .replaceAll('/logs/verifier', join(root, 'logs', 'verifier'));
+    assert.notEqual(verifier, script);
+    const fakeGit = join(bin, 'git');
     writeFileSync(fakeGit, [
       '#!/bin/sh',
-      'case "$*" in',
-      '  *"HEAD^{tree}"*) printf "%s\\n" "$FAKE_TREE" ;;',
-      '  *) printf "%s\\n" "$FAKE_HEAD" ;;',
-      'esac',
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      '    --show-toplevel) printf "%s\\n" "$FAKE_TOP"; exit 0 ;;',
+      '    HEAD) printf "%s\\n" "$FAKE_HEAD"; exit 0 ;;',
+      '    HEAD^{tree}) printf "%s\\n" "$FAKE_TREE"; exit 0 ;;',
+      '    --porcelain=v1) printf "%s" "$FAKE_DIRTY"; exit 0 ;;',
+      '  esac',
+      'done',
+      'exit 2',
       '',
     ].join('\n'));
     chmodSync(fakeGit, 0o755);
-    writeFileSync(answerPath, [
+    const fullAnswer = [
       'initTRPC const builder',
       'packages/server/src/unstable-core-do-not-import/initTRPC.ts',
       'TRPCError class',
@@ -487,25 +496,33 @@ test('D1 Harbor verifier rejects a wrong HEAD or tree despite a complete answer'
       'callProcedure function',
       'packages/server/src/unstable-core-do-not-import/router.ts',
       '',
-    ].join('\n'));
+    ].join('\n');
     const goodHead = '05ad118fd697c28a596690cb6b071b6d5cb6dbd5';
     const goodTree = 'ad7627ec2208b0d37965e53c6fba996fe520ef2c';
-    const reward = (head, tree) => {
-      const run = spawnSync('bash', ['-c', verifier], {
+    const run = (options = {}) => {
+      if (options.answer !== false) writeFileSync(answer, fullAnswer);
+      else rmSync(answer, { force: true });
+      const result = spawnSync('bash', ['-c', verifier], {
         encoding: 'utf8',
         env: {
           ...process.env,
-          PATH: join(root, 'bin') + ':' + process.env.PATH,
-          FAKE_HEAD: head,
-          FAKE_TREE: tree,
+          PATH: bin + ':' + process.env.PATH,
+          FAKE_TOP: options.top ?? checkout,
+          FAKE_HEAD: options.head ?? goodHead,
+          FAKE_TREE: options.tree ?? goodTree,
+          FAKE_DIRTY: options.dirty ?? '',
         },
       });
-      assert.equal(run.status, 0, run.stderr);
-      return readFileSync(rewardPath, 'utf8').trim();
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(reward, 'utf8').trim();
     };
-    assert.equal(reward(goodHead, goodTree), '1');
-    assert.equal(reward('0'.repeat(40), goodTree), '0');
-    assert.equal(reward(goodHead, '0'.repeat(40)), '0');
+    assert.equal(run(), '1', 'correct answer on clean pinned checkout should pass');
+    assert.equal(run({ head: '0'.repeat(40) }), '0', 'wrong HEAD must fail');
+    assert.equal(run({ tree: '0'.repeat(40) }), '0', 'wrong tree must fail');
+    assert.equal(run({ top: '/wrong/workspace' }), '0', 'wrong repository root must fail');
+    assert.equal(run({ dirty: ' M changed.ts' }), '0', 'modified tracked files must fail');
+    assert.equal(run({ dirty: '?? extra.ts' }), '0', 'untracked files must fail');
+    assert.equal(run({ answer: false }), '0', 'missing answer must fail');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
