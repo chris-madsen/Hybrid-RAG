@@ -329,7 +329,7 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
 
 
 test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
-  const migration = 'infra/k8s/ace-local/migrations/falkordb-auth';
+  const migration = 'infra/k8s/flux/migrations/falkordb-auth';
   const original = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'kustomization.yaml'), 'utf8');
   const external = readFileSync(join(repositoryRoot, migration, 'external-secret.yaml'), 'utf8');
   const overlay = readFileSync(join(repositoryRoot, migration, 'falkordb-values.auth.yaml'), 'utf8');
