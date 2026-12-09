@@ -655,4 +655,6 @@ test('stale automated deployment promotions are retired without bypassing protec
   assert.ok(guarded.includes('if [[ "$observed_head" == "$PROMOTION_HEAD" ]]; then'));
   assert.ok(guarded.includes('exit 1'), 'stale promotion must fail even after successfully closing its PR');
   assert.ok(!guarded.includes('gh pr merge'), 'stale branch must not merge or rebase');
+  assert.equal((step.match(/gh pr close "\\$PR_URL"/gu) ?? []).length, 1, 'only a single head-pinned stale promotion can be closed');
+  assert.ok(!guarded.includes('--delete-branch'), 'keep the immutable rejected branch available for audit');
 });
