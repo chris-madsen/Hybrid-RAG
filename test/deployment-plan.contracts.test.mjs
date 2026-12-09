@@ -7,6 +7,24 @@ const runPlan = (...args) => spawnSync(process.execPath, ['scripts/deployment-pl
   encoding: 'utf8',
 });
 
+test('PR CI runs Flux rendering for all local and Harbor manifest inputs', () => {
+  const workflow = readFileSync('.github/workflows/ace-contracts.yml', 'utf8');
+  const caseBranch = workflow.match(
+    /^\s{14}(infra\/k8s\/ace-local\/\*\|infra\/k8s\/harbor-sandbox\/\*\|infra\/k8s\/app-template\.oci-ref\|test\/flux-manifests\.sh\|test\/flux-obsolete-source-cleanup\.sh\))\n\s+#[^\n]*\n\s+#[^\n]*\n\s+node=true; local_environment=true ;;/mu,
+  );
+  assert.ok(caseBranch, 'Flux-rendered manifests must opt into the actual local_environment CI lane');
+  for (const fragment of [
+    'infra/k8s/ace-local/*',
+    'infra/k8s/harbor-sandbox/*',
+    'infra/k8s/app-template.oci-ref',
+    'test/flux-manifests.sh',
+    'test/flux-obsolete-source-cleanup.sh',
+  ]) assert.ok(caseBranch[1].includes(fragment), fragment);
+  assert.ok(workflow.includes("if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule'"),
+    'the selected lane must execute Flux chart and Kubernetes manifest rendering');
+  assert.ok(workflow.includes('nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh'));
+});
+
 test('documentation-only changes select no application images', () => {
   const result = runPlan('select-images', '--changed-paths-json', JSON.stringify([
     'README.md',
