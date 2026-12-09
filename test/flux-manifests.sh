@@ -110,13 +110,15 @@ jq -e '
 platform_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/platform/local-k3s")"
 grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
 grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
-! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
-! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicy$' <<<"$platform_manifest")" -eq 1 ]]
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' <<<"$platform_manifest")" -eq 1 ]]
+! grep -Fq 'name: ace-harbor-candidate-isolation' <<<"$cluster_manifest"
+! grep -Fq 'name: ace-harbor-candidate-pods' <<<"$platform_manifest"
 
 # Candidate network/token/OCI safety applies to ALL creators, including admin;
 # controller-specific run-label checks remain in the original VAP.
-candidate_policy_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$cluster_manifest")"
-candidate_binding_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$cluster_manifest")"
+candidate_policy_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
+candidate_binding_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
 jq -e '
   .spec.failurePolicy == "Fail" and
   .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and

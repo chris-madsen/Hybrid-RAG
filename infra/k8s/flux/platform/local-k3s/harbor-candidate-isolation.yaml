@@ -1,0 +1,49 @@
+# Cross-actor baseline: the existing controller-specific policy retains its
+# Harbor ownership rules. This policy also constrains pods created by other
+# principals with create rights, including the read-only CI collision sentinel.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ace-harbor-candidate-isolation
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+    namespaceSelector:
+      matchLabels:
+        ace-harbor-sandbox: candidate
+  validations:
+    - expression: >-
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        has(object.spec.automountServiceAccountToken) &&
+        !object.spec.automountServiceAccountToken &&
+        object.spec.serviceAccountName == 'ace-harbor-task'
+      message: Candidate Pods from every actor must disable host namespaces and service-account token mounts.
+    - expression: >-
+        size(object.spec.containers) == 1 &&
+        (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) &&
+        (!has(object.spec.volumes) || size(object.spec.volumes) == 0) &&
+        object.spec.containers.all(c,
+          c.image.matches('^.+@sha256:[a-f0-9]{64}$') &&
+          (c.imagePullPolicy == 'Never' || c.imagePullPolicy == 'IfNotPresent') &&
+          (!has(c.securityContext) ||
+            ((!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+              (!has(c.securityContext.capabilities) ||
+                !has(c.securityContext.capabilities.add) ||
+                size(c.securityContext.capabilities.add) == 0))))
+      message: Candidate Pods from every actor require a single digest-pinned nonprivileged container with no init, ephemeral containers or volumes.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ace-harbor-candidate-isolation
+spec:
+  policyName: ace-harbor-candidate-isolation
+  validationActions: [Deny]
