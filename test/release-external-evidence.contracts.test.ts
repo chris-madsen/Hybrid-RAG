@@ -91,9 +91,18 @@ const aggregate = (
   evidence,
   sourceCommit: commit,
   currentCommit: commit,
+  ...(evidence === 'operations-backup-restore' ? {
+    rawRun: { path: 'artifacts/operations/raw-run.json', sha256: digest },
+    environment: {
+      aceVersion: 'ace/test', qdrantVersion: 'qdrant/test', graphitiVersion: 'graphiti/test',
+      falkorDbVersion: 'falkordb/test', deployment: 'local-k3s-test',
+    },
+  } : {}),
   checks: Array.from({ length: count }, (_, index) => ({
     id: `${prefix}-${String(index + 1).padStart(2, '0')}`,
     verdict: 'PASS',
+    command: 'npm run acceptance:operations -- ' + prefix + '-' + String(index + 1).padStart(2, '0'),
+    observed: ['Retained restoration data verified for ' + prefix + '-' + String(index + 1).padStart(2, '0')],
     artifacts: [{ path: `artifacts/${prefix.toLowerCase()}/${index}.json`, sha256: digest, kind: 'fixture' }],
   })),
   verdict: { evidence, sourceCommit: commit, allPassed: true, failures: [] },
@@ -227,4 +236,33 @@ test('Graphiti crash recovery requires the exact ack-gap SIGKILL, durable pendin
     traces: { ...graphitiCrashRecovery.traces, recoverySha256: 'unknown' },
   }, commit);
   assert.equal(noTrace._tag, 'Err');
+});
+
+
+test('backup restore aggregate cannot turn job completion into verified restoration', () => {
+  const valid = aggregate('operations-backup-restore', 'OPS', 6);
+  const variants = [
+    { ...valid, rawRun: undefined },
+    { ...valid, rawRun: { path: '../outside.json', sha256: digest } },
+    { ...valid, checks: valid.checks.map((check, i) => i === 0 ? { ...check, observed: [] } : check) },
+    { ...valid, checks: valid.checks.map((check, i) => i === 0 ? { ...check, command: undefined } : check) },
+    { ...valid, checks: valid.checks.map((check, i) => i === 0
+      ? { ...check, artifacts: [{ path: 'artifacts/ops/01.json', kind: 'fixture' }] } : check) },
+    { ...valid, checks: valid.checks.map((check, i) => i === 0
+      ? { ...check, id: 'OPS-07' } : check) },
+  ];
+  for (const [index, document] of variants.entries()) {
+    const value = validateReleaseExternalEvidenceDocument('backup-restore', document, commit);
+    assert.equal(value._tag, 'Err', 'forged restore proof ' + index + ' must not be accepted');
+  }
+});
+
+test('k3s aggregate rejects missing artifact checksum and out-of-range check IDs', () => {
+  const valid = aggregate('real-k3s-live-worktree', 'K3S', 10);
+  const forged = { ...valid, checks: valid.checks.map((check, i) =>
+    i === 0 ? { ...check, artifacts: [{ path: 'artifacts/k3s/file', sha256: 'not-a-digest', kind: 'fixture' }] } : check) };
+  assert.equal(validateReleaseExternalEvidenceDocument('k3s-worktree', forged, commit)._tag, 'Err');
+  const missing = { ...valid, checks: valid.checks.map((check, i) =>
+    i === 9 ? { ...check, id: 'K3S-11' } : check) };
+  assert.equal(validateReleaseExternalEvidenceDocument('k3s-worktree', missing, commit)._tag, 'Err');
 });
