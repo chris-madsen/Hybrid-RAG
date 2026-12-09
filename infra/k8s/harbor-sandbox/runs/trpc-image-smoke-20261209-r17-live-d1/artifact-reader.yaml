@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: r17-artifact-reader
+  name: artifact-reader
   namespace: ace-harbor-trusted
   labels:
     ace-harbor-artifact-reader: "true"
@@ -25,7 +25,7 @@ spec:
     - name: reader
       image: ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:6a5269d01f7a99e3458b90987f311e436c79a0394381b6d936855ce5449bd303
       imagePullPolicy: IfNotPresent
-      command: ["sleep", "180"]
+      command: ["sleep", "120"]
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
