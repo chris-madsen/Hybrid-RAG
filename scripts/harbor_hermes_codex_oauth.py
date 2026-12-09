@@ -370,10 +370,13 @@ class HermesCodexOAuth(Hermes):
             raise RuntimeError("Hermes credential pool is malformed")
         entries = pool.get("openai-codex")
         entries = entries if isinstance(entries, list) else []
-        if isinstance(tokens, dict):
-            access_token, refresh_token = tokens.get("access_token"), tokens.get("refresh_token")
-            if not all(isinstance(value, str) and value.strip() for value in (access_token, refresh_token)):
-                raise RuntimeError("Hermes subscription OAuth credentials are malformed")
+        valid_singleton = (
+            isinstance(tokens, dict)
+            and all(isinstance(tokens.get(key), str) and tokens[key].strip()
+                    for key in ("access_token", "refresh_token"))
+        )
+        if valid_singleton:
+            access_token, refresh_token = tokens["access_token"], tokens["refresh_token"]
             match = next(
                 (entry for entry in entries
                  if isinstance(entry, dict) and entry.get("access_token") == access_token),
