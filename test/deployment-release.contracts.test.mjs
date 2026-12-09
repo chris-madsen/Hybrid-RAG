@@ -36,6 +36,8 @@ import {
   DeploymentInspectionBlocked,
   validateDeploymentReleaseState,
 } from '../infra/deployment/deployment-release.mjs';
+import { buildGitReleaseVisibility, parseHarborRunQueue, readGitReleaseVisibility }
+  from '../infra/deployment/releases/release-visibility.mjs';
 
 const sha = (character) => character.repeat(40);
 const digest = (character) => `sha256:${character.repeat(64)}`;
@@ -473,4 +475,103 @@ test('E2E publication rejects an advanced main even if release state is unchange
   assert.doesNotThrow(() => assertDeploymentEvidenceBase(sha('a'), sha('a')));
   assert.throws(() => assertDeploymentEvidenceBase(sha('a'), sha('b')), DeploymentInspectionBlocked);
   assert.throws(() => assertDeploymentEvidenceBase(sha('a'), undefined), DeploymentInspectionBlocked);
+});
+
+
+const releaseVisibilityFixture = () => ({
+  repositoryCommit: '1'.repeat(40),
+  releaseStateText: JSON.stringify({
+    schemaVersion: 1, targetKey: 'local-k3s', highestAssignedVersion: '0.22.6',
+    activeVersion: '0.22.6', stableVersion: '0.18.4',
+    failedVersions: [], rejectedSources: {}, lastSourceSha: '2'.repeat(40),
+  }),
+  platformRuntimeText: JSON.stringify({
+    schemaVersion: 1, k3sVersion: '1.37.2+k3s1',
+    openbaoVersion: '2.7.3', fluxVersion: '2.10.0',
+    fluxControllerImages: [],
+  }),
+  harborQueueText: 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - r23\n',
+  runManifestText: JSON.stringify({
+    schemaVersion: 1, runId: 'r23', sourceCommit: '3'.repeat(40),
+    jobConfigSha256: '4'.repeat(64), taskArchiveSha256: '5'.repeat(64),
+    runnerImage: 'ghcr.io/chris-madsen/runner@sha256:' + '6'.repeat(64),
+    taskImage: 'ghcr.io/chris-madsen/task@sha256:' + '7'.repeat(64),
+  }),
+  stableReports: [{
+    file: '0.18.4-passed-123.json', value: {
+      schemaVersion: 1, result: 'passed', version: '0.18.4', suite: 'deployment-smoke',
+      sourceMainSha: '8'.repeat(40), gitopsConfigSha256: '9'.repeat(64),
+    },
+  }],
+});
+
+test('read-only visibility distinguishes active ACE, stable record, platform desired state and queued Harbor', () => {
+  const view = buildGitReleaseVisibility(releaseVisibilityFixture());
+  assert.equal(view.scope, 'repository-desired-state-only');
+  assert.equal(view.ace.activeVersionInGit, '0.22.6');
+  assert.equal(view.ace.stableVersionInGit, '0.18.4');
+  assert.equal(view.ace.recordedHistoricalStableSmoke, true);
+  assert.equal(view.ace.activeVersionAcceptance, 'NOT_VERIFIED');
+  assert.equal(view.ace.liveE2e, 'UNKNOWN');
+  assert.equal(view.ace.currentlyDeployedVersion, 'UNKNOWN');
+  assert.equal(view.platform.liveReadiness, 'UNKNOWN');
+  assert.equal(view.platform.observedImageDigests, 'UNKNOWN');
+  assert.match(view.platform.desiredConfigSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(view.harbor.queuedRun.runId, 'r23');
+  assert.equal(view.harbor.queuedRun.sourceCommit, '3'.repeat(40));
+  assert.equal(view.harbor.observedRunStatus, 'UNKNOWN');
+  assert.equal(view.harbor.nativeCbmIndexAndSearch, 'UNKNOWN');
+  assert.equal(view.harbor.providerWireDelivery, 'UNKNOWN');
+  assert.equal(view.harbor.physicalTokenUsage, 'UNKNOWN');
+  assert.equal(view.harbor.confirmedFiveXSavings, 'UNKNOWN');
+  assert.equal(view.decision.liveOrBillableRunAuthorized, false);
+});
+
+test('recorded historical E2E success is not a current-cluster PASS, even at matching active version', () => {
+  const fixture = releaseVisibilityFixture();
+  const state = JSON.parse(fixture.releaseStateText);
+  state.activeVersion = state.stableVersion;
+  const report = buildGitReleaseVisibility({ ...fixture, releaseStateText: JSON.stringify(state) });
+  assert.equal(report.ace.activeVersionAcceptance, 'RECORDED_HISTORICAL_PASS_ONLY');
+  assert.equal(report.ace.currentlyDeployedVersion, 'UNKNOWN');
+  assert.equal(report.ace.liveE2e, 'UNKNOWN');
+  assert.equal(report.decision.liveOrBillableRunAuthorized, false);
+
+  const fake = releaseVisibilityFixture();
+  fake.stableReports[0].value.version = '0.10.0';
+  const notAccepted = buildGitReleaseVisibility(fake);
+  assert.equal(notAccepted.ace.recordedHistoricalStableSmoke, false);
+  assert.equal(notAccepted.ace.activeVersionAcceptance, 'NOT_VERIFIED');
+});
+
+test('Harbor queue is frozen to at most one run, with exact manifest and OCI digests', () => {
+  const fixture = releaseVisibilityFixture();
+  assert.deepEqual(parseHarborRunQueue('apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n'), []);
+  assert.throws(() => buildGitReleaseVisibility({
+    ...fixture,
+    harborQueueText: 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - r23\n  - r24\n',
+  }), /More than one/);
+  const mismatch = JSON.parse(fixture.runManifestText);
+  mismatch.runId = 'r24';
+  assert.throws(() => buildGitReleaseVisibility({
+    ...fixture, runManifestText: JSON.stringify(mismatch),
+  }), /missing pinned identities/);
+  mismatch.runId = 'r23';
+  mismatch.runnerImage = 'ghcr.io/chris-madsen/runner:latest';
+  assert.throws(() => buildGitReleaseVisibility({
+    ...fixture, runManifestText: JSON.stringify(mismatch),
+  }), /missing pinned identities/);
+  assert.throws(() => buildGitReleaseVisibility({
+    ...fixture, harborQueueText: 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n',
+  }), /Unqueued Harbor run manifest/);
+});
+
+test('release visibility reads the real Git tree without probing or authorizing the owner host', () => {
+  const report = readGitReleaseVisibility();
+  assert.match(report.repositoryCommit, /^[a-f0-9]{40}$/u);
+  assert.equal(report.ace.target, 'local-k3s');
+  assert.equal(report.platform.liveReadiness, 'UNKNOWN');
+  assert.equal(report.harbor.providerWireDelivery, 'UNKNOWN');
+  assert.equal(report.harbor.confirmedFiveXSavings, 'UNKNOWN');
+  assert.equal(report.decision.liveOrBillableRunAuthorized, false);
 });
