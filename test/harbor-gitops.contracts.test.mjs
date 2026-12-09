@@ -667,39 +667,29 @@ test('R12 artifact reader mounts only its retained output claim read-only', () =
 });
 
 
-test('R20 queues an isolated diagnostic reader that outlives the Harbor task', () => {
-  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r20-live-d1';
+test('R21 queues a pinned native CBM D1 smoke with retained diagnostic access', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r21-live-d1';
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const job = JSON.parse(read(path + '/job.json'));
-  const reader = read(path + '/artifact-reader.yaml');
-  const diagnosticReader = read(path + '/diagnostic-reader.yaml');
+  const reader = read(path + '/diagnostic-reader.yaml');
   const trustedPolicy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
   assert.match(trustedPolicy, /c\.command == \['sleep', '120'\]\s*\|\|\s*c\.command == \['sleep', '21600'\]/u);
-  assert.ok(request.includes('artifact-reader.yaml'));
   assert.ok(request.includes('diagnostic-reader.yaml'));
-  assert.match(diagnosticReader, /^  name: artifact-reader-r21$/mu);
-  assert.ok(diagnosticReader.includes(manifest.runnerImage));
-  assert.ok(diagnosticReader.includes('claimName: ' + manifest.outputClaim));
-  assert.ok(diagnosticReader.includes('automountServiceAccountToken: false'));
-  assert.ok(diagnosticReader.includes('command: ["sleep", "21600"]'));
-  assert.ok(diagnosticReader.includes('mountPath: /output'));
-  assert.equal((diagnosticReader.match(/readOnly: true/gu) ?? []).length, 2);
-  assert.doesNotMatch(diagnosticReader, /^\s+env(From)?:/mu);
-  assert.ok(trustedPolicy.includes("object.metadata.name.matches('^artifact-reader-r[0-9]+$')"));
-  assert.match(reader, /^  name: artifact-reader-r20$/mu);
+  assert.match(reader, /^  name: artifact-reader-r22$/mu);
   assert.ok(reader.includes(manifest.runnerImage));
   assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
   assert.ok(reader.includes('automountServiceAccountToken: false'));
-  assert.ok(reader.includes('command: ["sleep", "120"]'));
+  assert.ok(reader.includes('command: ["sleep", "21600"]'));
   assert.ok(reader.includes('mountPath: /output'));
   assert.equal((reader.match(/readOnly: true/gu) ?? []).length, 2);
   assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
-  assert.equal(job.job_name, 'harbor-d1-cbm-live-smoke-r20-20261209');
+  assert.equal(job.job_name, 'harbor-d1-cbm-live-smoke-r21-20261209');
   assert.equal(job.agents[0].kwargs.cbm_native.enabled, true);
   assert.equal(job.agents[0].kwargs.reasoning_effort, 'xhigh');
-  assert.equal(manifest.sourceCommit, 'f736f40298449482d7da0026e47242d0c75dfcec');
+  assert.equal(manifest.sourceCommit, '25859dc0339b69c631e094fa88644769d0c109fc');
   assert.equal(manifest.questionId, 'D1');
-  assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8');
-  assert.equal(manifest.taskArchiveSha256, '6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0');
+  assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:c441b78f535be1d44cf04001e64965b5e3df89e527fffd30a365b5e698d42ccf');
+  assert.equal(manifest.taskImage, 'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:3086d030f832156f8280002209277453df75abcd32cf7a03a6b09a2053d81e85');
+  assert.equal(manifest.taskArchiveSha256, '41d0c5401a155eb294d90efb3979ac85d73861f003c7b2c540618d5955bf0c5e');
 });
