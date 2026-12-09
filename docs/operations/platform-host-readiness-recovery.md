@@ -47,3 +47,7 @@ service restart, unseal, snapshot, copying secret state, firewall edit or Pod de
 - Nix/systemd unit activation and real OpenBao status: **NOT_RUN**.
 
 Do not convert any `UNKNOWN` into `PASS` based on GitHub Actions alone.
+
+## Evidence attribution
+
+Store only fixed-field status output alongside the observed Git HEAD and Nix flake.lock digest. A successful local stub is not evidence that the owner's systemd, OpenBao, CNI or restored backups are healthy.
