@@ -8,3 +8,5 @@ ACE source: b529f30699b77a6a756ce108744abf958a7f3f78
 Queue base: 92aa33eed845f5bd2cf22401741bde2c168ca357
 
 The Harbor task package ID is chris-madsen/hybrid-rag-cbm__d1. The upstream D1 question and source oracle are unchanged. This smoke is not a matched pair or token-savings result.
+
+A temporary, Flux-managed read-only artifact reader mounts the retained output PVC for local failure diagnosis. It uses the pinned Runner image, has no service-account token, and runs under the trusted namespace network policy.
