@@ -24,22 +24,24 @@ cat > "$temp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
   *'get nodes'*)
-    printf '%s\n' '{"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
+    printf '%s\n' '{"items":[{"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
   *'get kustomizations.kustomize.toolkit.fluxcd.io'*)
     if [[ "${SCENARIO:-}" == incomplete-flux ]]; then
-      printf '%s\n' '{"items":[{"metadata":{"name":"ace-local-infrastructure"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'
+      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
+    elif [[ "${SCENARIO:-}" == stale-flux ]]; then
+      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":1,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-secrets"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-apps"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-harbor-benchmark-runs"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-platform-security"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
     else
-      printf '%s\n' '{"items":[{"metadata":{"name":"ace-local-infrastructure"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"ace-local-secrets"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"ace-local-apps"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"ace-harbor-benchmark-runs"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"ace-platform-security"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'
+      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-secrets"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-apps"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-harbor-benchmark-runs"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-platform-security"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
     fi ;;
   *'get externalsecrets.external-secrets.io'*)
     if [[ "${SCENARIO:-}" == missing-secret ]]; then exit 1; fi
     if [[ "${SCENARIO:-}" == incomplete-eso ]]; then
-      printf '%s\n' '{"items":[{"metadata":{"namespace":"ace-local","name":"ace-bifrost-context"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'
+      printf '%s\n' '{"items":[{"metadata":{"namespace":"ace-local","name":"ace-bifrost-context"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
     else
-      printf '%s\n' '{"items":[{"metadata":{"namespace":"ace-local","name":"ace-bifrost-context"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"namespace":"ace-local","name":"ace-ghcr-pull"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"namespace":"ace-harbor-trusted","name":"ace-harbor-pull"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'
+      printf '%s\n' '{"items":[{"metadata":{"namespace":"ace-local","name":"ace-bifrost-context"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"namespace":"ace-local","name":"ace-ghcr-pull"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"namespace":"ace-harbor-trusted","name":"ace-harbor-pull"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
     fi ;;
   *'get pvc'*)
-    printf '%s\n' '{"items":[{"metadata":{"name":"ace-local-state"},"status":{"phase":"Bound"}},{"metadata":{"name":"falkordb-data"},"status":{"phase":"Bound"}}]}' ;;
+    printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-state"},"status":{"phase":"Bound"}},{"metadata":{"generation":2,"name":"falkordb-data"},"status":{"phase":"Bound"}}]}' ;;
   *) exit 2 ;;
 esac
 STUB
@@ -72,6 +74,8 @@ SCENARIO=missing-secret PATH="$temp/bin:$PATH" bash "$script" >"$temp/missing"
 grep -Fxq $'eso_ready\tBLOCKED\tkube-api-not-readable' "$temp/missing"
 SCENARIO=incomplete-flux PATH="$temp/bin:$PATH" bash "$script" >"$temp/incomplete-flux"
 grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-flux"
+SCENARIO=stale-flux PATH="$temp/bin:$PATH" bash "$script" >"$temp/stale-flux"
+grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/stale-flux"
 SCENARIO=incomplete-eso PATH="$temp/bin:$PATH" bash "$script" >"$temp/incomplete-eso"
 grep -Fxq $'eso_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-eso"
 ! grep -Eiq 'token|password|credential|private-key|\.dockerconfigjson' "$temp/normal"
