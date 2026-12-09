@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -215,6 +215,8 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     if (runManifest.purpose === 'harbor-native-cbm-live-smoke') {
       assert.ok(verifier.includes('Path("/logs/verifier/reward.txt").write_text'));
       assert.ok(verifier.includes('initTRPC'));
+      assert.ok(verifier.includes('python3 - "$answer" "$status" <<\'PY\''), 'D1 verifier must send the Git status to reward logic');
+      assert.ok(verifier.includes('sys.argv[2] == "0" and all('), 'D1 reward must require a valid pinned source');
     } else {
       assert.ok(verifier.includes("echo 1 > /logs/verifier/reward.txt"));
       assert.ok(verifier.includes("echo 0 > /logs/verifier/reward.txt"));
@@ -226,7 +228,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
   }
 });
 test('D1 live Harbor smoke queues only the preregistered CBM-first arm through Bifrost', () => {
-  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r10-live-d1';
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r11-live-d1';
   const runManifest = JSON.parse(read(`${path}/run-manifest.json`));
   const taskManifest = JSON.parse(read(`${path}/task-manifest.json`));
   const job = JSON.parse(read(`${path}/job.json`));
@@ -236,7 +238,7 @@ test('D1 live Harbor smoke queues only the preregistered CBM-first arm through B
   const firstPair = preregistration.trialOrder.find((item) => item.taskId === 'D1' && item.repetitionIndex === 1);
   assert.deepEqual(firstPair.armOrder, ['ace_optional', 'native']);
   assert.equal(runManifest.purpose, 'harbor-native-cbm-live-smoke');
-  assert.equal(runManifest.runId, 'trpc-image-smoke-20261209-r10-live-d1');
+  assert.equal(runManifest.runId, 'trpc-image-smoke-20261209-r11-live-d1');
   assert.equal(runManifest.taskImage, taskManifest.taskImage);
   assert.equal(taskManifest.source.revision, '05ad118fd697c28a596690cb6b071b6d5cb6dbd5');
   assert.deepEqual(job.tasks.map((task) => task.path), ['/work/tasks/D1']);
@@ -450,4 +452,61 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
   assert.ok(!taskDockerfile.includes('chown -R 10001:10001 /home/agent /workspace/trpc'),
     'the task image must not change the Git workspace owner away from Harbor task runtime UID 0');
+});
+
+
+test('D1 Harbor verifier rejects a wrong HEAD or tree despite a complete answer', () => {
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r11-live-d1';
+  const original = read(path + '/task/tests/test.sh');
+  const root = mkdtempSync(join(tmpdir(), 'ace-harbor-d1-oracle-'));
+  try {
+    mkdirSync(join(root, 'bin'));
+    const answerPath = join(root, 'answer.md');
+    const rewardPath = join(root, 'logs', 'verifier', 'reward.txt');
+    const verifier = original
+      .replace('answer=/tmp/ace-d1-answer.md', 'answer=' + answerPath)
+      .replace('root=/workspace/trpc', 'root=' + join(root, 'checkout'))
+      .replace('Path("/logs/verifier")', 'Path("' + join(root, 'logs', 'verifier') + '")')
+      .replace('Path("/logs/verifier/reward.txt")', 'Path("' + rewardPath + '")');
+    assert.notEqual(verifier, original);
+    const fakeGit = join(root, 'bin', 'git');
+    writeFileSync(fakeGit, [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"HEAD^{tree}"*) printf "%s\\n" "$FAKE_TREE" ;;',
+      '  *) printf "%s\\n" "$FAKE_HEAD" ;;',
+      'esac',
+      '',
+    ].join('\n'));
+    chmodSync(fakeGit, 0o755);
+    writeFileSync(answerPath, [
+      'initTRPC const builder',
+      'packages/server/src/unstable-core-do-not-import/initTRPC.ts',
+      'TRPCError class',
+      'packages/server/src/unstable-core-do-not-import/error/TRPCError.ts',
+      'callProcedure function',
+      'packages/server/src/unstable-core-do-not-import/router.ts',
+      '',
+    ].join('\n'));
+    const goodHead = '05ad118fd697c28a596690cb6b071b6d5cb6dbd5';
+    const goodTree = 'ad7627ec2208b0d37965e53c6fba996fe520ef2c';
+    const reward = (head, tree) => {
+      const run = spawnSync('bash', ['-c', verifier], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: join(root, 'bin') + ':' + process.env.PATH,
+          FAKE_HEAD: head,
+          FAKE_TREE: tree,
+        },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      return readFileSync(rewardPath, 'utf8').trim();
+    };
+    assert.equal(reward(goodHead, goodTree), '1');
+    assert.equal(reward('0'.repeat(40), goodTree), '0');
+    assert.equal(reward(goodHead, '0'.repeat(40)), '0');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

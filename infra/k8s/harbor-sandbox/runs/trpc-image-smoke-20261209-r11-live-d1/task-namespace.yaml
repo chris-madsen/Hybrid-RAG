@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ace-harbor-cbm-d1-r11-20261209
+  labels:
+    ace-harbor-sandbox: candidate
+    ace.local/benchmark-run: trpc-image-smoke-20261209-r11-live-d1
