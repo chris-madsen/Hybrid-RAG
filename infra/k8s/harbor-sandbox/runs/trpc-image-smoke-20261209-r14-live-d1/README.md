@@ -10,3 +10,5 @@ The public tRPC task archive and task image remain pinned to the same upstream s
 - Task namespace: ace-harbor-cbm-d1-r14-20261209
 - Output PVC: ace-harbor-output-a2c004c1e6c2b45e
 - Provider route: Bifröst only
+
+A short-lived artifact-reader Pod is included to collect the failed task's diagnostic result from the retained output PVC. The reader has no environment variables or service-account token and mounts only this PVC read-only. Flux owns its lifecycle; remove it from the desired state after copying the result.
