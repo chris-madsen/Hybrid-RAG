@@ -53,3 +53,13 @@ Do not convert any `UNKNOWN` into `PASS` based on GitHub Actions alone.
 Store only fixed-field status output alongside the observed Git HEAD and Nix flake.lock digest. A successful local stub is not evidence that the owner's systemd, OpenBao, CNI or restored backups are healthy.
 
 The GitHub PR deployment-impact classifier treats additions to executable scripts as `business-logic`, although this observer has no runtime deployment effect.
+
+## Stale Flux Ready=True cannot satisfy a new generation
+
+The read-only observer accepts a Flux Kustomization only when
+`status.observedGeneration >= metadata.generation` as well as an up-to-date
+`Ready=True` condition. When the metadata is present but the reconciliation
+is still from an older spec, report `flux_ready=FAIL`, not PASS. Absent
+metadata or observedGeneration must also fail closed. The offline fixture in
+`test/platform-host-readiness.sh` exercises the generation-lag denial.
+No cluster deployment or rollout occurs in the observer.
