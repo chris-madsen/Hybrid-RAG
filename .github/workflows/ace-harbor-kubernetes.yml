@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
+      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
+      - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
       - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
       - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
@@ -34,6 +38,10 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
+      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
+      - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
       - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
       - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml

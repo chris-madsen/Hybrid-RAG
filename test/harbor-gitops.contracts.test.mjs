@@ -73,6 +73,10 @@ test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image c
   const requiredPaths = [
     '.github/workflows/ace-harbor-kubernetes.yml',
     '.github/workflows/ace-harbor-runner-publish.yml',
+    'infra/k8s/flux/clusters/local-k3s/kustomization.yaml',
+    'infra/k8s/flux/clusters/local-k3s/kustomizations.yaml',
+    'infra/k8s/flux/clusters/local-k3s/platform-security.yaml',
+    'infra/k8s/flux/platform/local-k3s/**',
     'harbor-trusted-runner.yaml',
     'harbor-candidate-admission.yaml',
     'candidate-namespace-resources.yaml',
@@ -114,6 +118,17 @@ test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image c
   assert.ok(contracts.includes('.github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml'),
     'changing Harbor CI itself must activate PR language checks');
 });
+
+test('disposable k3s acceptance checks cross-actor admission without creating Pods', () => {
+  const script = read('test/harbor-kubernetes-acceptance.sh');
+  assert.ok(script.includes("name: ace-harbor-candidate-isolation"));
+  assert.ok(script.includes('admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation'));
+  assert.ok(script.includes('cross-actor-token-deny.log'));
+  assert.ok(script.includes('cross-actor-image-deny.log'));
+  assert.ok(script.includes('create --dry-run=server -f -'));
+  assert.ok(script.includes('Cross-actor isolation policy not yet committed; F11 negative tests NOT_RUN'));
+});
+
 
 test('Flux watches a Git-backed run queue with at most one explicitly pinned request', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
