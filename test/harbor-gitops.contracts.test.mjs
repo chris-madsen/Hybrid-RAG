@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -1032,5 +1032,13 @@ test('native smoke inspector rejects an absent or ambiguous retained trial direc
     mkdirSync(join(output, 'fixture-2'));
     assert.equal(JSON.parse(inspect(output).stdout).reason, 'TRIAL_COUNT_INVALID');
     assert.equal(JSON.parse(inspect(root).stdout).reason, 'JOB_OUTPUT_IDENTITY_INVALID');
+    rmSync(join(output, 'fixture-2'), { recursive: true });
+    const outside = join(root, 'outside-result.json');
+    writeFileSync(outside, '{}');
+    symlinkSync(outside, join(output, 'fixture-1', 'result.json'));
+    const linked = inspect(output);
+    assert.equal(linked.status, 2);
+    assert.equal(JSON.parse(linked.stdout).reason, 'EVIDENCE_UNAVAILABLE');
+
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

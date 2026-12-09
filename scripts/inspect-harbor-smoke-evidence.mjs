@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only single-trial diagnostics. This is not a startup or production gate.
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -101,13 +101,33 @@ export function assessSmokeEvidence(manifest, jobBytes, taskBytes, trial) {
 }
 
 function bytes(path, optional = false) {
-  let stat;
-  try { stat = lstatSync(path); } catch (error) {
-    if (optional && error.code === 'ENOENT') return undefined;
+  if (typeof constants.O_NOFOLLOW !== 'number') throw new Error('O_NOFOLLOW unavailable');
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const before = fstatSync(fd);
+    if (!before.isFile() || before.size > 64 * 1024 * 1024) throw new Error('Invalid evidence file');
+    // Bound the read and check the same opened inode, not a pathname that
+    // another process can replace between stat and read.
+    const buffer = Buffer.alloc(before.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const count = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    const after = fstatSync(fd);
+    if (offset !== before.size || before.size !== after.size
+      || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+      throw new Error('Evidence file changed during read');
+    }
+    return buffer.subarray(0, offset);
+  } catch (error) {
+    if (optional && fd === undefined && error.code === 'ENOENT') return undefined;
     throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
-  if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw new Error('Invalid evidence file');
-  return readFileSync(path);
 }
 function inspect(configDir, outputDir) {
   const manifest = json(bytes(join(configDir, 'run-manifest.json')));
