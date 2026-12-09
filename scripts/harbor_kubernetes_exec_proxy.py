@@ -101,6 +101,7 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
         (
             "image_digest",
             container is not None
+            and isinstance(container.image, str)
             and re.fullmatch(r".+@sha256:[a-f0-9]{64}", container.image) is not None,
         ),
         # Harbor's GKE pod leaves this unset; Kubernetes defaults a digest-pinned
