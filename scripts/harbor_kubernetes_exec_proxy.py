@@ -96,7 +96,9 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
             or spec.automount_service_account_token is not False
             or len(spec.containers) != 1
             or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", spec.containers[0].image)
-            or spec.containers[0].image_pull_policy != "Never"
+            # Harbor's GKE pod leaves this unset; Kubernetes defaults a digest-pinned
+            # image to IfNotPresent. Both policies keep the image identity immutable.
+            or spec.containers[0].image_pull_policy not in {"Never", "IfNotPresent"}
             or spec.volumes):
         raise RuntimeError("Harbor task pod identity does not match the workspace-only contract")
 
