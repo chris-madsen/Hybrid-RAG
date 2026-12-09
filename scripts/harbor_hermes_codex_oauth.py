@@ -533,11 +533,16 @@ if (vision_provider != "openai-codex" or vision_base != expected
                 or ".." in Path(identity_root).parts):
             raise RuntimeError("Pinned Bifrost workspace identity is unavailable")
         try:
-            manifest_stat = run_manifest_path.stat(follow_symlinks=False)
-            manifest = json.loads(run_manifest_path.read_text(encoding="utf-8"))
+            manifest_root = run_manifest_path.parent.resolve(strict=True)
+            manifest_path = run_manifest_path.resolve(strict=True)
+            manifest_path.relative_to(manifest_root)
+            manifest_stat = manifest_path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(manifest_stat.st_mode):
+                raise ValueError("manifest is not a regular file")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeError):
             raise RuntimeError("Pinned Harbor task source identity is unavailable") from None
-        if not stat.S_ISREG(manifest_stat.st_mode) or not isinstance(manifest, dict):
+        if not isinstance(manifest, dict):
             raise RuntimeError("Pinned Harbor task source identity is malformed")
         source_commit = manifest.get("taskSourceRevision")
         source_tree = manifest.get("taskSourceTree")
