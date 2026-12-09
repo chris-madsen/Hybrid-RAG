@@ -62,6 +62,7 @@ spec:
         status.syncedResourceVersion.startsWith(string(metadata.generation) + '-')
   dependsOn:
     - name: ace-local-infrastructure
+    - name: ace-platform-security
   sourceRef:
     kind: GitRepository
     name: hybrid-rag

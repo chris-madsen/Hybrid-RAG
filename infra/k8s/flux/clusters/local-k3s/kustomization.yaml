@@ -8,5 +8,4 @@ resources:
   - kustomizations.yaml
   - apps.yaml
   - harbor-trusted-runner.yaml
-  - harbor-candidate-admission.yaml
   - platform-security.yaml

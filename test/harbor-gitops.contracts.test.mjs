@@ -16,7 +16,7 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
   assert.ok(values.includes('pullPolicy: IfNotPresent'));
   assert.ok(values.includes('name: ace-harbor-pull'));
 
-  const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
+  const policy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
   assert.ok(policy.includes('ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:'));
   assert.ok(policy.includes("imagePullPolicy == 'IfNotPresent'"));
   assert.ok(policy.includes('!c.image.endsWith'));
@@ -38,7 +38,7 @@ test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secr
 });
 
 test('Kubernetes acceptance binds granular candidate admission rules and native storage limits', () => {
-  const policy = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
+  const policy = read('infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml');
   const acceptance = read('test/harbor-kubernetes-acceptance.sh');
   const messages = [
     ['identity', 'Candidate tasks require the run namespace label, task service account, and no host namespaces.'],
@@ -591,7 +591,7 @@ test('each GitOps run mounts the run-specific task input ConfigMap', () => {
 test('candidate tasks pull only the pinned task image through a kubelet-only secret', () => {
   const namespace = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
   assert.match(namespace, /imagePullSecrets:\n\s+- name: ace-harbor-pull/u);
-  const admission = read('infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml');
+  const admission = read('infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml');
   assert.ok(admission.includes("c.imagePullPolicy == 'IfNotPresent'"));
   assert.ok(admission.includes("c.imagePullPolicy == 'Never'"));
   assert.ok(admission.includes("object.spec.imagePullSecrets[0].name == 'ace-harbor-pull'"));
@@ -765,7 +765,7 @@ test('R17 diagnostic reader matches the trusted-reader admission contract', () =
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const reader = read(path + '/artifact-reader.yaml');
-  const trustedPolicy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
+  const trustedPolicy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
   assert.ok(request.includes('artifact-reader.yaml'));
   assert.ok(trustedPolicy.includes("object.metadata.name == 'artifact-reader'"));
   assert.ok(trustedPolicy.includes("c.command == ['sleep', '120']"));
@@ -821,7 +821,7 @@ test('R23 queues the fixed native CBM D1 smoke with retained diagnostic access',
   const request = read(path + '/kustomization.yaml');
   const job = JSON.parse(read(path + '/job.json'));
   const reader = read(path + '/diagnostic-reader.yaml');
-  const trustedPolicy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
+  const trustedPolicy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
   assert.match(trustedPolicy, /c\.command == \['sleep', '120'\]\s*\|\|\s*c\.command == \['sleep', '21600'\]/u);
   assert.ok(request.includes('diagnostic-reader.yaml'));
   assert.match(reader, /^  name: artifact-reader-r24$/mu);

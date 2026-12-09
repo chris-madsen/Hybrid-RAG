@@ -1,6 +1,5 @@
-# Stage 1 of the root prune:false to child prune:true ownership migration.
-# This child initially owns ONLY a new ConfigMap. It must not duplicate
-# a ValidatingAdmissionPolicy or other resource still owned by flux-system.
+# Harbor policy lifecycle is owned by this pruning child, not the bootstrap root.
+# Namespace and RBAC bootstrap stay under the root. No policy is rendered twice.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

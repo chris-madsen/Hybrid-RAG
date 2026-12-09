@@ -16,7 +16,7 @@ Each helper verifies its pinned source commit. The Runner image builder validate
 Use only a disposable k3s cluster or an explicitly approved separate sandbox cluster, not a cluster with production workloads. Ensure k3s v1.37.2+k3s1, NetworkPolicy enforcement and kubelet podPidsLimit=256. Before namespace creation the acceptance script reads the effective kubelet configuration of every node and rejects a missing or different PID limit. It uses a private flattened snapshot of the supplied local TLS-verified kubeconfig for all subsequent cluster operations; proxy and dynamic credential overrides are rejected. Install the native admission policy using a reviewed admin kubeconfig. Create it on a fresh cluster. If an operator-created policy with that name already exists, compare its full identity and validation rules to the reviewed manifest and reconcile the stale object before acceptance. The acceptance script verifies the exact trusted controller identity match condition and deny binding; existence by name alone does not qualify.
 
 ```bash
-kubectl --kubeconfig "$KUBECONFIG" create -f infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+kubectl --kubeconfig "$KUBECONFIG" create -f infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
 ```
 
 Preload the exact public Ubuntu manifest digest into the node's containerd with the existing k3s CLI. No private source, OAuth credential, model call, or external provider request is needed. The namespace policy denies task network access; cluster node image downloads are preparation only.

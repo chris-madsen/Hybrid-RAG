@@ -18,9 +18,12 @@ export function assess(snapshot) {
   for (const x of [root, child]) {
     const ready = x.status?.conditions?.some(c => c.type === 'Ready' && c.status === 'True');
     if (!Number.isInteger(x.metadata?.generation) || !Number.isInteger(x.status?.observedGeneration) ||
-      x.status.observedGeneration < x.metadata.generation || !ready)
+      x.status.observedGeneration !== x.metadata.generation || !ready)
       return result('BLOCKED', 'stale-or-unready-owner', { owner: x.metadata.name });
   }
+  const revision = root.status?.lastAppliedRevision;
+  if (typeof revision !== 'string' || !revision || child.status?.lastAppliedRevision !== revision)
+    return result('BLOCKED', 'owner-revisions-differ');
   const inventories = [root, child].map(x => x.status?.inventory?.entries);
   if (inventories.some(a => !Array.isArray(a) || a.length === 0 || a.some(e => !e || typeof e.id !== 'string' || !e.id)))
     return result('BLOCKED', 'inventory-missing');
@@ -28,21 +31,45 @@ export function assess(snapshot) {
   if (new Set(a).size !== a.length || new Set(b).size !== b.length)
     return result('FAIL', 'duplicate-inventory-id');
   if (b.some(id => a.includes(id))) return result('FAIL', 'overlapping-flux-inventories');
-  // Require exact policy identity, not merely another VAP/Binding owned by
-  // the root Kustomization. Otherwise unrelated admission resources can
-  // produce a false PASS while the Harbor policy has been orphaned.
-  // Flux inventory IDs contain an empty namespace field for cluster-scoped
-  // resources: _NAME_GROUP_KIND (not NAME_GROUP_KIND).
-  const expectedRootPolicyIds = [
-    '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicy',
-    '_ace-harbor-candidate-pods_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding',
+  // Every known policy family must be complete, nonoverlapping, and
+  // owned by exactly one Kustomization. The isolation family is already
+  // child-owned. During migration, either legacy family may be root- or
+  // child-owned; the trusted reader NetworkPolicy follows its VAP/Binding.
+  const marker = 'flux-system_ace-platform-ownership__ConfigMap';
+  const family = name => [
+    `_${name}_admissionregistration.k8s.io_ValidatingAdmissionPolicy`,
+    `_${name}_admissionregistration.k8s.io_ValidatingAdmissionPolicyBinding`,
   ];
-  if (!expectedRootPolicyIds.every(id => a.includes(id)))
-    return result('BLOCKED', 'root-policy-owner-not-observed');
-  if (b.length !== 1 || b[0] !== 'flux-system_ace-platform-ownership__ConfigMap')
-    return result('BLOCKED', 'stage-one-marker-not-exclusive');
-  return result('PASS', 'nonoverlapping-stage-one', { rootResources: a.length, childResources: b.length,
-    stageTwoTransfer: 'NOT_RUN', admissionLiveProof: 'NOT_VERIFIED' });
+  const families = {
+    candidate: family('ace-harbor-candidate-pods'),
+    trusted: [...family('ace-harbor-trusted-runner'),
+      'ace-harbor-trusted_ace-harbor-artifact-reader_networking.k8s.io_NetworkPolicy'],
+    isolation: family('ace-harbor-candidate-isolation'),
+  };
+  const expectedChild = [marker];
+  const owners = {};
+  for (const [name, ids] of Object.entries(families)) {
+    if (ids.every(id => b.includes(id))) {
+      owners[name] = 'ace-platform-security';
+      expectedChild.push(...ids);
+    } else if (name !== 'isolation' && ids.every(id => a.includes(id))) {
+      owners[name] = 'flux-system';
+    } else {
+      return result('BLOCKED', 'policy-family-missing-or-split', { family: name });
+    }
+  }
+  if (b.length !== expectedChild.length || expectedChild.some(id => !b.includes(id)))
+    return result('BLOCKED', 'unexpected-child-inventory');
+  const expectedRootPolicyIds = Object.entries(families)
+    .filter(([name]) => owners[name] === 'flux-system').flatMap(([, ids]) => ids);
+  if (a.some(id => id.includes('_admissionregistration.k8s.io_') && !expectedRootPolicyIds.includes(id)))
+    return result('BLOCKED', 'unexpected-root-admission-inventory');
+  const transferred = ['candidate', 'trusted'].filter(name => owners[name] === 'ace-platform-security').length;
+  return result('PASS', 'nonoverlapping-policy-families', {
+    revision, rootResources: a.length, childResources: b.length, owners,
+    stageTwoTransfer: transferred === 2 ? 'INVENTORY_OBSERVED' : transferred === 1 ? 'PARTIAL' : 'NOT_RUN',
+    admissionLiveProof: 'NOT_VERIFIED',
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
