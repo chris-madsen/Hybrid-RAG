@@ -50,3 +50,21 @@ test('four exact images resolve to verified OCI index digests', async () => {
     runtime.fluxControllerImages[2], runtime.fluxControllerImages[3],
   ] }, fetcher), /duplicate/u);
 });
+
+
+import { readFileSync } from 'node:fs';
+import { pinFluxControllers, pins } from '../scripts/pin-flux-controller-images.mjs';
+
+test('approved OCI indexes pin four controllers exactly once, idempotently and fail closed', () => {
+  const input = pins.controllers.map(p => 'image: ' + p.tag + '\n').join('');
+  const expected = pins.controllers.map(p => 'image: ' + p.tag + '@' + p.indexDigest + '\n').join('');
+  assert.equal(pinFluxControllers(input), expected);
+  assert.equal(pinFluxControllers(expected), expected);
+  assert.throws(() => pinFluxControllers(input.replace(pins.controllers[0].tag, pins.controllers[0].tag.replace('v1.7.1','v1.7.2'))), /Expected exactly four/u);
+  assert.throws(() => pinFluxControllers(expected.replace(pins.controllers[0].indexDigest, 'sha256:' + '0'.repeat(64))), /Unapproved or duplicate/u);
+  assert.throws(() => pinFluxControllers(input + 'image: ' + pins.controllers[0].tag + '\n'), /Unapproved or duplicate/u);
+  assert.throws(() => pinFluxControllers(input.replace('image: ' + pins.controllers[3].tag, 'image: busybox:latest')), /Expected exactly four/u);
+  const staticManifest = readFileSync(new URL('../infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml', import.meta.url), 'utf8');
+  const source = pins.controllers.find(p => p.name === 'source-controller');
+  assert.ok(staticManifest.includes('image: ' + source.tag + '@' + source.indexDigest));
+});
