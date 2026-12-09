@@ -143,6 +143,9 @@ chmod 700 "$temporary"
 flux install --export --namespace=flux-system >"$temporary/flux-components.yaml"
 "$repository_root/scripts/apply-source-controller-memory-policy.sh" \
   "$temporary/flux-components.yaml"
+# Reject tag-only or changed Flux controller refs before any live apply.
+node "$repository_root/scripts/pin-flux-controller-images.mjs" \
+  "$temporary/flux-components.yaml"
 kubectl --kubeconfig "$kubeconfig" apply -f "$temporary/flux-components.yaml"
 kubectl --kubeconfig "$kubeconfig" apply --server-side \
   --field-manager=kustomize-controller --force-conflicts \

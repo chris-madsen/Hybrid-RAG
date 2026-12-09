@@ -81,19 +81,25 @@ flux install --export --namespace=flux-system >"$flux_components_baseline"
 cp "$flux_components_baseline" "$flux_components_bootstrap"
 "$repository_root/scripts/apply-source-controller-memory-policy.sh" \
   "$flux_components_bootstrap"
+node "$repository_root/scripts/pin-flux-controller-images.mjs" "$flux_components_bootstrap"
 [[ "$(grep -c '^apiVersion:' "$flux_components_baseline")" == \
   "$(grep -c '^apiVersion:' "$flux_components_bootstrap")" ]]
 yq 'select(.kind == "Deployment" and .metadata.name == "source-controller")' \
   "$flux_components_bootstrap" >"$source_controller_bootstrap"
 diff -u "$source_controller_bootstrap" \
   "$repository_root/infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml"
-while IFS= read -r controller; do
+# Every non-source controller must differ only in the pinned digest.
+for controller in helm-controller kustomize-controller notification-controller; do
+  baseline_json="$(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" "$flux_components_baseline")"
+  pinned_json="$(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" "$flux_components_bootstrap")"
+  baseline_image="$(jq -er '.spec.template.spec.containers[] | select(.name == "manager") | .image' <<<"$baseline_json")"
+  index_digest="$(jq -er --arg name "$controller" '.controllers[] | select(.name == $name) | .indexDigest' "$repository_root/infra/k8s/flux/controller-image-pins.json")"
+  jq -e --arg image "$baseline_image@$index_digest" \
+    '.spec.template.spec.containers[] | select(.name == "manager") | .image == $image' <<<"$pinned_json" >/dev/null
   diff -u \
-    <(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" \
-      "$flux_components_baseline") \
-    <(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" \
-      "$flux_components_bootstrap")
-done < <(yq -r 'select(.kind == "Deployment" and .metadata.name != "source-controller") | .metadata.name' "$flux_components_baseline")
+    <(jq -S . <<<"$baseline_json") \
+    <(jq -S --arg tag "$baseline_image" '.spec.template.spec.containers |= map(if .name == "manager" then .image = $tag else . end)' <<<"$pinned_json")
+done
 grep -Fq 'prune: false' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
 [[ "$(grep -c '^kind: GitRepository$' <<<"$cluster_manifest")" -eq 0 ]]
 grep -Fq 'kind: GitRepository' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
