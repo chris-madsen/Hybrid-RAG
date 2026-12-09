@@ -24,6 +24,12 @@ on:
       - infra/k8s/harbor-sandbox/buildkit-image.ref
       - test/harbor-kubernetes-acceptance.sh
       - scripts/build-local-images.sh
+      - scripts/build-ace-oci.sh
+      - scripts/build-bifrost-subscriber-server.sh
+      - scripts/build-bifrost-ace-plugin.sh
+      - scripts/ensure-local-bifrost-source.sh
+      - infra/upstream/bifrost
+      - integrations/bifrost/ace-connector/**
       - scripts/build-harbor-runner-image.sh
       - .github/workflows/ace-harbor-runner-publish.yml
       - infra/k8s/harbor-sandbox/Dockerfile.runner
@@ -68,6 +74,12 @@ on:
       - infra/k8s/harbor-sandbox/buildkit-image.ref
       - test/harbor-kubernetes-acceptance.sh
       - scripts/build-local-images.sh
+      - scripts/build-ace-oci.sh
+      - scripts/build-bifrost-subscriber-server.sh
+      - scripts/build-bifrost-ace-plugin.sh
+      - scripts/ensure-local-bifrost-source.sh
+      - infra/upstream/bifrost
+      - integrations/bifrost/ace-connector/**
       - scripts/build-harbor-runner-image.sh
       - .github/workflows/ace-harbor-runner-publish.yml
       - infra/k8s/harbor-sandbox/Dockerfile.runner

@@ -11,6 +11,10 @@ const rootlessInputs = [
   'test/harbor-gitops.contracts.test.mjs',
   'scripts/select-harbor-k3s-modes.mjs',
   'scripts/build-local-images.sh',
+  'scripts/build-ace-oci.sh',
+  'scripts/build-bifrost-subscriber-server.sh',
+  'scripts/build-bifrost-ace-plugin.sh',
+  'scripts/ensure-local-bifrost-source.sh',
   'scripts/build-harbor-runner-image.sh',
   'scripts/build-harbor-cbm-trpc-task-image.sh',
   'scripts/fetch-harbor-kubernetes-source.sh',
@@ -18,6 +22,9 @@ const rootlessInputs = [
   'scripts/fetch-cbm-trpc-source.sh',
   'scripts/bootstrap-local-nix.sh',
   'infra/k8s/app-template.oci-ref',
+  'infra/k8s/harbor-sandbox/buildkit-values.yaml',
+  'infra/k8s/harbor-sandbox/buildkit-image.ref',
+  'infra/upstream/bifrost',
   'infra/k8s/ace-local/Dockerfile.bifrost',
   'infra/k8s/harbor-sandbox/Dockerfile.runner',
   'infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task',
@@ -32,6 +39,7 @@ const rootlessInputs = [
 
 const rootlessPrefixes = [
   'nix/',
+  'integrations/bifrost/ace-connector/',
   'integrations/hermes/harbor_task_terminal/',
   'integrations/hermes/ace-workspace-routing/',
 ];

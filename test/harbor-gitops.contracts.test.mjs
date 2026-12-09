@@ -67,6 +67,14 @@ test('real Harbor PR matrix includes rootless BuildKit before merge when its inp
   assert.deepEqual(selectHarborK3sModes(['scripts/harbor_kubernetes_exec_proxy.py']), ['helm']);
   for (const path of [
     'scripts/build-local-images.sh',
+    'scripts/build-ace-oci.sh',
+    'scripts/build-bifrost-subscriber-server.sh',
+    'scripts/build-bifrost-ace-plugin.sh',
+    'scripts/ensure-local-bifrost-source.sh',
+    'infra/k8s/harbor-sandbox/buildkit-values.yaml',
+    'infra/k8s/harbor-sandbox/buildkit-image.ref',
+    'infra/upstream/bifrost',
+    'integrations/bifrost/ace-connector/plugin/main.go',
     'scripts/build-harbor-runner-image.sh',
     'infra/k8s/ace-local/Dockerfile.bifrost',
     'infra/k8s/harbor-sandbox/runner-image-inputs.json',
@@ -76,6 +84,12 @@ test('real Harbor PR matrix includes rootless BuildKit before merge when its inp
     'integrations/hermes/ace-workspace-routing/native_bootstrap.py',
     '.github/workflows/ace-harbor-kubernetes.yml',
     'test/harbor-gitops.contracts.test.mjs',
+    'scripts/build-ace-oci.sh',
+    'scripts/build-bifrost-subscriber-server.sh',
+    'scripts/build-bifrost-ace-plugin.sh',
+    'scripts/ensure-local-bifrost-source.sh',
+    'infra/upstream/bifrost',
+    'integrations/bifrost/ace-connector/**',
   ]) {
     assert.deepEqual(selectHarborK3sModes([path]), ['helm', 'helm-rootless-builder'], path);
   }
