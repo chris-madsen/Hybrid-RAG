@@ -11,6 +11,7 @@ RUN apt-get -o Acquire::Retries=3 update && \
     groupadd --gid 10001 agent && \
     useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent
 COPY trpc/ /workspace/trpc/
+COPY codebase-memory-mcp /usr/local/bin/codebase-memory-mcp
 WORKDIR /workspace/trpc
 # Harbor Kubernetes task Pods run as root regardless of the image USER.
 # Keep this frozen Git workspace root-owned so Git accepts its repository metadata.
@@ -21,6 +22,8 @@ RUN test "$(git rev-parse HEAD)" = "$TRPC_REVISION" && \
     command -v python3 >/dev/null && \
     command -v git >/dev/null && \
     command -v rg >/dev/null && \
+    test -x /usr/local/bin/codebase-memory-mcp && \
+    /usr/local/bin/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
     chown -R 10001:10001 /home/agent
 ENV HOME=/home/agent PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001

@@ -33,7 +33,7 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         command = remote_command("mcp", self.environment)
         shell = command[-1]
         self.assertIn("cd -- /workspace && exec env", shell)
-        self.assertIn("/tmp/hermes/native/codebase-memory-mcp", shell)
+        self.assertIn("/usr/local/bin/codebase-memory-mcp", shell)
         self.assertIn("CBM_ALLOWED_ROOT=/workspace", shell)
         self.assertNotIn("synthetic-must-not-cross-boundary", shell)
         self.assertNotIn("HERMES_AUTH_JSON_PATH", shell)

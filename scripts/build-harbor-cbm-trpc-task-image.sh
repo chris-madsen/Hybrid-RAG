@@ -25,6 +25,14 @@ test "$(git -C "$source" rev-parse HEAD)" = "$revision"
 test "$(git -C "$source" rev-parse 'HEAD^{tree}')" = "$tree"
 test -z "$(git -C "$source" status --porcelain=v1 --untracked-files=all)"
 command -v buildctl >/dev/null
+command -v nix >/dev/null
+native_store="$(nix build --no-link --print-out-paths "$root#ace-codebase-memory-cli")"
+native_binary="$native_store/bin/codebase-memory-mcp"
+expected_native_sha256="$(awk -F '"' '/^PINNED_LINUX_AMD64_SHA256 =/ { print $2 }' \
+  "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
+native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
+[[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
+[[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.12.1' ]]
 ace_commit="$(git -C "$root" rev-parse HEAD)"
 [[ "$ace_commit" =~ ^[a-f0-9]{40}$ ]]
 mkdir -- "$output"
@@ -32,6 +40,7 @@ context="$output/context"
 mkdir -- "$context"
 cp -a "$source" "$context/trpc"
 install -m 0444 "$root/infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task" "$context/Dockerfile"
+install -m 0555 "$native_binary" "$context/codebase-memory-mcp"
 tag="$repository:ace-$ace_commit"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$context" \
@@ -46,9 +55,11 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg taskSourceRepository "$(jq -er .
   --arg taskSourceRevision "$revision" --arg taskSourceTree "$tree" \
   --arg pythonImage "$base" --arg platform "$platform" \
   --arg dockerfileSha256 "$dockerfile_sha256" --arg imageRepository "$repository" \
+  --arg codebaseMemoryVersion '0.12.1' --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg manifestDigest "$digest" \
   '{schemaVersion:1,aceSourceCommit:$aceSourceCommit,taskSourceRepository:$taskSourceRepository,
     taskSourceRevision:$taskSourceRevision,taskSourceTree:$taskSourceTree,
+    codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
     pythonImage:$pythonImage,
     platform:$platform,dockerfileSha256:$dockerfileSha256,imageRepository:$imageRepository,
     manifestDigest:$manifestDigest}' > "$output/task-image-inputs.json"
