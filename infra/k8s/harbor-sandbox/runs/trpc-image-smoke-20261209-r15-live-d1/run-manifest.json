@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-native-cbm-live-smoke",
+  "runId": "trpc-image-smoke-20261209-r15-live-d1",
+  "queueBaseCommit": "00e0b1f59ebf02e599eaaee722cc2e15cc0af983",
+  "sourceCommit": "00e0b1f59ebf02e599eaaee722cc2e15cc0af983",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:0f2f1d95e03330dfd6fb31459fca236d8b64b4d7ce6c23cd74c8b1b58a4298c0",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:913b715c54a56a14790a3a807d28c9da95237b9ef61779460f58a19772dada7c",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "50445a7cd5c527aaf1c5b77534c70f5347df3a40be99bafc917ca479b272d4cf",
+  "taskManifestSha256": "57a2c7866ff41205a0d0777681f974c885c38e492e29a1423c949795a00acae0",
+  "jobConfigSha256": "f16f13f5b6de3910cd5253122f31b52dc7eb31dacb864a4552974bcba8bb09c8",
+  "taskNamespace": "ace-harbor-cbm-d1-r15-20261209",
+  "taskPath": "/work/tasks/D1",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "outputClaim": "ace-harbor-output-dcf6fc10f21971fe",
+  "model": "openai-codex/gpt-6-luna",
+  "reasoningEffort": "xhigh",
+  "gatewayEndpointSha256": "61962d73182c70383963db24657cee4fce828aa1bb473cd11e4ad862786efb9b",
+  "questionId": "D1",
+  "pairOrder": [
+    "ace_optional",
+    "native"
+  ],
+  "purposeLimit": "single provisional D1 integration smoke; not confirmatory token-savings evidence",
+  "executedArm": "ace_optional"
+}
