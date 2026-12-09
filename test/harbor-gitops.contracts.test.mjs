@@ -667,14 +667,25 @@ test('R12 artifact reader mounts only its retained output claim read-only', () =
 });
 
 
-test('R20 queues the fixed native CBM D1 smoke and an isolated per-run retained-output reader', () => {
+test('R20 queues an isolated diagnostic reader that outlives the Harbor task', () => {
   const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r20-live-d1';
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const job = JSON.parse(read(path + '/job.json'));
   const reader = read(path + '/artifact-reader.yaml');
+  const diagnosticReader = read(path + '/diagnostic-reader.yaml');
   const trustedPolicy = read('infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml');
+  assert.match(trustedPolicy, /c\.command == \['sleep', '120'\]\s*\|\|\s*c\.command == \['sleep', '21600'\]/u);
   assert.ok(request.includes('artifact-reader.yaml'));
+  assert.ok(request.includes('diagnostic-reader.yaml'));
+  assert.match(diagnosticReader, /^  name: artifact-reader-r21$/mu);
+  assert.ok(diagnosticReader.includes(manifest.runnerImage));
+  assert.ok(diagnosticReader.includes('claimName: ' + manifest.outputClaim));
+  assert.ok(diagnosticReader.includes('automountServiceAccountToken: false'));
+  assert.ok(diagnosticReader.includes('command: ["sleep", "21600"]'));
+  assert.ok(diagnosticReader.includes('mountPath: /output'));
+  assert.equal((diagnosticReader.match(/readOnly: true/gu) ?? []).length, 2);
+  assert.doesNotMatch(diagnosticReader, /^\s+env(From)?:/mu);
   assert.ok(trustedPolicy.includes("object.metadata.name.matches('^artifact-reader-r[0-9]+$')"));
   assert.match(reader, /^  name: artifact-reader-r20$/mu);
   assert.ok(reader.includes(manifest.runnerImage));

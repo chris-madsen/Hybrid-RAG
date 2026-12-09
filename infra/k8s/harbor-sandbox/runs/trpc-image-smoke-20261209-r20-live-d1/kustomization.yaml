@@ -7,3 +7,4 @@ resources:
   - input-configmap.yaml
   - run-helmrelease.yaml
   - artifact-reader.yaml
+  - diagnostic-reader.yaml

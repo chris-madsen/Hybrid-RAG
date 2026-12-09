@@ -17,4 +17,4 @@ The frozen tRPC source, D1 instructions, question, oracle, and verifier remain u
 - Output PVC: ace-harbor-output-18fd17c6e3ff627e
 - Provider route: Bifröst only
 
-Flux owns this run. Verify image IDs, native CBM activation/search, Bifröst final Responses egress, Harbor task reward/usage, and Lease cleanup before starting the paired D1-D5 cohort.
+Flux owns this run. The supplemental artifact-reader-r21 Pod mounts the retained R20 output PVC read-only for six hours so diagnostics remain available after the task exits. Verify image IDs, native CBM activation/search, Bifröst final Responses egress, Harbor task reward/usage, and Lease cleanup before starting the paired D1-D5 cohort.

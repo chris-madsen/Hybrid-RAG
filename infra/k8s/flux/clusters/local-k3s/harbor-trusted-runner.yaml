@@ -137,7 +137,7 @@ spec:
             c.name == 'reader' &&
             c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') &&
             c.imagePullPolicy == 'IfNotPresent' &&
-            c.command == ['sleep', '120'] &&
+            (c.command == ['sleep', '120'] || c.command == ['sleep', '21600']) &&
             (!has(c.env) || size(c.env) == 0) &&
             (!has(c.envFrom) || size(c.envFrom) == 0) &&
             has(c.securityContext) &&
