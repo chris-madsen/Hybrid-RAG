@@ -62,3 +62,15 @@ The script deletes only its own namespace and Flux fixture objects.
 The readiness of `ace-harbor-benchmark-runs` now describes infrastructure, not
 successful benchmark execution. Benchmark status comes from independent evidence.
 The synthetic gate test is neither live provider acceptance nor token savings.
+
+## Handoff verification (2026-12-09)
+
+At main revision `f1918c47c59bde50f07c569b889b4d90a763dd46` all seven
+Flux Kustomizations were Ready. The prerequisite inventory contained 13 IDs,
+the new queue inventory contained two, and their intersection was empty.
+All 42 recorded live resource UIDs were unchanged, including the HelmRelease,
+diagnostic reader and retained PVCs. The HelmRelease and reader had the new
+queue ownership label. No active Jobs were present. The isolated Flux ownership
+fixture also preserved the exact suspended Job UID after restoring old-owner
+pruning. The follow-up desired state therefore restores prerequisite pruning;
+this does not certify a subsequent model run or its outcome.

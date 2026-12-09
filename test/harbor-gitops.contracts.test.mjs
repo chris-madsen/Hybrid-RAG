@@ -214,6 +214,14 @@ test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image c
     'changing Harbor CI itself must activate PR language checks');
 });
 
+test('controller ownership denial is isolated from the universal candidate sandbox guard', () => {
+  const script = read('test/harbor-kubernetes-acceptance.sh');
+  // Universal F11 admission must pass this fixture. Only the original
+  // Harbor-controller run-ownership rule should deny the unlabeled Pod.
+  assert.ok(script.includes('metadata:{name:"unowned-create"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false'));
+  assert.ok(script.includes("grep -Fq 'Candidate tasks require the run namespace label'"));
+});
+
 test('disposable k3s acceptance checks cross-actor admission without creating Pods', () => {
   const script = read('test/harbor-kubernetes-acceptance.sh');
   assert.ok(script.includes("name: ace-harbor-candidate-isolation"));

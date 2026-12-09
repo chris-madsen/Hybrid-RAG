@@ -47,9 +47,8 @@ spec:
   retryInterval: 30s
   timeout: 4h
   path: ./infra/k8s/flux/harbor-sandbox-overlays/prerequisites
-  # Temporarily retain previously managed Job/reader objects during handoff.
-  # Restore prune after the old inventory is clear and the new owner is verified.
-  prune: false
+  # Ownership handoff verified; prune obsolete prerequisite resources.
+  prune: true
   # Both trusted and per-run candidate ExternalSecrets must be current.
   # This overlay excludes all workload objects, so a failed run cannot block it.
   wait: true
