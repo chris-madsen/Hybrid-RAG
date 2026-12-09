@@ -37,7 +37,7 @@ test('Harbor collision sentinel uses an existing namespace service account', () 
 
 test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
-  assert.match(workflow, /mode: \[helm, helm-rootless-builder\]/u);
+  assert.ok(workflow.includes("mode: ${{ fromJSON(github.event_name == 'pull_request' && '[\"helm\"]' || '[\"helm\",\"helm-rootless-builder\"]') }}"));
   assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
   assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
   const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];
