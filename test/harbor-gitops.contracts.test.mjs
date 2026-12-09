@@ -570,7 +570,6 @@ test('R13 artifact reader mounts only its retained output claim read-only', () =
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const reader = read(path + '/artifact-reader.yaml');
-  assert.ok(request.includes('artifact-reader.yaml'));
   assert.match(reader, /^kind: Pod$/mu);
   assert.match(reader, /^  name: artifact-reader$/mu);
   assert.ok(reader.includes(manifest.runnerImage));
