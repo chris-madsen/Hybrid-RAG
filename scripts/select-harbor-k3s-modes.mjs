@@ -9,6 +9,7 @@ const rootlessInputs = [
   '.github/workflows/ace-harbor-kubernetes.yml',
   '.github/workflows/ace-harbor-runner-publish.yml',
   'test/harbor-gitops.contracts.test.mjs',
+  'test/harbor_native_gateway_profile_test.py',
   'scripts/select-harbor-k3s-modes.mjs',
   'scripts/build-local-images.sh',
   'scripts/build-ace-oci.sh',

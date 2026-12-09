@@ -506,10 +506,13 @@ runtime = resolve_codex_runtime_credentials(read_only=True)
 if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expected
         or not runtime.get("api_key")):
     raise RuntimeError("Hermes effective native OAuth route does not match the pinned Gateway endpoint")
+# The native override accessor returns only the legacy profile-scoped
+# HERMES_CODEX_BASE_URL, not the effective model/pool endpoint. Absence is
+# required; compare the effective route separately.
 row_base = "https://chatgpt.com/backend-api/codex"
 mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
 if (mode != "codex_responses" or pool_base != expected
-        or _codex_pool_route_base_url(row_base) != expected or _codex_base_url_override() != expected):
+        or _codex_pool_route_base_url(row_base) != expected or bool(_codex_base_url_override())):
     raise RuntimeError("Hermes native Gateway routing does not match the pin")
 auxiliary = config.get("auxiliary") or {}
 if not isinstance(auxiliary, dict):
@@ -537,7 +540,28 @@ if (vision_provider != "openai-codex" or vision_base != expected
             text=True, timeout=30, check=False, env=self._runtime_environment(env),
         )
         if result.returncode != 0:
-            raise RuntimeError("Hermes native Bifrost route verification failed")
+            # Expose only fixed, reviewed diagnostics. Never forward a traceback
+            # or arbitrary child output: native credential errors may contain
+            # private provider/profile information.
+            reasons = {
+                "Hermes Bifrost workspace routing plugins are not enabled": "plugins",
+                "Hermes Bifrost workspace binding is unavailable": "workspace-binding",
+                "Hermes Bifrost workspace key binding changed": "workspace-key",
+                "Hermes task workspace source binding changed": "task-binding",
+                "Hermes Gateway profile binding changed": "model-profile",
+                "Legacy Hermes provider-specific endpoint override is prohibited": "legacy-override",
+                "Hermes singleton OAuth route bypasses the pinned profile endpoint": "singleton-route",
+                "Hermes pooled OAuth routes do not match the pinned Gateway endpoint": "pool-binding",
+                "Hermes effective native OAuth route does not match the pinned Gateway endpoint": "native-oauth",
+                "Hermes native Gateway routing does not match the pin": "native-route",
+                "Hermes auxiliary route configuration is invalid": "auxiliary-config",
+                "Hermes auxiliary route binding changed": "auxiliary-route",
+                "Hermes vision route binding changed": "vision-config",
+                "Hermes native vision route does not match the pin": "vision-route",
+            }
+            lines = result.stderr.splitlines()
+            reason = reasons.get(lines[-1].removeprefix("RuntimeError: "), "unclassified") if lines else "unclassified"
+            raise RuntimeError(f"Hermes native Bifrost route verification failed: {reason}")
 
     @staticmethod
     def _pinned_native_program(pins: Mapping[str, str], program: str) -> str:

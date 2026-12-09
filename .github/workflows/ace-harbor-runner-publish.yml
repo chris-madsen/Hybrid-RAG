@@ -18,6 +18,7 @@ on:
       - scripts/fetch-harbor-kubernetes-source.sh
       - scripts/fetch-hermes-runtime-source.sh
       - scripts/harbor_*.py
+      - test/harbor_native_gateway_profile_test.py
       - scripts/activate_harbor_native_cbm.py
       - integrations/hermes/ace-workspace-routing/**
       - integrations/hermes/harbor_task_terminal/**

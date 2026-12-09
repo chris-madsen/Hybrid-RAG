@@ -1019,6 +1019,7 @@ async def exercise_native_gateway_guard():
     }}), encoding="utf-8")
     os.chmod(hermes_home / "auth.json", 0o600)
     native_route = endpoint
+    native_override = ""
     vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
     def stub(name, **values):
         target = types.ModuleType(name)
@@ -1030,7 +1031,7 @@ async def exercise_native_gateway_guard():
     hermes_package.__path__ = []
     modules = {
         "agent": agent_package,
-        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_route,
+        "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_override,
                                        _resolve_task_provider_model=lambda task: vision_route),
         "hermes_cli": hermes_package,
         "hermes_cli.auth_codex": stub("hermes_cli.auth_codex",
@@ -1054,17 +1055,20 @@ async def exercise_native_gateway_guard():
            "ACE_HARBOR_TASK_POD_UID": "01234567-89ab-cdef-0123-456789abcdef"}
     with patch.object(module.subprocess, "run", side_effect=run_local):
         await runner._verify_native_gateway_profile(env)
-    for drift in ("model endpoint", "profile override", "native route", "fallback", "auxiliary",
+    for drift in ("model endpoint", "profile override", "native override", "native route", "fallback", "auxiliary",
                   "vision auto", "vision missing", "vision no endpoint", "vision native route",
                   "auxiliary key env", "auxiliary api mode"):
         effective = copy.deepcopy(expected_config)
         profile_env = {}
         native_route = endpoint
+        native_override = ""
         vision_route = ("openai-codex", None, endpoint, None, "codex_responses")
         if drift == "model endpoint":
             effective["model"]["base_url"] = "https://chatgpt.com/backend-api/codex"
         elif drift == "profile override":
             profile_env["HERMES_CODEX_BASE_URL"] = endpoint
+        elif drift == "native override":
+            native_override = endpoint
         elif drift == "native route":
             native_route = "https://chatgpt.com/backend-api/codex"
         elif drift == "fallback":
