@@ -57,7 +57,10 @@ const output = {
   checks: input.checks.map((check) => ({
     id: check.id,
     verdict: check.verdict,
+    command: check.command,
+    observed: check.observed,
     artifacts: check.artifacts,
+    ...(check.limitation === undefined ? {} : { limitation: check.limitation }),
   })),
   verdict: verdict.value,
 };

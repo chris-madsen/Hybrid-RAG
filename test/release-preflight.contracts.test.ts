@@ -90,9 +90,18 @@ const aggregateDocument = (
   evidence,
   sourceCommit: commit,
   currentCommit: commit,
+  ...(evidence === 'operations-backup-restore' ? {
+    rawRun: { path: 'artifacts/operations/raw-run.json', sha256: digest },
+    environment: {
+      aceVersion: 'ace/test', qdrantVersion: 'qdrant/test', graphitiVersion: 'graphiti/test',
+      falkorDbVersion: 'falkordb/test', deployment: 'local-k3s-test',
+    },
+  } : {}),
   checks: Array.from({ length: count }, (_, index) => ({
     id: `${prefix}-${String(index + 1).padStart(2, '0')}`,
     verdict: 'PASS',
+    command: 'npm run acceptance:operations -- ' + prefix + '-' + String(index + 1).padStart(2, '0'),
+    observed: ['Retained restoration data verified for ' + prefix + '-' + String(index + 1).padStart(2, '0')],
     artifacts: [{ path: `artifacts/${prefix.toLowerCase()}/${index + 1}.json`, sha256: digest, kind: 'fixture' }],
   })),
   verdict: { evidence, sourceCommit: commit, allPassed: true, failures: [] },
