@@ -490,6 +490,29 @@ with tempfile.TemporaryDirectory() as diagnostic_root:
         diagnostic_path, "repository_index", private_error)
     assert json.loads(diagnostic_path.read_text()) == failure
     assert stat.S_IMODE(diagnostic_path.stat().st_mode) == 0o600
+with tempfile.TemporaryDirectory() as harbor_logs:
+    harbor_diagnostic = Path(harbor_logs) / "cbm-native-activation-failure.json"
+    argv = [
+        "activate_harbor_native_cbm.py", "--binary", "/fixture/cbm",
+        "--profile", "/fixture/profile", "--cache", "/fixture/cache",
+        "--runtime", "/fixture/runtime", "--workspace-root", "/workspace/trpc",
+        "--project-name", "remote-trpc", "--source-commit", "a" * 40,
+        "--representative-symbol", "initTRPC", "--expected-version", "0.12.1",
+        "--expected-binary-sha256", "f" * 64, "--failure-diagnostic", str(harbor_diagnostic),
+    ]
+    with patch.object(activation_module, "_activate", side_effect=command_failure), patch.object(sys, "argv", argv):
+        try:
+            activation_module.main()
+        except SystemExit as error:
+            assert error.code == 2
+        else:
+            raise AssertionError("failed activation did not exit nonzero")
+    persisted = json.loads(harbor_diagnostic.read_text())
+    assert persisted["commandTool"] == "index_repository"
+    assert persisted["stderrSummary"] == command_diagnostic["stderrSummary"]
+    assert "/workspace/trpc" not in json.dumps(persisted)
+    assert "secret-value" not in json.dumps(persisted)
+    assert stat.S_IMODE(harbor_diagnostic.stat().st_mode) == 0o600
 grouped = {
     "cols": ["name", "label", "lines"],
     "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],
