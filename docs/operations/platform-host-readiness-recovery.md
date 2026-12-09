@@ -51,3 +51,5 @@ Do not convert any `UNKNOWN` into `PASS` based on GitHub Actions alone.
 ## Evidence attribution
 
 Store only fixed-field status output alongside the observed Git HEAD and Nix flake.lock digest. A successful local stub is not evidence that the owner's systemd, OpenBao, CNI or restored backups are healthy.
+
+The GitHub PR deployment-impact classifier treats additions to executable scripts as `business-logic`, although this observer has no runtime deployment effect.
