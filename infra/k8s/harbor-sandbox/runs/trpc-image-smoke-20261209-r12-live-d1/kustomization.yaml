@@ -6,3 +6,4 @@ resources:
   - task-pull-secret.yaml
   - input-configmap.yaml
   - run-helmrelease.yaml
+  - artifact-reader.yaml
