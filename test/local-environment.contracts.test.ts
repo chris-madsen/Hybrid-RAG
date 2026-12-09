@@ -276,6 +276,7 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /path: \/var\/lib\/falkordb\/data/u);
   assert.match(falkordb, /type: ClusterIP/u);
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
+  assert.match(falkordb, /networkpolicies:[\s\S]*?forceRename: ace-local-falkordb-ingress[\s\S]*?port: 6379/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
   assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules:\n\s+ingress:[\s\S]*?ace-harbor-sandbox: candidate[\s\S]*?ace-harbor-run[\s\S]*?port: 8080/u);
@@ -310,11 +311,12 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(gatewayPolicy, /port: 8080[\s\S]*?protocol: TCP/u);
   assert.doesNotMatch(gatewayPolicy, /^  egress:/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
-  assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
+  assert.equal(db.length, 4, 'one claim, service, stateful controller and ingress isolation policy');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
   const service = db.find((document) => /^kind: Service$/mu.test(document));
   const workload = db.find((document) => /^kind: StatefulSet$/mu.test(document));
-  assert.ok(pvc && service && workload);
+  const dbIngress = db.find((document) => /^kind: NetworkPolicy$/mu.test(document));
+  assert.ok(pvc && service && workload && dbIngress);
   assert.match(pvc, /^  name: falkordb-data$/mu);
   assert.match(pvc, /helm\.sh\/resource-policy:\s*["']?keep/u);
   assert.match(service, /^  name: falkordb$/mu);
@@ -325,6 +327,12 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(workload, /image:\s*["']?falkordb\/falkordb:v4\.20\.4-alpine/u);
   assert.match(workload, /readinessProbe:/u);
   assert.match(workload, /livenessProbe:/u);
+  assert.match(dbIngress, /^  name: ace-local-falkordb-ingress$/mu);
+  assert.match(dbIngress, /app\.kubernetes\.io\/instance: falkordb/u);
+  assert.match(dbIngress, /app\.kubernetes\.io\/instance: bifrost/u);
+  assert.match(dbIngress, /app\.kubernetes\.io\/component: server/u);
+  assert.match(dbIngress, /port: 6379[\s\S]*?protocol: TCP/u);
+  assert.doesNotMatch(dbIngress, /^  egress:/mu);
 });
 
 

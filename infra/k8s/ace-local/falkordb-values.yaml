@@ -64,3 +64,27 @@ persistence:
     retain: true
     globalMounts:
       - path: /var/lib/falkordb/data
+
+# Defense in depth: NetworkPolicy restricts in-cluster ingress only. It does NOT
+# authenticate Redis, protect against host/node traffic, or replace the
+# OpenBao-backed FalkorDB ACL migration and disposable-network acceptance.
+# The sole current app-network peer is the Bifrost/ACE context workload.
+networkpolicies:
+  falkordb-ingress:
+    forceRename: ace-local-falkordb-ingress
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/instance: falkordb
+    policyTypes:
+      - Ingress
+    rules:
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: bifrost
+                  app.kubernetes.io/name: bifrost
+                  app.kubernetes.io/component: server
+          ports:
+            - protocol: TCP
+              port: 6379
