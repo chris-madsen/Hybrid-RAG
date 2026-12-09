@@ -89,7 +89,7 @@ check_harbor_partition "$repository_root/infra/k8s" "${#queued_runs[@]}"
 # The queue must not be gated on the outcome of an earlier benchmark.
 prerequisites_json="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-benchmark-runs")' <<<"$cluster_manifest")"
 run_queue_json="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-run-queue")' <<<"$cluster_manifest")"
-jq -e '.spec.wait == true and .spec.prune == false and (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready") and contains("syncedResourceVersion") and contains("metadata.generation"))))' <<<"$prerequisites_json" >/dev/null
+jq -e '.spec.wait == true and .spec.prune == true and (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready") and contains("syncedResourceVersion") and contains("metadata.generation"))))' <<<"$prerequisites_json" >/dev/null
 jq -e '.spec.wait == false and .spec.prune == true and (.spec.dependsOn | any(.name == "ace-harbor-benchmark-runs"))' <<<"$run_queue_json" >/dev/null
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
