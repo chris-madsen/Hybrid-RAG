@@ -165,21 +165,21 @@ if grep -Fq 'name: ace-harbor-candidate-isolation' \
   # forbidden by baseline Pod Security but our candidate VAP denies both.
   if jq '.spec.volumes = [{name:"tmp",emptyDir:{}}]' <<< "$cross_actor_pod" \
     | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-volume-deny.log" 2>&1; then
-    printf '%s\\n' 'Cross-actor Pod with unexpected volume escaped candidate admission.' >&2
+    printf '%s\n' 'Cross-actor Pod with unexpected volume escaped candidate admission.' >&2
     exit 1
   fi
   grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
     "$output/cross-actor-volume-deny.log"
   if jq '.spec.containers[0].securityContext.capabilities.add = ["NET_BIND_SERVICE"]' <<< "$cross_actor_pod" \
     | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-capability-deny.log" 2>&1; then
-    printf '%s\\n' 'Cross-actor Pod with added capability escaped candidate admission.' >&2
+    printf '%s\n' 'Cross-actor Pod with added capability escaped candidate admission.' >&2
     exit 1
   fi
   grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
     "$output/cross-actor-capability-deny.log"
   if jq '.spec.serviceAccountName = "default"' <<< "$cross_actor_pod" \
     | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-serviceaccount-deny.log" 2>&1; then
-    printf '%s\\n' 'Cross-actor Pod with foreign service account escaped candidate admission.' >&2
+    printf '%s\n' 'Cross-actor Pod with foreign service account escaped candidate admission.' >&2
     exit 1
   fi
   grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
