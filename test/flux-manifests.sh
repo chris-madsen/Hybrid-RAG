@@ -89,7 +89,7 @@ yq 'select(.kind == "Deployment" and .metadata.name == "source-controller")' \
 diff -u "$source_controller_bootstrap" \
   "$repository_root/infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml"
 # Every non-source controller must differ only in the pinned digest.
-while IFS= read -r controller; do
+for controller in helm-controller kustomize-controller notification-controller; do
   baseline_json="$(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" "$flux_components_baseline")"
   pinned_json="$(yq -o=json "select(.kind == \"Deployment\" and .metadata.name == \"$controller\")" "$flux_components_bootstrap")"
   baseline_image="$(jq -er '.spec.template.spec.containers[] | select(.name == "manager") | .image' <<<"$baseline_json")"
@@ -99,7 +99,7 @@ while IFS= read -r controller; do
   diff -u \
     <(jq -S . <<<"$baseline_json") \
     <(jq -S --arg tag "$baseline_image" '.spec.template.spec.containers |= map(if .name == "manager" then .image = $tag else . end)' <<<"$pinned_json")
-done < <(yq -r 'select(.kind == "Deployment" and .metadata.name != "source-controller") | .metadata.name' "$flux_components_baseline")
+done
 grep -Fq 'prune: false' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
 [[ "$(grep -c '^kind: GitRepository$' <<<"$cluster_manifest")" -eq 0 ]]
 grep -Fq 'kind: GitRepository' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
