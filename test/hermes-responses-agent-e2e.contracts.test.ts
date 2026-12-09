@@ -454,6 +454,34 @@ assert failure == {
 assert "private path detail" not in json.dumps(failure)
 assert activation_module._failure_diagnostic(
     "workspace_source_sha", RuntimeError("private path detail"))["phase"] == "workspace_source_sha"
+command_failure = activation_module.NativeCbmCliError(
+    "index_repository", 23,
+    "native index failed at /workspace/trpc; Authorization: Bearer secret-value",
+    "/workspace/trpc",
+)
+command_diagnostic = activation_module._failure_diagnostic("repository_index", command_failure)
+assert command_diagnostic["commandTool"] == "index_repository"
+assert command_diagnostic["returnCode"] == 23
+assert "native index failed" in command_diagnostic["stderrSummary"]
+assert "/workspace/trpc" not in json.dumps(command_diagnostic)
+assert "secret-value" not in json.dumps(command_diagnostic)
+failed_cli = types.SimpleNamespace(
+    returncode=23,
+    stderr="native index failed at /workspace/trpc; Authorization: Bearer secret-value",
+)
+with patch.object(activation_module.subprocess, "run", return_value=failed_cli):
+    try:
+        activation_module._run_cli(
+            Path("/fixture/codebase-memory-mcp"), "index_repository", {},
+            {"CBM_ALLOWED_ROOT": "/workspace/trpc"},
+        )
+    except activation_module.NativeCbmCliError as error:
+        assert error.return_code == 23
+        assert error.tool == "index_repository"
+        assert "/workspace/trpc" not in error.stderr_summary
+        assert "secret-value" not in error.stderr_summary
+    else:
+        raise AssertionError("failed native CBM CLI response was not retained as typed diagnostic data")
 with tempfile.TemporaryDirectory() as diagnostic_root:
     import stat
     from pathlib import Path
@@ -462,6 +490,29 @@ with tempfile.TemporaryDirectory() as diagnostic_root:
         diagnostic_path, "repository_index", private_error)
     assert json.loads(diagnostic_path.read_text()) == failure
     assert stat.S_IMODE(diagnostic_path.stat().st_mode) == 0o600
+with tempfile.TemporaryDirectory() as harbor_logs:
+    harbor_diagnostic = Path(harbor_logs) / "cbm-native-activation-failure.json"
+    argv = [
+        "activate_harbor_native_cbm.py", "--binary", "/fixture/cbm",
+        "--profile", "/fixture/profile", "--cache", "/fixture/cache",
+        "--runtime", "/fixture/runtime", "--workspace-root", "/workspace/trpc",
+        "--project-name", "remote-trpc", "--source-commit", "a" * 40,
+        "--representative-symbol", "initTRPC", "--expected-version", "0.12.1",
+        "--expected-binary-sha256", "f" * 64, "--failure-diagnostic", str(harbor_diagnostic),
+    ]
+    with patch.object(activation_module, "_activate", side_effect=command_failure), patch.object(sys, "argv", argv):
+        try:
+            activation_module.main()
+        except SystemExit as error:
+            assert error.code == 2
+        else:
+            raise AssertionError("failed activation did not exit nonzero")
+    persisted = json.loads(harbor_diagnostic.read_text())
+    assert persisted["commandTool"] == "index_repository"
+    assert persisted["stderrSummary"] == command_diagnostic["stderrSummary"]
+    assert "/workspace/trpc" not in json.dumps(persisted)
+    assert "secret-value" not in json.dumps(persisted)
+    assert stat.S_IMODE(harbor_diagnostic.stat().st_mode) == 0o600
 grouped = {
     "cols": ["name", "label", "lines"],
     "groups": [{"qn_prefix": "packages.server", "rows": [["initTRPC", "Variable", "250-250"]]}],
@@ -471,6 +522,8 @@ assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
 # Harbor loads the existing signed workspace plugin and the exact source-bound task binding.
 adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
+assert "--failure-diagnostic" in adapter_source
+assert "cbm-native-activation-failure.json" in adapter_source
 assert "_stage_workspace_routing" in adapter_source
 assert "read_workspace_routing_key" in adapter_source
 assert "workspace_routing_key_for_identity" in adapter_source

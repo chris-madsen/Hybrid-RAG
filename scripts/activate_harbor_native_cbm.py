@@ -40,15 +40,45 @@ def _set_activation_phase(phase: str) -> None:
     _ACTIVATION_PHASE = phase
 
 
+def _safe_stderr_summary(stderr: str, workspace_root: str | None) -> str:
+    summary = stderr.replace(workspace_root, "<workspace>") if workspace_root else stderr
+    summary = re.sub(r"(?i)\bbearer\s+[^\s,;]+", "Bearer [redacted]", summary)
+    summary = re.sub(
+        r"(?i)\b(authorization|access[_ -]?token|refresh[_ -]?token|token|password|api[_ -]?key)\b\s*[:=]\s*['\"]?[^\s,;]+",
+        r"\1=[redacted]", summary,
+    )
+    summary = re.sub(r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+", "<path>", summary)
+    summary = re.sub(r"\b[A-Za-z0-9_-]{48,}\b", "[redacted]", summary)
+    lines = [line.strip() for line in summary.splitlines() if line.strip()]
+    return " | ".join(lines[-3:])[:500]
+
+
+class NativeCbmCliError(RuntimeError):
+    def __init__(self, tool: str, return_code: int, stderr: str, workspace_root: str | None) -> None:
+        super().__init__("native CBM command failed")
+        self.tool = tool
+        self.return_code = return_code
+        self.stderr_sha256 = _sha256(stderr.encode("utf-8", errors="replace"))
+        self.stderr_summary = _safe_stderr_summary(stderr, workspace_root)
+
+
 def _failure_diagnostic(phase: str, error: BaseException) -> dict[str, Any]:
     cause = error.__cause__
-    return {
+    diagnostic = {
         "schemaVersion": 1,
         "status": "FAILED",
         "phase": phase if phase in _ACTIVATION_PHASES else "unknown",
         "errorType": type(error).__name__,
         **({"causeType": type(cause).__name__} if cause is not None else {}),
     }
+    if isinstance(error, NativeCbmCliError):
+        diagnostic.update({
+            "commandTool": error.tool,
+            "returnCode": error.return_code,
+            "stderrSha256": error.stderr_sha256,
+            "stderrSummary": error.stderr_summary,
+        })
+    return diagnostic
 
 
 def _write_failure_diagnostic(path: Path, phase: str, error: BaseException) -> None:
@@ -92,7 +122,9 @@ def _run_cli(binary: Path, tool: str, arguments: dict[str, Any], environment: di
         check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError("native CBM command failed")
+        raise NativeCbmCliError(
+            tool, result.returncode, result.stderr, environment.get("CBM_ALLOWED_ROOT"),
+        )
     return result.stdout
 
 
@@ -372,29 +404,31 @@ def main() -> None:
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--expected-binary-sha256", required=True)
     parser.add_argument("--receipt", default="/logs/agent/cbm-native-activation.json")
+    parser.add_argument(
+        "--failure-diagnostic",
+        default="/logs/artifacts/cbm-native-activation-failure.json",
+        help="private path for sanitized activation failure details",
+    )
     parser.add_argument("--resume", action="store_true", help="refresh the existing native project without replacing initial activation evidence")
     args = parser.parse_args()
-    receipt = _activate(args)
-    if not args.resume:
-        receipt_path = Path(args.receipt)
-        receipt_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
-        receipt_path.chmod(0o600)
-    sys.stdout.write(json.dumps(receipt, sort_keys=True) + "\n")
-
-
-if __name__ == "__main__":
     try:
-        main()
+        receipt = _activate(args)
+        if not args.resume:
+            receipt_path = Path(args.receipt)
+            receipt_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            receipt_path.write_text(json.dumps(receipt, sort_keys=True) + "\n", encoding="utf-8")
+            receipt_path.chmod(0o600)
+        sys.stdout.write(json.dumps(receipt, sort_keys=True) + "\n")
     except Exception as error:
-        # Do not expose source paths, raw provider/tool output or OAuth state.
-        _write_failure_diagnostic(
-            Path("/logs/artifacts/cbm-native-activation-failure.json"),
-            _ACTIVATION_PHASE,
-            error,
-        )
+        # Keep raw stderr and private paths out of output; retain only the
+        # sanitized failure record in Harbor's durable per-trial log directory.
+        _write_failure_diagnostic(Path(args.failure_diagnostic), _ACTIVATION_PHASE, error)
         sys.stderr.write(
             f"native CBM activation failed: phase={_ACTIVATION_PHASE} "
             f"type={type(error).__name__}\n"
         )
-        raise SystemExit(2)
+        raise SystemExit(2) from None
+
+
+if __name__ == "__main__":
+    main()
