@@ -1,8 +1,11 @@
 """Offline regression against the real, pinned Hermes/Harbor interpreters."""
 import asyncio
 import json
+import subprocess
 from pathlib import Path
 import tempfile
+import time
+from types import SimpleNamespace
 
 from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth
 
@@ -17,6 +20,7 @@ async def main():
         routing = home / "plugins/ace-workspace-routing"
         terminal = home / "plugins/ace_harbor_task"
         routing.mkdir(parents=True)
+        home.chmod(0o700)
         terminal.mkdir(parents=True)
         key = home / "gateway-workspace-key"
         key.write_text("a" * 64, encoding="ascii")
@@ -29,7 +33,7 @@ async def main():
             "sourceCommit": "a" * 40, "sourceTree": "b" * 40, "taskPodUid": pod_uid,
         }), encoding="utf-8")
         config = home / "config.yaml"
-        approved = runner._provider_config("model: fixture-model\n", "high", False, endpoint, remote_root)
+        approved = runner._provider_config(runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root)
         config.write_text(approved, encoding="utf-8")
         auth = home / "auth.json"
         auth.write_text(json.dumps({
@@ -49,6 +53,29 @@ async def main():
             "ACE_HARBOR_TASK_WORKSPACE_ROOT": remote_root,
             "ACE_HARBOR_TASK_POD_UID": pod_uid,
         }
+        # Mirror the real Runner's profile mutation by the original CBM installer.
+        # Remote commands are only configured, never executed, in this offline test.
+        cache, runtime = Path(directory) / "cbm-cache", Path(directory) / "cbm-run"
+        cache.mkdir(mode=0o700)
+        runtime.mkdir(mode=0o700)
+        subprocess.run(runner._native_runtime_program("""
+import importlib.util, os
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('bootstrap', '/opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py')
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+binary = Path('/opt/ace/runtime/native/codebase-memory-mcp')
+home = Path(os.environ['HERMES_HOME'])
+bootstrap.install_original(binary, home, Path.cwd())
+bootstrap.configure_native_profile(binary, home, Path(os.environ['CBM_ALLOWED_ROOT']),
+    Path(os.environ['CBM_CACHE_DIR']), Path(os.environ['CBM_RUNTIME_DIR']), diagnostics=True)
+bootstrap.approve_original_hook(binary)
+"""), env=runner._runtime_environment({
+            **env, "ACE_HARBOR_CBM_CLI_PROXY": "/opt/ace/scripts/harbor_kubernetes_exec_proxy.py",
+            "ACE_HARBOR_CBM_PROXY_PYTHON": "/opt/harbor/bin/python",
+            "CBM_ALLOWED_ROOT": remote_root, "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
+        }), capture_output=True, check=True, timeout=120)
+        approved = config.read_text(encoding="utf-8")
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"
 
@@ -60,6 +87,44 @@ async def main():
             else:
                 raise AssertionError(f"Native profile accepted invalid route: {reason}")
 
+        # A persisted provider cooldown is not a route drift or a missing credential.
+        # Preserve native quota semantics and never refresh from the read-only guard.
+        blocked = json.loads(original)
+        blocked["credential_pool"]["openai-codex"][0].update({
+            "last_status": "exhausted", "last_error_code": 429,
+            "last_error_reset_at": time.time() + 3600,
+            "last_error_message": "private fixture diagnostic",
+        })
+        auth.write_text(json.dumps(blocked), encoding="utf-8")
+        blocked_bytes = auth.read_bytes()
+        await reject("oauth-rate-limited")
+        assert auth.read_bytes() == blocked_bytes, "read-only verifier cleared the native cooldown"
+        unavailable = json.loads(blocked_bytes)
+        entry = unavailable["credential_pool"]["openai-codex"][0]
+        for field in ("last_error_code", "last_error_message", "last_status"):
+            entry.pop(field)
+        auth.write_text(json.dumps(unavailable), encoding="utf-8")
+        unavailable_bytes = auth.read_bytes()
+        await reject("oauth-unavailable")
+        assert auth.read_bytes() == unavailable_bytes
+        auth.write_text("malformed fixture profile", encoding="utf-8")
+        await reject("unexpected-auth-store")
+        auth.write_bytes(original)
+
+        legacy = {"version": 1, "active_provider": "openai-codex", "providers": {
+            "openai-codex": {"auth_mode": "chatgpt", "tokens": {
+                "access_token": "fixture-legacy-access", "refresh_token": "fixture-legacy-refresh",
+            }},
+        }}
+        auth.write_text(json.dumps(legacy), encoding="utf-8")
+        oauth = SimpleNamespace(initial_auth=auth.read_bytes())
+        runner._stage_gateway_credentials(auth, oauth, endpoint)
+        staged = auth.read_bytes()
+        assert oauth.initial_auth == staged
+        await runner._verify_native_gateway_profile(env)
+        assert auth.read_bytes() == staged
+        auth.write_bytes(original)
+
         legacy_env = home / ".env"
         legacy_env.write_text(f"HERMES_CODEX_BASE_URL={endpoint}\n", encoding="utf-8")
         await reject("legacy-override")
@@ -67,7 +132,7 @@ async def main():
         config.write_text(approved.replace(endpoint, "https://chatgpt.com/backend-api/codex"), encoding="utf-8")
         await reject("model-profile")
         assert auth.read_bytes() == original, "negative verifier mutated fixture credentials"
-    print("PASS: actual pinned native Hermes profile, absent legacy override, fail-closed route drift")
+    print("PASS: pinned Hermes and original CBM profile; read-only OAuth cooldown, unavailable and route drift fail closed")
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ import subprocess
 import shutil
 import stat
 import tempfile
+import textwrap
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -443,19 +444,23 @@ class HermesCodexOAuth(Hermes):
     async def _verify_native_gateway_profile(self, env: dict[str, str]) -> None:
         """Check Hermes' effective native route without refreshing credentials or sending a request."""
         program = """
+phase = "native-import"
 import json, os, re, stat
 from pathlib import Path
 from agent.auxiliary_client import _codex_base_url_override, _resolve_task_provider_model
 from hermes_cli.auth_codex import _codex_pool_route_base_url, resolve_codex_runtime_credentials
+from hermes_cli.auth_constants import AuthError, CODEX_RATE_LIMITED_CODE
 from hermes_cli.config import load_config_readonly, load_env
 from hermes_cli.fallback_config import get_fallback_chain
 from hermes_cli.runtime_provider import _pool_entry_mode_and_url
+phase = "profile-read"
 expected = os.environ["ACE_AGENT_GATEWAY_BASE_URL"]
 config = load_config_readonly()
 plugins = config.get("plugins") or {}
 enabled_plugins = plugins.get("enabled", []) if isinstance(plugins, dict) else []
 if not {"ace_harbor_task", "ace-workspace-routing"} <= set(enabled_plugins):
     raise RuntimeError("Hermes Bifrost workspace routing plugins are not enabled")
+phase = "workspace-binding"
 home = Path(os.environ["HERMES_HOME"])
 routing_binding_path = home / "plugins/ace-workspace-routing/binding.json"
 task_binding_path = home / "plugins/ace_harbor_task/task-binding.json"
@@ -480,6 +485,7 @@ if (not isinstance(task_binding, dict)
         or not re.fullmatch(r"[a-f0-9]{40}", str(task_binding.get("sourceTree", "")))
         or task_binding.get("taskPodUid") != os.environ.get("ACE_HARBOR_TASK_POD_UID")):
     raise RuntimeError("Hermes task workspace source binding changed")
+phase = "model-profile"
 model = config.get("model")
 compression = config.get("compression", {})
 delegation = config.get("delegation", {})
@@ -490,9 +496,11 @@ if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
         or compression.get("codex_app_server_auto") != "off"
         or delegation.get("worktree_isolation") or get_fallback_chain(config)):
     raise RuntimeError("Hermes Gateway profile binding changed")
+phase = "profile-env"
 profile_env = load_env()
 if "HERMES_CODEX_BASE_URL" in profile_env:
     raise RuntimeError("Legacy Hermes provider-specific endpoint override is prohibited")
+phase = "auth-store"
 auth_store = json.loads((home / "auth.json").read_text(encoding="utf-8"))
 provider_state = (auth_store.get("providers") or {}).get("openai-codex", {})
 if isinstance(provider_state, dict) and provider_state.get("tokens"):
@@ -502,6 +510,7 @@ entries = pool.get("openai-codex") if isinstance(pool, dict) else None
 if (not isinstance(entries, list) or not entries
         or any(not isinstance(entry, dict) or entry.get("base_url") != expected for entry in entries)):
     raise RuntimeError("Hermes pooled OAuth routes do not match the pinned Gateway endpoint")
+phase = "native-oauth"
 runtime = resolve_codex_runtime_credentials(read_only=True)
 if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expected
         or not runtime.get("api_key")):
@@ -509,11 +518,13 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
 # The native override accessor returns only the legacy profile-scoped
 # HERMES_CODEX_BASE_URL, not the effective model/pool endpoint. Absence is
 # required; compare the effective route separately.
+phase = "native-route"
 row_base = "https://chatgpt.com/backend-api/codex"
 mode, pool_base = _pool_entry_mode_and_url("openai-codex", None, model, "", row_base)
 if (mode != "codex_responses" or pool_base != expected
         or _codex_pool_route_base_url(row_base) != expected or bool(_codex_base_url_override())):
     raise RuntimeError("Hermes native Gateway routing does not match the pin")
+phase = "auxiliary-route"
 auxiliary = config.get("auxiliary") or {}
 if not isinstance(auxiliary, dict):
     raise RuntimeError("Hermes auxiliary route configuration is invalid")
@@ -526,6 +537,7 @@ for task in auxiliary.values():
             or task.get("api_mode") not in (None, "", "auto", "codex_responses", "responses")
             or task.get("fallback_chain")):
         raise RuntimeError("Hermes auxiliary route binding changed")
+phase = "vision-route"
 vision = auxiliary.get("vision")
 if (not isinstance(vision, dict) or vision.get("provider") != "openai-codex"
         or vision.get("base_url") != expected):
@@ -535,33 +547,57 @@ if (vision_provider != "openai-codex" or vision_base != expected
         or vision_key or vision_mode != "codex_responses"):
     raise RuntimeError("Hermes native vision route does not match the pin")
 """
-        result = await asyncio.to_thread(
-            subprocess.run, self._native_runtime_program(program), capture_output=True,
-            text=True, timeout=30, check=False, env=self._runtime_environment(env),
+        reasons = {
+            "Hermes Bifrost workspace routing plugins are not enabled": "plugins",
+            "Hermes Bifrost workspace binding is unavailable": "workspace-binding",
+            "Hermes Bifrost workspace key binding changed": "workspace-key",
+            "Hermes task workspace source binding changed": "task-binding",
+            "Hermes Gateway profile binding changed": "model-profile",
+            "Legacy Hermes provider-specific endpoint override is prohibited": "legacy-override",
+            "Hermes singleton OAuth route bypasses the pinned profile endpoint": "singleton-route",
+            "Hermes pooled OAuth routes do not match the pinned Gateway endpoint": "pool-binding",
+            "Hermes effective native OAuth route does not match the pinned Gateway endpoint": "native-oauth",
+            "Hermes native Gateway routing does not match the pin": "native-route",
+            "Hermes auxiliary route configuration is invalid": "auxiliary-config",
+            "Hermes auxiliary route binding changed": "auxiliary-route",
+            "Hermes vision route binding changed": "vision-config",
+            "Hermes native vision route does not match the pin": "vision-route",
+        }
+        phases = {"native-import", "profile-read", "workspace-binding", "model-profile",
+                  "profile-env", "auth-store", "native-oauth", "native-route",
+                  "auxiliary-route", "vision-route"}
+        allowed = set(reasons.values()) | {f"unexpected-{phase}" for phase in phases} | {
+            "oauth-rate-limited", "oauth-unavailable",
+        }
+        # Emit a fixed code in the child, never parse or forward a native traceback.
+        # In particular, AuthError may contain private provider information and an
+        # upstream cooldown is distinct from a misrouted credential.
+        program = (
+            "import sys\nphase = 'native-import'\ntry:\n"
+            + textwrap.indent(program, "    ")
+            + f"\nexcept Exception as error:\n    reasons = {reasons!r}\n"
+            + "    reason = reasons.get(str(error)) if type(error) is RuntimeError else None\n"
+              "    if phase == 'native-oauth' and isinstance(error, AuthError):\n"
+              "        reason = 'oauth-rate-limited' if error.code == CODEX_RATE_LIMITED_CODE else 'oauth-unavailable'\n"
+              "    print('ACE_NATIVE_PROFILE_RESULT=' + (reason or 'unexpected-' + phase))\n"
+              "    raise SystemExit(1) from None\n"
+              "print('ACE_NATIVE_PROFILE_RESULT=ok')\n"
         )
-        if result.returncode != 0:
-            # Expose only fixed, reviewed diagnostics. Never forward a traceback
-            # or arbitrary child output: native credential errors may contain
-            # private provider/profile information.
-            reasons = {
-                "Hermes Bifrost workspace routing plugins are not enabled": "plugins",
-                "Hermes Bifrost workspace binding is unavailable": "workspace-binding",
-                "Hermes Bifrost workspace key binding changed": "workspace-key",
-                "Hermes task workspace source binding changed": "task-binding",
-                "Hermes Gateway profile binding changed": "model-profile",
-                "Legacy Hermes provider-specific endpoint override is prohibited": "legacy-override",
-                "Hermes singleton OAuth route bypasses the pinned profile endpoint": "singleton-route",
-                "Hermes pooled OAuth routes do not match the pinned Gateway endpoint": "pool-binding",
-                "Hermes effective native OAuth route does not match the pinned Gateway endpoint": "native-oauth",
-                "Hermes native Gateway routing does not match the pin": "native-route",
-                "Hermes auxiliary route configuration is invalid": "auxiliary-config",
-                "Hermes auxiliary route binding changed": "auxiliary-route",
-                "Hermes vision route binding changed": "vision-config",
-                "Hermes native vision route does not match the pin": "vision-route",
-            }
-            lines = result.stderr.splitlines()
-            reason = reasons.get(lines[-1].removeprefix("RuntimeError: "), "unclassified") if lines else "unclassified"
-            raise RuntimeError(f"Hermes native Bifrost route verification failed: {reason}")
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run, self._native_runtime_program(program), capture_output=True,
+                text=True, timeout=30, check=False, env=self._runtime_environment(env),
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Hermes native Bifrost route verification failed: timeout") from None
+        except OSError:
+            raise RuntimeError("Hermes native Bifrost route verification failed: subprocess") from None
+        prefix = "ACE_NATIVE_PROFILE_RESULT="
+        reports = [line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)]
+        if result.returncode == 0 and reports == ["ok"]:
+            return
+        reason = reports[0] if result.returncode != 0 and len(reports) == 1 and reports[0] in allowed else "diagnostic-unavailable"
+        raise RuntimeError(f"Hermes native Bifrost route verification failed: {reason}")
 
     @staticmethod
     def _pinned_native_program(pins: Mapping[str, str], program: str) -> str:

@@ -28,7 +28,7 @@ try {
     model_name: 'openai-codex/gpt-6-luna',
     kwargs: {
       version: 'v0.22.3',
-      reasoning_effort: 'xhigh',
+      reasoning_effort: 'medium',
       bifrost_endpoint_sha256: sha256(Buffer.from(endpoint)),
       ace_context_enabled: false,
     },
