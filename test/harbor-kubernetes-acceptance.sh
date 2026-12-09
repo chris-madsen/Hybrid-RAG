@@ -245,7 +245,7 @@ fi
 admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
 # Prove the CREATE policy too; a digest-pinned but unlabelled task pod is not
 # permitted even when its resource requests satisfy the namespace quota.
-if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unowned-create"},spec:{restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"main",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
+if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unowned-create"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"main",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
   | scoped create -n "$namespace" -f - > "$output/create-policy-check.log" 2>&1; then
   printf '%s\n' 'Unsafe controller pod creation was admitted.' >&2
   exit 1
