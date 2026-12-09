@@ -212,6 +212,34 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(task, /^memory_mb = 2048$/mu, "the Harbor task must request bounded memory");
     assert.match(task, /^storage_mb = 1024$/mu, "the Harbor task must request bounded ephemeral storage");
     assert.ok(task.includes(runManifest.taskImage), 'the frozen task manifest must use the recorded task image digest');
+    // A correct task.tar hash alone does not prove that the reviewer-checked
+    // standalone verifier, task metadata, or instructions were actually packed.
+    // Read the mounted archive's regular file entries without extracting it.
+    const archive = Buffer.from(taskArchiveBase64, 'base64');
+    const archiveEntry = (expected) => {
+      let offset = 0;
+      while (offset + 512 <= archive.length) {
+        const name = archive.subarray(offset, offset + 100).toString('utf8').split('\0', 1)[0];
+        if (!name) return null;
+        const sizeText = archive.subarray(offset + 124, offset + 136)
+          .toString('ascii').split('\0', 1)[0].trim();
+        assert.match(sizeText, /^[0-7]+$/u, 'task tar has malformed octal file size');
+        const size = Number.parseInt(sizeText, 8);
+        const start = offset + 512;
+        const end = start + size;
+        assert.ok(Number.isSafeInteger(size) && end <= archive.length,
+          'task tar member exceeds the recorded archive length');
+        if (name === expected) return archive.subarray(start, end).toString('utf8');
+        offset = start + Math.ceil(size / 512) * 512;
+      }
+      return null;
+    };
+    assert.match(runManifest.taskPath, /^\/work\/tasks\/[A-Za-z0-9._-]+$/u);
+    const taskPrefix = runManifest.taskPath.slice('/work/'.length);
+    for (const member of ['task.toml', 'instruction.md', 'solution/solve.sh', 'tests/test.sh']) {
+      assert.equal(archiveEntry(taskPrefix + '/' + member), read(path + '/task/' + member),
+        'mounted task.tar must contain the reviewed ' + member + ' bytes');
+    }
     const verifier = read(path + "/task/tests/test.sh");
     if (runManifest.purpose === 'harbor-native-cbm-live-smoke') {
       assert.ok(verifier.includes('Path("/logs/verifier/reward.txt").write_text'));
