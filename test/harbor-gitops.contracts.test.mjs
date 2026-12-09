@@ -125,6 +125,13 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.ok(input.includes('run-manifest.json:'));
     const manifest = read(`${path}/run-manifest.json`);
     const runManifest = JSON.parse(manifest);
+    const runnerDigest = release.match(/^ {14}digest: sha256:([a-f0-9]{64})$/mu)?.[1];
+    assert.ok(runnerDigest, 'queued run ' + runId + ' must pin the Runner container digest');
+    assert.equal(
+      runManifest.runnerImage,
+      'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:' + runnerDigest,
+      'queued run ' + runId + ' must record the exact Runner digest that Flux deploys',
+    );
     const jobConfigText = read(`${path}/job.json`);
     const jobConfig = JSON.parse(jobConfigText);
     const embeddedJobConfigBlock = input.match(/^  job\.json: \|\n((?:    .*\n)+)/mu)?.[1];
