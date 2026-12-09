@@ -59,3 +59,22 @@ UID-aware migration of old owner + queue. Explicitly preserve secrets/PVCs.
 ## Post-cutover evidence
 
 Check both the ExternalSecret Ready condition and existence of the underlying kubernetes.io/dockerconfigjson Secret by metadata only. Record old/new Flux inventory UIDs; never expose or copy .dockerconfigjson values to logs.
+
+## Explicit residual gap — candidate namespace task-pull Secret
+
+This **stage-1 PR gates only the trusted namespace** `ExternalSecret/ace-harbor-pull`
+and its materialized Kubernetes Secret before allowing the run queue to reconcile.
+Each queued run defines a separate *candidate-namespace* `ExternalSecret` and
+`Secret` alongside the immutable `HelmRelease` under `runs/`. Those may still
+race during a fresh reconciliation. Do **not** assert F06 fully solved until
+Agent B supplies the missing→late candidate Secret negative acceptance and the
+run queue enforces candidate-pull readiness before Job creation, without
+rewriting historical run directories. Any such change requires coordination
+with B's exclusive ownership of `runs/**`.
+
+The Flux CEL `current` expression deliberately uses
+`has(status.conditions)` to return false while ESO status is initially absent.
+The Flux CEL reference explicitly says `has(status)` cannot test a missing
+*top-level* property. This PR now omits that invalid guard. The static
+manifest contract checks its spelling; its runtime readiness behaviour must
+still be proven against pinned Flux/ESO in disposable k3s.

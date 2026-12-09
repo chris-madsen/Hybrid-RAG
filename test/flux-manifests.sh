@@ -124,7 +124,7 @@ jq -e '
   .spec.wait == false and
   (.spec.healthChecks | any(.kind == "ExternalSecret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
   (.spec.healthChecks | any(.kind == "Secret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
-  (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready"))))
+  (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready") and contains("has(status.conditions)") and (contains("has(status)") | not))))
 ' <<<"$harbor_root_flux" >/dev/null
 jq -e '
   .spec.path == "./infra/k8s/harbor-sandbox/runs" and
