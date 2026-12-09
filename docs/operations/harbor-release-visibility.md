@@ -32,3 +32,35 @@ actual running imageIDs, provider-wire receipts, CBM observations, all physical
 usage attempts, quality oracle, and Lease cleanup. A 5x reduction cannot be
 certified from this Git-only report. See the separate real-cluster E2E and Harbor
 experiment procedures for those steps.
+
+## Inspect a retained single-trial native CBM smoke
+
+After a real local D1 smoke, inspect the exact reviewed run config directory
+and its private retained Harbor job output directory (the directory named by
+the immutable job's \`job_name\`, not the complete PVC or the raw session file):
+
+\`\`\`bash
+node scripts/inspect-harbor-smoke-evidence.mjs \
+  infra/k8s/harbor-sandbox/runs/<reviewed-run> \
+  /private/harbor-output/jobs/<exact-job-name>
+\`\`\`
+
+This offline diagnostic binds the supplied run manifest to the exact job and
+task manifest hashes, checks a single finished trial against the declared
+task, model, route, namespace and native CBM configuration, and reports
+verifier reward independently from the pinned activation receipt and the
+native tool call/result names visible in the Hermes export. It does not emit
+the raw transcript, task answer, token contents or exception text.
+
+- Exit 1 / \`FAILED\`: the recorded task exception or verifier reward fails.
+- Exit 2 / \`BLOCKED\`: identity, required artifact, valid reward or native
+  call/result visibility is missing, malformed or inconsistent.
+- Exit 0 / \`CANDIDATE\`: the locally recorded verifier, activation and
+  session visibility agree. This is **unattested diagnostic evidence**, not
+  independent proof of native tool execution, provider delivery or acceptance.
+
+Physical provider usage stays \`UNKNOWN\`, even when Hermes and Harbor
+report numeric counters. The existing final-wire and paired benchmark
+collectors must independently establish attempt attribution, task quality and
+usage completeness. This command never authorizes or starts a model call and
+does not gate owner-authorized local trials.

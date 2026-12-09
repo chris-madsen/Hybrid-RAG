@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -943,4 +943,102 @@ test('R25 pins the safe Runner digest and observed native CBM project', () => {
   assert.equal(manifest.taskArchiveSha256, '6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0');
   assert.match(reader, /^  name: artifact-reader-r26$/mu);
   assert.ok(reader.includes('claimName: ' + manifest.outputClaim));
+});
+
+test('native Harbor smoke evidence separates task reward, activation, visible calls and physical usage', async () => {
+  const { assessSmokeEvidence } = await import('../scripts/inspect-harbor-smoke-evidence.mjs');
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r27-live-d1';
+  const manifest = JSON.parse(read(path + '/run-manifest.json'));
+  const jobBytes = Buffer.from(read(path + '/job.json'));
+  const taskBytes = Buffer.from(read(path + '/task-manifest.json'));
+  const job = JSON.parse(jobBytes);
+  const cbm = job.agents[0].kwargs.cbm_native;
+  const result = {
+    trial_name: 'fixture-trial', finished_at: '2026-12-09T00:00:00Z',
+    reward_valid: true, exception_info: null, verifier_result: { rewards: { reward: 1 } },
+    config: { agent: job.agents[0], task: job.tasks[0], environment: job.environment },
+    agent_result: { n_input_tokens: 10, n_output_tokens: 1 },
+  };
+  const activation = {
+    schemaVersion: 1, status: 'READY', integration: 'upstream-native-hermes',
+    version: cbm.version, binarySha256: cbm.binary_sha256, projectName: cbm.project_name,
+    sourceCommit: cbm.source_commit, representativeSymbol: cbm.representative_symbol,
+    representativeQuery: 'PASS', indexStatus: 'ready', diagnosticsEnabled: true,
+    upstreamSkillPresent: true, upstreamHookApproved: true,
+    workspaceRootSha256: createHash('sha256').update(cbm.workspace_root).digest('hex'),
+    nativeTools: ['search_graph'],
+    indexResponseSha256: 'a'.repeat(64), statusResponseSha256: 'b'.repeat(64),
+    representativeResponseSha256: 'c'.repeat(64),
+  };
+  const session = {
+    id: 'fixture-session', input_tokens: 10, output_tokens: 1, api_call_count: 2,
+    messages: [
+      { role: 'user', content: 'fixture question' },
+      { role: 'assistant', tool_calls: [{ id: 'call-1', function: { name: 'mcp__codebase_memory_mcp__search_graph' } }] },
+      { role: 'tool', tool_call_id: 'call-1', content: 'fixture result' },
+      { role: 'assistant', content: 'fixture answer' },
+    ],
+  };
+  const sessionBytes = Buffer.from(JSON.stringify(session) + '\n');
+  const assess = overrides => assessSmokeEvidence(manifest, jobBytes, taskBytes, {
+    name: result.trial_name, result, activation, sessionBytes, ...overrides,
+  });
+  const candidate = assess({});
+  assert.equal(candidate.status, 'CANDIDATE');
+  assert.equal(candidate.taskQuality, 'PASSED');
+  assert.equal(candidate.nativeActivation, 'RECEIPT_MATCHED');
+  assert.equal(candidate.nativeToolVisibility, 'OBSERVED_UNATTESTED');
+  assert.equal(candidate.nativeNamedCallsWithVisibleResult, 1);
+  assert.equal(candidate.physicalProviderUsage, 'UNKNOWN');
+  assert.equal(candidate.nativeExecutionAttribution, 'UNKNOWN');
+  assert.equal(candidate.providerDelivery, 'UNKNOWN');
+  assert.equal(candidate.fiveXClaimAllowed, false);
+  assert.doesNotMatch(JSON.stringify(candidate), /fixture question|fixture answer|fixture result|fixture-session/u);
+
+  const rewardOnly = assess({ activation: undefined, sessionBytes: undefined });
+  assert.equal(rewardOnly.taskQuality, 'PASSED');
+  assert.equal(rewardOnly.status, 'BLOCKED');
+  assert.equal(assess({ sessionBytes: undefined }).nativeToolVisibility, 'NOT_RUN');
+  assert.equal(assess({ activation: { ...activation, sourceCommit: 'f'.repeat(40) } }).status, 'BLOCKED');
+  assert.equal(assess({ result: { ...result, exception_info: {} } }).status, 'FAILED');
+  assert.equal(assess({ result: { ...result, reward_valid: false } }).taskQuality, 'BLOCKED');
+  assert.equal(assess({ result: { ...result, verifier_result: { rewards: { reward: 0 } } } }).status, 'FAILED');
+  assert.equal(assess({ result: { ...result, trial_name: 'wrong-trial' } }).reason, 'RESULT_BINDING_INVALID');
+  assert.equal(assessSmokeEvidence({ ...manifest, jobConfigSha256: 'a'.repeat(64) }, jobBytes, taskBytes, {}).reason,
+    'CONFIG_BINDING_INVALID');
+  const noNative = structuredClone(session);
+  noNative.messages[1].tool_calls[0].function.name = 'read_file';
+  assert.equal(assess({ sessionBytes: Buffer.from(JSON.stringify(noNative)) }).status, 'BLOCKED');
+  const incomplete = { ...session, messages: session.messages.slice(0, 2) };
+  assert.equal(assess({ sessionBytes: Buffer.from(JSON.stringify(incomplete)) }).status, 'BLOCKED');
+  const wrongTool = structuredClone(session);
+  wrongTool.messages[1].tool_calls[0].function.name = 'mcp__codebase_memory_mcp__not_installed';
+  assert.equal(assess({ sessionBytes: Buffer.from(JSON.stringify(wrongTool)) }).status, 'BLOCKED');
+});
+
+test('native smoke inspector rejects an absent or ambiguous retained trial directory', () => {
+  const config = join(repositoryRoot, 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r27-live-d1');
+  const job = JSON.parse(readFileSync(join(config, 'job.json'), 'utf8'));
+  const root = mkdtempSync(join(tmpdir(), 'ace-smoke-evidence-'));
+  const output = join(root, job.job_name);
+  const cli = join(repositoryRoot, 'scripts/inspect-harbor-smoke-evidence.mjs');
+  try {
+    mkdirSync(output);
+    const inspect = path => spawnSync(process.execPath, [cli, config, path], { encoding: 'utf8' });
+    const missing = inspect(output);
+    assert.equal(missing.status, 2);
+    assert.equal(JSON.parse(missing.stdout).reason, 'TRIAL_COUNT_INVALID');
+    mkdirSync(join(output, 'fixture-1'));
+    mkdirSync(join(output, 'fixture-2'));
+    assert.equal(JSON.parse(inspect(output).stdout).reason, 'TRIAL_COUNT_INVALID');
+    assert.equal(JSON.parse(inspect(root).stdout).reason, 'JOB_OUTPUT_IDENTITY_INVALID');
+    rmSync(join(output, 'fixture-2'), { recursive: true });
+    const outside = join(root, 'outside-result.json');
+    writeFileSync(outside, '{}');
+    symlinkSync(outside, join(output, 'fixture-1', 'result.json'));
+    const linked = inspect(output);
+    assert.equal(linked.status, 2);
+    assert.equal(JSON.parse(linked.stdout).reason, 'EVIDENCE_UNAVAILABLE');
+
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
