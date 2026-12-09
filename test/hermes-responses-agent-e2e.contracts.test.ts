@@ -986,6 +986,10 @@ with tempfile.TemporaryDirectory() as auth_directory:
 async def exercise_native_gateway_guard():
     import os
     import copy
+    import io
+    from contextlib import redirect_stdout, redirect_stderr
+    class FixtureAuthError(RuntimeError):
+        pass
     runner = module.HermesCodexOAuth()
     runner._runtime_environment = lambda extra=None: dict(extra or {})
     expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
@@ -1034,6 +1038,7 @@ async def exercise_native_gateway_guard():
         "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_override,
                                        _resolve_task_provider_model=lambda task: vision_route),
         "hermes_cli": hermes_package,
+        "hermes_cli.auth_constants": stub("hermes_cli.auth_constants", AuthError=FixtureAuthError, CODEX_RATE_LIMITED_CODE="fixture-rate-limited"),
         "hermes_cli.auth_codex": stub("hermes_cli.auth_codex",
             _codex_pool_route_base_url=lambda base: native_route,
             resolve_codex_runtime_credentials=lambda **kwargs: {
@@ -1047,9 +1052,14 @@ async def exercise_native_gateway_guard():
     }
     def run_local(command, **kwargs):
         assert command[:3] == ["/opt/hermes/bin/python", "-I", "-c"]
-        with patch.dict(sys.modules, modules), patch.dict(os.environ, kwargs["env"]):
-            exec(command[3], {})
-        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = 0
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, kwargs["env"]), redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                exec(command[3], {})
+            except SystemExit as error:
+                code = error.code
+        return types.SimpleNamespace(returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
     env = {**gateway_environment(endpoint), "HERMES_HOME": str(hermes_home),
            "ACE_HARBOR_TASK_WORKSPACE_ROOT": "/workspace/trpc",
            "ACE_HARBOR_TASK_POD_UID": "01234567-89ab-cdef-0123-456789abcdef"}
@@ -1096,11 +1106,14 @@ async def exercise_native_gateway_guard():
             raise AssertionError("Gateway drift accepted: " + drift)
     # The subprocess can fail with arbitrary native diagnostics. Only
     # reviewed phase names may cross into the retained Harbor exception.
-    for stderr, phase in (
-        ("RuntimeError: Hermes native Gateway routing does not match the pin\n", "native-route"),
-        ("RuntimeError: private fixture diagnostic\n", "unclassified"),
+    for returncode, stdout, phase in (
+        (1, "ACE_NATIVE_PROFILE_RESULT=native-route\n", "native-route"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=private fixture diagnostic\n", "diagnostic-unavailable"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=native-route\nACE_NATIVE_PROFILE_RESULT=oauth-rate-limited\n", "diagnostic-unavailable"),
+        (0, "", "diagnostic-unavailable"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=ok\n", "diagnostic-unavailable"),
     ):
-        failure = types.SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+        failure = types.SimpleNamespace(returncode=returncode, stdout=stdout, stderr="private fixture diagnostic")
         with patch.object(module.subprocess, "run", return_value=failure):
             try:
                 await runner._verify_native_gateway_profile(env)
