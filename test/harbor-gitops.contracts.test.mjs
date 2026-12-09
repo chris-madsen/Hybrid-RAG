@@ -206,6 +206,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
     assert.match(manifest, /"taskArchiveSha256":\s*"[a-f0-9]{64}"/u);
     assert.match(manifest, /"jobConfigSha256":\s*"[a-f0-9]{64}"/u);
     const task = read(`${path}/task/task.toml`);
+    assert.match(task, /^name = "[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+"$/mu, "Harbor task package names must be namespaced");
     assert.match(task, /^network_mode = "public"$/mu);
     assert.match(task, /^cpus = 1$/mu, "the Harbor task must request bounded CPU");
     assert.match(task, /^memory_mb = 2048$/mu, "the Harbor task must request bounded memory");
@@ -226,7 +227,7 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
   }
 });
 test('D1 live Harbor smoke queues only the preregistered CBM-first arm through Bifrost', () => {
-  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r10-live-d1';
+  const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r11-live-d1';
   const runManifest = JSON.parse(read(`${path}/run-manifest.json`));
   const taskManifest = JSON.parse(read(`${path}/task-manifest.json`));
   const job = JSON.parse(read(`${path}/job.json`));
@@ -236,7 +237,7 @@ test('D1 live Harbor smoke queues only the preregistered CBM-first arm through B
   const firstPair = preregistration.trialOrder.find((item) => item.taskId === 'D1' && item.repetitionIndex === 1);
   assert.deepEqual(firstPair.armOrder, ['ace_optional', 'native']);
   assert.equal(runManifest.purpose, 'harbor-native-cbm-live-smoke');
-  assert.equal(runManifest.runId, 'trpc-image-smoke-20261209-r10-live-d1');
+  assert.equal(runManifest.runId, 'trpc-image-smoke-20261209-r11-live-d1');
   assert.equal(runManifest.taskImage, taskManifest.taskImage);
   assert.equal(taskManifest.source.revision, '05ad118fd697c28a596690cb6b071b6d5cb6dbd5');
   assert.deepEqual(job.tasks.map((task) => task.path), ['/work/tasks/D1']);
