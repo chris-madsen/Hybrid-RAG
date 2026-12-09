@@ -90,17 +90,35 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
     pod = api.read_namespaced_pod(name=pod_name, namespace=namespace)
     metadata = pod.metadata
     spec = pod.spec
-    labels = metadata.labels or {}
-    if (metadata.namespace != namespace or metadata.uid != expected_uid
-            or spec.service_account_name != "ace-harbor-task"
-            or spec.automount_service_account_token is not False
-            or len(spec.containers) != 1
-            or not re.fullmatch(r".+@sha256:[a-f0-9]{64}", spec.containers[0].image)
-            # Harbor's GKE pod leaves this unset; Kubernetes defaults a digest-pinned
-            # image to IfNotPresent. Both policies keep the image identity immutable.
-            or spec.containers[0].image_pull_policy not in {"Never", "IfNotPresent"}
-            or spec.volumes):
-        raise RuntimeError("Harbor task pod identity does not match the workspace-only contract")
+    containers = spec.containers or []
+    container = containers[0] if len(containers) == 1 else None
+    checks = [
+        ("namespace", metadata.namespace == namespace),
+        ("uid", metadata.uid == expected_uid),
+        ("service_account_name", spec.service_account_name == "ace-harbor-task"),
+        ("automount_service_account_token", spec.automount_service_account_token is False),
+        ("container_count", container is not None),
+        (
+            "image_digest",
+            container is not None
+            and isinstance(container.image, str)
+            and re.fullmatch(r".+@sha256:[a-f0-9]{64}", container.image) is not None,
+        ),
+        # Harbor's GKE pod leaves this unset; Kubernetes defaults a digest-pinned
+        # image to IfNotPresent. Both policies keep the image identity immutable.
+        (
+            "image_pull_policy",
+            container is not None
+            and container.image_pull_policy in {"Never", "IfNotPresent"},
+        ),
+        ("volumes", not spec.volumes),
+    ]
+    mismatches = [name for name, matches in checks if not matches]
+    if mismatches:
+        raise RuntimeError(
+            "Harbor task pod identity does not match the workspace-only contract: "
+            + ", ".join(mismatches)
+        )
 
 
 def _stdio(ws: Any, mode: str) -> int:

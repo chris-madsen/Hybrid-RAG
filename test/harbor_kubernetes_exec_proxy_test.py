@@ -77,26 +77,36 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         )
         _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                       "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.containers[0].image = None
+        with self.assertRaisesRegex(RuntimeError, "image_digest"):
+            _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.containers[0].image = "registry/task@sha256:" + "a" * 64
         pod.spec.containers[0].image_pull_policy = "IfNotPresent"
         _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                       "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.service_account_name = "default"
+        with self.assertRaisesRegex(RuntimeError, "service_account_name"):
+            _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.service_account_name = "ace-harbor-task"
         pod.spec.containers[0].image_pull_policy = "Always"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "image_pull_policy"):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
         pod.spec.containers[0].image_pull_policy = "Never"
         pod.spec.volumes = [object()]
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "volumes"):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
         pod.spec.volumes = []
         pod.spec.automount_service_account_token = True
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "automount_service_account_token"):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
         pod.spec.automount_service_account_token = False
         pod.metadata.uid = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "uid"):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
 
