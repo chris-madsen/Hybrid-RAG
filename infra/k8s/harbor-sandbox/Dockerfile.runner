@@ -21,6 +21,7 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --
 FROM ${PYTHON_IMAGE}
 ARG PYTHON_VERSION
 RUN test "$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" = "$PYTHON_VERSION"
+# The Flux Job script requires Bash, including process substitution.
 RUN apt-get update && apt-get install -y --no-install-recommends bash && rm -rf /var/lib/apt/lists/*
 ARG HARBOR_REVISION
 ARG HERMES_REVISION
