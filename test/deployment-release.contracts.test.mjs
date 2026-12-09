@@ -643,7 +643,7 @@ test('release external evidence rejects path traversal, symlinks and reused proo
 
 
 test('stale automated deployment promotions are retired without bypassing protected main or touching an updated PR', () => {
-  const workflow = readFileSync(join(repositoryRoot, '.github/workflows/ace-gitops-images.yml'), 'utf8');
+  const workflow = readFileSync(new URL('../.github/workflows/ace-gitops-images.yml', import.meta.url), 'utf8');
   const step = workflow.slice(workflow.indexOf('      - name: Verify the exact promotion and merge through branch protection'));
   assert.ok(step.includes('gh pr checks "$PR_URL" --required --watch --fail-fast'));
   const checkAt = step.indexOf('if [[ "$(git rev-parse origin/main)" != "$PROMOTION_BASE" ]]');
