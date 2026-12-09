@@ -40,10 +40,9 @@ from scripts.harbor_oauth_lease import KubernetesLeaseLock
 from scripts.harbor_openbao_oauth import OpenBaoClient, OpenBaoError, OpenBaoOAuthStoreSession
 
 # Harbor's pinned Kubernetes task backend runs the task container as UID 0.
-# Keep task-side CBM state in that account's private home, outside shared /tmp.
+# Keep the task-side CBM cache private; use upstream's standard Linux rendezvous parent.
 HARBOR_TASK_PRIVATE_ROOT = "/root/.cache/ace-harbor"
 HARBOR_TASK_CBM_CACHE_DIR = f"{HARBOR_TASK_PRIVATE_ROOT}/cbm-cache"
-HARBOR_TASK_CBM_RUNTIME_DIR = f"{HARBOR_TASK_PRIVATE_ROOT}/cbm-runtime"
 
 
 def _native_cbm_activation_error_message(stderr: str) -> str:
@@ -731,7 +730,6 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "ACE_HARBOR_TASK_POD": task["pod"],
             "ACE_HARBOR_TASK_POD_UID": task["uid"],
             "ACE_HARBOR_REMOTE_CBM_CACHE_DIR": HARBOR_TASK_CBM_CACHE_DIR,
-            "ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR": HARBOR_TASK_CBM_RUNTIME_DIR,
         })
         failure_diagnostic = Path(self.logs_dir) / "cbm-native-activation-failure.json"
         args = [

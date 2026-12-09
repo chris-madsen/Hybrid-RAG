@@ -18,7 +18,6 @@ _REMOTE_BINARY = "/usr/local/bin/codebase-memory-mcp"
 _TASK_PRIVATE_ROOT = "/root/.cache/ace-harbor"
 _TASK_HERMES_HOME = f"{_TASK_PRIVATE_ROOT}/hermes"
 _TASK_CBM_CACHE_DIR = f"{_TASK_PRIVATE_ROOT}/cbm-cache"
-_TASK_CBM_RUNTIME_DIR = f"{_TASK_PRIVATE_ROOT}/cbm-runtime"
 _NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?\Z")
 _ALLOWED_CLI_TOOLS = {"index_repository", "index_status", "search_graph"}
 
@@ -42,15 +41,14 @@ def _workspace(environment: dict[str, str]) -> str:
 
 def _remote_environment(environment: dict[str, str], root: str) -> dict[str, str]:
     cache = environment.get("ACE_HARBOR_REMOTE_CBM_CACHE_DIR", "")
-    runtime = environment.get("ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR", "")
-    if cache != _TASK_CBM_CACHE_DIR or runtime != _TASK_CBM_RUNTIME_DIR:
-        raise ValueError("Native CBM storage is not bound to the task pod")
+    if cache != _TASK_CBM_CACHE_DIR:
+        raise ValueError("Native CBM cache is not bound to the task pod")
     if environment.get("HERMES_HOME") != "/run/ace/hermes":
         raise ValueError("Trusted Hermes profile is not in the Runner memory directory")
     return {
         "CBM_ALLOWED_ROOT": root,
         "CBM_CACHE_DIR": cache,
-        "CBM_RUNTIME_DIR": runtime,
+        "CBM_RUNTIME_DIR": "/tmp",
         "CBM_DIAGNOSTICS": "1",
         "HERMES_HOME": _TASK_HERMES_HOME,
         "PATH": "/usr/local/bin:/usr/bin:/bin",
