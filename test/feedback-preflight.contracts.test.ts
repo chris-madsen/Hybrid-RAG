@@ -479,6 +479,30 @@ test('local loop gates only its own runtime while paired Harbor gates frozen ben
   assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostHealth']);
 });
 
+test('paired CBM preflight fails closed for a supplied invalid treatment manifest', () => {
+  const required = feedbackPreflight.feedbackPreflightRequiredChecks('paired-harbor-benchmark');
+  const checks = Object.fromEntries(required.map((name) => [name, { status: 'ready' as const }])) as
+    Record<string, { readonly status: 'ready' | 'not_ready' | 'unknown' | 'not_required' }>;
+
+  // No --cbm-treatment-manifest argument: optional, not silently "ready".
+  checks.harborTreatmentDeclaration = { status: 'not_required' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('paired-harbor-benchmark', checks), []);
+
+  // Declared baseline/original-native-CBM evidence is malformed or conflicts
+  // with the exact frozen jobs. No other check may hide that failure.
+  for (const status of ['not_ready', 'unknown'] as const) {
+    checks.harborTreatmentDeclaration = { status };
+    assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('paired-harbor-benchmark', checks),
+      ['harborTreatmentDeclaration']);
+  }
+  delete checks.harborTreatmentDeclaration;
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('paired-harbor-benchmark', checks),
+    ['harborTreatmentDeclaration']);
+  checks.harborTreatmentDeclaration = { status: 'ready' };
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('paired-harbor-benchmark', checks), []);
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), []);
+});
+
 test('local and paired preflights use k3s readiness without host Harbor or Docker', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'ace-feedback-preflight-'));
   try {
