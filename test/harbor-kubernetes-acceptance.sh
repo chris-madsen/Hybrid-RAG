@@ -129,6 +129,44 @@ ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
 printf '%s %s\n' "$namespace" "$ns_uid" > "$output/namespace-identity.txt"
 admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37
 admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml"
+# Cross-actor guard (F11): only activate after the platform PR declares
+# and installs the second candidate isolation policy. The legacy policy is
+# controller-specific; testing as its controller would miss the bypass.
+if grep -Fq 'name: ace-harbor-candidate-isolation' \
+  "$root/infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml"; then
+  admin get validatingadmissionpolicy ace-harbor-candidate-isolation >/dev/null
+  admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation -o json \
+    | jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' >/dev/null
+  # The admin actor is NOT the Harbor controller. This invalid Pod would
+  # otherwise bypass the old controller-only policy and can mount an API token.
+  cross_actor_pod="$(jq -n --arg image "$image" '{
+    apiVersion:"v1",kind:"Pod",metadata:{name:"cross-actor-token-check"},
+    spec:{serviceAccountName:"ace-harbor-task",automountServiceAccountToken:false,
+      restartPolicy:"Never",containers:[{name:"task",image:$image,imagePullPolicy:"Never",
+        command:["sleep","1"],
+        resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}
+  }')"
+  if jq '.spec.automountServiceAccountToken = true' <<< "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-token-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor Pod with API-token mount escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
+    "$output/cross-actor-token-deny.log"
+  if jq '.spec.containers[0].image = "ubuntu:latest"' <<< "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-image-deny.log" 2>&1; then
+    printf '%s\n' 'Cross-actor Pod with mutable image tag escaped candidate admission.' >&2
+    exit 1
+  fi
+  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
+    "$output/cross-actor-image-deny.log"
+  # A valid, non-controller Pod is allowed by the universal sandbox baseline.
+  jq -e '.spec.automountServiceAccountToken == false' <<< "$cross_actor_pod" >/dev/null
+  printf '%s\n' "$cross_actor_pod" \
+    | admin -n "$namespace" create --dry-run=server -f - >/dev/null
+else
+  printf '%s\n' '[harbor] Cross-actor isolation policy not yet committed; F11 negative tests NOT_RUN.'
+fi
 # The Runner identity is projected in its trusted namespace; tasks receive no API token.
 readonly restricted="$credential_directory/config.json"
 admin config view --raw --flatten --minify -o json | jq --arg ns "$namespace" '

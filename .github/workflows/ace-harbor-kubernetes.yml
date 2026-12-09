@@ -1,9 +1,12 @@
 name: Harbor native k3s candidate acceptance
 on:
-  push:
-    branches: [main]
+  pull_request:
     paths:
       - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
+      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
+      - infra/k8s/flux/platform/local-k3s/**
       - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
       - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
       - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
@@ -13,6 +16,59 @@ on:
       - test/harbor-kubernetes-acceptance.sh
       - scripts/build-local-images.sh
       - scripts/build-harbor-runner-image.sh
+      - .github/workflows/ace-harbor-runner-publish.yml
+      - infra/k8s/harbor-sandbox/Dockerfile.runner
+      - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
+      - infra/k8s/harbor-sandbox/runner-image-inputs.json
+      - benchmarks/cbm-savings/task-image-inputs.json
+      - scripts/build-harbor-cbm-trpc-task-image.sh
+      - scripts/harbor_*.py
+      - scripts/activate_harbor_native_cbm.py
+      - integrations/hermes/harbor_task_terminal/**
+      - integrations/hermes/ace-workspace-routing/**
+      - test/harbor_*_test.py
+      - infra/k8s/harbor-sandbox/runs/**
+      - scripts/fetch-harbor-kubernetes-source.sh
+      - scripts/fetch-hermes-runtime-source.sh
+      - scripts/fetch-cbm-trpc-source.sh
+      - flake.nix
+      - flake.lock
+      - nix/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
+      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
+      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
+      - infra/k8s/flux/platform/local-k3s/**
+      - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
+      - infra/k8s/flux/clusters/local-k3s/harbor-candidate-admission.yaml
+      - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
+      - infra/k8s/harbor-sandbox/runner-values.yaml
+      - infra/k8s/harbor-sandbox/buildkit-values.yaml
+      - infra/k8s/harbor-sandbox/buildkit-image.ref
+      - test/harbor-kubernetes-acceptance.sh
+      - scripts/build-local-images.sh
+      - scripts/build-harbor-runner-image.sh
+      - .github/workflows/ace-harbor-runner-publish.yml
+      - infra/k8s/harbor-sandbox/Dockerfile.runner
+      - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
+      - infra/k8s/harbor-sandbox/runner-image-inputs.json
+      - benchmarks/cbm-savings/task-image-inputs.json
+      - scripts/build-harbor-cbm-trpc-task-image.sh
+      - scripts/harbor_*.py
+      - scripts/activate_harbor_native_cbm.py
+      - integrations/hermes/harbor_task_terminal/**
+      - integrations/hermes/ace-workspace-routing/**
+      - test/harbor_*_test.py
+      - infra/k8s/harbor-sandbox/runs/**
+      - scripts/fetch-harbor-kubernetes-source.sh
+      - scripts/fetch-hermes-runtime-source.sh
+      - scripts/fetch-cbm-trpc-source.sh
+      - flake.nix
+      - flake.lock
+      - nix/**
   schedule:
     - cron: "47 1 * * *"
   workflow_dispatch:
@@ -31,7 +87,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [helm, helm-rootless-builder]
+        # Keep PR acceptance bounded; main/scheduled retain both BuildKit variants.
+        mode: ${{ fromJSON(github.event_name == 'pull_request' && '["helm"]' || '["helm","helm-rootless-builder"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -241,17 +241,48 @@ const validateCheckAggregate = (
     || checks.length !== expectedCount) {
     return err(domainError('INVALID_BENCHMARK', `external.${name}.verdict`, 'external aggregate verdict is not a complete PASS'));
   }
+  // A generated success label must not substitute for retained, hash-bound
+  // evidence. In particular, backup completion is not restore verification.
+  const allowedIds = new Set(Array.from({ length: expectedCount }, (_, index) =>
+    expectedCheckPrefix + '-' + String(index + 1).padStart(2, '0')));
+  const safePath = (path: unknown): boolean =>
+    typeof path === 'string' && path.length > 0 && !path.startsWith('/')
+    && !path.includes('\\') && !path.split('/').some((part) => part === '' || part === '.' || part === '..');
+  const safeDetail = (value: unknown): boolean =>
+    nonEmpty(value) && !/(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|password|private[_-]?key)\s*[:=]\s*\S+/iu.test(value);
+  if (name === 'backup-restore') {
+    const rawRun = record(root.rawRun);
+    const environment = record(root.environment);
+    if (rawRun === undefined || !safePath(rawRun.path) || !sha256(rawRun.sha256)
+      || environment === undefined
+      || !['aceVersion', 'qdrantVersion', 'graphitiVersion', 'falkorDbVersion', 'deployment']
+        .every((field) => safeDetail(environment[field]))) {
+      return err(domainError('INVALID_BENCHMARK', 'external.backup-restore.rawRun', 'backup restore needs a hash-bound raw run and environment identity'));
+    }
+  }
   const ids = new Set<string>();
   for (const raw of checks) {
     const check = record(raw);
     if (check === undefined || !nonEmpty(check.id) || check.verdict !== 'PASS'
-      || !new RegExp(`^${expectedCheckPrefix}-\\d{2}$`, 'u').test(check.id)
-      || ids.has(check.id)
-      || !Array.isArray(check.artifacts)
-      || check.artifacts.length === 0) {
-      return err(domainError('INVALID_BENCHMARK', `external.${name}.checks`, 'external evidence contains a missing/duplicate/non-PASS check'));
+      || !allowedIds.has(check.id) || ids.has(check.id)
+      || !Array.isArray(check.artifacts) || check.artifacts.length === 0
+      || !check.artifacts.every((item) => {
+        const artifact = record(item);
+        return artifact !== undefined && safePath(artifact.path) && sha256(artifact.sha256)
+          && safeDetail(artifact.kind);
+      })) {
+      return err(domainError('INVALID_BENCHMARK', 'external.' + name + '.checks', 'external PASS check IDs and artifact digests must match the required set'));
+    }
+    if (name === 'backup-restore'
+      && (!safeDetail(check.command)
+        || !Array.isArray(check.observed) || check.observed.length === 0
+        || !check.observed.every(safeDetail))) {
+      return err(domainError('INVALID_BENCHMARK', 'external.backup-restore.checks', 'restore PASS requires retained command and observations, not only backup completion'));
     }
     ids.add(check.id);
+  }
+  if (ids.size !== allowedIds.size) {
+    return err(domainError('INVALID_BENCHMARK', 'external.' + name + '.checks', 'required external checks are missing'));
   }
   return ok({ name, evidence: expectedEvidence, sourceCommit: commit.value });
 };

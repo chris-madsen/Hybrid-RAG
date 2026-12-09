@@ -328,6 +328,21 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
 });
 
 
+test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
+  const migration = 'infra/k8s/flux/migrations/falkordb-auth';
+  const original = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'kustomization.yaml'), 'utf8');
+  const external = readFileSync(join(repositoryRoot, migration, 'external-secret.yaml'), 'utf8');
+  const overlay = readFileSync(join(repositoryRoot, migration, 'falkordb-values.auth.yaml'), 'utf8');
+  assert.doesNotMatch(original, /migrations\/falkordb-auth/u);
+  assert.match(external, /name: ace-falkordb-auth/u);
+  assert.match(external, /key: ace\/local\/falkordb/u);
+  assert.match(external, /property: password/u);
+  assert.match(external, /REDIS_ARGS: '\{\{ printf/u);
+  assert.match(overlay, /REDIS_ARGS:[\s\S]*?secretKeyRef:[\s\S]*?name: ace-falkordb-auth/u);
+  assert.match(overlay, /REDISCLI_AUTH:[\s\S]*?secretKeyRef:/u);
+  assert.doesNotMatch(overlay, /--requirepass\s+\S+/u);
+});
+
 test('read-only host readiness observer classifies sealed OpenBao and missing ESO', () => {
   const script = readFileSync(join(repositoryRoot, 'scripts', 'platform-host-readiness.sh'), 'utf8');
   assert.match(script, /hostnetwork_provider_egress UNKNOWN/u);

@@ -61,25 +61,74 @@ test('Kubernetes acceptance binds granular candidate admission rules and native 
   assert.ok(resources.includes('limits.ephemeral-storage: 4Gi'));
 });
 
-test('real Harbor/k3s CI runs when its Kubernetes security policies or image builders change', () => {
+test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image changes', () => {
   const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
+  const prTrigger = workflow.slice(workflow.indexOf('  pull_request:'), workflow.indexOf('  push:'));
   const pushTrigger = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('  schedule:'));
+  assert.ok(prTrigger.startsWith('  pull_request:\n    paths:\n'));
   assert.ok(pushTrigger.includes('branches: [main]'));
-  for (const requiredPath of [
+  const listedPaths = (fragment) => Array.from(fragment.matchAll(/^      - (.+)$/gmu), (match) => match[1]);
+  assert.deepEqual(listedPaths(prTrigger), listedPaths(pushTrigger),
+    'pull requests and main pushes must have identical real-k3s path coverage');
+  const requiredPaths = [
+    '.github/workflows/ace-harbor-kubernetes.yml',
+    '.github/workflows/ace-harbor-runner-publish.yml',
+    'infra/k8s/flux/clusters/local-k3s/kustomization.yaml',
+    'infra/k8s/flux/clusters/local-k3s/kustomizations.yaml',
+    'infra/k8s/flux/clusters/local-k3s/platform-security.yaml',
+    'infra/k8s/flux/platform/local-k3s/**',
     'harbor-trusted-runner.yaml',
     'harbor-candidate-admission.yaml',
     'candidate-namespace-resources.yaml',
     'runner-values.yaml',
-    'buildkit-values.yaml',
-    'buildkit-image.ref',
-    'test/harbor-kubernetes-acceptance.sh',
-    'scripts/build-local-images.sh',
+    'Dockerfile.runner',
+    'Dockerfile.cbm-trpc-task',
+    'runner-image-inputs.json',
+    'task-image-inputs.json',
+    'scripts/harbor_*.py',
+    'scripts/activate_harbor_native_cbm.py',
+    'integrations/hermes/harbor_task_terminal/**',
+    'integrations/hermes/ace-workspace-routing/**',
+    'infra/k8s/harbor-sandbox/runs/**',
     'scripts/build-harbor-runner-image.sh',
-  ]) {
+    'scripts/build-harbor-cbm-trpc-task-image.sh',
+    'test/harbor_*_test.py',
+    'test/harbor-kubernetes-acceptance.sh',
+  ];
+  for (const requiredPath of requiredPaths) {
+    assert.ok(prTrigger.includes(requiredPath),
+      `critical Harbor PR must trigger real disposable k3s: ${requiredPath}`);
     assert.ok(pushTrigger.includes(requiredPath),
-      `protected-main Harbor/k3s acceptance must cover ${requiredPath}`);
+      `protected-main Harbor CI must cover: ${requiredPath}`);
   }
+  assert.ok(workflow.includes("github.event_name == 'pull_request' && '[\"helm\"]'"),
+    'PRs should run actual Helm/k3s acceptance; main retains rootless matrix');
+  assert.ok(workflow.includes("mode: ${{ fromJSON("),
+    'Matrix must select PR and post-merge modes by event');
+
+  const contracts = read('.github/workflows/ace-contracts.yml');
+  assert.ok(contracts.includes('Run Harbor Python runtime unit tests'),
+    'the existing required PR contract job must run native Harbor Python tests');
+  for (const testPath of [
+    'test/harbor_kubernetes_exec_proxy_test.py',
+    'test/harbor_oauth_lease_test.py',
+    'test/harbor_openbao_oauth_test.py',
+    'test/harbor_task_terminal_test.py',
+  ]) assert.ok(contracts.includes(testPath), `required Python test missing: ${testPath}`);
+  assert.ok(contracts.includes('.github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml'),
+    'changing Harbor CI itself must activate PR language checks');
 });
+
+test('disposable k3s acceptance checks cross-actor admission without creating Pods', () => {
+  const script = read('test/harbor-kubernetes-acceptance.sh');
+  assert.ok(script.includes("name: ace-harbor-candidate-isolation"));
+  assert.ok(script.includes('admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation'));
+  assert.ok(script.includes('cross-actor-token-deny.log'));
+  assert.ok(script.includes('cross-actor-image-deny.log'));
+  assert.ok(script.includes('create --dry-run=server -f -'));
+  assert.ok(script.includes('Cross-actor isolation policy not yet committed; F11 negative tests NOT_RUN'));
+});
+
 
 test('Flux watches a Git-backed run queue with at most one explicitly pinned request', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
