@@ -14,6 +14,20 @@ test('registry SHA-256 rejects tampering or absent linux/amd64', () => {
   assert.throws(() => validateManifest(raw, 'sha256:bad'), /header is missing/u);
   const empty = Buffer.from(JSON.stringify({ mediaType:'application/vnd.oci.image.index.v1+json', manifests: [] }));
   assert.throws(() => validateManifest(empty, sha(empty)), /empty/u);
+
+  const noAmd64 = Buffer.from(JSON.stringify({
+    mediaType: 'application/vnd.oci.image.index.v1+json',
+    manifests: [{ platform: { os: 'linux', architecture: 'arm64' }, digest: sha('arm64') }],
+  }));
+  assert.throws(() => validateManifest(noAmd64, sha(noAmd64)), /missing or ambiguous linux\/amd64/u);
+  const twoAmd64 = Buffer.from(JSON.stringify({
+    mediaType: 'application/vnd.oci.image.index.v1+json',
+    manifests: [
+      { platform: { os: 'linux', architecture: 'amd64' }, digest: sha('one') },
+      { platform: { os: 'linux', architecture: 'amd64' }, digest: sha('two') },
+    ],
+  }));
+  assert.throws(() => validateManifest(twoAmd64, sha(twoAmd64)), /missing or ambiguous linux\/amd64/u);
 });
 test('four exact images resolve to verified OCI index digests', async () => {
   const runtime = { fluxVersion: '2.10.0', fluxControllerImages: [
