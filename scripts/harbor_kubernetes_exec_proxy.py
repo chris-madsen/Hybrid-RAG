@@ -101,6 +101,7 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
     run_as_user = getattr(container_security, "run_as_user", None)
     if run_as_user is None:
         run_as_user = getattr(pod_security, "run_as_user", None)
+    # The task-side CBM paths are under /root; do not rely on the image USER.
     checks = [
         ("namespace", metadata.namespace == namespace),
         ("uid", metadata.uid == expected_uid),
