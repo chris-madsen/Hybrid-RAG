@@ -13,6 +13,7 @@ import {
 import { nativeCodeRetrieval } from '../src/domain/retrieval.js';
 import { validateReleaseExternalEvidenceDocument } from '../src/domain/release-external-evidence.js';
 import { validateReleaseSelectionSources } from './release-selection-source-validation.js';
+import { verifyReleaseAggregateArtifactBytes } from './release-external-artifacts.mjs';
 import { nativeReleaseEvidenceReader } from './native-release-evidence-reader.js';
 
 interface ReleasePolicy {
@@ -151,6 +152,12 @@ for (const raw of policy.externalEvidence) {
   const validated = validateReleaseExternalEvidenceDocument(name, evidence.value, currentCommit);
   if (validated._tag === 'Err') {
     throw new Error(`${validated.error.code}: ${validated.error.path}: ${validated.error.message}`);
+  }
+  // A release can be promoted long after the diagnostic report was generated.
+  // Independently hash the current bytes of every OPS/K3S artifact and the
+  // backup restore raw-run input before accepting the report's PASS verdict.
+  if (name === 'k3s-worktree' || name === 'backup-restore') {
+    await verifyReleaseAggregateArtifactBytes(name, evidence.value);
   }
   externalEvidence.push({
     name,
