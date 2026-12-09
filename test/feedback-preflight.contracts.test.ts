@@ -500,7 +500,7 @@ test('paired CBM preflight fails closed for a supplied invalid treatment manifes
     ['harborTreatmentDeclaration']);
   checks.harborTreatmentDeclaration = { status: 'ready' };
   assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('paired-harbor-benchmark', checks), []);
-  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), []);
+  assert.deepEqual(feedbackPreflight.feedbackPreflightBlockedChecks('local-agent-loop', checks), ['bifrostHealth']);
 });
 
 test('local and paired preflights use k3s readiness without host Harbor or Docker', async () => {
