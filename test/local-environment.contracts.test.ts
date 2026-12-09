@@ -360,6 +360,13 @@ test('Flux controller digest resolution validates GHCR index and linux/amd64 wit
   assert.equal(result.status, 0, result.stderr || String(result.error));
 });
 
+test('Flux stage-one ownership and stale-inventory preflight is fail closed', () => {
+  const result = spawnSync(process.execPath, ['--test', join(repositoryRoot, 'test', 'local-environment.flux-inventory.test.mjs')], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
