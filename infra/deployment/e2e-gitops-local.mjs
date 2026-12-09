@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInstallationToken, readGitHubAppPrivateKey } from './github-app-auth.mjs';
-import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeployedBundleSnapshot, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, requireReadOnlyInspection, requirePrivateKubeconfig, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions, assertDeploymentEvidenceBase } from './deployment-release.mjs';
+import { calculateDeploymentConfigSnapshotAtCommit, recordDeploymentE2eFailure, recordDeploymentE2ePass, rollbackStateToStable, validateActiveDeploymentBundle, validateDeploymentBundle, validateDeployedBundleSnapshot, hasPinnedFluxControllerIdentity, observeOciChartBinding, DeploymentInspectionBlocked, requireContainerdInspection, requireReadOnlyInspection, requirePrivateKubeconfig, restoreDeploymentBundleConfiguration, sourceContainsDeploymentRevisions, assertDeploymentEvidenceBase } from './deployment-release.mjs';
 import { assertRuntimeIdentityStable, inspectProtectedPullRequest } from './protected-pr-contract.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -39,8 +39,19 @@ const identitySnapshot = (snapshot) => ({
   containers: snapshot.containers.map(({ name, namespace, pod, container, ready, imageRef, imageID, repoDigests, phase, restartCount, reason }) => ({
     name, namespace, pod, container, ready, imageRef, imageID, repoDigests: [...repoDigests].sort(), phase, restartCount, reason }))
     .sort((a, b) => `${a.namespace}/${a.pod}/${a.container}`.localeCompare(`${b.namespace}/${b.pod}/${b.container}`)),
-  fluxControllers: [...snapshot.fluxControllers].sort((a, b) => a.name.localeCompare(b.name)),
+  fluxControllers: snapshot.fluxControllers.map((controller) => ({ ...controller, repoDigests: [...controller.repoDigests].sort() }))
+    .sort((a, b) => a.name.localeCompare(b.name)),
 });
+
+const inspectRepoDigests = (status) => {
+  const imageId = status?.imageID?.replace(/^containerd:\/\//u, '');
+  if (!imageId) return [];
+  const inspected = requireContainerdInspection(() => {
+    const k3sBinary = process.env.ACE_K3S ?? run('which', ['k3s']);
+    return json(run('sudo', ['-n', k3sBinary, 'crictl', 'inspecti', imageId]), 'containerd image inspect');
+  });
+  return inspected.status?.repoDigests ?? [];
+};
 
 const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
   const kubeconfig = process.env.KUBECONFIG ?? `${process.env.HOME}/.config/ace/local-kubeconfig`;
@@ -62,12 +73,16 @@ const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
     const deployment = fluxDeployments.find((entry) => entry.metadata.name === name);
     if (!deployment) fail(`Flux controller deployment is missing: ${name}`);
     const selector = deployment.spec.selector.matchLabels ?? {};
-    const pod = fluxPods.find((entry) => Object.entries(selector).every(([key, value]) => entry.metadata.labels?.[key] === value));
+    const pods = fluxPods.filter((entry) => !entry.metadata.deletionTimestamp && Object.keys(selector).length > 0
+      && Object.entries(selector).every(([key, value]) => entry.metadata.labels?.[key] === value));
+    const pod = pods[0];
     const spec = deployment.spec.template.spec.containers?.[0];
+    const podSpec = pod?.spec?.containers?.find((container) => container.name === spec?.name);
     const status = pod?.status?.containerStatuses?.find((container) => container.name === spec?.name);
-    const ready = deployment.status?.conditions?.some((condition) => condition.type === 'Available' && condition.status === 'True') === true
-      && status?.ready === true;
-    return { name, ready, imageRef: spec?.image, imageID: status?.imageID ?? '' };
+    const ready = deployment.status?.observedGeneration === deployment.metadata.generation
+      && deployment.status?.conditions?.some((condition) => condition.type === 'Available' && condition.status === 'True') === true
+      && pods.length === 1 && pod?.status?.phase === 'Running' && podSpec?.image === spec?.image && status?.ready === true;
+    return { name, ready, imageRef: podSpec?.image, imageID: status?.imageID ?? '', repoDigests: inspectRepoDigests(status) };
   });
   const resources = json(kubectl('get', 'pods', '-A', '-o', 'json'), 'Pods').items;
   const releaseNames = new Set(target.releaseBundle.requiredHelmReleases);
@@ -75,15 +90,7 @@ const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
     && ['ace-local', 'external-secrets'].includes(pod.metadata?.namespace));
   const containers = workloadPods.flatMap((pod) => (pod.spec?.containers ?? []).map((spec) => {
     const status = pod.status?.containerStatuses?.find((container) => container.name === spec.name);
-    const imageId = status?.imageID?.replace(/^containerd:\/\//u, '');
-    let repoDigests = [];
-    if (imageId) {
-      const inspected = requireContainerdInspection(() => {
-        const k3sBinary = process.env.ACE_K3S ?? run('which', ['k3s']);
-        return json(run('sudo', ['-n', k3sBinary, 'crictl', 'inspecti', imageId]), 'containerd image inspect');
-      });
-      repoDigests = inspected.status?.repoDigests ?? [];
-    }
+    const repoDigests = inspectRepoDigests(status);
     const registry = spec.image.includes('/') ? spec.image.split('/').slice(0, 2).join('/') : 'docker.io/library';
     const semanticName = registry.endsWith('/hybrid-rag-ace') || spec.image.includes('hybrid-rag-ace') ? 'ace'
       : registry.endsWith('/hybrid-rag-bifrost') || spec.image.includes('hybrid-rag-bifrost') ? 'bifrost'
@@ -102,6 +109,8 @@ const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
   ];
   const charts = chartBindings.map((binding) => observeOciChartBinding(binding, repositories, helmReleases));
   const kubeNodes = json(kubectl('get', 'nodes', '-o', 'json'), 'Kubernetes nodes').items;
+  const nodePlatforms = new Set(kubeNodes.map((node) => `${node.status?.nodeInfo?.operatingSystem}/${node.status?.nodeInfo?.architecture}`));
+  if (nodePlatforms.size !== 1 || !nodePlatforms.has(bundle.platform.targetPlatform)) fail('local k3s node platform does not match the bundle');
   const nodeVersions = new Set(kubeNodes.map((node) => node.status?.nodeInfo?.kubeletVersion));
   if (nodeVersions.size !== 1 || kubeNodes.length === 0) fail('local k3s node runtime identity is missing or inconsistent');
   const versionAnnotations = new Set(helmReleases.filter((release) => ['ace-local-state', 'falkordb', 'bifrost'].includes(release.metadata.name))
@@ -126,7 +135,7 @@ const targetSnapshot = (bundle, requiredRevision = bundle.sourceMainSha) => {
     helmReleases: helmReleases.filter((resource) => resource.metadata.namespace === 'ace-local' || resource.metadata.name === 'external-secrets')
       .map((resource) => ({ name: resource.metadata.name, ready: conditionReady(resource) })),
     chartArtifacts: charts,
-    platform: { targetPlatform: bundle.platform.targetPlatform, nixFlakeLockSha256: sha256(runBytes('git', ['show', `${fluxSourceSha}:flake.lock`])), runtimeVersions },
+    platform: { targetPlatform: [...nodePlatforms][0], nixFlakeLockSha256: sha256(runBytes('git', ['show', `${fluxSourceSha}:flake.lock`])), runtimeVersions },
     fluxControllers,
     containers,
     appMarker: version,
@@ -166,6 +175,8 @@ const publishStateChange = async ({ state, priorState = state, bundle, result, s
       updatedState = rollbackStateToStable(updatedState, result.version);
       const stableManifest = `${target.releaseBundle.manifestDirectory}/${updatedState.stableVersion}.json`;
       const stableBundle = JSON.parse(readFileSync(resolve(checkout, stableManifest), 'utf8'));
+      validateDeploymentBundle(stableBundle);
+      if (!hasPinnedFluxControllerIdentity(stableBundle)) fail('automatic rollback requires a digest-bound stable Flux identity');
       const manifestCommit = run('git', ['-C', checkout, 'log', '--first-parent', '--diff-filter=A', '-1', '--format=%H', baseSha, '--', stableManifest]);
       if (!/^[a-f0-9]{40}$/u.test(manifestCommit)) fail('stable bundle manifest commit is not available on protected main history');
       const committedBundle = JSON.parse(run('git', ['-C', checkout, 'show', `${manifestCommit}:${stableManifest}`]));
@@ -189,7 +200,7 @@ const publishStateChange = async ({ state, priorState = state, bundle, result, s
     if (!Array.isArray(app.requiredChecks) || app.requiredChecks.length === 0) fail('protected PR required-check baseline is not configured');
     const declaration = rollback ? 'rollback' : 'none';
     const title = rollback ? `chore(deploy): roll back failed bundle ${result.version}` : `chore(deploy): record ${result.result} deployment E2E ${result.version}`;
-    const body = `${result.result === 'passed' ? 'Records exact-artifact local deployment E2E evidence and advances the stable release pointer.' : rollback ? 'Records the failed deployment evidence and restores the last stable bundle.' : 'Records the failed first deployment; no stable bundle exists, so workloads are left untouched.'}\n\nDeployment impact: ${declaration}\nMajor version: unchanged\n\nExact source: ${result.sourceMainSha}\nBundle: ${result.version}\nConfig SHA-256: ${result.gitopsConfigSha256}`;
+    const body = `${result.result === 'passed' ? 'Records exact-artifact local deployment E2E evidence and advances the stable release pointer.' : rollback ? 'Records the failed deployment evidence and restores the last stable bundle.' : 'Records the failed deployment; no eligible digest-bound stable bundle exists, so workloads are left untouched.'}\n\nDeployment impact: ${declaration}\nMajor version: unchanged\n\nExact source: ${result.sourceMainSha}\nBundle: ${result.version}\nConfig SHA-256: ${result.gitopsConfigSha256}`;
     const api = async (method, path, requestBody = undefined) => {
       let response;
       try {
@@ -274,6 +285,7 @@ const main = async () => {
   let observedAfter;
   let e2eFailure;
   try {
+    if (!hasPinnedFluxControllerIdentity(bundle)) throw new DeploymentInspectionBlocked('historical Flux tags cannot prove exact runtime identity; promote a digest-bound bundle');
     const before = targetSnapshot(bundle);
     observedBefore = identitySnapshot(before);
     validateDeployedBundleSnapshot(bundle, before);
@@ -324,8 +336,13 @@ const main = async () => {
     await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha });
     fail(`E2E failed and no eligible stable bundle exists; recorded failure without changing workloads: ${e2eFailure.message}`);
   }
-  const rollback = await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha, rollback: true });
   const stableBundle = JSON.parse(readFileSync(resolve(root, target.releaseBundle.manifestDirectory, `${failedState.stableVersion}.json`), 'utf8'));
+  validateDeploymentBundle(stableBundle);
+  if (!hasPinnedFluxControllerIdentity(stableBundle)) {
+    await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha });
+    fail('E2E failed; historical stable bundle lacks immutable Flux identity. Failure recorded without automatic rollback; operator review required.');
+  }
+  const rollback = await publishStateChange({ state: failedState, priorState: state, bundle, result, startingMainSha, rollback: true });
   const deadline = Date.now() + 15 * 60_000;
   let restored = false;
   while (Date.now() < deadline) {
