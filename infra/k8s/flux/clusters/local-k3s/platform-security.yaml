@@ -1,0 +1,18 @@
+# Stage 1 of the root prune:false to child prune:true ownership migration.
+# This child initially owns ONLY a new ConfigMap. It must not duplicate
+# a ValidatingAdmissionPolicy or other resource still owned by flux-system.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ace-platform-security
+  namespace: flux-system
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./infra/k8s/flux/platform/local-k3s
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: hybrid-rag
