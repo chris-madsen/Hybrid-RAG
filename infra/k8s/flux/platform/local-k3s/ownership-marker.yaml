@@ -1,0 +1,12 @@
+# New resource owned only by ace-platform-security, NOT by root flux-system.
+# Do not move existing security resources here until migration preflight is PASS.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ace-platform-ownership
+  namespace: flux-system
+  labels:
+    ace.local/managed-by: platform-security
+data:
+  schema: "1"
+  migrationStage: bootstrap-marker-only
