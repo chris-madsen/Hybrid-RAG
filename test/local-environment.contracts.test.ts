@@ -805,6 +805,10 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.match(reclaim, /buildctl --addr "\$BUILDKIT_HOST" prune --all/u);
   assert.match(builder, /import_verified "\$build_directory\/ace\/image\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
   assert.match(builder, /import_verified "\$build_directory\/bifrost\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  const harbor = builder.slice(builder.indexOf('# Harbor acceptance is explicit'));
+  assert.match(harbor, /awk -v ref="\$harbor_image"[\s\S]*?\n  rm -- "\$build_directory\/harbor-oci\/runner\.oci\.tar"\n  reclaim_owned_builder_cache/u);
+  assert.match(builder, /wait --for=delete "namespace\/\$builder_namespace" --timeout=300s/u);
+  assert.match(builder, /conditions:\[\.status\.conditions\[\]\? \| \{type,status,reason\}\]/u);
   assert.ok(builder.indexOf('then diagnose_builder; fi') < builder.indexOf('delete --raw'));
   assert.match(builder, /restartCount,state,lastState/u);
   assert.match(values, /failureThreshold: 6/u);
