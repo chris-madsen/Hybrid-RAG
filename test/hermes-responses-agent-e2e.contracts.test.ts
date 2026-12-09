@@ -1253,6 +1253,26 @@ with tempfile.TemporaryDirectory() as logs_dir:
     assert archived.read_text() == "diagnostic detail"
     assert archived.stat().st_mode & 0o777 == 0o600
 
+# Failed CBM activation must capture daemon diagnostics before preserving the original failure.
+runner = module.HermesCodexOAuth()
+events = []
+async def failed_activation(task, env):
+    events.append("activation")
+    raise RuntimeError("original activation failure")
+async def failed_archive(environment):
+    events.append("archive")
+    raise RuntimeError("diagnostic archive unavailable")
+runner._activate_native_cbm = failed_activation
+runner._archive_native_cbm_diagnostics = failed_archive
+try:
+    asyncio.run(runner._activate_native_cbm_with_diagnostics({}, {}, object()))
+except RuntimeError as error:
+    assert str(error) == "original activation failure", str(error)
+else:
+    raise AssertionError("native CBM activation failure was lost")
+assert events == ["activation", "archive"]
+assert "_activate_native_cbm_with_diagnostics(task, env, environment)" in __import__("inspect").getsource(module.HermesCodexOAuth.run)
+
 # Trusted-runner OAuth configuration is required independently of task credentials.
 base_env = {
     "ACE_AGENT_GATEWAY_BASE_URL": endpoint,
