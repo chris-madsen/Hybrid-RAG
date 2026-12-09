@@ -327,6 +327,22 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(workload, /livenessProbe:/u);
 });
 
+
+test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
+  const migration = 'infra/k8s/ace-local/migrations/falkordb-auth';
+  const original = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'kustomization.yaml'), 'utf8');
+  const external = readFileSync(join(repositoryRoot, migration, 'external-secret.yaml'), 'utf8');
+  const overlay = readFileSync(join(repositoryRoot, migration, 'falkordb-values.auth.yaml'), 'utf8');
+  assert.doesNotMatch(original, /migrations\/falkordb-auth/u);
+  assert.match(external, /name: ace-falkordb-auth/u);
+  assert.match(external, /key: ace\/local\/falkordb/u);
+  assert.match(external, /property: password/u);
+  assert.match(external, /REDIS_ARGS: '\{\{ printf/u);
+  assert.match(overlay, /REDIS_ARGS:[\s\S]*?secretKeyRef:[\s\S]*?name: ace-falkordb-auth/u);
+  assert.match(overlay, /REDISCLI_AUTH:[\s\S]*?secretKeyRef:/u);
+  assert.doesNotMatch(overlay, /--requirepass\s+\S+/u);
+});
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const nixVersion = spawnSync('nix', ['--version'], { cwd: repositoryRoot, encoding: 'utf8' });
 const nixAvailable = nixVersion.status === 0;
