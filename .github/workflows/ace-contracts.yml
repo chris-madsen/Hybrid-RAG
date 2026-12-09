@@ -90,6 +90,8 @@ jobs:
               scripts/build-bifrost-ace-plugin.sh) node=true; go=true ;;
               integrations/hermes/ace-workspace-routing/cbm_policy.py|test/hermes_cbm_policy_test.py)
                 node=true; cbm_policy=true ;;
+              .github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml)
+                node=true; local_environment=true ;;
               .github/workflows/ace-contracts.yml)
                 # A verification recipe edit is not a Go or dependency change.
                 # Exercise the bounded CI/deployment contracts; enable other
@@ -230,6 +232,21 @@ jobs:
       - name: Verify Harbor GitOps and smoke contracts
         if: needs.scope.outputs.node == 'true'
         run: node --test test/harbor-gitops.contracts.test.mjs
+      - name: Set up Python 3.13 for Harbor runtime regression tests
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Run Harbor Python runtime unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in \
+            test/harbor_kubernetes_exec_proxy_test.py \
+            test/harbor_oauth_lease_test.py \
+            test/harbor_openbao_oauth_test.py \
+            test/harbor_task_terminal_test.py; do
+            python -B "$script" -v
+          done
       - name: Verify bounded deployment, release, and retention contracts
         if: needs.scope.outputs.local_environment == 'true'
         run: |
