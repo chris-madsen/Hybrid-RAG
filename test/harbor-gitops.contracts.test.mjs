@@ -1052,7 +1052,7 @@ test('R28 preserves the frozen D1 task and pins the corrected published Runner',
   const next = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r28-live-d1';
   const manifest = JSON.parse(read(next + '/run-manifest.json'));
   const previous = JSON.parse(read(prior + '/run-manifest.json'));
-  assert.ok(read('infra/k8s/harbor-sandbox/runs/kustomization.yaml').includes(manifest.runId));
+  assert.ok(!read('infra/k8s/harbor-sandbox/runs/kustomization.yaml').includes(manifest.runId));
   assert.equal(manifest.runnerSourceCommit, '1062d503283a9d1810ae6ea0de14e6b955bf88b1');
   assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:4e3ba62c40af429016e870b984035be0305d592f02db973e6f6fe001ee7605a8');
   assert.equal(manifest.runnerPublication, 'https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48408563751');
@@ -1072,5 +1072,38 @@ test('R28 preserves the frozen D1 task and pins the corrected published Runner',
   assert.equal(job.n_concurrent_trials, 1);
   assert.equal(job.environment.kwargs.namespace, manifest.taskNamespace);
   assert.match(read(next + '/diagnostic-reader.yaml'), /^  name: artifact-reader-r29$/mu);
+  assert.ok(read(next + '/diagnostic-reader.yaml').includes(manifest.outputClaim));
+});
+
+test('R29 preserves the frozen D1 task and pins the corrected published Runner', () => {
+  const prior = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r28-live-d1';
+  const next = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r29-live-d1';
+  const manifest = JSON.parse(read(next + '/run-manifest.json'));
+  const previous = JSON.parse(read(prior + '/run-manifest.json'));
+  assert.ok(read('infra/k8s/harbor-sandbox/runs/kustomization.yaml').includes(manifest.runId));
+  assert.equal(manifest.runnerSourceCommit, 'e6536209b9918a97bcebfa8437129d579a240483');
+  assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:cf60bd91e85b8e83f33f8589ddaabef140e29fa52dcd08da73002b258edef5bc');
+  assert.equal(manifest.runnerPublication, 'https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48433238605');
+  assert.notEqual(manifest.runnerImage, previous.runnerImage);
+  assert.notEqual(manifest.outputClaim, previous.outputClaim);
+  assert.equal(manifest.taskArchiveSha256, previous.taskArchiveSha256);
+  assert.equal(manifest.taskManifestSha256, previous.taskManifestSha256);
+  assert.equal(manifest.taskImage, previous.taskImage);
+  for (const file of ['task.tar', 'task-manifest.json', 'task/task.toml', 'task/instruction.md', 'task/solution/solve.sh', 'task/tests/test.sh']) {
+    assert.deepEqual(readFileSync(join(repositoryRoot, next, file)), readFileSync(join(repositoryRoot, prior, file)));
+  }
+  const job = JSON.parse(read(next + '/job.json'));
+  const oldJob = JSON.parse(read(prior + '/job.json'));
+  assert.equal(manifest.model, 'openai-codex/gpt-6-luna');
+  assert.equal(manifest.reasoningEffort, 'medium');
+  assert.deepEqual(job.agents, oldJob.agents.map((agent) => ({
+    ...agent, model_name: manifest.model,
+    kwargs: { ...agent.kwargs, reasoning_effort: manifest.reasoningEffort },
+  })));
+  assert.deepEqual(job.tasks, oldJob.tasks);
+  assert.equal(job.n_attempts, 1);
+  assert.equal(job.n_concurrent_trials, 1);
+  assert.equal(job.environment.kwargs.namespace, manifest.taskNamespace);
+  assert.match(read(next + '/diagnostic-reader.yaml'), /^  name: artifact-reader-r30$/mu);
   assert.ok(read(next + '/diagnostic-reader.yaml').includes(manifest.outputClaim));
 });
