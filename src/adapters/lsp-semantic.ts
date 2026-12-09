@@ -864,6 +864,18 @@ export const makeLspSemanticAnalysisPort = (options: LspSemanticOptions): LspSem
         }
         const active = await runtime();
         if (active._tag === 'Err') return active;
+        // Push-only providers may omit document versions (including the
+        // pinned TypeScript server). A delayed prior-generation notification
+        // cannot be distinguished from fresh diagnostics by a debounce.
+        // Reopen the verified source set in a new lazy process instead.
+        if (!active.value.supportsPullDiagnostics
+          && (active.value.files.size !== Object.keys(nextFiles).length
+            || Object.entries(nextFiles).some(([repoPath, source]) => active.value.files.get(repoPath) !== source))) {
+          await retireRuntime(active.value);
+          activeFiles = { ...nextFiles };
+          activeSnapshotIdentity = snapshotIdentity;
+          return ok(undefined);
+        }
         const updated = await active.value.updateFiles(nextFiles);
         if (updated._tag === 'Err') {
           await active.value.close();
