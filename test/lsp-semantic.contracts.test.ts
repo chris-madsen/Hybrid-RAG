@@ -71,7 +71,7 @@ test('generic LSP adapter uses the real TypeScript language server for definitio
       assert.equal(
         refreshedDiagnostics.value.some((item) => item.code === 2304),
         false,
-        'didChange must invalidate stale push diagnostics from the prior document version',
+        'refresh must not expose stale push diagnostics from the prior source generation',
       );
     }
     const current = await Effect.runPromise(provider.definition({
@@ -91,6 +91,44 @@ test('generic LSP adapter uses the real TypeScript language server for definitio
     }));
     assert.equal(afterClose._tag, 'Err');
     if (afterClose._tag === 'Err') assert.equal(afterClose.error.code, 'NOT_READY');
+  } finally {
+    await provider.close();
+  }
+});
+
+test('unversioned push diagnostics cannot cross a changed source generation', async () => {
+  const rootPath = await mkdtemp(join(tmpdir(), 'ace-lsp-unversioned-push-'));
+  const serverPath = join(rootPath, 'push-server.cjs');
+  const jsonRpcEntry = createRequire(import.meta.url).resolve('vscode-jsonrpc/node');
+  await writeFile(serverPath, [
+    'const { createMessageConnection, StreamMessageReader, StreamMessageWriter } = require(' + JSON.stringify(jsonRpcEntry) + ');',
+    'const connection = createMessageConnection(new StreamMessageReader(process.stdin), new StreamMessageWriter(process.stdout));',
+    'connection.onRequest(\'initialize\', () => ({ capabilities: {} }));',
+    'const diagnostic = { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, message: \'old diagnostic\', severity: 1, code: 2304 };',
+    'const publish = (uri, diagnostics) => connection.sendNotification(\'textDocument/publishDiagnostics\', { uri, diagnostics });',
+    'connection.onNotification(\'textDocument/didOpen\', ({ textDocument }) => publish(textDocument.uri, textDocument.text.includes(\'oldValue\') ? [diagnostic] : []));',
+    // The pinned TS server can deliver unversioned work from the previous
+    // document after didChange; elapsed time cannot certify its generation.
+    'connection.onNotification(\'textDocument/didChange\', ({ textDocument }) => publish(textDocument.uri, [diagnostic]));',
+    'connection.onRequest(\'shutdown\', () => null);',
+    'connection.onNotification(\'exit\', () => process.exit(0));',
+    'connection.listen();',
+    '',
+  ].join('\n'), 'utf8');
+  const provider = makeLspSemanticAnalysisPort({
+    command: process.execPath, args: [serverPath], rootPath,
+    files: { 'main.ts': 'const oldValue = 1;\n' }, snapshotIdentity: 'old',
+    timeoutMs: 2_000, diagnosticSettleMs: 10,
+  });
+  try {
+    const initial = await Effect.runPromise(provider.diagnostics({ repoPath: 'main.ts' }));
+    assert.equal(initial._tag, 'Ok');
+    if (initial._tag === 'Ok') assert.deepEqual(initial.value.map(item => item.code), [2304]);
+    const refresh = await Effect.runPromise(provider.refresh({ 'main.ts': 'const newValue = 1;\n' }, 'new'));
+    assert.equal(refresh._tag, 'Ok');
+    const current = await Effect.runPromise(provider.diagnostics({ repoPath: 'main.ts' }));
+    assert.equal(current._tag, 'Ok');
+    if (current._tag === 'Ok') assert.deepEqual(current.value, [], 'old unversioned push must not certify the new snapshot');
   } finally {
     await provider.close();
   }
