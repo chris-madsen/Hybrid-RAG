@@ -200,6 +200,15 @@ spec = importlib.util.spec_from_file_location("c07_harbor_adapter", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
+diagnostic_error = module._native_cbm_activation_error_message(
+    "native CBM activation failed: phase=repository_index type=RuntimeError\nprivate stderr")
+assert diagnostic_error == (
+    "Pinned native CBM activation failed in trusted Hermes: "
+    "phase=repository_index type=RuntimeError")
+assert "private stderr" not in diagnostic_error
+assert module._native_cbm_activation_error_message("private stderr") == (
+    "Pinned native CBM activation failed in trusted Hermes")
+
 # Build a separate CoordinationV1Api client from Harbor's task client
 # configuration; the default Kubernetes SDK client is not initialized here.
 source_configuration = object()

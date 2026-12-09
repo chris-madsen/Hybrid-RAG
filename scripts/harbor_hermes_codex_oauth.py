@@ -48,6 +48,21 @@ CBM_CACHE_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-cache"
 CBM_RUNTIME_DIR = f"{HERMES_PRIVATE_ROOT}/cbm-runtime"
 
 
+def _native_cbm_activation_error_message(stderr: str) -> str:
+    match = re.search(
+        r"^native CBM activation failed: phase=([a-z][a-z0-9_]{0,63}) "
+        r"type=([A-Za-z][A-Za-z0-9_]{0,63})$",
+        stderr,
+        re.MULTILINE,
+    )
+    if match is None:
+        return "Pinned native CBM activation failed in trusted Hermes"
+    return (
+        "Pinned native CBM activation failed in trusted Hermes: "
+        f"phase={match.group(1)} type={match.group(2)}"
+    )
+
+
 class NativeCbmOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -736,7 +751,7 @@ if (vision_provider != "openai-codex" or vision_base != expected
             text=True, timeout=600, check=False, env=native_env,
         )
         if result.returncode:
-            raise RuntimeError("Pinned native CBM activation failed in trusted Hermes")
+            raise RuntimeError(_native_cbm_activation_error_message(result.stderr))
         try:
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
