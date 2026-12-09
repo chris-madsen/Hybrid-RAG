@@ -37,7 +37,12 @@ test('Harbor collision sentinel uses an existing namespace service account', () 
 
 test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
-  assert.match(workflow, /mode: (?:\[helm, helm-rootless-builder\]|\$\{\{ fromJSON\(.+\["helm"\].+\["helm","helm-rootless-builder"\].+\}\})/u);
+  assert.ok(workflow.includes('mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}'),
+    'real k3s matrix must consume the exact PR change-based mode selector');
+  assert.ok(workflow.includes('modes=\x27["helm","helm-rootless-builder"]\x27'),
+    'main, scheduled and manual acceptance must run both Helm and rootless BuildKit');
+  assert.ok(workflow.includes('node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"'),
+    'PR changes must be selected by exact source commit identities');
   assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
   assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
   const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];
@@ -800,6 +805,10 @@ test('disposable BuildKit reclaims only its own cache after verified image impor
   assert.match(reclaim, /buildctl --addr "\$BUILDKIT_HOST" prune --all/u);
   assert.match(builder, /import_verified "\$build_directory\/ace\/image\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
   assert.match(builder, /import_verified "\$build_directory\/bifrost\.oci\.tar"[^\n]*\nrm --[^\n]*\nreclaim_owned_builder_cache/u);
+  const harbor = builder.slice(builder.indexOf('# Harbor acceptance is explicit'));
+  assert.match(harbor, /awk -v ref="\$harbor_image"[\s\S]*?\n  rm -- "\$build_directory\/harbor-oci\/runner\.oci\.tar"\n  reclaim_owned_builder_cache/u);
+  assert.match(builder, /wait --for=delete "namespace\/\$builder_namespace" --timeout=300s/u);
+  assert.match(builder, /conditions:\[\.status\.conditions\[\]\? \| \{type,status,reason\}\]/u);
   assert.ok(builder.indexOf('then diagnose_builder; fi') < builder.indexOf('delete --raw'));
   assert.match(builder, /restartCount,state,lastState/u);
   assert.match(values, /failureThreshold: 6/u);

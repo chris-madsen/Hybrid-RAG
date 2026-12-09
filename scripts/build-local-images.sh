@@ -52,7 +52,11 @@ cleanup() {
     # Delete only the namespace created by this invocation, even after a failure.
     if ! jq -cn --arg uid "$builder_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}' |
       kubectl --kubeconfig "$KUBECONFIG" delete --raw "/api/v1/namespaces/$builder_namespace" -f - >/dev/null ||
-      ! kubectl --kubeconfig "$KUBECONFIG" wait --for=delete "namespace/$builder_namespace" --timeout=120s; then
+      ! kubectl --kubeconfig "$KUBECONFIG" wait --for=delete "namespace/$builder_namespace" --timeout=300s; then
+      # Preserve the failure and report the namespace controller's reason.
+      kubectl --kubeconfig "$KUBECONFIG" --request-timeout=10s get namespace "$builder_namespace" -o json |
+        jq '{uid:.metadata.uid,phase:.status.phase,conditions:[.status.conditions[]? | {type,status,reason}]}' >&2 || true
+      diagnose_builder
       printf 'Builder cleanup failed; namespace identity retained at %s\n' "$build_directory/namespace.json" >&2
       exit 1
     fi
@@ -162,6 +166,10 @@ if [[ "$with_harbor" == '1' ]]; then
   fi
   sudo -n -- "$k3s_binary" ctr --namespace k8s.io images ls |
     awk -v ref="$harbor_image" -v digest="${harbor_image##*@}" '$1 == ref && $3 == digest { found=1 } END { exit !found }'
+  # The Runner is the final (and large) build. Drain the owned cache before
+  # namespace termination instead of leaving all its snapshots to kubelet GC.
+  rm -- "$build_directory/harbor-oci/runner.oci.tar"
+  reclaim_owned_builder_cache
   printf 'Harbor Runner: %s\n' "$harbor_image"
 fi
 
