@@ -77,6 +77,19 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         )
         _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
                       "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.containers[0].image_pull_policy = "IfNotPresent"
+        _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                      "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.containers[0].image_pull_policy = "Always"
+        with self.assertRaises(RuntimeError):
+            _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.containers[0].image_pull_policy = "Never"
+        pod.spec.volumes = [object()]
+        with self.assertRaises(RuntimeError):
+            _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
+                          "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
+        pod.spec.volumes = []
         pod.spec.automount_service_account_token = True
         with self.assertRaises(RuntimeError):
             _validate_pod(SimpleNamespace(read_namespaced_pod=lambda **_: pod),
