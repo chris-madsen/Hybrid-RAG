@@ -26,13 +26,16 @@ case "$*" in
   *'get nodes'*)
     printf '%s\n' '{"items":[{"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
   *'get kustomizations.kustomize.toolkit.fluxcd.io'*)
-    if [[ "${SCENARIO:-}" == incomplete-flux ]]; then
-      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
-    elif [[ "${SCENARIO:-}" == stale-flux ]]; then
-      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":1,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-secrets"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-apps"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-harbor-benchmark-runs"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-platform-security"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
-    else
-      printf '%s\n' '{"items":[{"metadata":{"generation":2,"name":"ace-local-infrastructure"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-secrets"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-local-apps"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-harbor-benchmark-runs"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"generation":2,"name":"ace-platform-security"},"status":{"observedGeneration":2,"conditions":[{"type":"Ready","status":"True"}]}}]}'
-    fi ;;
+    jq -cn --arg scenario "${SCENARIO:-}" '
+      {items: (["ace-local-infrastructure","ace-local-secrets","ace-local-apps",
+        "ace-harbor-benchmark-runs","ace-platform-security","flux-system","ace-harbor-run-queue"]
+        | map(select(if $scenario == "incomplete-flux" then . == "ace-local-infrastructure"
+          elif $scenario == "missing-flux-root" then . != "flux-system"
+          elif $scenario == "missing-flux-queue" then . != "ace-harbor-run-queue"
+          else true end))
+        | map(. as $name | {metadata:{name:$name,generation:2},
+          status:{observedGeneration:(if $scenario == "stale-flux" and $name == "ace-local-infrastructure" then 1 else 2 end),
+          conditions:[{type:"Ready",status:"True"}]}}))}' ;;
   *'get externalsecrets.external-secrets.io'*)
     if [[ "${SCENARIO:-}" == missing-secret ]]; then exit 1; fi
     if [[ "${SCENARIO:-}" == incomplete-eso ]]; then
@@ -76,6 +79,10 @@ SCENARIO=incomplete-flux PATH="$temp/bin:$PATH" bash "$script" >"$temp/incomplet
 grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-flux"
 SCENARIO=stale-flux PATH="$temp/bin:$PATH" bash "$script" >"$temp/stale-flux"
 grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/stale-flux"
+for scenario in missing-flux-root missing-flux-queue; do
+  SCENARIO="$scenario" PATH="$temp/bin:$PATH" bash "$script" >"$temp/$scenario"
+  grep -Fxq $'flux_ready\tFAIL\tkubernetes-not-ready' "$temp/$scenario"
+done
 SCENARIO=incomplete-eso PATH="$temp/bin:$PATH" bash "$script" >"$temp/incomplete-eso"
 grep -Fxq $'eso_ready\tFAIL\tkubernetes-not-ready' "$temp/incomplete-eso"
 ! grep -Eiq 'token|password|credential|private-key|\.dockerconfigjson' "$temp/normal"
