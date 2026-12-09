@@ -15,6 +15,10 @@ TASK_POD = "ACE_HARBOR_TASK_POD"
 TASK_UID = "ACE_HARBOR_TASK_POD_UID"
 MAX_HOOK_REQUEST_BYTES = 8 * 1024 * 1024
 _REMOTE_BINARY = "/usr/local/bin/codebase-memory-mcp"
+_TASK_PRIVATE_ROOT = "/root/.cache/ace-harbor"
+_TASK_HERMES_HOME = f"{_TASK_PRIVATE_ROOT}/hermes"
+_TASK_CBM_CACHE_DIR = f"{_TASK_PRIVATE_ROOT}/cbm-cache"
+_TASK_CBM_RUNTIME_DIR = f"{_TASK_PRIVATE_ROOT}/cbm-runtime"
 _NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?\Z")
 _ALLOWED_CLI_TOOLS = {"index_repository", "index_status", "search_graph"}
 
@@ -39,7 +43,7 @@ def _workspace(environment: dict[str, str]) -> str:
 def _remote_environment(environment: dict[str, str], root: str) -> dict[str, str]:
     cache = environment.get("ACE_HARBOR_REMOTE_CBM_CACHE_DIR", "")
     runtime = environment.get("ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR", "")
-    if cache != "/tmp/cbm-cache" or runtime != "/tmp/cbm-run":
+    if cache != _TASK_CBM_CACHE_DIR or runtime != _TASK_CBM_RUNTIME_DIR:
         raise ValueError("Native CBM storage is not bound to the task pod")
     if environment.get("HERMES_HOME") != "/run/ace/hermes":
         raise ValueError("Trusted Hermes profile is not in the Runner memory directory")
@@ -48,7 +52,7 @@ def _remote_environment(environment: dict[str, str], root: str) -> dict[str, str
         "CBM_CACHE_DIR": cache,
         "CBM_RUNTIME_DIR": runtime,
         "CBM_DIAGNOSTICS": "1",
-        "HERMES_HOME": "/tmp/hermes",
+        "HERMES_HOME": _TASK_HERMES_HOME,
         "PATH": "/usr/local/bin:/usr/bin:/bin",
     }
 
@@ -92,12 +96,19 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
     spec = pod.spec
     containers = spec.containers or []
     container = containers[0] if len(containers) == 1 else None
+    pod_security = getattr(spec, "security_context", None)
+    container_security = getattr(container, "security_context", None)
+    run_as_user = getattr(container_security, "run_as_user", None)
+    if run_as_user is None:
+        run_as_user = getattr(pod_security, "run_as_user", None)
+    # The task-side CBM paths are under /root; do not rely on the image USER.
     checks = [
         ("namespace", metadata.namespace == namespace),
         ("uid", metadata.uid == expected_uid),
         ("service_account_name", spec.service_account_name == "ace-harbor-task"),
         ("automount_service_account_token", spec.automount_service_account_token is False),
         ("container_count", container is not None),
+        ("run_as_user", run_as_user == 0),
         (
             "image_digest",
             container is not None
