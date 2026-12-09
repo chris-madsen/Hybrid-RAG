@@ -1,0 +1,16 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: readiness-fixture
+spec:
+  # Never launch a Pod, even if the gate is broken. Only object creation is tested.
+  suspend: true
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: marker
+          image: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8
+          imagePullPolicy: Never
+          command: ["true"]

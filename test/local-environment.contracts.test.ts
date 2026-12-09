@@ -276,6 +276,7 @@ test('FalkorDB and the standalone ACE claim use one pinned upstream chart', () =
   assert.match(falkordb, /path: \/var\/lib\/falkordb\/data/u);
   assert.match(falkordb, /type: ClusterIP/u);
   assert.match(falkordb, /tag: v4\.20\.4-alpine/u);
+  assert.match(falkordb, /networkpolicies:[\s\S]*?forceRename: ace-local-falkordb-ingress[\s\S]*?port: 6379/u);
   assert.match(state, /forceRename: ace-local-state/u);
   assert.match(state, /retain: true/u);
   assert.match(state, /networkpolicies:\n\s+bifrost-ingress:[\s\S]*?forceRename: ace-local-bifrost-ingress[\s\S]*?policyTypes:\n\s+- Ingress\n\s+rules:\n\s+ingress:[\s\S]*?ace-harbor-sandbox: candidate[\s\S]*?ace-harbor-run[\s\S]*?port: 8080/u);
@@ -310,11 +311,12 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(gatewayPolicy, /port: 8080[\s\S]*?protocol: TCP/u);
   assert.doesNotMatch(gatewayPolicy, /^  egress:/mu);
   const db = render('falkordb', 'falkordb-values.yaml');
-  assert.equal(db.length, 3, 'one claim, one service, one stateful controller');
+  assert.equal(db.length, 4, 'one claim, service, stateful controller and ingress isolation policy');
   const pvc = db.find((document) => /^kind: PersistentVolumeClaim$/mu.test(document));
   const service = db.find((document) => /^kind: Service$/mu.test(document));
   const workload = db.find((document) => /^kind: StatefulSet$/mu.test(document));
-  assert.ok(pvc && service && workload);
+  const dbIngress = db.find((document) => /^kind: NetworkPolicy$/mu.test(document));
+  assert.ok(pvc && service && workload && dbIngress);
   assert.match(pvc, /^  name: falkordb-data$/mu);
   assert.match(pvc, /helm\.sh\/resource-policy:\s*["']?keep/u);
   assert.match(service, /^  name: falkordb$/mu);
@@ -325,6 +327,12 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(workload, /image:\s*["']?falkordb\/falkordb:v4\.20\.4-alpine/u);
   assert.match(workload, /readinessProbe:/u);
   assert.match(workload, /livenessProbe:/u);
+  assert.match(dbIngress, /^  name: ace-local-falkordb-ingress$/mu);
+  assert.match(dbIngress, /app\.kubernetes\.io\/instance: falkordb/u);
+  assert.match(dbIngress, /app\.kubernetes\.io\/instance: bifrost/u);
+  assert.match(dbIngress, /app\.kubernetes\.io\/component: server/u);
+  assert.match(dbIngress, /port: 6379[\s\S]*?protocol: TCP/u);
+  assert.doesNotMatch(dbIngress, /^  egress:/mu);
 });
 
 
@@ -341,6 +349,30 @@ test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
   assert.match(overlay, /REDIS_ARGS:[\s\S]*?secretKeyRef:[\s\S]*?name: ace-falkordb-auth/u);
   assert.match(overlay, /REDISCLI_AUTH:[\s\S]*?secretKeyRef:/u);
   assert.doesNotMatch(overlay, /--requirepass\s+\S+/u);
+});
+
+test('read-only host readiness observer classifies sealed OpenBao and missing ESO', () => {
+  const script = readFileSync(join(repositoryRoot, 'scripts', 'platform-host-readiness.sh'), 'utf8');
+  assert.match(script, /hostnetwork_provider_egress UNKNOWN/u);
+  assert.match(script, /offhost_restore UNKNOWN/u);
+  const result = spawnSync('bash', ['test/platform-host-readiness.sh'], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
+test('Flux controller digest resolution validates GHCR index and linux/amd64 without network', () => {
+  const result = spawnSync(process.execPath, ['--test', join(repositoryRoot, 'test', 'flux-controller-digest-probe.test.mjs')], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
+test('Flux stage-one ownership and stale-inventory preflight is fail closed', () => {
+  const result = spawnSync(process.execPath, ['--test', join(repositoryRoot, 'test', 'local-environment.flux-inventory.test.mjs')], {
+    cwd: repositoryRoot, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
 });
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');

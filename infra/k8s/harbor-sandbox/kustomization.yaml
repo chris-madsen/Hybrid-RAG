@@ -4,6 +4,7 @@ resources:
   - harbor-secret-store.yaml
   - harbor-task-pull-secret-store.yaml
   - harbor-ghcr-pull-secret.yaml
+  - runs
 configMapGenerator:
   - name: ace-harbor-runner-values
     namespace: ace-harbor-trusted

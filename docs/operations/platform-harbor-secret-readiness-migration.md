@@ -1,80 +1,64 @@
-# Harbor secret-readiness vs immutable run queue (A-04 / F06)
+# Harbor Secret readiness vs immutable run queue (A-04 / F06)
 
-**Migration state:** desired-state change prepared, **not approved for live rollout**.
-The old `ace-harbor-benchmark-runs` Kustomization currently owns both the
-trusted GHCR `ExternalSecret` and the immutable per-run `HelmRelease`.
-Kubernetes creating both in one apply is not an ESO readiness guarantee.
+The original combined Kustomization applied the trusted and run-specific
+ExternalSecrets together with the HelmRelease that creates the Runner Job.
+Kubernetes object ordering is not proof of ESO synchronization. The previous
+stage-1 proposal gated only the trusted pull Secret, and could still start the
+Runner before the candidate Secret existed.
 
-## Desired-state separation
+## Corrected desired state
 
-1. Preserve the existing `ace-harbor-benchmark-runs` resource **name and owner**
-   while changing its kustomize path output to *only* Harbor
-   `ClusterSecretStore`, `ExternalSecret`, and the trusted runner values
-   ConfigMap. It remains dependent on `ace-local-infrastructure`.
-2. Its `healthChecks` require both `ace-harbor-pull` `ExternalSecret`
-   (with `status.conditions[type=Ready].status=True`) **and** the actual
-   `Secret/ace-harbor-pull` to exist in `ace-harbor-trusted`.
-   `healthCheckExprs` explicitly interpret ESO readiness.
-3. The **new** `ace-harbor-run-queue` child owns only `runs/` and
-   has `dependsOn: ace-harbor-benchmark-runs`. On a fresh cluster, it
-   cannot apply the immutable Job HelmRelease before the Secret is ready.
-4. For the one-time transfer, keep old owner's `prune:false`, while
-   new queue uses `prune:true`. This intentionally preserves historical
-   resources. **Do not leave the old owner at prune:false indefinitely**.
+- Retain `infra/k8s/harbor-sandbox` as the immutable aggregate: Agent B's queue
+  generator, archived runs, source and task hashes remain unchanged.
+- `ace-harbor-benchmark-runs` renders the prerequisites overlay. It owns the
+  existing stores, both trusted and per-run candidate ExternalSecrets, candidate
+  namespace/RBAC/network/budget, and input/runner ConfigMaps. No workload is in
+  this overlay. `wait:true` and the ExternalSecret health expression require
+  `Ready=True` and `syncedResourceVersion` for the current ESO generation.
+  A fresh run's uniquely named namespace prevents accepting a previous run's
+  Secret. ESO Ready represents successful materialization; it is not an atomic
+  guarantee against an administrator deleting a Secret after synchronization.
+- `ace-harbor-run-queue` renders only the immutable HelmRelease and diagnostic
+  reader, depends on the prerequisites, and keeps `wait:false` so a failed run
+  remains evidence, not an obstacle to applying the next reviewed queue entry.
+- The contract verifies complete disjoint resource identities, one-or-zero queued
+  runs, empty queue behavior, and both ExternalSecrets before the workload.
+- ESO's pinned controller records `syncedResourceVersion` as generation plus
+  hash; a stale Ready from an earlier generation must not pass.
 
-## Mandatory preflight before merge
+## Acceptance on disposable Flux/ESO or the trusted local cluster
 
-- Verify that no live Harbor run or provider billable job is active. Record
-  `kubectl -n flux-system get kustomizations -o json` inventory entries for
-  both old and new names, including source SHA; exclude secret values.
-- Check external-secret `Ready=True` and pull Secret present, without
-  `kubectl get secret -o yaml`; verify ESO installed and OpenBao is unsealed.
-- Render root and queue kustomizations from the exact PR head with kubectl;
-  assert zero HelmReleases in prerequisite build and at most one in the queue.
-- Exercise **clean bootstrap** and **missing→late Secret** in disposable
-  k3s/ESO with bogus credentials, proving *no Job object* exists until the
-  actual Secret is Ready, and that replay uses a **new immutable run name**.
-- Confirm Flux installed version supports `healthCheckExprs` for
-  `external-secrets.io/v1`. Reconcile prerequisite and then queue in this
-  order; check no old run HelmRelease/ConfigMap was pruned or adopted
-  unexpectedly. If ownership conflicts, stop. Do not force them.
-- Because names and inventory changed, Coordinate the monitoring/evidence
-  contract with Agent B before merging. Existing release reporting for
-  `ace-harbor-benchmark-runs` now means **prerequisite readiness**, not
-  successful benchmark completion.
+Run `bash test/flux-manifests.sh` for the exact checkout. Publish the exact PR
+commit, then run `bash test/flux-harbor-secret-gate-acceptance.sh <commit>`
+with the intended Kubernetes context. The acceptance script creates a unique
+namespace, an immutable public Git source, two fake ESO stores and a suspended
+Job. It proves missing trusted/candidate Secret blocks creation, trusted alone
+is insufficient, and the Job appears only after both materialized Secrets.
+No Harbor Job, provider request, real credential or existing namespace is used.
+The script deletes only its own namespace and Flux fixture objects.
 
-## Follow-up owner-only phase
+## One-time ownership handoff (do not execute during another agent's run)
 
-After migration inventories, UIDs, readiness and task negative tests PASS,
-return old prerequisite owner's `prune:true` in a **second** PR only after
-confirming the historical Job/Secret entries are absent from its inventory.
-Do not delete retained PVCs, rewrite historical R9–R18 input or silently
-replace immutable Job identities.
+1. Record current `main`, active Job status, existing root and Harbor inventory,
+   exact run HelmRelease and diagnostic reader UIDs, and retained PVC UIDs. Do
+   not print Secret data. Require zero active model Jobs and coordinate with
+   the queue owner before cutover.
+2. The former combined owner temporarily sets `prune:false`; this protects the
+   old HelmRelease and reader during transfer. Do not remove historical files
+   or force-delete any retained PVC. Apply the corrected root at the reviewed
+   revision, require prerequisites Ready/current, then allow the new dependent
+   queue to reconcile. The unchanged HelmRelease and reader identities must be
+   adopted without replacement. Check both inventories and live ownership labels.
+3. Confirm no overlap or missing objects, exact HelmRelease/reader/PVC UIDs,
+   and a healthy next-run transition. Restore the former owner's `prune:true`
+   only in a separate reviewed follow-up after the moved IDs are absent from its
+   inventory. Until then old prerequisites can remain after queue advancement;
+   avoid leaving this transitional state indefinitely.
+4. Rollback is a UID-aware ownership transfer, not a blind Git revert. Suspend
+   the new queue if necessary, retain the old owner and claims, and only remove
+   the new Kustomization after it has relinquished inventory without deleting
+   adopted workloads. Do not disturb Agent B's active trial.
 
-**Runtime impact:** REQUIRES_OWNER_ROLLOUT. **Not executed.**
-**Rollback:** do not blindly revert the two Kustomizations while the
-run queue has been created; record previous inventory and use reviewed
-UID-aware migration of old owner + queue. Explicitly preserve secrets/PVCs.
-
-## Post-cutover evidence
-
-Check both the ExternalSecret Ready condition and existence of the underlying kubernetes.io/dockerconfigjson Secret by metadata only. Record old/new Flux inventory UIDs; never expose or copy .dockerconfigjson values to logs.
-
-## Explicit residual gap — candidate namespace task-pull Secret
-
-This **stage-1 PR gates only the trusted namespace** `ExternalSecret/ace-harbor-pull`
-and its materialized Kubernetes Secret before allowing the run queue to reconcile.
-Each queued run defines a separate *candidate-namespace* `ExternalSecret` and
-`Secret` alongside the immutable `HelmRelease` under `runs/`. Those may still
-race during a fresh reconciliation. Do **not** assert F06 fully solved until
-Agent B supplies the missing→late candidate Secret negative acceptance and the
-run queue enforces candidate-pull readiness before Job creation, without
-rewriting historical run directories. Any such change requires coordination
-with B's exclusive ownership of `runs/**`.
-
-The Flux CEL `current` expression deliberately uses
-`has(status.conditions)` to return false while ESO status is initially absent.
-The Flux CEL reference explicitly says `has(status)` cannot test a missing
-*top-level* property. This PR now omits that invalid guard. The static
-manifest contract checks its spelling; its runtime readiness behaviour must
-still be proven against pinned Flux/ESO in disposable k3s.
+The readiness of `ace-harbor-benchmark-runs` now describes infrastructure, not
+successful benchmark execution. Benchmark status comes from independent evidence.
+The synthetic gate test is neither live provider acceptance nor token savings.

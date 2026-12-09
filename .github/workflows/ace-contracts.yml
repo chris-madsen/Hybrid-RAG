@@ -84,6 +84,14 @@ jobs:
               requirements-provider.txt|pyproject.toml|uv.lock|scripts/check-local-python-tools.sh) node=true; provider_deps=true ;;
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
+              infra/k8s/ace-local/*|infra/k8s/harbor-sandbox/*|infra/k8s/app-template.oci-ref|test/flux-manifests.sh|test/flux-obsolete-source-cleanup.sh)
+                # Helm/Kustomize inputs require actual pinned Nix/Flux rendering
+                # on every PR, not only generic Node/TypeScript checks.
+                node=true; local_environment=true ;;
+              scripts/release-preflight.ts|scripts/release-external-artifacts.mjs|test/deployment-release.contracts.test.mjs)
+                # Retained evidence and its final hash guard must exercise
+                # the same mandatory deployment/release contract suite.
+                node=true; local_environment=true ;;
               scripts/deployment-plan.mjs|scripts/ghcr-retention.mjs|scripts/bootstrap-flux-local.sh|scripts/bootstrap-openbao-local.sh|scripts/openbao-host-manager.sh|scripts/local-context-policy.sh|test/deployment-plan.contracts.test.mjs|test/ghcr-retention.contracts.test.mjs|test/gitops-app-configuration.contracts.test.mjs|test/ghcr-pull-credential.contracts.test.mjs|test/openbao-host-manager.sh|infra/deployment/*|infra/release/*|infra/k8s/flux/*|.github/workflows/ace-ghcr-retention.yml|.github/workflows/ace-gitops-images.yml)
                 node=true; local_environment=true ;;
               integrations/bifrost/ace-connector/*) go=true ;;

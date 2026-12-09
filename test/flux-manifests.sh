@@ -9,7 +9,7 @@ grep -Fq 'kind: GitRepository' <<<"$cluster_manifest"
 grep -Fq 'kind: Kustomization' <<<"$cluster_manifest"
 grep -Fq 'path: ./infra/k8s/ace-local' <<<"$cluster_manifest"
 grep -Fq 'ACE_IMAGE_PULL_POLICY: IfNotPresent' <<<"$cluster_manifest"
-grep -Fq 'path: ./infra/k8s/harbor-sandbox' <<<"$cluster_manifest"
+grep -Fq 'path: ./infra/k8s/flux/harbor-sandbox-overlays/prerequisites' <<<"$cluster_manifest"
 queue="$repository_root/infra/k8s/harbor-sandbox/runs/kustomization.yaml"
 mapfile -t queued_runs < <(awk '$1 == "-" && $2 ~ /^[a-z0-9][a-z0-9-]*$/ { print $2 }' "$queue")
 if (( ${#queued_runs[@]} > 1 )); then
@@ -30,9 +30,54 @@ grep -Fq 'kind: ExternalSecret' <<<"$harbor_manifest"
 grep -Fq 'name: ace-harbor-pull' <<<"$harbor_manifest"
 grep -Fq 'namespace: ace-harbor-trusted' <<<"$harbor_manifest"
 harbor_helm_release_count="$(grep -c '^kind: HelmRelease$' <<<"$harbor_manifest" || true)"
-[[ "$harbor_helm_release_count" -eq 0 ]]
-harbor_run_manifest="$(kubectl kustomize "$repository_root/infra/k8s/harbor-sandbox/runs")"
-[[ "$(grep -c '^kind: HelmRelease$' <<<"$harbor_run_manifest" || true)" -eq "${#queued_runs[@]}" ]]
+[[ "$harbor_helm_release_count" -eq "${#queued_runs[@]}" ]]
+
+# Preserve the immutable aggregate run manifests; partition their resource IDs
+# into disjoint readiness and workload overlays. Reject unexpected kinds.
+check_harbor_partition() (
+  set -euo pipefail
+  local k8s_root="$1" expected_runs="$2" tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf -- "$tmp"' EXIT
+  kubectl kustomize "$k8s_root/harbor-sandbox" >"$tmp/all.yaml"
+  kubectl kustomize "$k8s_root/flux/harbor-sandbox-overlays/prerequisites" >"$tmp/pre.yaml"
+  kubectl kustomize "$k8s_root/flux/harbor-sandbox-overlays/queue" >"$tmp/queue.yaml"
+  for part in all pre queue; do
+    yq -o=json -I=0 '.' "$tmp/$part.yaml" | jq -sr 'map(select(type == "object" and has("kind"))) | .[] | [.apiVersion,.kind,(.metadata.namespace // ""),.metadata.name] | @tsv' | sort >"$tmp/$part.ids"
+  done
+  [[ ! -s "$tmp/queue.ids" || "$expected_runs" -eq 1 ]]
+  [[ "$(grep -c $'\tHelmRelease\t' "$tmp/queue.ids" || true)" -eq "$expected_runs" ]]
+  [[ "$(grep -c $'\tExternalSecret\t' "$tmp/pre.ids" || true)" -eq "$((expected_runs + 1))" ]]
+  if grep -Eq $'\t(HelmRelease|Pod|Job|Deployment|StatefulSet)\t' "$tmp/pre.ids"; then
+    printf '%s\n' 'Workload leaked into Harbor prerequisites.' >&2
+    exit 1
+  fi
+  awk -F '\t' '$2 != "HelmRelease" && $2 != "Pod" { exit 1 }' "$tmp/queue.ids"
+  [[ -z "$(comm -12 "$tmp/pre.ids" "$tmp/queue.ids")" ]]
+  cat "$tmp/pre.ids" "$tmp/queue.ids" | sort >"$tmp/combined.ids"
+  diff -u "$tmp/all.ids" "$tmp/combined.ids"
+  grep -Fq $'external-secrets.io/v1\tExternalSecret\tace-harbor-trusted\tace-harbor-pull' "$tmp/pre.ids"
+  if ((expected_runs)); then
+    awk -F '\t' '$2 == "ExternalSecret" && $3 != "ace-harbor-trusted" && $4 == "ace-harbor-pull" { found=1 } END { exit !found }' "$tmp/pre.ids"
+  fi
+)
+check_harbor_partition "$repository_root/infra/k8s" "${#queued_runs[@]}"
+# Empty queue is also valid; exercise it in a private copy, never in the checkout.
+(
+  empty="$(mktemp -d)"
+  trap 'rm -rf -- "$empty"' EXIT
+  mkdir -p "$empty/flux"
+  cp -a "$repository_root/infra/k8s/harbor-sandbox" "$empty/harbor-sandbox"
+  cp -a "$repository_root/infra/k8s/flux/harbor-sandbox-overlays" "$empty/flux/harbor-sandbox-overlays"
+  printf '%s\n' 'apiVersion: kustomize.config.k8s.io/v1beta1' 'kind: Kustomization' 'resources: []' >"$empty/harbor-sandbox/runs/kustomization.yaml"
+  check_harbor_partition "$empty" 0
+)
+# ESO's pinned controller records the generation in syncedResourceVersion.
+# The queue must not be gated on the outcome of an earlier benchmark.
+prerequisites_json="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-benchmark-runs")' <<<"$cluster_manifest")"
+run_queue_json="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-run-queue")' <<<"$cluster_manifest")"
+jq -e '.spec.wait == true and .spec.prune == false and (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready") and contains("syncedResourceVersion") and contains("metadata.generation"))))' <<<"$prerequisites_json" >/dev/null
+jq -e '.spec.wait == false and .spec.prune == true and (.spec.dependsOn | any(.name == "ace-harbor-benchmark-runs"))' <<<"$run_queue_json" >/dev/null
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
 [[ "$(grep -c '^kind: HelmRelease$' <<<"$application_manifest")" -eq 3 ]]
@@ -114,22 +159,5 @@ grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
 grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
-
-# Ensure the prerequisite Kustomization cannot admit a queued HelmRelease.
-harbor_root_flux="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-benchmark-runs")' <<<"$cluster_manifest")"
-harbor_queue_flux="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-run-queue")' <<<"$cluster_manifest")"
-jq -e '
-  .spec.path == "./infra/k8s/harbor-sandbox" and
-  .spec.prune == false and
-  .spec.wait == false and
-  (.spec.healthChecks | any(.kind == "ExternalSecret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
-  (.spec.healthChecks | any(.kind == "Secret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
-  (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready") and contains("has(status.conditions)") and (contains("has(status)") | not))))
-' <<<"$harbor_root_flux" >/dev/null
-jq -e '
-  .spec.path == "./infra/k8s/harbor-sandbox/runs" and
-  .spec.prune == true and
-  (.spec.dependsOn | any(.name == "ace-harbor-benchmark-runs"))
-' <<<"$harbor_queue_flux" >/dev/null
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'

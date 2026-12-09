@@ -46,30 +46,22 @@ spec:
   interval: 1m
   retryInterval: 30s
   timeout: 4h
-  path: ./infra/k8s/harbor-sandbox
-  # One-time handoff guard: do not garbage-collect the prior run inventory.
-  # Restore prune:true only after live ownership/UID migration proves safe.
+  path: ./infra/k8s/flux/harbor-sandbox-overlays/prerequisites
+  # Temporarily retain previously managed Job/reader objects during handoff.
+  # Restore prune after the old inventory is clear and the new owner is verified.
   prune: false
-  # Explicit healthChecks are ignored when wait=true. Gate only the
-  # ExternalSecret Ready and materialized Secret, not every resource.
-  wait: false
-  dependsOn:
-    - name: ace-local-infrastructure
-  healthChecks:
-    - apiVersion: external-secrets.io/v1
-      kind: ExternalSecret
-      name: ace-harbor-pull
-      namespace: ace-harbor-trusted
-    - apiVersion: v1
-      kind: Secret
-      name: ace-harbor-pull
-      namespace: ace-harbor-trusted
+  # Both trusted and per-run candidate ExternalSecrets must be current.
+  # This overlay excludes all workload objects, so a failed run cannot block it.
+  wait: true
   healthCheckExprs:
     - apiVersion: external-secrets.io/v1
       kind: ExternalSecret
       current: >-
-        has(status.conditions) &&
-        status.conditions.exists(e, e.type == 'Ready' && e.status == 'True')
+        has(status.conditions) && has(status.syncedResourceVersion) &&
+        status.conditions.exists(c, c.type == 'Ready' && c.status == 'True') &&
+        status.syncedResourceVersion.startsWith(string(metadata.generation) + '-')
+  dependsOn:
+    - name: ace-local-infrastructure
   sourceRef:
     kind: GitRepository
     name: hybrid-rag
@@ -79,8 +71,6 @@ spec:
         name: ace-local-target
 
 ---
-# A-04 phase 1: queue reconciles only after trusted GHCR pull Secret exists
-# and the ExternalSecret reports Ready in the prerequisite Kustomization.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -90,9 +80,10 @@ spec:
   interval: 1m
   retryInterval: 30s
   timeout: 4h
-  path: ./infra/k8s/harbor-sandbox/runs
+  path: ./infra/k8s/flux/harbor-sandbox-overlays/queue
   prune: true
-  wait: true
+  # A failed run is evidence, not Flux health; the next reviewed run must progress.
+  wait: false
   dependsOn:
     - name: ace-harbor-benchmark-runs
   sourceRef:
