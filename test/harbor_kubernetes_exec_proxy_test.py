@@ -23,7 +23,7 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
             "CBM_RUNTIME_DIR": "/tmp/cbm-runtime",
             "CBM_DIAGNOSTICS": "1",
             "ACE_HARBOR_REMOTE_CBM_CACHE_DIR": "/root/.cache/ace-harbor/cbm-cache",
-            "ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR": "/root/.cache/ace-harbor/cbm-runtime",
+            "ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR": "/untrusted/custom-runtime",
             "HERMES_HOME": "/run/ace/hermes",
             "BAO_TOKEN": "synthetic-must-not-cross-boundary",
             "HERMES_AUTH_JSON_PATH": "/dev/shm/hermes/auth.json",
@@ -42,7 +42,8 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         shell = remote_command("cli", self.environment, "index_repository")[-1]
         self.assertIn("codebase-memory-mcp cli --quiet index_repository", shell)
         self.assertIn("CBM_CACHE_DIR=/root/.cache/ace-harbor/cbm-cache", shell)
-        self.assertIn("CBM_RUNTIME_DIR=/root/.cache/ace-harbor/cbm-runtime", shell)
+        self.assertIn("CBM_RUNTIME_DIR=/tmp", shell)
+        self.assertNotIn("ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR", shell)
         self.assertIn("HERMES_HOME=/root/.cache/ace-harbor/hermes", shell)
         self.assertNotIn("/tmp/", shell)
         with self.assertRaises(ValueError):
@@ -64,10 +65,10 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
                 remote_command("mcp", {**self.environment, **mutation})
         with self.assertRaises(ValueError):
             remote_command("shell", self.environment)
-        with self.assertRaisesRegex(ValueError, "storage"):
+        with self.assertRaisesRegex(ValueError, "cache"):
             remote_command(
                 "cli",
-                {**self.environment, "ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR": "/tmp/cbm-run"},
+                {**self.environment, "ACE_HARBOR_REMOTE_CBM_CACHE_DIR": "/tmp/cbm-cache"},
                 "index_repository",
             )
 
