@@ -30,7 +30,9 @@ grep -Fq 'kind: ExternalSecret' <<<"$harbor_manifest"
 grep -Fq 'name: ace-harbor-pull' <<<"$harbor_manifest"
 grep -Fq 'namespace: ace-harbor-trusted' <<<"$harbor_manifest"
 harbor_helm_release_count="$(grep -c '^kind: HelmRelease$' <<<"$harbor_manifest" || true)"
-[[ "$harbor_helm_release_count" -eq "${#queued_runs[@]}" ]]
+[[ "$harbor_helm_release_count" -eq 0 ]]
+harbor_run_manifest="$(kubectl kustomize "$repository_root/infra/k8s/harbor-sandbox/runs")"
+[[ "$(grep -c '^kind: HelmRelease$' <<<"$harbor_run_manifest" || true)" -eq "${#queued_runs[@]}" ]]
 
 application_manifest="$(kubectl kustomize "$repository_root/infra/k8s/ace-local")"
 [[ "$(grep -c '^kind: HelmRelease$' <<<"$application_manifest")" -eq 3 ]]
@@ -112,5 +114,22 @@ grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
 grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
 ! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
+
+# Ensure the prerequisite Kustomization cannot admit a queued HelmRelease.
+harbor_root_flux="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-benchmark-runs")' <<<"$cluster_manifest")"
+harbor_queue_flux="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-harbor-run-queue")' <<<"$cluster_manifest")"
+jq -e '
+  .spec.path == "./infra/k8s/harbor-sandbox" and
+  .spec.prune == false and
+  .spec.wait == false and
+  (.spec.healthChecks | any(.kind == "ExternalSecret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
+  (.spec.healthChecks | any(.kind == "Secret" and .name == "ace-harbor-pull" and .namespace == "ace-harbor-trusted")) and
+  (.spec.healthCheckExprs | any(.kind == "ExternalSecret" and (.current | contains("Ready"))))
+' <<<"$harbor_root_flux" >/dev/null
+jq -e '
+  .spec.path == "./infra/k8s/harbor-sandbox/runs" and
+  .spec.prune == true and
+  (.spec.dependsOn | any(.name == "ace-harbor-benchmark-runs"))
+' <<<"$harbor_queue_flux" >/dev/null
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
