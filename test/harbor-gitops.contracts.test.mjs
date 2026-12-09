@@ -61,6 +61,34 @@ test('Kubernetes acceptance binds granular candidate admission rules and native 
   assert.ok(resources.includes('limits.ephemeral-storage: 4Gi'));
 });
 
+test('real Harbor PR matrix includes rootless BuildKit before merge when its inputs change', async () => {
+  const { selectHarborK3sModes } = await import('../scripts/select-harbor-k3s-modes.mjs');
+  assert.deepEqual(selectHarborK3sModes(['infra/k8s/harbor-sandbox/runs/run-1/values.yaml']), ['helm']);
+  assert.deepEqual(selectHarborK3sModes(['scripts/harbor_kubernetes_exec_proxy.py']), ['helm']);
+  for (const path of [
+    'scripts/build-local-images.sh',
+    'scripts/build-harbor-runner-image.sh',
+    'infra/k8s/ace-local/Dockerfile.bifrost',
+    'infra/k8s/harbor-sandbox/runner-image-inputs.json',
+    'Dockerfile.ace',
+    'infra/release/ace-node-image.ref',
+    'nix/local-environment.nix',
+    'integrations/hermes/ace-workspace-routing/native_bootstrap.py',
+    '.github/workflows/ace-harbor-kubernetes.yml',
+    'test/harbor-gitops.contracts.test.mjs',
+  ]) {
+    assert.deepEqual(selectHarborK3sModes([path]), ['helm', 'helm-rootless-builder'], path);
+  }
+  assert.deepEqual(selectHarborK3sModes(['infra/k8s/harbor-sandbox/runs/run-1/values.yaml', 'scripts/build-local-images.sh']),
+    ['helm', 'helm-rootless-builder']);
+  for (const invalid of [[], [''], [undefined]]) assert.throws(() => selectHarborK3sModes(invalid), /BLOCKED/u);
+  const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
+  assert.match(workflow, /needs: select-modes/u);
+  assert.ok(workflow.includes('fromJSON(needs.select-modes.outputs.matrix)'));
+  assert.ok(workflow.includes('node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"'));
+  assert.ok(workflow.includes('modes=\x27["helm","helm-rootless-builder"]\x27'));
+});
+
 test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image changes', () => {
   const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
   const prTrigger = workflow.slice(workflow.indexOf('  pull_request:'), workflow.indexOf('  push:'));
@@ -73,6 +101,14 @@ test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image c
   const requiredPaths = [
     '.github/workflows/ace-harbor-kubernetes.yml',
     '.github/workflows/ace-harbor-runner-publish.yml',
+    'infra/k8s/app-template.oci-ref',
+    'Dockerfile.ace',
+    'infra/k8s/ace-local/Dockerfile.bifrost',
+    'infra/release/ace-node-image.ref',
+    'scripts/bootstrap-local-nix.sh',
+    'scripts/resolve-harbor-kubernetes-task-image.sh',
+    'scripts/select-harbor-k3s-modes.mjs',
+    'test/harbor-gitops.contracts.test.mjs',
     'infra/k8s/flux/clusters/local-k3s/kustomization.yaml',
     'infra/k8s/flux/clusters/local-k3s/kustomizations.yaml',
     'infra/k8s/flux/clusters/local-k3s/platform-security.yaml',
@@ -101,8 +137,10 @@ test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image c
     assert.ok(pushTrigger.includes(requiredPath),
       `protected-main Harbor CI must cover: ${requiredPath}`);
   }
-  assert.ok(workflow.includes("github.event_name == 'pull_request' && '[\"helm\"]'"),
-    'PRs should run actual Helm/k3s acceptance; main retains rootless matrix');
+  assert.ok(workflow.includes('mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}'),
+    'PRs changing rootless BuildKit inputs must run both real-k3s modes before merge');
+  assert.ok(workflow.includes('name: Select affected k3s BuildKit modes'),
+    'the selector must execute as its own required upstream job');
   assert.ok(workflow.includes("mode: ${{ fromJSON("),
     'Matrix must select PR and post-merge modes by event');
 

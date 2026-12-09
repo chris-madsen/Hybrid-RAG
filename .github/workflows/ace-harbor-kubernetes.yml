@@ -3,6 +3,15 @@ on:
   pull_request:
     paths:
       - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/app-template.oci-ref
+      - infra/k8s/ace-local/Dockerfile.bifrost
+      - infra/release/ace-node-image.ref
+      - Dockerfile.ace
+      - .dockerignore
+      - scripts/bootstrap-local-nix.sh
+      - scripts/resolve-harbor-kubernetes-task-image.sh
+      - scripts/select-harbor-k3s-modes.mjs
+      - test/harbor-gitops.contracts.test.mjs
       - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
       - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
@@ -38,6 +47,15 @@ on:
     branches: [main]
     paths:
       - .github/workflows/ace-harbor-kubernetes.yml
+      - infra/k8s/app-template.oci-ref
+      - infra/k8s/ace-local/Dockerfile.bifrost
+      - infra/release/ace-node-image.ref
+      - Dockerfile.ace
+      - .dockerignore
+      - scripts/bootstrap-local-nix.sh
+      - scripts/resolve-harbor-kubernetes-task-image.sh
+      - scripts/select-harbor-k3s-modes.mjs
+      - test/harbor-gitops.contracts.test.mjs
       - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
       - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
       - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
@@ -81,14 +99,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-modes:
+    name: Select affected k3s BuildKit modes
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: matrix
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            modes="$(node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA")"
+          else
+            modes='["helm","helm-rootless-builder"]'
+          fi
+          printf 'matrix=%s\n' "$modes" >> "$GITHUB_OUTPUT"
+          printf 'Selected real-k3s matrix: %s\n' "$modes"
+
   real-harbor-k3s:
+    needs: select-modes
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # Keep PR acceptance bounded; main/scheduled retain both BuildKit variants.
-        mode: ${{ fromJSON(github.event_name == 'pull_request' && '["helm"]' || '["helm","helm-rootless-builder"]') }}
+        # Rootless build changes require both modes before merge; other PRs
+        # stay bounded to the real Helm runner. Main always executes both.
+        mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
