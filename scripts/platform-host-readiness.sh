@@ -62,8 +62,8 @@ else
   fi
 fi
 kubernetes node_ready '(.items | length) > 0 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' get nodes
-kubernetes flux_ready '(.items | length) > 0 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io
-kubernetes eso_ready '(.items | length) > 0 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' get externalsecrets.external-secrets.io -A
+kubernetes flux_ready '(.items | length) > 0 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True")) and ((["ace-local-infrastructure","ace-local-secrets","ace-local-apps","ace-harbor-benchmark-runs","ace-platform-security"] - [.items[].metadata.name]) | length) == 0' -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io
+kubernetes eso_ready '(.items | length) > 0 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True")) and ((["ace-local/ace-bifrost-context","ace-local/ace-ghcr-pull","ace-harbor-trusted/ace-harbor-pull"] - [.items[] | (.metadata.namespace + "/" + .metadata.name)]) | length) == 0' get externalsecrets.external-secrets.io -A
 kubernetes ace_pvcs_bound '(["ace-local-state", "falkordb-data"] - [.items[] | select(.status.phase == "Bound") | .metadata.name] | length) == 0' -n ace-local get pvc
 # Presence of a Kubernetes NetworkPolicy is NOT proof that the CNI enforces it.
 report cni_network_isolation UNKNOWN requires-disposable-positive-and-negative-pod-tests
