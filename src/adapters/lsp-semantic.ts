@@ -870,7 +870,7 @@ export const makeLspSemanticAnalysisPort = (options: LspSemanticOptions): LspSem
         // Reopen the verified source set in a new lazy process instead.
         if (!active.value.supportsPullDiagnostics
           && (active.value.files.size !== Object.keys(nextFiles).length
-            || Object.entries(nextFiles).some(([path, source]) => active.value.files.get(path) !== source))) {
+            || Object.entries(nextFiles).some(([repoPath, source]) => active.value.files.get(repoPath) !== source))) {
           await retireRuntime(active.value);
           activeFiles = { ...nextFiles };
           activeSnapshotIdentity = snapshotIdentity;
