@@ -98,4 +98,19 @@ grep -Fq 'prune: false' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux
 [[ "$(grep -c '^kind: GitRepository$' <<<"$cluster_manifest")" -eq 0 ]]
 grep -Fq 'kind: GitRepository' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
 
+# Root prune stays disabled until deliberate UID-aware migration.
+grep -Fq 'prune: false' "$repository_root/infra/k8s/flux/clusters/local-k3s/flux-system/gotk-sync.yaml"
+platform_child_json="$(yq -o=json 'select(.kind == "Kustomization" and .metadata.name == "ace-platform-security")' <<<"$cluster_manifest")"
+jq -e '
+  .spec.path == "./infra/k8s/flux/platform/local-k3s" and
+  .spec.prune == true and
+  .spec.wait == true and
+  .spec.sourceRef.name == "hybrid-rag"
+' <<<"$platform_child_json" >/dev/null
+platform_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/platform/local-k3s")"
+grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
+grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
+! grep -Fq 'kind: ValidatingAdmissionPolicy' <<<"$platform_manifest"
+! grep -Fq 'kind: ValidatingAdmissionPolicyBinding' <<<"$platform_manifest"
+
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'
