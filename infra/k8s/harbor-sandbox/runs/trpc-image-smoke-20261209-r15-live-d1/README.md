@@ -15,3 +15,5 @@ R14 stopped before model egress with phase=workspace_root_resolution type=FileNo
 - Provider route: Bifr?st only
 
 The Harbor Job, task pod, image identity, native-CBM receipt, Bifr?st route and result must be verified before progressing to the paired D1-D5 cohort.
+
+A short-lived artifact-reader Pod is included to collect the failed R15 task result from its retained output PVC. The reader has no environment variables or service-account token and mounts only this PVC read-only. Flux owns its lifecycle; remove it from desired state after copying the result.
