@@ -454,6 +454,34 @@ assert failure == {
 assert "private path detail" not in json.dumps(failure)
 assert activation_module._failure_diagnostic(
     "workspace_source_sha", RuntimeError("private path detail"))["phase"] == "workspace_source_sha"
+command_failure = activation_module.NativeCbmCliError(
+    "index_repository", 23,
+    "native index failed at /workspace/trpc; Authorization: Bearer secret-value",
+    "/workspace/trpc",
+)
+command_diagnostic = activation_module._failure_diagnostic("repository_index", command_failure)
+assert command_diagnostic["commandTool"] == "index_repository"
+assert command_diagnostic["returnCode"] == 23
+assert "native index failed" in command_diagnostic["stderrSummary"]
+assert "/workspace/trpc" not in json.dumps(command_diagnostic)
+assert "secret-value" not in json.dumps(command_diagnostic)
+failed_cli = types.SimpleNamespace(
+    returncode=23,
+    stderr="native index failed at /workspace/trpc; Authorization: Bearer secret-value",
+)
+with patch.object(activation_module.subprocess, "run", return_value=failed_cli):
+    try:
+        activation_module._run_cli(
+            Path("/fixture/codebase-memory-mcp"), "index_repository", {},
+            {"CBM_ALLOWED_ROOT": "/workspace/trpc"},
+        )
+    except activation_module.NativeCbmCliError as error:
+        assert error.return_code == 23
+        assert error.tool == "index_repository"
+        assert "/workspace/trpc" not in error.stderr_summary
+        assert "secret-value" not in error.stderr_summary
+    else:
+        raise AssertionError("failed native CBM CLI response was not retained as typed diagnostic data")
 with tempfile.TemporaryDirectory() as diagnostic_root:
     import stat
     from pathlib import Path
@@ -471,6 +499,8 @@ assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
 # Harbor loads the existing signed workspace plugin and the exact source-bound task binding.
 adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
+assert "--failure-diagnostic" in adapter_source
+assert "cbm-native-activation-failure.json" in adapter_source
 assert "_stage_workspace_routing" in adapter_source
 assert "read_workspace_routing_key" in adapter_source
 assert "workspace_routing_key_for_identity" in adapter_source

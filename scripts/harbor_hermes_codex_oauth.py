@@ -735,9 +735,11 @@ if (vision_provider != "openai-codex" or vision_base != expected
             "ACE_HARBOR_REMOTE_CBM_CACHE_DIR": "/tmp/cbm-cache",
             "ACE_HARBOR_REMOTE_CBM_RUNTIME_DIR": "/tmp/cbm-run",
         })
+        failure_diagnostic = Path(self.logs_dir) / "cbm-native-activation-failure.json"
         args = [
             str(activation), "--binary", str(binary), "--profile", str(home),
             "--cache", str(cache), "--runtime", str(runtime),
+            "--failure-diagnostic", str(failure_diagnostic),
             "--workspace-root", config["workspace_root"], "--project-name", config["project_name"],
             "--source-commit", config["source_commit"], "--representative-symbol", config["representative_symbol"],
             "--expected-version", config["version"], "--expected-binary-sha256", config["binary_sha256"],
