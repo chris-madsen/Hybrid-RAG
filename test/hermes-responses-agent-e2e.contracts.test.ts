@@ -116,6 +116,7 @@ import json
 import os
 import re
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import sys
 import types
@@ -310,6 +311,136 @@ activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
 native_bootstrap = activation_module._load_native_bootstrap()
 assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
+remote_root_fixture = "/__ace_remote_task__/trpc"
+assert not Path(remote_root_fixture).exists()
+assert native_bootstrap.canonical_workspace_root(remote_root_fixture, remote_workspace=True) == Path(remote_root_fixture)
+remote_source_commit = "b" * 40
+def proxy_snapshot(command, **kwargs):
+    return types.SimpleNamespace(stdout=remote_root_fixture + "\n" + remote_source_commit + "\n")
+with (
+    patch.dict(os.environ, {"ACE_HARBOR_CBM_CLI_PROXY": "/fixture/proxy",
+                            "ACE_HARBOR_CBM_PROXY_PYTHON": sys.executable}),
+    patch.object(activation_module.subprocess, "run", side_effect=proxy_snapshot),
+):
+    assert activation_module._source_snapshot(Path(remote_root_fixture)) == remote_source_commit
+for invalid_remote_root in ("relative/workspace", "/workspace/../outside", "/workspace//trpc"):
+    try:
+        native_bootstrap.canonical_workspace_root(invalid_remote_root, remote_workspace=True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("noncanonical remote CBM workspace was accepted")
+with tempfile.TemporaryDirectory() as native_storage_fixture:
+    storage_root = Path(native_storage_fixture)
+    profile, cache, runtime = (storage_root / name for name in ("hermes", "cache", "runtime"))
+    for directory in (profile, cache, runtime):
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o700)
+    assert native_bootstrap.verify_native_storage(
+        profile, remote_root_fixture, cache, runtime, remote_workspace=True
+    ) == (profile, cache, runtime)
+    try:
+        native_bootstrap.verify_native_storage(
+            profile, str(cache), cache, runtime, remote_workspace=True
+        )
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("remote workspace overlapping private cache was accepted")
+refresh_calls = []
+def proxy_index(command, **kwargs):
+    refresh_calls.append((command, kwargs))
+    return types.SimpleNamespace(stdout=json.dumps({"project": "remote-trpc", "status": "indexed"}))
+with (
+    patch.object(native_bootstrap, "refresh_connected_native", return_value=None),
+    patch.object(native_bootstrap, "_proxy_binding", return_value=(sys.executable, "/fixture/proxy")),
+    patch.object(native_bootstrap.subprocess, "run", side_effect=proxy_index),
+):
+    assert native_bootstrap.refresh_workspace(
+        Path("/fixture/native"), remote_root_fixture, remote_root_fixture,
+        host_only=True, remote_workspace=True
+    ) == "remote-trpc"
+assert refresh_calls[0][0] == [sys.executable, "/fixture/proxy", "cli", "--quiet", native_bootstrap.INDEX_TOOL]
+assert refresh_calls[0][1]["cwd"] is None
+launch_calls = []
+fake_runpy = types.ModuleType("runpy")
+fake_runpy.run_module = lambda *args, **kwargs: launch_calls.append((args, kwargs))
+launch_bootstrap = types.SimpleNamespace(
+    canonical_workspace_root=native_bootstrap.canonical_workspace_root,
+    verify_binary=lambda value: Path(value),
+    verify_native_storage=lambda *args, **kwargs: None,
+    verify_native_profile_binding=lambda *args, **kwargs: None,
+    bind_harbor_turn_freshness=lambda *args, **kwargs: launch_calls.append((args, kwargs)),
+)
+with tempfile.TemporaryDirectory() as launch_fixture:
+    binary = Path(launch_fixture) / "cbm"
+    binary.write_bytes(b"fixture")
+    launch_env = {
+        "ACE_HARBOR_CBM_CLI_PROXY": "/fixture/proxy",
+        "CBM_ALLOWED_ROOT": remote_root_fixture,
+        "CBM_CACHE_DIR": "/run/ace/cbm-cache",
+        "CBM_RUNTIME_DIR": "/run/ace/cbm-run",
+        "HERMES_HOME": "/run/ace/hermes",
+        "HARBOR_INSTRUCTION": "inspect source",
+    }
+    with (
+        patch.dict(os.environ, launch_env, clear=False),
+        patch.object(activation_module, "_load_native_bootstrap", return_value=launch_bootstrap),
+        patch.dict(sys.modules, {"runpy": fake_runpy}),
+    ):
+        activation_module.launch_bound_chat(str(binary), remote_root_fixture, "remote-trpc", ["--yolo", "chat"])
+assert any(call[0] == ("hermes_cli.main",) for call in launch_calls)
+# The task workspace lives in the Harbor task Pod; it is deliberately absent from the trusted Runner filesystem.
+with tempfile.TemporaryDirectory() as activation_fixture:
+    fixture = Path(activation_fixture)
+    remote_root = "/__ace_remote_task__/trpc"
+    assert not Path(remote_root).exists()
+    binary = fixture / "codebase-memory-mcp"
+    binary.write_bytes(b"pinned fixture")
+    profile, cache, runtime = (fixture / name for name in ("hermes", "cache", "runtime"))
+    profile.mkdir(mode=0o700)
+    cache.mkdir(mode=0o700)
+    runtime.mkdir(mode=0o700)
+    skill = profile / "skills" / "codebase-memory" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("fixture skill")
+    commit = "a" * 40
+    project = "remote-trpc"
+    args = types.SimpleNamespace(
+        binary=str(binary), expected_binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        expected_version="0.12.1", project_name=project, source_commit=commit,
+        representative_symbol="initTRPC", workspace_root=remote_root, profile=str(profile),
+        cache=str(cache), runtime=str(runtime), receipt=str(fixture / "receipt.json"), resume=False,
+    )
+    storage_bindings = []
+    def verify_remote_storage(p, root, c, r, **kwargs):
+        storage_bindings.append((root, kwargs.get("remote_workspace")))
+        return Path(p), Path(c), Path(r)
+    bootstrap = types.SimpleNamespace(
+        READ_TOOLS=native_bootstrap.READ_TOOLS,
+        canonical_workspace_root=native_bootstrap.canonical_workspace_root,
+        verify_binary=lambda value: Path(value),
+        verify_native_storage=verify_remote_storage,
+        verify_profile=lambda value: Path(value),
+        install_original=lambda *args: None,
+        configure_native_profile=lambda *args, **kwargs: native_bootstrap.READ_TOOLS,
+        approve_original_hook=lambda *args: None,
+    )
+    def remote_cli(_binary, tool, _arguments, _environment):
+        payloads = {
+            "index_repository": {"project": project, "status": "indexed"},
+            "index_status": {"project": project, "status": "ready", "root_path": remote_root,
+                             "git": {"head_sha": commit}},
+            "search_graph": {"cols": ["name"], "rows": [["initTRPC"]]},
+        }
+        return json.dumps(payloads[tool])
+    with patch.dict(os.environ, {"ACE_HARBOR_CBM_CLI_PROXY": "/fixture/proxy",
+                                 "ACE_HARBOR_CBM_PROXY_PYTHON": sys.executable}):
+        with patch.object(activation_module, "_load_native_bootstrap", return_value=bootstrap), patch.object(activation_module, "_source_snapshot", return_value=commit), patch.object(activation_module, "_run_cli", side_effect=remote_cli):
+            receipt = activation_module._activate(args)
+    assert receipt["status"] == "READY"
+    assert receipt["sourceCommit"] == commit
+    assert storage_bindings == [(Path(remote_root), True)]
 private_error = RuntimeError("private path detail")
 private_error.__cause__ = FileNotFoundError("private path detail")
 failure = activation_module._failure_diagnostic("repository_index", private_error)
@@ -503,7 +634,7 @@ with tempfile.TemporaryDirectory() as temporary:
         representative_symbol="original_symbol", workspace_root=str(checkout), profile=str(profile),
         cache=str(cache), runtime=str(runtime), receipt=str(receipt_path), resume=True)
     refresh_calls = []
-    def refresh(binary_path, allowed_root, cwd, *, environment):
+    def refresh(binary_path, allowed_root, cwd, *, environment, remote_workspace=False):
         refresh_calls.append((binary_path, allowed_root, cwd, environment["CBM_CACHE_DIR"]))
         return "fixture-repo"
     import copy
@@ -535,7 +666,7 @@ with tempfile.TemporaryDirectory() as temporary:
     hooks_module.allowlisted_pairs = lambda: consent
     agent_module = types.ModuleType("agent")
     agent_module.shell_hooks = hooks_module
-    bootstrap = types.SimpleNamespace(verify_binary=lambda path: path,
+    bootstrap = types.SimpleNamespace(canonical_workspace_root=native_bootstrap.canonical_workspace_root, verify_binary=lambda path: path,
         verify_profile=lambda path: path, refresh_workspace=refresh,
         verify_native_storage=native_bootstrap.verify_native_storage,
         verify_native_profile_binding=native_bootstrap.verify_native_profile_binding)

@@ -60,7 +60,19 @@ def _private_directory(path):
     return path
 
 
-def verify_native_storage(profile, root, cache, runtime):
+def canonical_workspace_root(root, *, remote_workspace=False):
+    # A remote workspace is resolved by the authenticated task-pod proxy.
+    raw = os.fspath(root)
+    path = Path(raw)
+    if remote_workspace:
+        if (not path.is_absolute() or os.path.normpath(raw) != raw
+                or any(part in {"", ".", ".."} for part in raw.split("/")[1:])):
+            raise RuntimeError("Native remote workspace path is not canonical")
+        return path
+    return path.resolve(strict=True)
+
+
+def verify_native_storage(profile, root, cache, runtime, *, remote_workspace=False):
     """Check original directory paths and disjoint source/state binding.
 
     Owner-private canonical directories are necessary but not sufficient
@@ -68,7 +80,7 @@ def verify_native_storage(profile, root, cache, runtime):
     """
     try:
         profile, cache, runtime = map(_private_directory, (profile, cache, runtime))
-        root = Path(root).resolve(strict=True)
+        root = canonical_workspace_root(root, remote_workspace=remote_workspace)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         raise RuntimeError("Native private storage binding changed") from exc
     if (len({profile, cache, runtime}) != 3
@@ -138,8 +150,9 @@ def install_original(binary, profile, cwd):
     # workspace, so a refresh must retain a complete original installation.
     if original_install_is_current(binary, profile):
         return
+    working_directory = Path.cwd() if _proxy_binding() is not None else cwd
     subprocess.run([str(binary), "install", "--skip-binary", "--clients=hermes",
-                    "--dir", str(binary.parent), "-y"], cwd=cwd,
+                    "--dir", str(binary.parent), "-y"], cwd=working_directory,
                    check=True, timeout=120, capture_output=True, text=True)
     verify_binary(binary)
     if not original_install_is_current(binary, profile):
@@ -156,7 +169,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     from hermes_cli.config import load_config_readonly, load_env, save_config, save_env_value
     binary = verify_binary(binary)
     profile = verify_profile(profile)
-    root = Path(root).resolve(strict=True)
+    remote_workspace = _proxy_binding() is not None
+    root = canonical_workspace_root(root, remote_workspace=remote_workspace)
     if shared_worktrees:
         if cache is not None or runtime is not None:
             raise RuntimeError("Shared worktrees must use the existing account cache")
@@ -164,7 +178,8 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
         # the Hermes-managed child process rather than exported in the installer shell.
         storage = {}
     else:
-        profile, cache, runtime = verify_native_storage(profile, root, cache, runtime)
+        profile, cache, runtime = verify_native_storage(
+            profile, root, cache, runtime, remote_workspace=remote_workspace)
         storage = {"CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime)}
     tools = frozenset(include)
     allowed = READ_TOOLS | ({COMPARISON_TOOL} if authorized_comparison else set())
@@ -482,14 +497,15 @@ def refresh_connected_native(binary, root, checkout, dispatch, *, task_id, sessi
 
 
 def refresh_workspace(binary, root, checkout, *, environment=None, connected_dispatch=None,
-                      task_id=None, session_id=None, host_only=False):
+                      task_id=None, session_id=None, host_only=False, remote_workspace=False):
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
     A worktree not rooted in the client session is not watched by CBM v0.12.1.
     Do not substitute the parent graph when a child index cannot be prepared.
     """
-    root, checkout = Path(root).resolve(strict=True), Path(checkout).resolve(strict=True)
+    root = canonical_workspace_root(root, remote_workspace=remote_workspace)
+    checkout = canonical_workspace_root(checkout, remote_workspace=remote_workspace)
     if not checkout.is_relative_to(root):
         raise RuntimeError("Native CBM workspace is outside the configured repository")
     if (connected_dispatch is not None or host_only) and environment is None:
@@ -499,10 +515,20 @@ def refresh_workspace(binary, root, checkout, *, environment=None, connected_dis
         if project is not None:
             return project
     try:
+        run_environment = {**(os.environ if environment is None else environment),
+                           "CBM_ALLOWED_ROOT": str(root)}
+        if remote_workspace:
+            binding = _proxy_binding()
+            if binding is None:
+                raise RuntimeError("Remote CBM workspace requires the task-pod proxy")
+            python, proxy = binding
+            command = [python, proxy, "cli", "--quiet", INDEX_TOOL]
+            working_directory = None
+        else:
+            command = [str(binary), "cli", "--quiet", INDEX_TOOL]
+            working_directory = checkout
         result = subprocess.run(
-            [str(binary), "cli", "--quiet", INDEX_TOOL],
-            cwd=checkout, env={**(os.environ if environment is None else environment),
-                               "CBM_ALLOWED_ROOT": str(root)},
+            command, cwd=working_directory, env=run_environment,
             input=json.dumps({"repo_path": str(checkout)}), text=True,
             capture_output=True, check=True, timeout=300,
         )
@@ -689,7 +715,8 @@ def bind_harbor_turn_freshness(binary, checkout, project):
     from agent import conversation_loop
     from tools.process_registry import process_registry
 
-    checkout = Path(checkout).resolve(strict=True)
+    remote_workspace = _proxy_binding() is not None
+    checkout = canonical_workspace_root(checkout, remote_workspace=remote_workspace)
     native_turn = conversation_loop.run_conversation
     if getattr(native_turn, "_ace_harbor_freshness", False):
         raise RuntimeError("Harbor native graph freshness already installed")
@@ -709,7 +736,8 @@ def bind_harbor_turn_freshness(binary, checkout, project):
         return state
 
     def refresh():
-        return refresh_workspace(binary, checkout, checkout, host_only=True)
+        return refresh_workspace(binary, checkout, checkout, host_only=True,
+                                 remote_workspace=remote_workspace)
 
     @functools.wraps(native_turn)
     def turn(*args, **kwargs):
