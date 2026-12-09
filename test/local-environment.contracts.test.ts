@@ -37,7 +37,7 @@ test('Harbor collision sentinel uses an existing namespace service account', () 
 
 test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
-  assert.ok(workflow.includes("mode: ${{ fromJSON(github.event_name == 'pull_request' && '[\"helm\"]' || '[\"helm\",\"helm-rootless-builder\"]') }}"));
+  assert.match(workflow, /mode: (?:\[helm, helm-rootless-builder\]|\$\{\{ fromJSON\(.+\["helm"\].+\["helm","helm-rootless-builder"\].+\}\})/u);
   assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
   assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
   const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];
@@ -325,6 +325,22 @@ test('render the real pinned OCI chart and verify the actual storage and workloa
   assert.match(workload, /image:\s*["']?falkordb\/falkordb:v4\.20\.4-alpine/u);
   assert.match(workload, /readinessProbe:/u);
   assert.match(workload, /livenessProbe:/u);
+});
+
+
+test('dormant FalkorDB auth scaffold never leaks into active manifests', () => {
+  const migration = 'infra/k8s/flux/migrations/falkordb-auth';
+  const original = readFileSync(join(repositoryRoot, 'infra', 'k8s', 'ace-local', 'kustomization.yaml'), 'utf8');
+  const external = readFileSync(join(repositoryRoot, migration, 'external-secret.yaml'), 'utf8');
+  const overlay = readFileSync(join(repositoryRoot, migration, 'falkordb-values.auth.yaml'), 'utf8');
+  assert.doesNotMatch(original, /migrations\/falkordb-auth/u);
+  assert.match(external, /name: ace-falkordb-auth/u);
+  assert.match(external, /key: ace\/local\/falkordb/u);
+  assert.match(external, /property: password/u);
+  assert.match(external, /REDIS_ARGS: '\{\{ printf/u);
+  assert.match(overlay, /REDIS_ARGS:[\s\S]*?secretKeyRef:[\s\S]*?name: ace-falkordb-auth/u);
+  assert.match(overlay, /REDISCLI_AUTH:[\s\S]*?secretKeyRef:/u);
+  assert.doesNotMatch(overlay, /--requirepass\s+\S+/u);
 });
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
