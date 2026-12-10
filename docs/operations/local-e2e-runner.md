@@ -109,3 +109,12 @@ usage and retained artifacts; it is not acceptance, independent blind grading
 or physical-provider usage verification. The existing collector and
 independent verifier are still required before producing the host-side
 benchmark receipt. An offline prepared archive is not permission to queue it.
+
+For a completed serial cohort, pass the retained native-results.json and
+ace-results.json indexes as the two aggregate arguments to
+scripts/collect-feedback-loop.ts. Each index references the 15 original
+Harbor job result.json files by relative path and SHA-256. Do not construct
+replacement aggregates or rewrite per-trial rewards. A verifier result with
+artifact_integrity=1 is only an artifact check: independent answer quality
+remains unknown, and missing admission/physical usage remains unverified.
+The original single-aggregate collector behavior is unchanged.

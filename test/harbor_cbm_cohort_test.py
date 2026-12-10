@@ -140,6 +140,13 @@ class CohortTest(unittest.TestCase):
         self.assertFalse(self.progress()["fiveXClaimAllowed"])
         self.assertEqual(self.progress()["quality"], "UNKNOWN")
         self.assertFalse(self.profile.exists())
+        for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
+            index = json.loads((self.output / name).read_bytes())
+            self.assertEqual(index["kind"], "harbor-serial-job-results")
+            self.assertEqual(index["arm"], arm)
+            self.assertEqual(len(index["results"]), 15)
+            for entry in index["results"]:
+                self.assertEqual(sha((self.output / entry["path"]).read_bytes()), entry["sha256"])
 
     def test_failure_retains_first_trial_and_never_retries(self):
         self.failure = "exception"
@@ -148,6 +155,60 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(self.progress()["reason"], "TRIAL_EXCEPTION")
         self.assertEqual(self.progress()["completed"], [])
         self.assertTrue((self.output / "jobs" / self.expected[0] / "fixture-trial/result.json").is_file())
+        self.assertFalse((self.output / "native-results.json").exists())
+        self.assertFalse((self.output / "ace-results.json").exists())
+
+    def change_job(self, mutate):
+        archive = self.input / "task.tar"
+        with tarfile.open(archive, "r") as tar:
+            members = [(m, tar.extractfile(m).read()) for m in tar.getmembers()]
+        order_path = self.input / "order.json"
+        order = json.loads(order_path.read_bytes())
+        target = order[0]["path"]
+        with tarfile.open(archive, "w") as tar:
+            for member, data in members:
+                if member.name == target:
+                    config = json.loads(data)
+                    mutate(config)
+                    data = json_bytes(config)
+                    member.size = len(data)
+                    order[0]["sha256"] = sha(data)
+                tar.addfile(member, io.BytesIO(data))
+        order_path.write_bytes(json_bytes(order))
+        manifest_path = self.input / "run-manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(orderSha256=sha(order_path.read_bytes()), taskArchiveSha256=sha(archive.read_bytes()))
+        manifest_path.write_bytes(json_bytes(manifest))
+
+    def test_hidden_retry_rejected_even_with_matching_hashes(self):
+        self.change_job(lambda cfg: cfg.update(retry={"max_retries": 1}))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "JOB_IDENTITY_INVALID")
+
+    def test_explicit_offline_candidate_cannot_execute(self):
+        path = self.input / "run-manifest.json"
+        manifest = json.loads(path.read_bytes())
+        manifest["status"] = "NOT_AUTHORIZED_FOR_LIVE_EXECUTION"
+        path.write_bytes(json_bytes(manifest))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "OFFLINE_CANDIDATE")
+
+    def test_symlink_answer_is_not_hashed(self):
+        original = self.fake_harbor
+        def fake(argv, **kwargs):
+            result = original(argv, **kwargs)
+            cfg = json.loads(Path(argv[3]).read_bytes())
+            answer = self.output / "jobs" / cfg["job_name"] / "fixture-trial/verifier/answer.md"
+            answer.unlink()
+            target = self.input / "questions.json"
+            answer.symlink_to(target)
+            return result
+        self.fake_harbor = fake
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, self.expected[:1])
+        self.assertEqual(self.progress()["reason"], "UNSAFE_ARTIFACT")
 
     def test_tampered_frozen_input_never_invokes_harbor(self):
         with (self.input / "order.json").open("ab") as file:

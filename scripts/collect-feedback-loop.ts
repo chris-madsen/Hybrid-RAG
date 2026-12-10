@@ -429,6 +429,46 @@ const qualifiedHermesUsage = async (result: JsonObject, directory: string): Prom
   };
 };
 
+/** Expand a serial cohort index without manufacturing a combined Harbor result.
+ * The collector still reads the original aggregate and raw trial directory for
+ * each job using the existing evidence adapters.
+ */
+const aggregatePathsFor = async (
+  arm: 'native' | 'ace_optional', input: string, taskManifest: FeedbackTaskManifest,
+): Promise<readonly string[]> => {
+  const index = await readJson(input);
+  if (index.kind !== 'harbor-serial-job-results') return [input];
+  if (index.schemaVersion !== 1 || index.arm !== arm
+    || taskManifest.dataset.id !== 'upstream/codebase-memory-typescript'
+    || taskManifest.tasks.length !== 15 || !Array.isArray(index.results)
+    || index.results.length !== taskManifest.tasks.length) {
+    throw new Error('BLOCKED: invalid serial Harbor result index');
+  }
+  const root = await realpath(dirname(input));
+  const paths = new Set<string>();
+  for (const raw of index.results) {
+    const row = object(raw);
+    const path = row?.path;
+    const hash = row?.sha256;
+    const suffix = arm === 'native' ? '-native/result.json' : '-cbm/result.json';
+    if (typeof path !== 'string'
+      || !/^jobs\/cbm-medium-(?:0[1-9]|[12][0-9]|30)-d[1-5]-r[1-3]-(?:native|cbm)\/result\.json$/u.test(path)
+      || !path.endsWith(suffix) || typeof hash !== 'string' || !/^[a-f0-9]{64}$/u.test(hash)) {
+      throw new Error('BLOCKED: invalid serial Harbor aggregate identity');
+    }
+    const candidate = resolve(root, path);
+    if (paths.has(candidate) || await realpath(candidate) !== candidate) {
+      throw new Error('BLOCKED: duplicate or aliased serial Harbor aggregate');
+    }
+    const bytes = await readFile(candidate);
+    if (sha256(bytes) !== hash || object(JSON.parse(bytes.toString('utf8')))?.n_total_trials !== 1) {
+      throw new Error('BLOCKED: serial Harbor aggregate digest or count mismatch');
+    }
+    paths.add(candidate);
+  }
+  return [...paths];
+};
+
 const observationsFor = async (
   arm: 'native' | 'ace_optional',
   aggregatePath: string,
@@ -443,9 +483,16 @@ const observationsFor = async (
   readonly agentLoopEvidence: readonly Readonly<Record<string, unknown>>[];
   readonly agentSessionUsage: readonly Readonly<Record<string, unknown>>[];
 }> => {
-  const parsed = await readHarborFeedbackTrialObservations(arm, aggregatePath);
-  const directories = await trialDirectories(aggregatePath);
-  if (parsed.length !== directories.length) throw new Error(`BLOCKED: ${arm} raw trial count does not match Harbor directories`);
+  const aggregatePaths = await aggregatePathsFor(arm, aggregatePath, taskManifest);
+  const parsed = [];
+  const directories: string[] = [];
+  for (const path of aggregatePaths) {
+    const trials = await readHarborFeedbackTrialObservations(arm, path, aggregatePaths.length === 15);
+    const rawDirectories = await trialDirectories(path);
+    if (trials.length !== rawDirectories.length) throw new Error('BLOCKED: raw trial count does not match Harbor directories');
+    parsed.push(...trials);
+    directories.push(...rawDirectories);
+  }
   const trialDirById = new Map<string, string>();
   for (const directory of directories) {
     const result = await readJson(join(directory, 'result.json'));
