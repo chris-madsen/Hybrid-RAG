@@ -19,6 +19,8 @@ trap 'rm -rf -- "$context"' EXIT
 git -C "$repository_root" archive "$source_commit" Dockerfile.ace .dockerignore package.json package-lock.json tsconfig.json src scripts integrations |
   tar -xf - -C "$context"
 cp -a -- "$repository_root/dist" "$context/dist"
+native="$(bash "$repository_root/scripts/pinned-native-cbm-path.sh")"
+install -Dm0555 "$native" "$context/.ace-native-build/codebase-memory-mcp"
 buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --local context="$context" --local dockerfile="$context" \
   --opt filename=Dockerfile.ace --opt platform=linux/amd64 \

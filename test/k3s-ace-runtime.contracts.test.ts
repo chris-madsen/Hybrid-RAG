@@ -15,7 +15,7 @@ test('ACE image requires an operator-supplied pinned base and contains pinned lo
   assert.doesNotMatch(dockerfile, /fastembed|onnxruntime|historical-vector/u);
   const native = dockerfile.split('FROM ace-base AS native-cbm-runtime\n')[1]?.split('FROM native-cbm-runtime AS native-cbm-holdout\n')[0];
   assert.ok(native, 'native target must be independently buildable');
-  assert.match(native, /npm install --global codebase-memory-mcp@0\.13\.0/u);
+  assert.ok(native?.includes('COPY .ace-native-build/codebase-memory-mcp'));
   assert.doesNotMatch(native, /ACE_CODE_RETRIEVAL_MODE|ACE_ENABLE_EXPERIMENTAL_QDRANT|ACE_RERANKER_MODE/u);
   assert.match(native, /USER node/u);
   assert.doesNotMatch(native, /codebase-memory-mcp daemon start/u);

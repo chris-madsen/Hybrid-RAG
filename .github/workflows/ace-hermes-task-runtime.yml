@@ -75,13 +75,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.4'
-      - name: Install pinned native CBM for disposable Hermes qualification
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Build pinned native CBM for disposable Hermes qualification
         id: native-binary
-        run: | # zizmor: ignore[adhoc-packages] pinned v0.13.0 verifies native archive checksum
-          npm install --global codebase-memory-mcp@0.13.0
-          native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
-          test -x "$native"
-          "$native" --version
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
           printf 'ACE_CBM_NATIVE_PROBE_BINARY=%s\n' "$native" >> "$GITHUB_ENV"
       - name: Exercise upstream installer, native skill and hook on synthetic worktrees without model egress
         run: |

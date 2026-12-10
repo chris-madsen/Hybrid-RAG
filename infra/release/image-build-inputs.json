@@ -32,7 +32,6 @@
     "nix/pnpm.nix",
     "nix/riftri.nix",
     "nix/riftri-source.nix",
-    "nix/local-environment.nix",
     ".agents/",
     ".codex/",
     ".betterleaksignore",
@@ -72,7 +71,11 @@
       ".github/workflows/ace-gitops-images.yml",
       "typespec/context-v3.tsp",
       "typespec/generated/schema/",
-      "typespec/generated/openapi.json"
+      "typespec/generated/openapi.json",
+      "nix/local-environment.nix",
+      "nix/codebase-memory.nix",
+      "flake.nix",
+      "flake.lock"
     ],
     "bifrost": [
       "infra/k8s/ace-local/Dockerfile.bifrost",

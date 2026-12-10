@@ -47,29 +47,7 @@ let
     '';
   };
 
-  codebaseMemoryCli = pkgs.stdenvNoCC.mkDerivation {
-    pname = "codebase-memory-mcp";
-    version = "0.13.0";
-    src = pkgs.fetchurl {
-      url = "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.13.0/codebase-memory-mcp-linux-amd64-portable.tar.gz";
-      hash = "sha256-HV+qFaGduSN/xcy6WCD5yMCXueUAHijpnfevmGFMdoE=";
-    };
-    nativeBuildInputs = [ pkgs.gnutar ];
-    dontUnpack = true;
-    dontBuild = true;
-    installPhase = ''
-      runHook preInstall
-      install -dm755 "$out/bin"
-      mkdir source
-      tar --extract --gzip --file="$src" --directory=source codebase-memory-mcp
-      install -m 0555 source/codebase-memory-mcp "$out/bin/codebase-memory-mcp"
-      runHook postInstall
-    '';
-    doInstallCheck = true;
-    installCheckPhase = ''
-      "$out/bin/codebase-memory-mcp" --version | grep -F "0.13.0"
-    '';
-  };
+  codebaseMemoryCli = import ./codebase-memory.nix { inherit pkgs; };
 
   pnpm = import ./pnpm.nix { inherit pkgs; };
   bifrostBuild = import ./bifrost-build.nix { inherit pkgs goPkgs go123; };

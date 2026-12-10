@@ -30,6 +30,9 @@ native_store="$(nix build --no-link --print-out-paths "$root#ace-codebase-memory
 native_binary="$native_store/bin/codebase-memory-mcp"
 expected_native_sha256="$(awk -F '"' '/^PINNED_LINUX_AMD64_SHA256 =/ { print $2 }' \
   "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
+cbm_source_commit="$(awk -F '"' '/^PINNED_SOURCE_COMMIT =/ { print $2 }' "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
+[[ "$cbm_source_commit" =~ ^[a-f0-9]{40}$ ]]
+grep -Fq "https://codeload.github.com/chris-madsen/codebase-memory-mcp/tar.gz/$cbm_source_commit" "$root/nix/codebase-memory.nix"
 native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
 [[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
 [[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.13.0' ]]
@@ -55,11 +58,11 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg taskSourceRepository "$(jq -er .
   --arg taskSourceRevision "$revision" --arg taskSourceTree "$tree" \
   --arg pythonImage "$base" --arg platform "$platform" \
   --arg dockerfileSha256 "$dockerfile_sha256" --arg imageRepository "$repository" \
-  --arg codebaseMemoryVersion '0.13.0' --arg nativeBinarySha256 "$native_binary_sha256" \
+  --arg codebaseMemoryVersion '0.13.0' --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg manifestDigest "$digest" \
   '{schemaVersion:1,aceSourceCommit:$aceSourceCommit,taskSourceRepository:$taskSourceRepository,
     taskSourceRevision:$taskSourceRevision,taskSourceTree:$taskSourceTree,
-    codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
+    codebaseMemoryVersion:$codebaseMemoryVersion,codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,
     pythonImage:$pythonImage,
     platform:$platform,dockerfileSha256:$dockerfileSha256,imageRepository:$imageRepository,
     manifestDigest:$manifestDigest}' > "$output/task-image-inputs.json"
