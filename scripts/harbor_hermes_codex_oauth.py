@@ -579,6 +579,12 @@ if (vision_provider != "openai-codex" or vision_base != expected
             + "    reason = reasons.get(str(error)) if type(error) is RuntimeError else None\n"
               "    if phase == 'native-oauth' and isinstance(error, AuthError):\n"
               "        reason = 'oauth-rate-limited' if error.code == CODEX_RATE_LIMITED_CODE else 'oauth-unavailable'\n"
+              # The pinned native quota error has a fixed message when the reset is known.
+              # Extract only its bounded numeric retry hint; never forward native text.
+              "        if reason == 'oauth-rate-limited':\n"
+              "            match = re.fullmatch(r'Codex provider quota exhausted [(]429[)]; retry after ([0-9]{1,10})s[.] Credentials are still valid[.]', str(error))\n"
+              "            if match:\n"
+              "                reason += '; retry-after-seconds=' + match.group(1)\n"
               "    print('ACE_NATIVE_PROFILE_RESULT=' + (reason or 'unexpected-' + phase))\n"
               "    raise SystemExit(1) from None\n"
               "print('ACE_NATIVE_PROFILE_RESULT=ok')\n"
@@ -596,7 +602,11 @@ if (vision_provider != "openai-codex" or vision_base != expected
         reports = [line.removeprefix(prefix) for line in result.stdout.splitlines() if line.startswith(prefix)]
         if result.returncode == 0 and reports == ["ok"]:
             return
-        reason = reports[0] if result.returncode != 0 and len(reports) == 1 and reports[0] in allowed else "diagnostic-unavailable"
+        reason = "diagnostic-unavailable"
+        if result.returncode != 0 and len(reports) == 1:
+            report = reports[0]
+            if report in allowed or re.fullmatch(r"oauth-rate-limited; retry-after-seconds=[0-9]{1,10}", report):
+                reason = report
         raise RuntimeError(f"Hermes native Bifrost route verification failed: {reason}")
 
     @staticmethod

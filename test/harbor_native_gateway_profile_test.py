@@ -1,6 +1,7 @@
 """Offline regression against the real, pinned Hermes/Harbor interpreters."""
 import asyncio
 import json
+import re
 import subprocess
 from pathlib import Path
 import tempfile
@@ -79,11 +80,16 @@ bootstrap.approve_original_hook(binary)
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"
 
-        async def reject(reason):
+        async def reject(reason, *, retry_after=False):
             try:
                 await runner._verify_native_gateway_profile(env)
             except RuntimeError as error:
-                assert str(error) == f"Hermes native Bifrost route verification failed: {reason}", str(error)
+                prefix = f"Hermes native Bifrost route verification failed: {reason}"
+                if retry_after:
+                    match = re.fullmatch(re.escape(prefix) + r"; retry-after-seconds=([0-9]{1,10})", str(error))
+                    assert match and 3500 <= int(match.group(1)) <= 3600, str(error)
+                else:
+                    assert str(error) == prefix, str(error)
             else:
                 raise AssertionError(f"Native profile accepted invalid route: {reason}")
 
@@ -97,8 +103,16 @@ bootstrap.approve_original_hook(binary)
         })
         auth.write_text(json.dumps(blocked), encoding="utf-8")
         blocked_bytes = auth.read_bytes()
-        await reject("oauth-rate-limited")
+        await reject("oauth-rate-limited", retry_after=True)
         assert auth.read_bytes() == blocked_bytes, "read-only verifier cleared the native cooldown"
+        # Native expiry, including milliseconds, is not a permanent local ban.
+        for scale in (1, 1000):
+            elapsed = json.loads(blocked_bytes)
+            elapsed["credential_pool"]["openai-codex"][0]["last_error_reset_at"] = (time.time() - 60) * scale
+            auth.write_text(json.dumps(elapsed), encoding="utf-8")
+            elapsed_bytes = auth.read_bytes()
+            await runner._verify_native_gateway_profile(env)
+            assert auth.read_bytes() == elapsed_bytes, "read-only expiry check altered the profile"
         unavailable = json.loads(blocked_bytes)
         entry = unavailable["credential_pool"]["openai-codex"][0]
         for field in ("last_error_code", "last_error_message", "last_status"):
