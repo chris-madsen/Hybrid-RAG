@@ -143,3 +143,12 @@ def register(ctx: Any) -> None:
             return HarborTaskEnvironment(cwd=cwd or workspace_root, timeout=timeout)
 
     ctx.register_terminal_environment_provider(HarborTaskTerminalProvider())
+
+    def ensure_remote_environment(*, task_id: str, **_kwargs: Any) -> None:
+        # MCP may be the first call. Let Hermes's own spillover code see the
+        # active sandbox instead of treating an uninitialized backend as local.
+        from tools.terminal_tool_lifecycle import ensure_task_env
+        if ensure_task_env(task_id) is None:
+            raise RuntimeError("Harbor task terminal environment is unavailable")
+
+    ctx.register_hook("pre_llm_call", ensure_remote_environment)

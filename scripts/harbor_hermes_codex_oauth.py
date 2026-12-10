@@ -78,6 +78,8 @@ class HermesCodexOAuthOptions(HermesOptions):
         default="high",
         description="Reasoning effort forwarded to Hermes openai-codex.",
     )
+    context_length: int | None = Field(default=None, gt=0)
+    compression_threshold_tokens: int | None = Field(default=None, gt=0)
     ace_context_enabled: bool = Field(
         default=False,
         description="Retired ACE native context mode (always rejected); configure Bifrost Gateway instead.",
@@ -811,10 +813,35 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if getattr(getattr(pod, "metadata", None), "uid", None) != expected_uid:
             raise RuntimeError("Harbor task pod was replaced during trusted execution")
         _validate_pod(api, namespace, pod_name, expected_uid)
-        if stdin_data is not None:
-            encoded = base64.b64encode(stdin_data).decode("ascii")
-            command = "printf %s " + shlex.quote(encoded) + " | base64 -d | /bin/sh -c " + shlex.quote(command)
-        result = await environment.exec(command=command, cwd=cwd, timeout_sec=max(1, int(timeout + 0.999)))
+        timeout_sec = max(1, int(timeout + 0.999))
+        if stdin_data is not None and len(stdin_data) > 32768:
+            # Harbor exec has no stdin parameter. Its native tar upload avoids
+            # Linux's single-argument limit for large Hermes spillover payloads.
+            remote_dir = "/tmp/ace-hermes-stdin-" + uuid.uuid4().hex
+            remote_file = remote_dir + "/input"
+            created = await environment.exec(command="mkdir -m 700 -- " + remote_dir, cwd=cwd, timeout_sec=timeout_sec)
+            if created.return_code != 0:
+                raise RuntimeError("Harbor stdin staging failed")
+            try:
+                with tempfile.TemporaryDirectory() as directory:
+                    local = Path(directory) / "input"
+                    local.write_bytes(stdin_data)
+                    local.chmod(0o600)
+                    await environment.upload_file(local, remote_file)
+                result = await environment.exec(
+                    command="/bin/sh -c " + shlex.quote(command) + " < " + remote_file,
+                    cwd=cwd, timeout_sec=timeout_sec,
+                )
+            finally:
+                await environment.exec(
+                    command="rm -f -- " + remote_file + " && rmdir -- " + remote_dir,
+                    cwd=cwd, timeout_sec=timeout_sec,
+                )
+        else:
+            if stdin_data is not None:
+                encoded = base64.b64encode(stdin_data).decode("ascii")
+                command = "printf %s " + shlex.quote(encoded) + " | base64 -d | /bin/sh -c " + shlex.quote(command)
+            result = await environment.exec(command=command, cwd=cwd, timeout_sec=timeout_sec)
         return {"stdout": result.stdout or "", "stderr": result.stderr or "", "return_code": result.return_code}
 
     @staticmethod
@@ -968,7 +995,9 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
     @staticmethod
     def _provider_config(
         base_yaml: str, reasoning_effort: str, ace_context_enabled: bool, gateway_endpoint: str,
-        workspace_root: str = "/workspace",
+        workspace_root: str = "/workspace", *,
+        context_length: int | None = None,
+        compression_threshold_tokens: int | None = None,
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -983,6 +1012,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             model_config = {}
         model_config["provider"] = "openai-codex"
         model_config["base_url"] = gateway_endpoint
+        if context_length is not None:
+            model_config["context_length"] = context_length
         config["model"] = model_config
         # Harbor owns one dedicated OAuth transaction; never adopt a host CLI login.
         auth = config.get("auth", {})
@@ -1007,19 +1038,18 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         # A small fixed tool surface should not require model-driven discovery.
         # Apply the same native setting to both benchmark arms.
         config.setdefault("tools", {}).setdefault("tool_search", {})["enabled"] = "off"
-        # Do not override context_length here. The pinned Hermes release owns
-        # provider/model-specific context resolution (including Codex OAuth live
-        # metadata and its own fallback/opt-in aliases). Both paired arms pass
-        # through the same base model config, so parity does not require a local
-        # context-window guess.
-        # Let the pinned native Hermes release own compaction thresholds,
-        # cache-aware pruning, and model-specific Codex OAuth adjustments.
-        # Only fence off alternate compaction routes not qualified through
-        # Bifröst; both arms use the same native local compressor defaults.
+        # Only explicit benchmark overrides; keep native Hermes compression and its recovery.
         config["compression"] = {
             "codex_responses_native": False,
             "codex_app_server_auto": "off",
         }
+        if compression_threshold_tokens is not None:
+            config["compression"].update(
+                threshold_tokens=compression_threshold_tokens,
+                abort_on_summary_failure=True,
+            )
+        # Use the native large-window result budget, not the tighter MCP default.
+        config.setdefault("tool_budget", {})["mcp_result_size_chars"] = 100_000
         # The pinned native vision resolver has an independent discovery
         # chain. An explicit provider AND endpoint prevent its auto rescue.
         # Apply the same native configuration in both Harbor arms.
@@ -1093,6 +1123,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         config_yaml = self._provider_config(
             self._build_config_yaml(model, self.options.max_turns),
             self.options.reasoning_effort, self.options.ace_context_enabled, endpoint, workspace_root,
+            context_length=self.options.context_length,
+            compression_threshold_tokens=self.options.compression_threshold_tokens,
         )
         env = self._runtime_environment({
             **self._agent_gateway_environment(endpoint),
@@ -1130,7 +1162,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if cbm_config is not None:
             cli_args.extend(["--skills", "codebase-memory"])
         cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex",
-                         "--toolsets", "terminal,codebase-memory-mcp" if cbm_config is not None else "terminal",
+                         "--toolsets", "terminal,file,codebase-memory-mcp" if cbm_config is not None else "terminal,file",
                          "-q", instruction])
         try:
             async with self._openbao_session(task["uid"], task["api"]) as oauth:

@@ -41,7 +41,37 @@ def test_native_session_counters_feed_harbor_metrics():
     assert trajectory.final_metrics.total_cached_tokens == 28
 
 
+async def test_large_stdin_uses_native_harbor_upload():
+    from unittest.mock import patch
+    runner = object.__new__(HermesCodexOAuth)
+    uid = "01234567-89ab-cdef-0123-456789abcdef"
+    identity = {"api": SimpleNamespace(read_namespaced_pod=lambda **_: SimpleNamespace(
+        metadata=SimpleNamespace(uid=uid))), "namespace": "fixture", "pod": "fixture", "uid": uid}
+    payload = b"x" * 150_000
+    calls = []
+
+    async def execute(*, command, cwd, timeout_sec):
+        calls.append(command)
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    async def upload(source, target):
+        assert Path(source).read_bytes() == payload
+        assert "/tmp/ace-hermes-stdin-" in target and target.endswith("/input")
+        calls.append("native upload")
+
+    with patch("scripts.harbor_kubernetes_exec_proxy._validate_pod"):
+        result = await runner._execute_task_command(
+            SimpleNamespace(exec=execute, upload_file=upload), identity,
+            "cat", "/workspace/trpc", 30, payload,
+        )
+    assert result["return_code"] == 0
+    assert len(calls) == 4 and calls[1] == "native upload"
+    assert calls[2].startswith("/bin/sh -c cat < /tmp/ace-hermes-stdin-")
+    assert calls[3].startswith("rm -f -- /tmp/ace-hermes-stdin-")
+
+
 async def main():
+    await test_large_stdin_uses_native_harbor_upload()
     endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
     remote_root = "/workspace/trpc"
     pod_uid = "01234567-89ab-cdef-0123-456789abcdef"
@@ -67,6 +97,66 @@ async def main():
         }), encoding="utf-8")
         config = home / "config.yaml"
         approved = runner._provider_config(runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root)
+        import yaml
+        requested = runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=40_000,
+        )
+        parsed = yaml.safe_load(requested)
+        assert parsed["model"]["context_length"] == 500_000
+        assert parsed["compression"]["threshold_tokens"] == 40_000
+        assert parsed["compression"]["abort_on_summary_failure"] is True
+        assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
+
+        config.write_text(requested, encoding="utf-8")
+        # Exercise Hermes's actual lazy provider lifecycle and lossless spill
+        # storage before the first terminal tool call. No model or real task pod.
+        subprocess.run(runner._native_runtime_program("""
+import importlib.util, os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from agent.terminal_env_registry import register_provider
+from tools.terminal_tool_lifecycle import get_active_env
+from tools.tool_result_storage import maybe_persist_tool_result, extract_persisted_path
+from tools.budget_config import budget_for_context_window
+spec = importlib.util.spec_from_file_location("harbor_fixture", os.environ["ACE_FIXTURE_TERMINAL_PLUGIN"])
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+hooks = {}
+plugin.register(SimpleNamespace(register_terminal_environment_provider=register_provider,
+    register_hook=lambda name, callback: hooks.update({name: callback})))
+assert get_active_env("fixture") is None
+with patch("tools.terminal_tool._start_cleanup_thread"):
+    hooks["pre_llm_call"](task_id="fixture", session_id="fixture")
+active = get_active_env("fixture")
+assert isinstance(active, plugin.HarborTaskEnvironment)
+payload = "graph row\\n" * 15000
+stored = {}
+def remote(socket, request, **kwargs):
+    command = request["command"]
+    if command.startswith("test -r "):
+        return {"stdout": "", "stderr": "", "returnCode": 1}
+    if "cat > " in command:
+        stored["payload"] = request["stdinData"]
+        return {"stdout": "", "stderr": "", "returnCode": 0}
+    if command.startswith("wc -c < "):
+        return {"stdout": str(len(stored["payload"].encode())), "stderr": "", "returnCode": 0}
+    raise AssertionError(command)
+plugin.request_once = remote
+budget = budget_for_context_window(500000)
+assert budget.resolve_threshold("mcp__codebase_memory_mcp__search_code") == 100000
+result = maybe_persist_tool_result(payload, "mcp__codebase_memory_mcp__search_code", "fixture", env=active, config=budget)
+assert extract_persisted_path(result) == "/tmp/hermes-results/fixture.txt", result[:400]
+assert stored["payload"] == payload
+print("Native eager environment + lossless 150K spill: PASS")
+"""), env=runner._runtime_environment({
+            "HOME": directory, "HERMES_HOME": str(home),
+            "ACE_HARBOR_TASK_WORKSPACE_ROOT": remote_root,
+            "TERMINAL_ENV": "ace_harbor_task", "TERMINAL_CWD": remote_root,
+            "ACE_HARBOR_TASK_SOCKET": str(Path(directory) / "fixture.sock"),
+            "ACE_FIXTURE_TERMINAL_PLUGIN": str(Path(__file__).resolve().parents[1] / "integrations/hermes/harbor_task_terminal/__init__.py"),
+        }), check=True, timeout=30)
         config.write_text(approved, encoding="utf-8")
         auth = home / "auth.json"
         auth.write_text(json.dumps({
@@ -135,8 +225,8 @@ bootstrap.configure_native_profile(binary, home, Path(os.environ['CBM_ALLOWED_RO
     Path(os.environ['CBM_CACHE_DIR']), Path(os.environ['CBM_RUNTIME_DIR']), diagnostics=True)
 bootstrap.approve_original_hook(binary)
 from hermes_cli.oneshot import _validate_explicit_toolsets
-selected, error = _validate_explicit_toolsets("terminal,codebase-memory-mcp")
-assert error is None and set(selected) == {"terminal", "codebase-memory-mcp"}
+selected, error = _validate_explicit_toolsets("terminal,file,codebase-memory-mcp")
+assert error is None and set(selected) == {"terminal", "file", "codebase-memory-mcp"}
 from tools.mcp_tool_discovery import discover_mcp_tools
 from tools.mcp_tool_lifecycle import shutdown_mcp_servers
 from model_tools import _select_tool_names, get_tool_definitions
