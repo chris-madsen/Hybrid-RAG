@@ -14,18 +14,18 @@ const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const original = verifyCbmCohort(root).prereg;
 const corrected = original.oracle.path.endsWith('-v3.json');
 
-function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main', protocol = original, model = 'openai-codex/' + protocol.model, datasetRevision = 'a7158ac2f48ca646b4527341b76f930f2aeff87e', datasetSha256 = original.questionManifest.sha256 } = {}) {
+function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main', protocol = original, model = 'openai-codex/' + protocol.model, datasetRevision = 'a7158ac2f48ca646b4527341b76f930f2aeff87e', datasetSha256 = original.questionManifest.sha256, sourceDigest = protocol.repository.archiveSha256, unknownQuality = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
   const tasks = original.trialOrder.map(({ taskId, repetitionIndex }) => ({
     id: taskId + '-r' + repetitionIndex,
     baseTaskId: taskId,
     repetitionIndex,
     sourceRevision: original.repository.commit,
-    sourceDigest: 'a'.repeat(64), taskDigest: 'b'.repeat(64),
+    sourceDigest, taskDigest: 'b'.repeat(64),
   }));
   const rows = tasks.map((t, i) => ({
     taskId: t.id, baseTaskId: t.baseTaskId, repetitionIndex: t.repetitionIndex,
-    nativeQuality: 'pass', aceQuality: regression && i === 0 ? 'fail' : 'pass',
+    nativeQuality: unknownQuality ? 'unknown' : 'pass', aceQuality: unknownQuality ? 'unknown' : regression && i === 0 ? 'fail' : 'pass',
     nativeInputTokens: native - 100, nativeOutputTokens: 100, nativeTotalTokens: native,
     aceInputTokens: missing && i === 1 ? null : cbm - 100,
     aceOutputTokens: missing && i === 1 ? null : 100,
@@ -168,4 +168,47 @@ test('malformed retained collection fails closed instead of throwing', () => {
   const directory = writeCollection();
   writeFileSync(join(directory, 'manifest.json'), 'null');
   assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: directory }).status, 'FAIL');
+});
+
+
+test('complete reported session usage remains visible before independent quality grading', () => {
+  const result = gradeCollectedCbm({ root, sourceCommit,
+    resultDirectory: writeCollection({ native: 1000, cbm: 400, unknownQuality: true }) });
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.reportedTokenFactor, 2.5);
+  assert.equal(result.reportedTokenReductionPercent, 60);
+  assert.equal(result.observedFactor, null);
+  assert.equal(result.fiveXClaimAllowed, false);
+  assert.equal(result.baselineTokens, 15000);
+  assert.equal(result.cbmTokens, 6000);
+});
+
+test('missing usage prevents even a descriptive all-session ratio', () => {
+  const result = gradeCollectedCbm({ root, sourceCommit,
+    resultDirectory: writeCollection({ missing: true, unknownQuality: true }) });
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.reportedTokenFactor, null);
+  assert.equal(result.reportedTokenReductionPercent, null);
+});
+
+test('a different archive digest at the same source revision is not the frozen cohort', () => {
+  const result = gradeCollectedCbm({ root, sourceCommit,
+    resultDirectory: writeCollection({ sourceDigest: '0'.repeat(64) }) });
+  assert.equal(result.status, 'FAIL');
+});
+
+
+test('the three repetitions of each question must bind byte-identical task definitions', () => {
+  const resultDirectory = writeCollection();
+  const taskPath = join(resultDirectory, 'task-manifest.json');
+  const manifestPath = join(resultDirectory, 'manifest.json');
+  const task = JSON.parse(readFileSync(taskPath, 'utf8'));
+  task.tasks[0].taskDigest = 'f'.repeat(64);
+  const bytes = Buffer.from(JSON.stringify(task));
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.taskManifestSha256 = sha256(bytes);
+  manifest.experiment.taskManifestSha256 = sha256(bytes);
+  writeFileSync(taskPath, bytes);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory }).status, 'FAIL');
 });

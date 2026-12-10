@@ -252,7 +252,8 @@ jobs:
             test/harbor_kubernetes_exec_proxy_test.py \
             test/harbor_oauth_lease_test.py \
             test/harbor_openbao_oauth_test.py \
-            test/harbor_task_terminal_test.py; do
+            test/harbor_task_terminal_test.py \
+            test/harbor_cbm_cohort_test.py; do
             python -B "$script" -v
           done
       - name: Verify bounded deployment, release, and retention contracts

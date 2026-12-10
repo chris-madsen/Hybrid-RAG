@@ -1109,8 +1109,10 @@ async def exercise_native_gateway_guard():
     # reviewed phase names may cross into the retained Harbor exception.
     for returncode, stdout, phase in (
         (1, "ACE_NATIVE_PROFILE_RESULT=native-route\n", "native-route"),
-        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited\n", "oauth-rate-limited"),
-        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited; retry-after-seconds=3599\n", "oauth-rate-limited; retry-after-seconds=3599"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-native-cooldown-unverified\n", "oauth-native-cooldown-unverified"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited\n", "diagnostic-unavailable"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited; retry-after-seconds=3599\n", "diagnostic-unavailable"),
+        (1, "ACE_NATIVE_PROFILE_RESULT=oauth-native-cooldown-unverified; retry-after-seconds=3599\n", "diagnostic-unavailable"),
         (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited; retry-after-seconds=private fixture diagnostic\n", "diagnostic-unavailable"),
         (1, "ACE_NATIVE_PROFILE_RESULT=oauth-rate-limited; retry-after-seconds=12345678901\n", "diagnostic-unavailable"),
         (1, "ACE_NATIVE_PROFILE_RESULT=oauth-unavailable; retry-after-seconds=1\n", "diagnostic-unavailable"),

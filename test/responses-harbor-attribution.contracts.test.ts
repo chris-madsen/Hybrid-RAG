@@ -351,6 +351,77 @@ test('fixed CBM collector binds runtime task paths and provider-qualified model 
     assert.equal(manifest.experiment.model, 'openai-codex/gpt-6-luna');
     assert.equal(manifest.acceptance.status, 'diagnostic-only');
     assert.equal(manifest.acceptance.fiveXClaimAllowed, false);
+
+    // Keep each native Harbor aggregate as written by its own job.
+    // The serial run index only references these immutable original files.
+    const indexes = ['native', 'cbm'].map((arm) => {
+      const entries = tasks.map((task, index) => {
+        const name = 'cbm-medium-' + String(index + 1).padStart(2, '0')
+          + '-' + task.baseTaskId.toLowerCase() + '-r' + task.repetitionIndex + '-' + arm;
+        const job = join(root, 'jobs', name);
+        const trial = join(job, arm + '-' + task.id);
+        mkdirSync(join(trial, 'agent'), { recursive: true });
+        const result = JSON.parse(readFileSync(join(root, arm, arm + '-' + task.id, 'result.json'), 'utf8'));
+        // Serial candidate retains artifact integrity, not an independent grade.
+        result.verifier_result.rewards = { artifact_integrity: 1 };
+        const trialBytes = JSON.stringify(result);
+        writeFileSync(join(trial, 'result.json'), trialBytes);
+        mkdirSync(join(trial, 'verifier'));
+        const answer = 'synthetic artifact only';
+        writeFileSync(join(trial, 'verifier', 'answer.md'), answer);
+        writeHermesSession(trial, index + 1);
+        const bytes = JSON.stringify({ n_total_trials: 1 });
+        writeFileSync(join(job, 'result.json'), bytes);
+        return { path: 'jobs/' + name + '/result.json', sha256: sha256(bytes),
+          trialPath: 'jobs/' + name + '/' + arm + '-' + task.id + '/result.json',
+          trialSha256: sha256(trialBytes), answerSha256: sha256(answer),
+          sessionSha256: sha256(readFileSync(join(trial, 'agent', 'hermes-session.jsonl'))) };
+      });
+      const path = join(root, arm + '-results.json');
+      writeFileSync(path, JSON.stringify({
+        schemaVersion: 1, kind: 'harbor-serial-job-results', arm: arm === 'native' ? 'native' : 'ace_optional',
+        results: entries,
+      }));
+      return path;
+    });
+    const serialOutput = join(root, 'serial-collected');
+    const serial = () => spawnSync(process.execPath, [
+      '--import', 'tsx', 'scripts/collect-feedback-loop.ts', manifestPath, experimentPath,
+      ...indexes, serialOutput, '--harbor-task-root', '/work',
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60000 });
+    const serialRun = serial();
+    assert.equal(serialRun.status, 0, serialRun.stderr || serialRun.stdout);
+    const serialReport = JSON.parse(readFileSync(join(serialOutput, 'metrics.json'), 'utf8'));
+    assert.equal(serialReport.rows.length, 15);
+    assert.ok(serialReport.rows.every((row: { nativeQuality: string; aceQuality: string }) => row.nativeQuality === 'unknown' && row.aceQuality === 'unknown'));
+    assert.equal(serialReport.nativeTotalTokens, report.nativeTotalTokens);
+    assert.equal(serialReport.aceTotalTokens, report.aceTotalTokens);
+    const serialManifest = JSON.parse(readFileSync(join(serialOutput, 'manifest.json'), 'utf8'));
+    assert.equal(serialManifest.acceptance.fiveXClaimAllowed, false);
+    const aceIndex = JSON.parse(readFileSync(indexes[1]!, 'utf8'));
+    const firstAceJob = join(root, aceIndex.results[0].path, '..');
+    const firstAceResult = join(firstAceJob, 'cbm-D1-r1', 'result.json');
+    const originalAceResult = readFileSync(firstAceResult, 'utf8');
+    const claimed = JSON.parse(originalAceResult);
+    claimed.verifier_result.rewards = { reward: 1 };
+    const changedResult = JSON.stringify(claimed);
+    writeFileSync(firstAceResult, changedResult);
+    assert.equal(serial().status, 2, 'modified trial result must block collection even with unchanged aggregate');
+    const originalAceIndex = JSON.stringify(aceIndex);
+    aceIndex.results[0].trialSha256 = sha256(changedResult);
+    writeFileSync(indexes[1]!, JSON.stringify(aceIndex));
+    assert.equal(serial().status, 2, 'missing delivery evidence cannot turn a claimed reward into acceptance');
+    writeFileSync(firstAceResult, originalAceResult);
+    writeFileSync(indexes[1]!, originalAceIndex);
+    const nativeIndex = JSON.parse(readFileSync(indexes[0]!, 'utf8'));
+    const original = JSON.stringify(nativeIndex);
+    nativeIndex.results[0].sha256 = digest('0');
+    writeFileSync(indexes[0]!, JSON.stringify(nativeIndex));
+    assert.equal(serial().status, 2, 'changed aggregate must block collection');
+    writeFileSync(indexes[0]!, original);
+    nativeIndex.results[0] = nativeIndex.results[1];
+    writeFileSync(indexes[0]!, JSON.stringify(nativeIndex));
+    assert.equal(serial().status, 2, 'duplicate aggregate must block collection');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

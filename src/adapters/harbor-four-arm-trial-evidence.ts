@@ -189,10 +189,11 @@ const readResponsesProjections = async (
   arm: HarborFourArmName,
   directory: string,
   nativeAdmission: NativeAdmissionAudit | undefined,
+  artifactOnlyDiagnostic: boolean,
 ): Promise<readonly JsonRecord[]> => {
   const path = join(directory, 'agent', 'ace-responses-projection.jsonl');
   if (!existsSync(path)) {
-    if (arm === 'native' || nativeAdmission !== undefined) return [];
+    if (arm === 'native' || nativeAdmission !== undefined || artifactOnlyDiagnostic) return [];
     throw new Error(`BLOCKED: missing native Responses projection evidence at ${path}; do not infer ACE delivery`);
   }
   const lines = (await readFile(path, 'utf8')).split(/\r?\n/u).filter((line) => line.trim().length > 0);
@@ -225,6 +226,7 @@ const readResponsesProjections = async (
 const readTrial = async (
   arm: HarborFourArmName,
   directory: string,
+  nativeCbmSerialDiagnostic: boolean,
 ): Promise<HarborFourArmTrialObservation> => {
   const file = join(directory, 'result.json');
   const record = await readJson(file);
@@ -236,14 +238,16 @@ const readTrial = async (
   const exception = object(record.exception_info);
   const failed = record.exception_info !== null && record.exception_info !== undefined;
   const timedOut = record.timed_out === true || exception?.type === 'VerifierTimeoutError';
-  if ((typeof reward !== 'number' || !Number.isFinite(reward)) && !failed && !timedOut) {
+  const artifactOnly = nativeCbmSerialDiagnostic && reward === undefined
+    && record.reward_valid === true && rewards?.artifact_integrity === 1;
+  if ((typeof reward !== 'number' || !Number.isFinite(reward)) && !artifactOnly && !failed && !timedOut) {
     throw new Error('BLOCKED: raw verifier reward is missing');
   }
   const agent = object(record.agent_result);
   const began = typeof record.started_at === 'string' ? Date.parse(record.started_at) : NaN;
   const finished = typeof record.finished_at === 'string' ? Date.parse(record.finished_at) : NaN;
   const nativeAdmission = await readNativeAdmissionAudit(directory);
-  const projections = await readResponsesProjections(arm, directory, nativeAdmission);
+  const projections = await readResponsesProjections(arm, directory, nativeAdmission, artifactOnly);
   return {
     arm,
     trialId: nonEmpty(record.trial_id) ?? basename(directory),
@@ -276,8 +280,9 @@ const readTrial = async (
 export const readHarborFourArmTrialObservations = async (
   arm: HarborFourArmName,
   aggregatePath: string,
+  nativeCbmSerialDiagnostic = false,
 ): Promise<readonly HarborFourArmTrialObservation[]> =>
-  Promise.all((await readHarborFourArmTrialDirectories(aggregatePath)).map((directory) => readTrial(arm, directory)));
+  Promise.all((await readHarborFourArmTrialDirectories(aggregatePath)).map((directory) => readTrial(arm, directory, nativeCbmSerialDiagnostic)));
 
 
 export interface HarborFourArmLedgerArtifacts {

@@ -36,6 +36,18 @@ A workspace selector, request/session header or trusted-workspace approval is no
 - Streaming, cancellation, multi-turn tool/reasoning continuity, independent task quality and paired usage economics remain separate acceptance evidence.
 
 See the [Hermes task-runtime probe](hermes-task-runtime-probe.md), [integrated native-CBM review](../reviews/2026-12-04-ncbm-integrated-review.md), and the [G11 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md). These documents report evidence as observed; no live user subscription or paid trial is implied by configuration examples.
+### Stored native cooldown diagnostics
+
+The Harbor adapter does not schedule provider cooldowns, compute a retry
+deadline or interpret a native exception as a fresh HTTP 429. Its read-only
+preflight reports a persisted Hermes quota stop as
+oauth-native-cooldown-unverified. It leaves the original auth-store state
+unchanged. Current account availability must be established through the
+supported native Hermes recovery path; stored status is not a new provider
+response. Do not clear the persisted state in ACE, adopt another login, or
+reroute generation to bypass it. Historical numeric retry hints remain
+retained as historical diagnostics, not current quota evidence.
+
 ### Native cooldown recovery
 
 The trusted Harbor profile disables external login adoption. After verifying the effective generation, auxiliary and workspace bindings, the Lease-owned trial may invoke the pinned Hermes resolver for a single dedicated OAuth pool entry when its read-only check reports a cooldown. The native resolver owns the account-usage probe and may clear persisted cooldown metadata only after a positive upstream result; refusal, an unavailable usage endpoint and multiple exhausted credentials remain blocked. The usage URL is derived from the exact pinned Bifröst base (`/chatgpt_passthrough/backend-api/wham/usage`), not a direct generation endpoint. Offline tests stub only the native quota probe. The corresponding guarded Bifröst metadata route and real provider response must be verified before claiming live recovery.

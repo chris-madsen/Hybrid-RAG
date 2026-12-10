@@ -577,24 +577,18 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                   "profile-env", "auth-store", "native-oauth", "native-route",
                   "auxiliary-route", "vision-route"}
         allowed = set(reasons.values()) | {f"unexpected-{phase}" for phase in phases} | {
-            "oauth-rate-limited", "oauth-unavailable",
+            "oauth-native-cooldown-unverified", "oauth-unavailable",
         }
         # Emit a fixed code in the child, never parse or forward a native traceback.
         # In particular, AuthError may contain private provider information and an
-        # upstream cooldown is distinct from a misrouted credential.
+        # persisted native cooldown is not evidence of a current upstream 429.
         program = (
             "import sys\nphase = 'native-import'\ntry:\n"
             + textwrap.indent(program, "    ")
             + f"\nexcept Exception as error:\n    reasons = {reasons!r}\n"
             + "    reason = reasons.get(str(error)) if type(error) is RuntimeError else None\n"
               "    if phase == 'native-oauth' and isinstance(error, AuthError):\n"
-              "        reason = 'oauth-rate-limited' if error.code == CODEX_RATE_LIMITED_CODE else 'oauth-unavailable'\n"
-              # The pinned native quota error has a fixed message when the reset is known.
-              # Extract only its bounded numeric retry hint; never forward native text.
-              "        if reason == 'oauth-rate-limited':\n"
-              "            match = re.fullmatch(r'Codex provider quota exhausted [(]429[)]; retry after ([0-9]{1,10})s[.] Credentials are still valid[.]', str(error))\n"
-              "            if match:\n"
-              "                reason += '; retry-after-seconds=' + match.group(1)\n"
+              "        reason = 'oauth-native-cooldown-unverified' if error.code == CODEX_RATE_LIMITED_CODE else 'oauth-unavailable'\n"
               "    print('ACE_NATIVE_PROFILE_RESULT=' + (reason or 'unexpected-' + phase))\n"
               "    raise SystemExit(1) from None\n"
               "print('ACE_NATIVE_PROFILE_RESULT=ok')\n"
@@ -615,7 +609,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         reason = "diagnostic-unavailable"
         if result.returncode != 0 and len(reports) == 1:
             report = reports[0]
-            if report in allowed or re.fullmatch(r"oauth-rate-limited; retry-after-seconds=[0-9]{1,10}", report):
+            if report in allowed:
                 reason = report
         raise RuntimeError(f"Hermes native Bifrost route verification failed: {reason}")
 

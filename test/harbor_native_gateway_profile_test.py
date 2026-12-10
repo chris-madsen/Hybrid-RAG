@@ -1,7 +1,6 @@
 """Offline regression against the real, pinned Hermes/Harbor interpreters."""
 import asyncio
 import json
-import re
 import subprocess
 from pathlib import Path
 import tempfile
@@ -80,16 +79,12 @@ bootstrap.approve_original_hook(binary)
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"
 
-        async def reject(reason, *, retry_after=False, recover_quota=False):
+        async def reject(reason, *, recover_quota=False):
             try:
                 await runner._verify_native_gateway_profile(env, recover_quota=recover_quota)
             except RuntimeError as error:
                 prefix = f"Hermes native Bifrost route verification failed: {reason}"
-                if retry_after:
-                    match = re.fullmatch(re.escape(prefix) + r"; retry-after-seconds=([0-9]{1,10})", str(error))
-                    assert match and 3500 <= int(match.group(1)) <= 3600, str(error)
-                else:
-                    assert str(error) == prefix, str(error)
+                assert str(error) == prefix, str(error)
             else:
                 raise AssertionError(f"Native profile accepted invalid route: {reason}")
 
@@ -103,7 +98,7 @@ bootstrap.approve_original_hook(binary)
         })
         auth.write_text(json.dumps(blocked), encoding="utf-8")
         blocked_bytes = auth.read_bytes()
-        await reject("oauth-rate-limited", retry_after=True)
+        await reject("oauth-native-cooldown-unverified")
         assert auth.read_bytes() == blocked_bytes, "read-only verifier cleared the native cooldown"
         # Exercise the original resolver, not a local replacement for its
         # cooldown logic. Stub only the native network probe in the child;
@@ -124,7 +119,7 @@ auth_codex._probe_codex_pool_entry_quota_restored = fixture_probe
             return native_program(fixture + program, args)
 
         runner._native_runtime_program = lambda program, args=None: with_probe(program, args, restored=False)
-        await reject("oauth-rate-limited", retry_after=True, recover_quota=True)
+        await reject("oauth-native-cooldown-unverified", recover_quota=True)
         assert marker.is_file(), "native quota recovery was not attempted"
         assert auth.read_bytes() == blocked_bytes, "negative quota result cleared the native cooldown"
         marker.unlink()
@@ -140,7 +135,7 @@ auth_codex._probe_codex_pool_entry_quota_restored = fixture_probe
         multiple["credential_pool"]["openai-codex"].append(second)
         auth.write_text(json.dumps(multiple), encoding="utf-8")
         multiple_bytes = auth.read_bytes()
-        await reject("oauth-rate-limited", retry_after=True, recover_quota=True)
+        await reject("oauth-native-cooldown-unverified", recover_quota=True)
         assert not marker.exists() and auth.read_bytes() == multiple_bytes
         auth.write_bytes(blocked_bytes)
         config.write_text(approved.replace(endpoint, "https://chatgpt.com/backend-api/codex"), encoding="utf-8")
