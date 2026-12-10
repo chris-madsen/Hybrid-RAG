@@ -4,11 +4,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const BASE = 'benchmarks/cbm-savings/';
 const FILES = {
   prereg: 'native-d1-d5-preregistration.json',
   preregCorrected: 'native-d1-d5-preregistration-v2.json',
+  preregMedium: 'native-d1-d5-preregistration-medium-v1.json',
   questions: 'typescript-d1-d5.json',
 };
 const SHA = /^[a-f0-9]{64}$/u;
@@ -20,17 +22,34 @@ const measured = (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >=
 const block = (reason, extra = {}) => ({ status: 'BLOCKED', reason, ...extra });
 const fail = (reason, extra = {}) => ({ status: 'FAIL', reason, ...extra });
 
-export function verifyCbmCohort(root) {
+export function verifyCbmCohort(root, variant = 'xhigh') {
+  if (!['xhigh', 'medium'].includes(variant)) return fail('Unrecognized CBM benchmark cohort');
   try {
-    let p;
+    let prereg;
     try {
       // Agent B's corrected D5 source oracle is preferred as soon as its
       // independently reviewed preregistration is merged; questions never change.
-      p = read(join(root, BASE, FILES.preregCorrected)).value;
+      prereg = read(join(root, BASE, FILES.preregCorrected));
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      p = read(join(root, BASE, FILES.prereg)).value;
+      if (error.code !== 'ENOENT' || variant === 'medium') throw error;
+      prereg = read(join(root, BASE, FILES.prereg));
     }
+    if (variant === 'medium') {
+      const medium = read(join(root, BASE, FILES.preregMedium));
+      const { supersedes: _supersedes, ...base } = prereg.value;
+      const expected = {
+        ...base,
+        sourceAceCommit: medium.value.sourceAceCommit,
+        scope: 'native-D1-D5-medium-fixed-questions-not-unseen-holdout',
+        reasoningEffort: 'medium',
+        derivedFrom: { path: BASE + FILES.preregCorrected, sha256: sha256(prereg.bytes) },
+      };
+      if (!HEAD.test(medium.value.sourceAceCommit || '') || !isDeepStrictEqual(medium.value, expected)) {
+        return fail('Medium cohort must preserve the corrected frozen CBM protocol except for reasoning effort and version identity');
+      }
+      prereg = medium;
+    }
+    const p = prereg.value;
     const q = read(join(root, BASE, FILES.questions));
     const oracleName = p.oracle?.path;
     if (!['benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json',
@@ -41,7 +60,7 @@ export function verifyCbmCohort(root) {
     const ids = ['D1', 'D2', 'D3', 'D4', 'D5'];
     const expectedPairs = new Set(ids.flatMap((id) => [1, 2, 3].map((repeat) => id + ':' + repeat)));
     const pairs = p.trialOrder?.map((row) => row.taskId + ':' + row.repetitionIndex);
-    if (p.repetitions !== 3 || !Array.isArray(pairs) || pairs.length !== 15 ||
+    if (p.model !== 'gpt-6-luna' || p.reasoningEffort !== variant || p.repetitions !== 3 || !Array.isArray(pairs) || pairs.length !== 15 ||
         new Set(pairs).size !== 15 || pairs.some((pair) => !expectedPairs.has(pair)) ||
         p.trialOrder.some((row) => row.armOrder?.length !== 2 ||
           !row.armOrder.includes('native') || !row.armOrder.includes('ace_optional') ||
@@ -66,6 +85,9 @@ export function verifyCbmCohort(root) {
       expectedPairs: expectedPairs.size,
       expectedTrials: expectedPairs.size * 2,
       source: 'DeusData/codebase-memory-mcp@v0.12.1 docs/EVALUATION_PLAN.md (working plan)',
+      variant,
+      preregistrationSha256: sha256(prereg.bytes),
+      datasetRevision: q.value.attribution.sourceCommit,
       questionSha256: sha256(q.bytes),
       oracleSha256: sha256(o.bytes),
       prereg: p,
@@ -75,11 +97,12 @@ export function verifyCbmCohort(root) {
   }
 }
 
-export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
-  const cohort = verifyCbmCohort(root);
+export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant = 'xhigh' }) {
+  const cohort = verifyCbmCohort(root, variant);
   if (cohort.status !== 'PASS') return cohort;
   if (!resultDirectory) return block('No real paired Harbor results; supply --benchmark-results or approved --live-runner', {
     questionCount: cohort.questionCount, expectedPairs: cohort.expectedPairs, expectedTrials: cohort.expectedTrials,
+    cohort: variant, preregistrationSha256: cohort.preregistrationSha256,
   });
   let collected;
   try {
@@ -108,8 +131,8 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
       manifest.taskManifestSha256 !== sha256(task.bytes) ||
       manifest.metricsSha256 !== sha256(report.bytes) ||
       t.dataset?.id !== 'upstream/codebase-memory-typescript' ||
-      t.dataset?.revision !== p.repository.commit ||
-      t.dataset?.rawSha256 !== p.repository.archiveSha256 ||
+      t.dataset?.revision !== cohort.datasetRevision ||
+      t.dataset?.rawSha256 !== cohort.questionSha256 ||
       t.repetitions !== 3 || !Array.isArray(t.tasks) || t.tasks.length !== 15 ||
       !Array.isArray(m.rows) || m.rows.length !== 15 || m.schemaVersion !== 1) {
     return fail('Harbor outputs do not match frozen CBM cohort, source SHA, trial count or raw SHA-256');
@@ -169,6 +192,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit }) {
     ? baselinePerAccepted / cbmPerAccepted : null;
   const result = {
     questionCount: 5, pairs: 15, trials: 30,
+    cohort: variant, preregistrationSha256: cohort.preregistrationSha256,
     questionSha256: cohort.questionSha256, oracleSha256: cohort.oracleSha256,
     baselineTokens: unknownUsage ? null : baselineTokens, cbmTokens: unknownUsage ? null : cbmTokens,
     baselineAccepted, cbmAccepted, baselineTokensPerAccepted: baselinePerAccepted,

@@ -20,12 +20,15 @@ export function parseArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === '--') continue; // Accept npm/pnpm argument separators.
-    if (!['--mode', '--output', '--live-runner', '--benchmark-results'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) {
-      throw new Error('Usage: pnpm run e2e:local -- --mode offline|smoke|full|benchmark [--output PRIVATE_DIR] [--live-runner ABSOLUTE_EXECUTABLE] [--benchmark-results COLLECTOR_DIRECTORY]');
+    if (!['--mode', '--output', '--live-runner', '--benchmark-results', '--benchmark-cohort'].includes(flag) || !args[i + 1] || args[i + 1].startsWith('--')) {
+      throw new Error('Usage: pnpm run e2e:local -- --mode offline|smoke|full|benchmark [--output PRIVATE_DIR] [--live-runner ABSOLUTE_EXECUTABLE] [--benchmark-results COLLECTOR_DIRECTORY] [--benchmark-cohort xhigh|medium]');
     }
     options[flag.slice(2).replace(/-([a-z])/gu, (_, c) => c.toUpperCase())] = args[++i];
   }
   if (!MODES.has(options.mode)) throw new Error('Unsupported E2E mode');
+  if (options.benchmarkCohort !== undefined && (options.mode !== 'benchmark' || !['xhigh', 'medium'].includes(options.benchmarkCohort))) {
+    throw new Error('Unsupported benchmark cohort or mode');
+  }
   return options;
 }
 
@@ -144,17 +147,19 @@ async function main() {
       }
     }
     if (config.mode === 'benchmark' && outcome(report.steps) === 'PASS') {
-      const fixture = verifyCbmCohort(ROOT);
+      const fixture = verifyCbmCohort(ROOT, config.benchmarkCohort);
       add({ id: 'cbm_upstream_questions', status: fixture.status,
         reason: fixture.status === 'PASS' ? 'Original CBM v0.12.1 TypeScript D1-D5, 15 frozen pairs' : fixture.reason,
-        ...(fixture.status === 'PASS' ? { questionSha256: fixture.questionSha256 } : {}) });
+        ...(fixture.status === 'PASS' ? { questionSha256: fixture.questionSha256, cohort: fixture.variant, preregistrationSha256: fixture.preregistrationSha256 } : {}) });
       if (fixture.status === 'PASS' && report.sourceCommit !== 'UNKNOWN') {
         let directory = config.benchmarkResults || process.env.ACE_E2E_BENCHMARK_RESULTS;
         if (!directory) {
           const runner = config.liveRunner || process.env.ACE_E2E_LIVE_RUNNER;
           if (runner && isAbsolute(runner)) {
             const receiptPath = join(runDirectory, 'benchmark-run-result.json');
-            const run = await runCommand('cbm_harbor_run', runner, ['--mode', 'benchmark', '--result', receiptPath], runDirectory, 10800000);
+            const runnerArgs = ['--mode', 'benchmark', '--result', receiptPath];
+            if (config.benchmarkCohort !== undefined) runnerArgs.push('--benchmark-cohort', config.benchmarkCohort);
+            const run = await runCommand('cbm_harbor_run', runner, runnerArgs, runDirectory, 10800000);
             add(run);
             if (run.status === 'PASS') {
               try {
@@ -168,7 +173,7 @@ async function main() {
             }
           }
         }
-        const graded = gradeCollectedCbm({ root: ROOT, resultDirectory: directory, sourceCommit: report.sourceCommit });
+        const graded = gradeCollectedCbm({ root: ROOT, resultDirectory: directory, sourceCommit: report.sourceCommit, variant: config.benchmarkCohort });
         add({ id: 'cbm_savings', ...graded });
       }
     } else if (!commandExists('pnpm')) add({ id: 'pnpm', status: 'BLOCKED', reason: 'Install the repository-pinned pnpm and dependencies' });
