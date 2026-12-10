@@ -1045,6 +1045,9 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         }
         if compression_threshold_tokens is not None:
             config["compression"].update(
+                # Native Hermes takes the lower of the ratio and the absolute cap.
+                # Preserve output reservation and the provider/auxiliary safety ceilings.
+                threshold=0.95,
                 threshold_tokens=compression_threshold_tokens,
                 abort_on_summary_failure=True,
             )

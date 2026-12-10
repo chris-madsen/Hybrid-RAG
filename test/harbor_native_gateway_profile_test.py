@@ -100,11 +100,12 @@ async def main():
         import yaml
         requested = runner._provider_config(
             runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
-            context_length=500_000, compression_threshold_tokens=40_000,
+            context_length=500_000, compression_threshold_tokens=400_000,
         )
         parsed = yaml.safe_load(requested)
         assert parsed["model"]["context_length"] == 500_000
-        assert parsed["compression"]["threshold_tokens"] == 40_000
+        assert parsed["compression"]["threshold_tokens"] == 400_000
+        assert parsed["compression"]["threshold"] == 0.95
         assert parsed["compression"]["abort_on_summary_failure"] is True
         assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
 
@@ -120,6 +121,14 @@ from agent.terminal_env_registry import register_provider
 from tools.terminal_tool_lifecycle import get_active_env
 from tools.tool_result_storage import maybe_persist_tool_result, extract_persisted_path
 from tools.budget_config import budget_for_context_window
+from agent.context_compressor import ContextCompressor
+for reservation in (None, 32768, 65536):
+    compressor = ContextCompressor(
+        model="gpt-6-luna", provider="openai-codex", config_context_length=500000,
+        threshold_percent=0.95, threshold_tokens_cap=400000,
+        max_tokens=reservation, quiet_mode=True,
+    )
+    assert compressor.context_length == 500000 and compressor.threshold_tokens == 400000
 spec = importlib.util.spec_from_file_location("harbor_fixture", os.environ["ACE_FIXTURE_TERMINAL_PLUGIN"])
 plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
