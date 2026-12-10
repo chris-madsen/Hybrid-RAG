@@ -155,7 +155,7 @@ print("Native eager environment + lossless 150K spill: PASS")
             "ACE_HARBOR_TASK_WORKSPACE_ROOT": remote_root,
             "TERMINAL_ENV": "ace_harbor_task", "TERMINAL_CWD": remote_root,
             "ACE_HARBOR_TASK_SOCKET": str(Path(directory) / "fixture.sock"),
-            "ACE_FIXTURE_TERMINAL_PLUGIN": str(Path(__file__).resolve().parents[1] / "integrations/hermes/harbor_task_terminal/__init__.py"),
+            "ACE_FIXTURE_TERMINAL_PLUGIN": str(next(path for path in (Path(__file__).resolve().parents[1] / "integrations/hermes/harbor_task_terminal/__init__.py", Path("/opt/ace/integrations/hermes/harbor_task_terminal/__init__.py")) if path.is_file())),
         }), check=True, timeout=30)
         config.write_text(approved, encoding="utf-8")
         auth = home / "auth.json"
