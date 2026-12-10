@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import importlib.util
 import json
 import hashlib
@@ -820,9 +821,29 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         self, environment: BaseEnvironment, identity: Mapping[str, Any],
         command: str, cwd: str, timeout: float, stdin_data: bytes | None,
     ) -> dict[str, Any]:
+        # Kubernetes stream() temporarily replaces ApiClient.request. Harbor
+        # isolates clients per environment, not per concurrent exec. Use a
+        # command-local view of the same single-container task, without taking
+        # ownership of its pod lifecycle or sharing its mutable API client.
+        if environment._compose_mode:
+            raise RuntimeError("Trusted Hermes requires a single-container Harbor task")
+        command_environment = copy.copy(environment)
+        command_environment._core_api = await environment._acquire_client()
+        try:
+            return await self._execute_bound_task_command(
+                command_environment, identity, command, cwd, timeout, stdin_data,
+            )
+        finally:
+            await command_environment._release_client()
+
+    async def _execute_bound_task_command(
+        self, environment: BaseEnvironment, identity: Mapping[str, Any],
+        command: str, cwd: str, timeout: float, stdin_data: bytes | None,
+    ) -> dict[str, Any]:
         from scripts.harbor_kubernetes_exec_proxy import _validate_pod
-        api, namespace, pod_name, expected_uid = (
-            identity["api"], identity["namespace"], identity["pod"], identity["uid"])
+        api = environment._api
+        namespace, pod_name, expected_uid = (
+            identity["namespace"], identity["pod"], identity["uid"])
         pod = await asyncio.to_thread(api.read_namespaced_pod, name=pod_name, namespace=namespace)
         if getattr(getattr(pod, "metadata", None), "uid", None) != expected_uid:
             raise RuntimeError("Harbor task pod was replaced during trusted execution")

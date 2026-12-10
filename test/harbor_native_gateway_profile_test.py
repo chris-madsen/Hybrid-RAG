@@ -41,12 +41,96 @@ def test_native_session_counters_feed_harbor_metrics():
     assert trajectory.final_metrics.total_cached_tokens == 28
 
 
+class _FixtureTaskEnvironment:
+    """The pinned Harbor backend binds exec and upload to self._api."""
+    _compose_mode = False
+
+    def __init__(self, uid):
+        self.uid = uid
+        self.namespace = "fixture"
+        self.pod_name = "fixture"
+        self.clients = []
+        self.closed = []
+        self._core_api = self._new_client()
+
+    def _new_client(self):
+        client = SimpleNamespace(read_namespaced_pod=lambda **_: SimpleNamespace(
+            metadata=SimpleNamespace(uid=self.uid)))
+        self.clients.append(client)
+        return client
+
+    @property
+    def _api(self):
+        return self._core_api
+
+    async def _acquire_client(self):
+        return self._new_client()
+
+    async def _release_client(self):
+        self.closed.append(self._core_api)
+
+
+async def test_parallel_task_commands_use_distinct_harbor_clients():
+    from unittest.mock import patch
+    runner = object.__new__(HermesCodexOAuth)
+    uid = "01234567-89ab-cdef-0123-456789abcdef"
+    active = set()
+    seen = []
+    overlap = asyncio.Event()
+
+    class TaskEnvironment(_FixtureTaskEnvironment):
+        async def exec(self, *, command, cwd, timeout_sec):
+            client_id = id(self._api)
+            assert client_id not in active, "concurrent commands share the SDK client"
+            active.add(client_id)
+            seen.append(self._api)
+            try:
+                if len(active) == 2:
+                    overlap.set()
+                await asyncio.wait_for(overlap.wait(), 2)
+                return SimpleNamespace(return_code=0, stdout=command, stderr="")
+            finally:
+                active.remove(client_id)
+
+    environment = TaskEnvironment(uid)
+    original = environment._api
+    identity = {"api": original, "namespace": "fixture", "pod": "fixture", "uid": uid}
+    checked = []
+
+    def validate(api, namespace, pod, expected_uid):
+        assert (namespace, pod, expected_uid) == ("fixture", "fixture", uid)
+        checked.append(api)
+
+    with patch("scripts.harbor_kubernetes_exec_proxy._validate_pod", side_effect=validate):
+        results = await asyncio.gather(*(
+            runner._execute_task_command(environment, identity, command, "/workspace/trpc", 30, None)
+            for command in ("first", "second")
+        ))
+    assert [r["stdout"] for r in results] == ["first", "second"]
+    assert len(seen) == 2 and seen[0] is not seen[1]
+    assert all(client is not original for client in seen)
+    assert {id(c) for c in checked} == {id(c) for c in seen}
+    assert {id(c) for c in environment.closed} == {id(c) for c in seen}
+    assert environment._api is original
+
+    # The per-command UID check must still fail closed after pod replacement.
+    environment.uid = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    with patch("scripts.harbor_kubernetes_exec_proxy._validate_pod"):
+        try:
+            await runner._execute_task_command(environment, identity, "never", "/workspace/trpc", 30, None)
+        except RuntimeError as error:
+            assert "pod was replaced" in str(error)
+        else:
+            raise AssertionError("replaced pod was accepted")
+    assert len(seen) == 2 and len(environment.closed) == 3
+
+
 async def test_large_stdin_uses_native_harbor_upload():
     from unittest.mock import patch
     runner = object.__new__(HermesCodexOAuth)
     uid = "01234567-89ab-cdef-0123-456789abcdef"
-    identity = {"api": SimpleNamespace(read_namespaced_pod=lambda **_: SimpleNamespace(
-        metadata=SimpleNamespace(uid=uid))), "namespace": "fixture", "pod": "fixture", "uid": uid}
+    environment = _FixtureTaskEnvironment(uid)
+    identity = {"api": environment._api, "namespace": "fixture", "pod": "fixture", "uid": uid}
     payload = b"x" * 150_000
     calls = []
 
@@ -59,9 +143,11 @@ async def test_large_stdin_uses_native_harbor_upload():
         assert "/tmp/ace-hermes-stdin-" in target and target.endswith("/input")
         calls.append("native upload")
 
+    environment.exec = execute
+    environment.upload_file = upload
     with patch("scripts.harbor_kubernetes_exec_proxy._validate_pod"):
         result = await runner._execute_task_command(
-            SimpleNamespace(exec=execute, upload_file=upload), identity,
+            environment, identity,
             "cat", "/workspace/trpc", 30, payload,
         )
     assert result["return_code"] == 0
@@ -71,6 +157,7 @@ async def test_large_stdin_uses_native_harbor_upload():
 
 
 async def main():
+    await test_parallel_task_commands_use_distinct_harbor_clients()
     await test_large_stdin_uses_native_harbor_upload()
     endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
     remote_root = "/workspace/trpc"
