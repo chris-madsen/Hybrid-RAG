@@ -68,10 +68,10 @@ TOOL_SEARCH_MODE = "eager-core-manifest"
 
 
 def tool_search_mode(run):
-    if "toolSearchMode" not in run:
-        return "off"
-    mode = run["toolSearchMode"]
-    require(mode == TOOL_SEARCH_MODE, "TOOL_SEARCH_MODE_INVALID")
+    # Old manifests belong to their immutable Runner and driver. Never apply
+    # a new Runner default to a historical control silently.
+    mode = run.get("toolSearchMode")
+    require(mode in ("off", TOOL_SEARCH_MODE), "TOOL_SEARCH_MODE_INVALID")
     return mode
 
 
@@ -156,9 +156,8 @@ def prepare(input_dir, work, output):
                 and task["taskDigest"] == digest, "TASK_DIGEST_MISMATCH")
     shared = None
     expected_kwargs = {"version", "reasoning_effort", "bifrost_endpoint_sha256",
-                       "ace_context_enabled", "ace_workspace_root", "ace_allowed_roots", "cbm_native"}
-    if search_mode != "off":
-        expected_kwargs.add("tool_search_mode")
+                       "ace_context_enabled", "ace_workspace_root", "ace_allowed_roots", "cbm_native",
+                       "tool_search_mode"}
     for row in order:
         cfg = json.loads(verified_bytes(work / row["path"], row["sha256"]))
         q, r, arm = row["taskId"], row["repetitionIndex"], row["arm"]
@@ -171,7 +170,7 @@ def prepare(input_dir, work, output):
                              "n_concurrent_trials", "skip_credential_checks", "environment", "quiet"}
                 and set(agent) == {"import_path", "model_name", "kwargs"}
                 and set(kwargs) == expected_kwargs
-                and kwargs.get("tool_search_mode", "off") == search_mode
+                and kwargs["tool_search_mode"] == search_mode
                 and set(env) == {"type", "force_build", "delete", "kwargs"}
                 and set(env["kwargs"]) == {"namespace", "image_mode", "image_builder", "image_pull_policy",
                                             "compose_strategy", "service_account", "automount_service_account_token", "pod_labels"}

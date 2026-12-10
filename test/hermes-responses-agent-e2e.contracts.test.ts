@@ -1208,7 +1208,7 @@ with tempfile.TemporaryDirectory() as routing_directory:
     assert not route_key_path.exists()
 
 # Exercise the trusted Runner lifecycle without credentials, provider calls or a task pod.
-async def exercise_run(failure, arm=None, resume=False, tool_search_mode="off"):
+async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-core-manifest"):
     runner = module.HermesCodexOAuth()
     runner.logs_dir = Path("/tmp/fixture-logs")
     runner.verify_runner_image = lambda: None
@@ -1334,8 +1334,8 @@ for arm in (None, {"enabled": False}, valid_cbm):
     for failure in ("profile", "workspace-routing", "route", "run", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
-    asyncio.run(exercise_run(None, arm, tool_search_mode="eager-core-manifest"))
-    asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="eager-core-manifest"))
+    asyncio.run(exercise_run(None, arm, tool_search_mode="off"))
+    asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="off"))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.
 def exercise_exact_export(stderr, rows, expected):
