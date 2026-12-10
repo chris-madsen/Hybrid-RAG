@@ -59,8 +59,14 @@ export const buildGitReleaseVisibility = ({
   let queued = null;
   if (queuedRuns.length === 1) {
     const manifest = readJson(runManifestText, 'queued Harbor run manifest');
+    const cohort = manifest.purpose === 'harbor-native-cbm-medium-cohort';
+    const jobIdentity = cohort
+      ? [manifest.orderSha256, manifest.driverSha256, manifest.taskManifestSha256,
+        manifest.preregistrationSha256, manifest.runnerInputsSha256, manifest.taskImageInputsSha256]
+        .every(isDigest) && isSha(manifest.nativeCbmSourceCommit)
+      : isDigest(manifest.jobConfigSha256);
     if (manifest.schemaVersion !== 1 || manifest.runId !== queuedRuns[0]
-      || !isSha(manifest.sourceCommit) || !isDigest(manifest.jobConfigSha256)
+      || !isSha(manifest.sourceCommit) || !jobIdentity
       || !isDigest(manifest.taskArchiveSha256)
       || !/^ghcr\.io\/[^@\s]+@sha256:[a-f0-9]{64}$/u.test(manifest.runnerImage ?? '')
       || !/^ghcr\.io\/[^@\s]+@sha256:[a-f0-9]{64}$/u.test(manifest.taskImage ?? '')) {
