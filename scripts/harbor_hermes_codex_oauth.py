@@ -1077,6 +1077,11 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             **vision, "provider": "openai-codex", "base_url": gateway_endpoint,
             "api_mode": "codex_responses",
         }
+        # Keep instant titles but exclude an unrelated model call from both arms.
+        title = auxiliary.get("title_generation", {})
+        if not isinstance(title, dict):
+            raise ValueError("Hermes title generation configuration must be a mapping")
+        auxiliary["title_generation"] = {**title, "model_upgrade_enabled": False}
         config["auxiliary"] = auxiliary
         terminal = config.get("terminal", {})
         if not isinstance(terminal, dict):
