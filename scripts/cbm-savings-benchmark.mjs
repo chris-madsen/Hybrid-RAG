@@ -18,6 +18,7 @@ const HEAD = /^[a-f0-9]{40}$/u;
 const qualityScore = { pass: 1, partial: 0.5, fail: 0 };
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const read = (file) => { const bytes = readFileSync(file); return { bytes, value: JSON.parse(bytes.toString('utf8')) }; };
+const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const measured = (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 const block = (reason, extra = {}) => ({ status: 'BLOCKED', reason, ...extra });
 const fail = (reason, extra = {}) => ({ status: 'FAIL', reason, ...extra });
@@ -120,9 +121,11 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   const t = task.value;
   // D1-D5 are published working-plan questions, never unseen holdout.
   // A forged holdout label must not upgrade public tasks to measured acceptance.
-  if (!t || typeof t !== 'object' || Array.isArray(t)
-    || t.selection !== 'main' || !Array.isArray(t.holdout) || t.holdout.length !== 0) {
+  if (!object(t) || t.selection !== 'main' || !Array.isArray(t.holdout) || t.holdout.length !== 0) {
     return fail('public D1-D5 requires the fixed main cohort with no unseen holdout');
+  }
+  if (!object(manifest) || manifest.schemaVersion !== 1 || !object(m)) {
+    return fail('Invalid Harbor collector manifest or metrics object');
   }
   const e = manifest.experiment;
   if (!HEAD.test(sourceCommit || '') || e?.sourceCommit !== sourceCommit ||
@@ -140,6 +143,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   const expected = new Set(p.trialOrder.map((row) => row.taskId + ':' + row.repetitionIndex));
   const taskMap = new Map();
   for (const trial of t.tasks) {
+    if (!object(trial) || typeof trial.id !== 'string' || !trial.id) return fail('Invalid CBM trial identity');
     const key = trial.baseTaskId + ':' + trial.repetitionIndex;
     if (!expected.has(key) || taskMap.has(trial.id) || !HEAD.test(trial.sourceRevision) ||
         trial.sourceRevision !== p.repository.commit ||
@@ -158,6 +162,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   let unknownQuality = false;
   let regression = false;
   for (const row of m.rows) {
+    if (!object(row)) return fail('Invalid CBM metrics row');
     const key = taskMap.get(row.taskId);
     if (!key || seen.has(key) || row.baseTaskId + ':' + row.repetitionIndex !== key ||
         !['pass', 'partial', 'fail', 'unknown'].includes(row.nativeQuality) ||
@@ -198,7 +203,10 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
     baselineAccepted, cbmAccepted, baselineTokensPerAccepted: baselinePerAccepted,
     cbmTokensPerAccepted: cbmPerAccepted, observedFactor: ratio,
     targetFactor: p.measurement.targetFactor,
-    grading: 'CBM PASS/PARTIAL/FAIL; full-session model tokens per independently accepted task',
+    grading: 'Harbor verifier-reported PASS/PARTIAL/FAIL; reported session tokens per verifier-pass task',
+    usageBasis: 'harbor-reported-not-physical-completeness',
+    qualityBasis: 'harbor-verifier-not-independent-blind-grade',
+    fiveXClaimAllowed: false,
   };
   // D5 source oracle v2 overstated error-normalizer positives; its corrective
   // v3 preregistration is independently reviewed by Agent B (PR #605).
@@ -207,13 +215,9 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   }
   if (regression || cbmAccepted < baselineAccepted) return fail('CBM answer quality regression in retained graded trials', result);
   if (unknownUsage || unknownQuality || ratio === null) return block('Incomplete model usage, blind grading or zero accepted tasks', result);
-  // The collector currently classifies model attempts and cumulative usage as diagnostic:
-  // a numeric ratio alone is not certified end-to-end physical usage.
-  if (manifest.acceptance?.status !== 'measured-not-necessarily-5x' ||
-      manifest.acceptance?.blockers?.length !== 0 || m.status !== 'PASS') {
-    return block('Observed token ratio only; independent physical-attempt/quality acceptance remains incomplete', result);
-  }
-  return ratio >= p.measurement.targetFactor
-    ? { status: 'PASS', reason: 'CBM D1-D5 measured full-task target attained', ...result }
-    : fail('Measured CBM D1-D5 token savings below 5x target', result);
+  // The public main cohort is diagnostic under assessHarborAcceptance.
+  // Never allow a self-declared release acceptance field to turn these
+  // reported counters/rewards into independent physical or blind-grade proof.
+  // A separate reviewed evidence protocol would be required to certify D1-D5.
+  return block('Observed token ratio only; independent physical-attempt usage and blind quality remain unverified', result);
 }

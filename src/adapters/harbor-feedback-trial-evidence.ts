@@ -89,6 +89,13 @@ export const resolveHarborFeedbackTask = (
 const qualityFor = (result: Readonly<Record<string, unknown>>, timedOut: boolean | null): FeedbackQuality => {
   // A stale reward cannot turn a failed or timed-out trial into acceptance.
   if (timedOut === true || result.exception_info !== undefined && result.exception_info !== null) return 'fail';
+  // The pinned Harbor TrialResult serializes reward_valid. An explicitly
+  // invalid reward is not evidence of success. Historical exports may omit
+  // the field; retain their diagnostic mapping and existing exception gate.
+  if (result.reward_valid !== undefined && typeof result.reward_valid !== 'boolean') {
+    throw new Error('BLOCKED: Harbor reward_valid must be boolean');
+  }
+  if (result.reward_valid === false) return 'unknown';
   const verifier = object(result.verifier_result);
   const rewards = object(verifier?.rewards);
   const reward = rewards?.reward;

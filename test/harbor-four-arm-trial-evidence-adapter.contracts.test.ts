@@ -271,3 +271,16 @@ test('fixed D1-D5 repeated task names bind by exact frozen local path, not by di
       { task_id: { path: join(root, task.taskPath) } }), /BLOCKED/u);
   }
 });
+
+
+test('a verifier marks invalid reward as unknown even when stale reward is positive', async () => {
+  await withTrial(async (_, dir, aggregate) => {
+    await writeFile(join(dir, 'result.json'), JSON.stringify({
+      trial_id: 't1', task_name: 'task-1',
+      started_at: '2026-11-14T10:00:00Z', finished_at: '2026-11-14T10:01:00Z',
+      verifier_result: { rewards: { reward: 1 } }, reward_valid: false, exception_info: null,
+      agent_result: { n_input_tokens: 120, n_output_tokens: 15 },
+    }));
+    assert.equal((await readHarborFeedbackTrialObservations('native', aggregate))[0]?.quality, 'unknown');
+  });
+});

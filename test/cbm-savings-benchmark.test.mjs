@@ -82,16 +82,16 @@ test('public D1-D5 cannot be mislabeled as an unseen holdout', () => {
   assert.match(result.reason, /public.*D1-D5.*main/u);
 });
 
-test('5x is assessed from all attempted tokens divided by accepted tasks', () => {
+test('diagnostic ratio uses all reported tokens divided by verifier-pass tasks', () => {
   const resultDirectory = writeCollection({ native: 5000, cbm: 400 });
   const result = gradeCollectedCbm({ root, sourceCommit, resultDirectory });
-  assert.equal(result.status, corrected ? 'PASS' : 'BLOCKED', result.reason);
+  assert.equal(result.status, 'BLOCKED', result.reason);
   assert.equal(result.baselineAccepted, 15);
   assert.equal(result.cbmAccepted, 15);
   assert.equal(result.observedFactor, 12.5);
   const underTarget = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({ native: 1000, cbm: 800 }) });
   assert.equal(underTarget.observedFactor, 1.25);
-  assert.equal(underTarget.status, corrected ? 'FAIL' : 'BLOCKED');
+  assert.equal(underTarget.status, 'BLOCKED');
 });
 
 test('quality degradation fails even with a large token reduction', () => {
@@ -122,7 +122,7 @@ test('changed source identity and tampered collector metrics fail closed', () =>
 
 test('binds the freezer dataset to CBM question bytes, not the tRPC source archive', () => {
   const valid = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection() });
-  assert.equal(valid.status, corrected ? 'PASS' : 'BLOCKED', valid.reason);
+  assert.equal(valid.status, 'BLOCKED', valid.reason);
   const confused = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({
     datasetRevision: original.repository.commit, datasetSha256: original.repository.archiveSha256,
   }) });
@@ -139,7 +139,7 @@ test('the explicit medium cohort preserves the original questions, oracle and or
   assert.equal(medium.questionSha256, original.questionManifest.sha256);
   assert.equal(medium.oracleSha256, original.oracle.sha256);
   const resultDirectory = writeCollection({ protocol: medium.prereg });
-  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory, variant: 'medium' }).status, 'PASS');
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory, variant: 'medium' }).status, 'BLOCKED');
   assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory }).status, 'FAIL');
   assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection(), variant: 'medium' }).status, 'FAIL');
   assert.equal(verifyCbmCohort(root, 'bogus').status, 'FAIL');
@@ -149,8 +149,23 @@ test('the explicit medium cohort preserves the original questions, oracle and or
 
 test('accepts the exact collector model identity and rejects other provider/model spellings', () => {
   const valid = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection() });
-  assert.equal(valid.status, corrected ? 'PASS' : 'BLOCKED', valid.reason);
+  assert.equal(valid.status, 'BLOCKED', valid.reason);
   for (const model of [original.model, 'openai/' + original.model, 'openai-codex/other']) {
     assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({ model }) }).status, 'FAIL');
   }
+});
+
+
+test('a public main cohort cannot inherit release acceptance from a self-declared collector field', () => {
+  const result = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection() });
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.observedFactor, 12.5);
+  assert.equal(result.fiveXClaimAllowed, false);
+  assert.equal(result.usageBasis, 'harbor-reported-not-physical-completeness');
+});
+
+test('malformed retained collection fails closed instead of throwing', () => {
+  const directory = writeCollection();
+  writeFileSync(join(directory, 'manifest.json'), 'null');
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: directory }).status, 'FAIL');
 });
