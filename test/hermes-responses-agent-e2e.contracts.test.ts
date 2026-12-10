@@ -992,7 +992,7 @@ async def exercise_native_gateway_guard():
         pass
     runner = module.HermesCodexOAuth()
     runner._runtime_environment = lambda extra=None: dict(extra or {})
-    expected_config = {"model": {"provider": "openai-codex", "base_url": endpoint},
+    expected_config = {"auth": {"adopt_external_logins": False}, "model": {"provider": "openai-codex", "base_url": endpoint},
                        "compression": {"codex_responses_native": False, "codex_app_server_auto": "off"},
                        "plugins": {"enabled": ["ace_harbor_task", "ace-workspace-routing"]},
                        "auxiliary": {"vision": {"provider": "openai-codex", "base_url": endpoint,
@@ -1041,6 +1041,7 @@ async def exercise_native_gateway_guard():
         "hermes_cli.auth_constants": stub("hermes_cli.auth_constants", AuthError=FixtureAuthError, CODEX_RATE_LIMITED_CODE="fixture-rate-limited"),
         "hermes_cli.auth_codex": stub("hermes_cli.auth_codex",
             _codex_pool_route_base_url=lambda base: native_route,
+            _codex_usage_probe_url=lambda base: base.removesuffix("/codex") + "/wham/usage",
             resolve_codex_runtime_credentials=lambda **kwargs: {
                 "provider": "openai-codex", "base_url": native_route, "api_key": "fixture",
             }),
@@ -1250,7 +1251,8 @@ async def exercise_run(failure, arm=None, resume=False):
         events.append("gateway-credentials")
     runner._stage_gateway_credentials = stage_gateway_credentials
     runner._cleanup_workspace_routing = lambda: events.append("routing-cleanup")
-    async def verify(env):
+    async def verify(env, *, recover_quota=False):
+        assert recover_quota is True
         events.append("route")
         if failure == "route": raise RuntimeError("route drift")
     runner._verify_native_gateway_profile = verify
@@ -1294,11 +1296,11 @@ async def exercise_run(failure, arm=None, resume=False):
         if failure == "workspace-routing":
             expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
         else:
-            expected.extend(["gateway-credentials", "route"])
+            expected.extend(["gateway-credentials", "oauth-healthy", "route"])
             if failure == "route":
                 expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
             else:
-                expected.append("run")
+                expected.extend(["oauth-healthy", "run"])
                 if failure is None:
                     expected.extend(["logs", "oauth-healthy"])
                 expected.append("export")
