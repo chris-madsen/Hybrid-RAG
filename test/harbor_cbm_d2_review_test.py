@@ -83,6 +83,15 @@ class D2ReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
             prepare(self.native, self.cbm, self.root / "different-cohort")
 
+    def test_missing_cohort_namespace_rejected(self):
+        for trial in (self.native, self.cbm):
+            path = trial / "result.json"
+            result = json.loads(path.read_bytes())
+            del result["config"]["environment"]["kwargs"]["namespace"]
+            path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "Unexpected D2 trial identity"):
+            prepare(self.native, self.cbm, self.root / "missing-cohort")
+
     def test_task_config_must_match_task_identity(self):
         path = self.cbm / "result.json"
         result = json.loads(path.read_bytes())
