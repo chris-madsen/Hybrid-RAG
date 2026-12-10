@@ -196,3 +196,19 @@ test('a different archive digest at the same source revision is not the frozen c
     resultDirectory: writeCollection({ sourceDigest: '0'.repeat(64) }) });
   assert.equal(result.status, 'FAIL');
 });
+
+
+test('the three repetitions of each question must bind byte-identical task definitions', () => {
+  const resultDirectory = writeCollection();
+  const taskPath = join(resultDirectory, 'task-manifest.json');
+  const manifestPath = join(resultDirectory, 'manifest.json');
+  const task = JSON.parse(readFileSync(taskPath, 'utf8'));
+  task.tasks[0].taskDigest = 'f'.repeat(64);
+  const bytes = Buffer.from(JSON.stringify(task));
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.taskManifestSha256 = sha256(bytes);
+  manifest.experiment.taskManifestSha256 = sha256(bytes);
+  writeFileSync(taskPath, bytes);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory }).status, 'FAIL');
+});

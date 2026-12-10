@@ -142,6 +142,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   }
   const expected = new Set(p.trialOrder.map((row) => row.taskId + ':' + row.repetitionIndex));
   const taskMap = new Map();
+  const digestByQuestion = new Map();
   for (const trial of t.tasks) {
     if (!object(trial) || typeof trial.id !== 'string' || !trial.id) return fail('Invalid CBM trial identity');
     const key = trial.baseTaskId + ':' + trial.repetitionIndex;
@@ -150,6 +151,10 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
         trial.sourceDigest !== p.repository.archiveSha256 || !SHA.test(trial.taskDigest)) {
       return fail('Duplicate/unpinned/missing CBM D1-D5 task or source revision');
     }
+    if (digestByQuestion.has(trial.baseTaskId) && digestByQuestion.get(trial.baseTaskId) !== trial.taskDigest) {
+      return fail('CBM repetitions must use byte-identical task definitions for each question');
+    }
+    digestByQuestion.set(trial.baseTaskId, trial.taskDigest);
     taskMap.set(trial.id, key);
   }
   if (new Set(taskMap.values()).size !== 15) return fail('Missing or duplicated D1-D5 repetition');
