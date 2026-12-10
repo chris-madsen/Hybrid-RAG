@@ -1,7 +1,6 @@
 """Offline regression against the real, pinned Hermes/Harbor interpreters."""
 import asyncio
 import json
-import re
 import subprocess
 from pathlib import Path
 import tempfile
@@ -80,16 +79,12 @@ bootstrap.approve_original_hook(binary)
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"
 
-        async def reject(reason, *, retry_after=False):
+        async def reject(reason):
             try:
                 await runner._verify_native_gateway_profile(env)
             except RuntimeError as error:
                 prefix = f"Hermes native Bifrost route verification failed: {reason}"
-                if retry_after:
-                    match = re.fullmatch(re.escape(prefix) + r"; retry-after-seconds=([0-9]{1,10})", str(error))
-                    assert match and 3500 <= int(match.group(1)) <= 3600, str(error)
-                else:
-                    assert str(error) == prefix, str(error)
+                assert str(error) == prefix, str(error)
             else:
                 raise AssertionError(f"Native profile accepted invalid route: {reason}")
 
@@ -103,7 +98,7 @@ bootstrap.approve_original_hook(binary)
         })
         auth.write_text(json.dumps(blocked), encoding="utf-8")
         blocked_bytes = auth.read_bytes()
-        await reject("oauth-rate-limited", retry_after=True)
+        await reject("oauth-native-cooldown-unverified")
         assert auth.read_bytes() == blocked_bytes, "read-only verifier cleared the native cooldown"
         # Native expiry, including milliseconds, is not a permanent local ban.
         for scale in (1, 1000):
