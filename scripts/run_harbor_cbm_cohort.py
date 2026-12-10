@@ -75,6 +75,28 @@ def tool_search_mode(run):
     return mode
 
 
+def validate_publication(run, runner, task):
+    """Both immutable images must originate from the same exact CBM/ACE build."""
+    cbm = run["nativeCbm"]
+    digest = runner.get("nativeBinarySha256")
+    revision = runner.get("codebaseMemorySourceCommit")
+    require(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+            and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+            and runner.get("aceSourceCommit") == task.get("aceSourceCommit") == run["runnerSourceCommit"]
+            and runner.get("codebaseMemoryVersion") == task.get("codebaseMemoryVersion") == cbm["version"]
+            and digest == task.get("nativeBinarySha256") == cbm["binary_sha256"]
+            and revision == task.get("codebaseMemorySourceCommit") == run["nativeCbmSourceCommit"]
+            and run["runnerImage"] == "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@" + str(runner.get("manifestDigest"))
+            and task.get("imageRepository") == "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task"
+            and run["taskImage"] == task["imageRepository"] + "@" + str(task.get("manifestDigest"))
+            and all(re.fullmatch(r"sha256:[a-f0-9]{64}", str(m.get("manifestDigest")))
+                    for m in (runner, task))
+            and task.get("taskSourceRepository") == "https://github.com/trpc/trpc.git"
+            and task.get("taskSourceRevision") == run["taskSourceRevision"]
+            and task.get("taskSourceTree") == run["taskSourceTree"],
+            "PUBLICATION_IDENTITY_INVALID")
+
+
 def task_instruction(question, source):
     suffix = ("Do not modify the tRPC checkout." if source == NATIVE_ANSWER_SOURCE else
               "Save the same answer as plain text in /tmp/ace-cbm-answer.md. Do not modify the tRPC checkout.")
@@ -89,6 +111,9 @@ def prepare(input_dir, work, output):
             and run.get("reasoningEffort") == "medium", "RUN_IDENTITY_INVALID")
     source = answer_source(run)
     search_mode = tool_search_mode(run)
+    runner = json.loads(verified_bytes(input_dir / "runner-inputs.json", run["runnerInputsSha256"]))
+    task_image = json.loads(verified_bytes(input_dir / "task-image-inputs.json", run["taskImageInputsSha256"]))
+    validate_publication(run, runner, task_image)
     prereg = json.loads(verified_bytes(input_dir / "preregistration.json", run["preregistrationSha256"]))
     questions = json.loads(verified_bytes(input_dir / "questions.json", prereg["questionManifest"]["sha256"]))
     tasks = json.loads(verified_bytes(input_dir / "task-manifest.json", run["taskManifestSha256"]))
