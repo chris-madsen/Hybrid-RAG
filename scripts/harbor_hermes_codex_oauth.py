@@ -1054,6 +1054,15 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         return yaml.dump(config, default_flow_style=False)
 
 
+    def _resolve_remote_workspace_root(
+        self, _environment: BaseEnvironment, cbm_config: dict[str, Any] | None,
+    ) -> str:
+        # Harbor's task workdir is runner-side; terminal commands execute in a task Pod.
+        workspace_root = self.options.ace_workspace_root
+        if cbm_config is not None and cbm_config["workspace_root"] != workspace_root:
+            raise ValueError("Native CBM workspace must match Hermes task workspace root")
+        return workspace_root
+
     @with_prompt_template
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
@@ -1075,11 +1084,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             self._extra_env.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS")
             or os.environ.get("ACE_AGENT_GATEWAY_ALLOWED_HOSTS", ""),
         )
-        task_config = getattr(environment, "task_env_config", None)
-        task_root = getattr(task_config, "workdir", None)
-        workspace_root = task_root if isinstance(task_root, str) and task_root else self.options.ace_workspace_root
-        if cbm_config is not None and cbm_config["workspace_root"] != workspace_root:
-            raise ValueError("Native CBM workspace must match Harbor's task working directory")
+        workspace_root = self._resolve_remote_workspace_root(environment, cbm_config)
         task = await self._task_identity(environment)
         config_yaml = self._provider_config(
             self._build_config_yaml(model, self.options.max_turns),

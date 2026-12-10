@@ -10,11 +10,24 @@ from types import SimpleNamespace
 from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth
 
 
+def test_remote_workspace_root_uses_task_pod_mount():
+    remote_root = "/workspace/trpc"
+    runner = object.__new__(HermesCodexOAuth)
+    runner.options = SimpleNamespace(ace_workspace_root=remote_root)
+    harbor_environment = SimpleNamespace(
+        task_env_config=SimpleNamespace(workdir="/work/tasks/D1")
+    )
+    assert runner._resolve_remote_workspace_root(
+        harbor_environment, {"workspace_root": remote_root}
+    ) == remote_root
+
+
 async def main():
     endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
     remote_root = "/workspace/trpc"
     pod_uid = "01234567-89ab-cdef-0123-456789abcdef"
     runner = object.__new__(HermesCodexOAuth)
+    test_remote_workspace_root_uses_task_pod_mount()
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory) / "hermes"
         routing = home / "plugins/ace-workspace-routing"

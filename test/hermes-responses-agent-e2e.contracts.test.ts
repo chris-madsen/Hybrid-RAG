@@ -1285,6 +1285,7 @@ async def exercise_run(failure, arm=None, resume=False):
     async def diagnostics(environment): events.append("diagnostics")
     runner._archive_native_cbm_diagnostics = diagnostics
     workspace = arm["workspace_root"] if arm and arm.get("enabled") else "/workspace"
+    runner.options.ace_workspace_root = workspace
     class Broker:
         def __init__(self, path, execute, workspace_root):
             assert path == "/run/ace/task.sock"
