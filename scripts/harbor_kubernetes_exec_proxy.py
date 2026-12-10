@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import posixpath
 import re
@@ -130,7 +131,7 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
         )
 
 
-def _stdio(ws: Any, mode: str) -> int:
+def _stdio(ws: Any, mode: str, *, workspace_root: str | None = None) -> int:
     input_done = threading.Event()
     input_error: list[BaseException] = []
 
@@ -140,6 +141,15 @@ def _stdio(ws: Any, mode: str) -> int:
                 data = sys.stdin.buffer.read(MAX_HOOK_REQUEST_BYTES + 1)
                 if len(data) > MAX_HOOK_REQUEST_BYTES:
                     raise ValueError("Native CBM request exceeds limit")
+                if mode == "hook":
+                    payload = json.loads(data)
+                    if (not workspace_root or not isinstance(payload, dict)
+                            or payload.get("hook_event_name") != "pre_llm_call"):
+                        raise ValueError("Unexpected native CBM hook payload")
+                    # The upstream hook resolves cwd in the task pod, not the Runner.
+                    # Its Hermes dialect only needs the event and bound workspace.
+                    data = json.dumps({"hook_event_name": "pre_llm_call",
+                                       "cwd": workspace_root}).encode("utf-8")
                 ws.write_stdin(data + b"\n")
             else:
                 while data := sys.stdin.buffer.read1(65536):
@@ -200,7 +210,7 @@ def run(mode: str, *, tool: str | None = None, environment: dict[str, str] | Non
         _preload_content=False,
         binary=True,
     )
-    return _stdio(ws, mode)
+    return _stdio(ws, mode, workspace_root=_workspace(env))
 
 
 def main() -> None:

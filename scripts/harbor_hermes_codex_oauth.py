@@ -1004,6 +1004,9 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             agent = {}
         agent["reasoning_effort"] = reasoning_effort
         config["agent"] = agent
+        # A small fixed tool surface should not require model-driven discovery.
+        # Apply the same native setting to both benchmark arms.
+        config.setdefault("tools", {}).setdefault("tool_search", {})["enabled"] = "off"
         # Do not override context_length here. The pinned Hermes release owns
         # provider/model-specific context resolution (including Codex OAuth live
         # metadata and its own fallback/opt-in aliases). Both paired arms pass
@@ -1124,6 +1127,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             if session_id is None and self._version_was_pinned:
                 raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
             cli_args.extend(["--resume", session_id or "latest"])
+        if cbm_config is not None:
+            cli_args.extend(["--skills", "codebase-memory"])
         cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex",
                          "--toolsets", "terminal,codebase-memory-mcp" if cbm_config is not None else "terminal",
                          "-q", instruction])

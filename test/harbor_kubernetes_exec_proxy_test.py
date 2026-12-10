@@ -132,6 +132,31 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
                           "ace-harbor-abc123", "harbor-run-abc123", "01234567-89ab-cdef-0123-456789abcdef")
 
 
+    def test_hook_uses_bound_workspace_not_runner_cwd_or_history(self):
+        from scripts.harbor_kubernetes_exec_proxy import _stdio
+        import json
+        import threading
+        ready = threading.Event()
+        writes = []
+        class Remote:
+            open = True
+            returncode = 0
+            def is_open(self): return self.open
+            def write_stdin(self, data):
+                writes.append(data)
+                ready.set()
+            def update(self, timeout):
+                if ready.wait(timeout):
+                    self.open = False
+            def read_stdout(self, timeout=None): return b""
+            def read_stderr(self, timeout=None): return b""
+            def close(self): self.open = False
+        payload = json.dumps({"hook_event_name": "pre_llm_call", "cwd": "/work",
+                              "extra": {"conversation_history": ["not needed in the task pod"]}}).encode()
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(payload))):
+            self.assertEqual(_stdio(Remote(), "hook", workspace_root="/workspace/trpc"), 0)
+        self.assertEqual(json.loads(writes[0]), {"hook_event_name": "pre_llm_call", "cwd": "/workspace/trpc"})
+
     def test_native_mcp_does_not_wait_for_a_full_stdin_buffer(self):
         # BufferedReader.read(65536) can block on a live pipe with a smaller
         # JSON-RPC request and no EOF. read1() must forward available bytes.
