@@ -1,0 +1,272 @@
+[
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-01-d1-r1-cbm",
+    "path": "jobs/cbm-medium-01-d1-r1-cbm.json",
+    "repetitionIndex": 1,
+    "sequence": 1,
+    "sha256": "fa29885c53ee99db38b80de192e62ec3e75390a140b25fbf1a6d0f5fd785c721",
+    "taskId": "D1"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-02-d1-r1-native",
+    "path": "jobs/cbm-medium-02-d1-r1-native.json",
+    "repetitionIndex": 1,
+    "sequence": 2,
+    "sha256": "be242acd9d29a39cca0fde600d4b7b140cb7e9bf2e3cbe59cb074a1d1190c0b7",
+    "taskId": "D1"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-03-d2-r1-native",
+    "path": "jobs/cbm-medium-03-d2-r1-native.json",
+    "repetitionIndex": 1,
+    "sequence": 3,
+    "sha256": "3dcaf5923482e3f30e7fc2f261b4f5bf29747101fc49c3789ac1c34a15953a1b",
+    "taskId": "D2"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-04-d2-r1-cbm",
+    "path": "jobs/cbm-medium-04-d2-r1-cbm.json",
+    "repetitionIndex": 1,
+    "sequence": 4,
+    "sha256": "f81faeae29c393b46adee76156d71bc2d74a19188303fedc9c96fbeff93f06ff",
+    "taskId": "D2"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-05-d3-r1-native",
+    "path": "jobs/cbm-medium-05-d3-r1-native.json",
+    "repetitionIndex": 1,
+    "sequence": 5,
+    "sha256": "574b7686fbc2bbbaf8dd1edd9884d7d4b827ebf52c78e70db9e2ae42170fd9dd",
+    "taskId": "D3"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-06-d3-r1-cbm",
+    "path": "jobs/cbm-medium-06-d3-r1-cbm.json",
+    "repetitionIndex": 1,
+    "sequence": 6,
+    "sha256": "aa6a8a279ae21e533191e8b22e05dc9e8c8c40ff1cd45136e0c43d51f0f653e8",
+    "taskId": "D3"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-07-d4-r1-cbm",
+    "path": "jobs/cbm-medium-07-d4-r1-cbm.json",
+    "repetitionIndex": 1,
+    "sequence": 7,
+    "sha256": "79205e250e03bc7a76fc0a55274b319b11448b37c15dbb04062122b339066e88",
+    "taskId": "D4"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-08-d4-r1-native",
+    "path": "jobs/cbm-medium-08-d4-r1-native.json",
+    "repetitionIndex": 1,
+    "sequence": 8,
+    "sha256": "f1a6b81b261c65f68535e9fcae470f2a54cedfab0f981a8ae690f07de7a9b100",
+    "taskId": "D4"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-09-d5-r1-cbm",
+    "path": "jobs/cbm-medium-09-d5-r1-cbm.json",
+    "repetitionIndex": 1,
+    "sequence": 9,
+    "sha256": "3d7b916f233873c9e6e328089aa51d2c27eefae4fa48a49bb246f38f6611e401",
+    "taskId": "D5"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-10-d5-r1-native",
+    "path": "jobs/cbm-medium-10-d5-r1-native.json",
+    "repetitionIndex": 1,
+    "sequence": 10,
+    "sha256": "3eff4064ccc8d506e24e0a48c990f21cbd389b5c6b857a0cad830ce42a592a85",
+    "taskId": "D5"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-11-d1-r2-cbm",
+    "path": "jobs/cbm-medium-11-d1-r2-cbm.json",
+    "repetitionIndex": 2,
+    "sequence": 11,
+    "sha256": "99b63c9bdf26f05383460c1f8450f529857b166f63fb927bf4f50193f943ab40",
+    "taskId": "D1"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-12-d1-r2-native",
+    "path": "jobs/cbm-medium-12-d1-r2-native.json",
+    "repetitionIndex": 2,
+    "sequence": 12,
+    "sha256": "3d6b342c9e2dea4246ebaeff434acdc92fe1ee30dfc2d8f64fc6d6175787cb24",
+    "taskId": "D1"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-13-d2-r2-native",
+    "path": "jobs/cbm-medium-13-d2-r2-native.json",
+    "repetitionIndex": 2,
+    "sequence": 13,
+    "sha256": "2f606a3eb7e9f26c98e1fa2b7fbffbbb13e0c983ada0e83ae37ddce398ebc58b",
+    "taskId": "D2"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-14-d2-r2-cbm",
+    "path": "jobs/cbm-medium-14-d2-r2-cbm.json",
+    "repetitionIndex": 2,
+    "sequence": 14,
+    "sha256": "66459c2d2bb606d53d0a475831a749941cac00ed3ee0102e40b95b0a22bf2fa0",
+    "taskId": "D2"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-15-d3-r2-cbm",
+    "path": "jobs/cbm-medium-15-d3-r2-cbm.json",
+    "repetitionIndex": 2,
+    "sequence": 15,
+    "sha256": "133f2b4e657d94acc403f69b7a09f2bd688f453e2b16d4c16eb78f065906aab5",
+    "taskId": "D3"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-16-d3-r2-native",
+    "path": "jobs/cbm-medium-16-d3-r2-native.json",
+    "repetitionIndex": 2,
+    "sequence": 16,
+    "sha256": "84b45ebb35b1670ab457d5e00bcc9276e2211255acc3fb167ff3919c2b3b92be",
+    "taskId": "D3"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-17-d4-r2-native",
+    "path": "jobs/cbm-medium-17-d4-r2-native.json",
+    "repetitionIndex": 2,
+    "sequence": 17,
+    "sha256": "1159698924aae9076b8b839f77feea5d18d1e7d033cd20bf6160405700333c5d",
+    "taskId": "D4"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-18-d4-r2-cbm",
+    "path": "jobs/cbm-medium-18-d4-r2-cbm.json",
+    "repetitionIndex": 2,
+    "sequence": 18,
+    "sha256": "51dca25f282dede53200d11d6b4fce7d494707ee0a0ae370f918435237d6e97a",
+    "taskId": "D4"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-19-d5-r2-cbm",
+    "path": "jobs/cbm-medium-19-d5-r2-cbm.json",
+    "repetitionIndex": 2,
+    "sequence": 19,
+    "sha256": "b7da648067be392bd143938025c5d05ca28249f2475d60939e3a7a2d70edf3ac",
+    "taskId": "D5"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-20-d5-r2-native",
+    "path": "jobs/cbm-medium-20-d5-r2-native.json",
+    "repetitionIndex": 2,
+    "sequence": 20,
+    "sha256": "1369aeb602cfe4643f74ada34add5fbafe9e57ab64d766ac86547981477e8788",
+    "taskId": "D5"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-21-d1-r3-native",
+    "path": "jobs/cbm-medium-21-d1-r3-native.json",
+    "repetitionIndex": 3,
+    "sequence": 21,
+    "sha256": "7330b33753136f6951bd2fcd0b4b2e7af649f32a1d252c42319cac3569888472",
+    "taskId": "D1"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-22-d1-r3-cbm",
+    "path": "jobs/cbm-medium-22-d1-r3-cbm.json",
+    "repetitionIndex": 3,
+    "sequence": 22,
+    "sha256": "721cded55400f0c5e9baf76511eae7907fbff92aafd2998d0b12b78056cd5848",
+    "taskId": "D1"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-23-d2-r3-cbm",
+    "path": "jobs/cbm-medium-23-d2-r3-cbm.json",
+    "repetitionIndex": 3,
+    "sequence": 23,
+    "sha256": "6a31529f090e6af09bcaebc9d504b3d373fb0c0342628d8a7345a29941fc9686",
+    "taskId": "D2"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-24-d2-r3-native",
+    "path": "jobs/cbm-medium-24-d2-r3-native.json",
+    "repetitionIndex": 3,
+    "sequence": 24,
+    "sha256": "7f51b0cd34cd29b5e0b2ee7b2e466704607fbd2de58afe1761fbbf318090b3d2",
+    "taskId": "D2"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-25-d3-r3-cbm",
+    "path": "jobs/cbm-medium-25-d3-r3-cbm.json",
+    "repetitionIndex": 3,
+    "sequence": 25,
+    "sha256": "41f1290614eaf7da83bdf09146f1142f10b8978333e875e3e32ed3ece7d5ef3a",
+    "taskId": "D3"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-26-d3-r3-native",
+    "path": "jobs/cbm-medium-26-d3-r3-native.json",
+    "repetitionIndex": 3,
+    "sequence": 26,
+    "sha256": "a92ed6f6c18698ce209cd4d893f581923365f5548e1d2f0084f8b7fc67b67a2c",
+    "taskId": "D3"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-27-d4-r3-native",
+    "path": "jobs/cbm-medium-27-d4-r3-native.json",
+    "repetitionIndex": 3,
+    "sequence": 27,
+    "sha256": "7a35d2d1731a7b97df97ed4b8f4018c51f574afcbc802c9de44aa5d5fdeb2b2c",
+    "taskId": "D4"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-28-d4-r3-cbm",
+    "path": "jobs/cbm-medium-28-d4-r3-cbm.json",
+    "repetitionIndex": 3,
+    "sequence": 28,
+    "sha256": "aa86ab8825a34206db5a559b4618c6a542be4c9f42d9dd9a1b81ad17128a145f",
+    "taskId": "D4"
+  },
+  {
+    "arm": "native",
+    "jobName": "cbm-medium-29-d5-r3-native",
+    "path": "jobs/cbm-medium-29-d5-r3-native.json",
+    "repetitionIndex": 3,
+    "sequence": 29,
+    "sha256": "6c090708bb7406d89a37a83ce5febc4a4dc1566126a0497b00c0aeb82a81c575",
+    "taskId": "D5"
+  },
+  {
+    "arm": "ace_optional",
+    "jobName": "cbm-medium-30-d5-r3-cbm",
+    "path": "jobs/cbm-medium-30-d5-r3-cbm.json",
+    "repetitionIndex": 3,
+    "sequence": 30,
+    "sha256": "49089eb75e57eaf5ce2784282b8e59396df32931bde537eb2c527a4e5b2aff4e",
+    "taskId": "D5"
+  }
+]
