@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "targetKey": "local-k3s",
-  "highestAssignedVersion": "0.29.8",
-  "activeVersion": "0.29.8",
+  "highestAssignedVersion": "0.29.9",
+  "activeVersion": "0.29.9",
   "stableVersion": "0.18.4",
   "failedVersions": [
     "0.15.2"
   ],
   "rejectedSources": {},
-  "lastSourceSha": "6b01d9f7c4967d95b36d78ffafe3cbe41588c946"
+  "lastSourceSha": "5d9d70f0cbd7a73a140c5143a1f7ccbe14f3aa93"
 }
