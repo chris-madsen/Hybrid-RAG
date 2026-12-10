@@ -281,3 +281,77 @@ test('C08 feedback collector and renderer keep unsigned delivery, missing costs,
   }
 });
 
+
+
+// Harbor runs inside the trusted Runner; its absolute task_id paths survive
+// export to an unrelated private evidence directory.
+test('fixed CBM collector binds runtime task paths and provider-qualified model after artifact export', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ace-cbm-exported-cohort-'));
+  try {
+    const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].flatMap((baseTaskId) =>
+      [1, 2, 3].map((repetitionIndex) => ({
+        id: baseTaskId + '-r' + repetitionIndex,
+        baseTaskId, repetitionIndex,
+        taskPath: 'tasks/' + baseTaskId + '/r' + repetitionIndex,
+        sourceRevision: '05ad118fd697c28a596690cb6b071b6d5cb6dbd5',
+        sourceDigest: digest('c'), taskDigest: digest('d'),
+      })));
+    mkdirSync(join(root, 'frozen'));
+    const manifestPath = join(root, 'frozen', 'task-manifest.json');
+    const manifestBytes = Buffer.from(JSON.stringify({
+      schemaVersion: 1, selection: 'main', repetitions: 3,
+      dataset: { id: 'upstream/codebase-memory-typescript',
+        revision: 'a7158ac2f48ca646b4527341b76f930f2aeff87e',
+        rawSha256: '3699481ece540129b4456afb5e2172ce6af14a0c57e6fc355dc1b9b496054258' },
+      tasks, holdout: [],
+    }));
+    writeFileSync(manifestPath, manifestBytes);
+    const experimentPath = join(root, 'experiment.json');
+    writeFileSync(experimentPath, JSON.stringify({
+      ...experimentFor(sha256(manifestBytes)),
+      model: 'openai-codex/gpt-6-luna', reasoningEffort: 'medium',
+    }));
+    const aggregates = ['native', 'cbm'].map((arm) => {
+      const job = join(root, arm);
+      mkdirSync(job);
+      for (const [index, task] of tasks.entries()) {
+        const trial = join(job, arm + '-' + task.id);
+        mkdirSync(join(trial, 'agent'), { recursive: true });
+        // Missing admission evidence stays UNKNOWN, never a delivery claim.
+        writeFileSync(join(trial, 'agent', 'gateway-policy-audit.jsonl'), '');
+        writeFileSync(join(trial, 'result.json'), JSON.stringify({
+          trial_name: arm + '-' + task.id, task_name: 'chris-madsen/hybrid-rag-cbm__' + task.baseTaskId.toLowerCase(),
+          task_id: { path: '/work/' + task.taskPath },
+          started_at: new Date(Date.parse('2026-12-10T01:40:54Z') + index * 60000).toISOString(),
+          finished_at: new Date(Date.parse('2026-12-10T01:41:37Z') + index * 60000).toISOString(),
+          exception_info: null, reward_valid: true, verifier_result: { rewards: { reward: 1 } },
+          agent_result: { n_input_tokens: arm === 'native' ? 100 : 40, n_output_tokens: 10 },
+        }));
+      }
+      const aggregate = join(job, 'result.json');
+      writeFileSync(aggregate, JSON.stringify({ n_total_trials: tasks.length }));
+      return aggregate;
+    });
+    const output = join(root, 'collected');
+    const collect = (extra: string[]) => spawnSync(process.execPath, [
+      '--import', 'tsx', 'scripts/collect-feedback-loop.ts', manifestPath, experimentPath,
+      ...aggregates, output, ...extra,
+    ], { cwd: resolve('.'), encoding: 'utf8', timeout: 60000 });
+    assert.notEqual(collect([]).status, 0, 'host path must not silently match a Runner path');
+    assert.notEqual(collect(['--harbor-task-root', 'work']).status, 0);
+    assert.notEqual(collect(['--harbor-task-root', '/other']).status, 0);
+    const run = collect(['--harbor-task-root', '/work']);
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const report = JSON.parse(readFileSync(join(output, 'metrics.json'), 'utf8'));
+    assert.equal(report.rows.length, 15);
+    assert.equal(report.nativeTotalTokens, 1650);
+    assert.equal(report.aceTotalTokens, 750);
+    const manifest = JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.harborTaskRoot, '/work');
+    assert.equal(manifest.experiment.model, 'openai-codex/gpt-6-luna');
+    assert.equal(manifest.acceptance.status, 'diagnostic-only');
+    assert.equal(manifest.acceptance.fiveXClaimAllowed, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

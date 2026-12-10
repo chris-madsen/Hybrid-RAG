@@ -244,7 +244,7 @@ test('pinned SWE-bench repeats resolve by local task identity, not shared Harbor
 
 
 test('fixed D1-D5 repeated task names bind by exact frozen local path, not by display name', () => {
-  const root = join(tmpdir(), 'ace-frozen-d1-d5');
+  const root = '/work';
   const tasks = ['D1', 'D2', 'D3', 'D4', 'D5'].flatMap((baseTaskId) =>
     [1, 2, 3].map((repetitionIndex) => ({
       id: `${baseTaskId}-r${repetitionIndex}`, baseTaskId, repetitionIndex,
@@ -257,15 +257,17 @@ test('fixed D1-D5 repeated task names bind by exact frozen local path, not by di
     tasks, holdout: [],
   };
   for (const task of tasks) {
-    assert.equal(resolveHarborFeedbackTask(manifest, root, task.baseTaskId,
+    assert.equal(resolveHarborFeedbackTask(manifest, root, 'chris-madsen/hybrid-rag-cbm__' + task.baseTaskId.toLowerCase(),
       { task_id: { path: join(root, task.taskPath) } }).id, task.id);
   }
   const task = tasks[0]!;
   for (const result of [{}, { task_id: { path: task.taskPath } },
     { task_id: { path: join(root, 'different', task.taskPath) } },
     { task_id: { path: join(root, task.taskPath), git_url: 'https://example.invalid' } }]) {
-    assert.throws(() => resolveHarborFeedbackTask(manifest, root, task.baseTaskId, result), /BLOCKED/u);
+    assert.throws(() => resolveHarborFeedbackTask(manifest, root, 'chris-madsen/hybrid-rag-cbm__' + task.baseTaskId.toLowerCase(), result), /BLOCKED/u);
   }
-  assert.throws(() => resolveHarborFeedbackTask(manifest, root, 'D2',
-    { task_id: { path: join(root, task.taskPath) } }), /BLOCKED/u);
+  for (const wrong of ['D1', 'chris-madsen/hybrid-rag-cbm__d2', 'other/hybrid-rag-cbm__d1']) {
+    assert.throws(() => resolveHarborFeedbackTask(manifest, root, wrong,
+      { task_id: { path: join(root, task.taskPath) } }), /BLOCKED/u);
+  }
 });

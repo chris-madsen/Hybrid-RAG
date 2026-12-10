@@ -14,7 +14,7 @@ const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const original = verifyCbmCohort(root).prereg;
 const corrected = original.oracle.path.endsWith('-v3.json');
 
-function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main', protocol = original, datasetRevision = 'a7158ac2f48ca646b4527341b76f930f2aeff87e', datasetSha256 = original.questionManifest.sha256 } = {}) {
+function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main', protocol = original, model = 'openai-codex/' + protocol.model, datasetRevision = 'a7158ac2f48ca646b4527341b76f930f2aeff87e', datasetSha256 = original.questionManifest.sha256 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
   const tasks = original.trialOrder.map(({ taskId, repetitionIndex }) => ({
     id: taskId + '-r' + repetitionIndex,
@@ -45,7 +45,7 @@ function writeCollection({ native = 5000, cbm = 400, regression = false, missing
   const metricsBytes = Buffer.from(JSON.stringify(metrics));
   const manifest = {
     schemaVersion: 1,
-    experiment: { agent: 'hermes', sourceCommit, model: protocol.model,
+    experiment: { agent: 'hermes', sourceCommit, model,
       reasoningEffort: protocol.reasoningEffort, taskManifestSha256: sha256(taskBytes) },
     taskManifestSha256: sha256(taskBytes), metricsSha256: sha256(metricsBytes),
     acceptance: { status: certified ? 'measured-not-necessarily-5x' : 'diagnostic-only',
@@ -145,4 +145,12 @@ test('the explicit medium cohort preserves the original questions, oracle and or
   assert.equal(verifyCbmCohort(root, 'bogus').status, 'FAIL');
   assert.equal(parseArgs(['--mode', 'benchmark', '--benchmark-cohort', 'medium']).benchmarkCohort, 'medium');
   assert.throws(() => parseArgs(['--mode', 'benchmark', '--benchmark-cohort', 'bogus']));
+});
+
+test('accepts the exact collector model identity and rejects other provider/model spellings', () => {
+  const valid = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection() });
+  assert.equal(valid.status, corrected ? 'PASS' : 'BLOCKED', valid.reason);
+  for (const model of [original.model, 'openai/' + original.model, 'openai-codex/other']) {
+    assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({ model }) }).status, 'FAIL');
+  }
 });

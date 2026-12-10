@@ -80,7 +80,7 @@ export const resolveHarborFeedbackTask = (
   const task = matches.length === 1 ? matches[0] : undefined;
   if (task === undefined || taskName !== (swebench
     ? `swe-bench/swebench-verified__${task.baseTaskId ?? task.id}`
-    : task.baseTaskId ?? task.id)) {
+    : 'chris-madsen/hybrid-rag-cbm__' + (task.baseTaskId ?? task.id).toLowerCase())) {
     throw new Error('BLOCKED: trial path and native package name do not identify one frozen task');
   }
   return task;
