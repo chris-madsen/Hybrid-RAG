@@ -140,6 +140,10 @@ directory with the published Runner digest:
       --task-inputs "$TASK_IMAGE_INPUTS_JSON"
 
 Use both exact metadata files from the same attested main-only publication.
+The materializer defaults to `--tool-search-mode off`, exposing the native
+CBM tools directly. Deferred disclosure (`eager-core-manifest`) is an explicit
+experiment and must not silently become the default for a new run. Historical
+frozen runs retain their own mode and evidence.
 The materializer rebinds the run namespace, current task image, native binary
 digest and native source commit in all jobs, preserves the source and pair
 order, and recomputes task and job hashes. The serial driver verifies the

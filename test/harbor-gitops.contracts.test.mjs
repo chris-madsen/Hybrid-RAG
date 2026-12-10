@@ -10,6 +10,37 @@ import { test } from 'node:test';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(repositoryRoot, path), 'utf8');
 
+test('direct CBM r3 retains the frozen r2 provenance without joining the active queue', () => {
+  const prior = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r2';
+  const direct = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct';
+  const before = JSON.parse(read(prior + '/run-manifest.json'));
+  const after = JSON.parse(read(direct + '/run-manifest.json'));
+  assert.equal(before.toolSearchMode, 'eager-core-manifest');
+  assert.equal(after.toolSearchMode, 'off');
+  for (const key of ['runnerImage', 'taskImage', 'nativeCbmSourceCommit',
+    'preregistrationSha256', 'taskSourceRevision', 'taskSourceTree']) {
+    assert.equal(after[key], before[key], key);
+  }
+  assert.notEqual(after.outputClaim, before.outputClaim);
+  assert.notEqual(after.taskNamespace, before.taskNamespace);
+  const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
+  assert.ok(queue.includes(before.runId));
+  assert.ok(!queue.includes(after.runId), 'do not run a second cohort over the active r2');
+  const order = JSON.parse(read(direct + '/order.json'));
+  assert.equal(order.length, 30);
+  const check = spawnSync('python3', ['-c', [
+    'import hashlib,json,sys,tarfile',
+    'p=sys.argv[1];t=tarfile.open(p+"/task.tar")',
+    'for row in json.load(open(p+"/order.json")):',
+    ' raw=t.extractfile(row["path"]).read()',
+    ' assert hashlib.sha256(raw).hexdigest()==row["sha256"]',
+    ' assert json.loads(raw)["agents"][0]["kwargs"]["tool_search_mode"]=="off"',
+    'print("DIRECT_30")',
+  ].join('\n'), join(repositoryRoot, direct)], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /DIRECT_30/u);
+});
+
 test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secret', () => {
   const values = read('infra/k8s/harbor-sandbox/runner-values.yaml');
   assert.ok(values.includes('repository: ghcr.io/chris-madsen/hybrid-rag-harbor-runner'));

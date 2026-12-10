@@ -287,16 +287,14 @@ async def main():
         assert parsed["compression"]["abort_on_summary_failure"] is True
         assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
         assert parsed["auxiliary"]["title_generation"]["model_upgrade_enabled"] is False
-        assert parsed["tools"]["tool_search"]["enabled"] == "on"
-        assert parsed["tools"]["tool_search"]["defer"] == []
-        assert parsed["tools"]["tool_search"]["listing"] == "auto"
+        assert parsed["tools"]["tool_search"]["enabled"] == "off"
         control = yaml.safe_load(runner._provider_config(
             runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
             context_length=500_000, compression_threshold_tokens=400_000,
-            tool_search_mode="off",
+            tool_search_mode="eager-core-manifest",
         ))
-        assert control["tools"]["tool_search"]["enabled"] == "off"
-        # No unrelated config changes between the two profiles.
+        assert control["tools"]["tool_search"] == {"enabled": "on", "defer": [], "listing": "auto"}
+        # The discovery experiment must not alter other native Hermes config.
         control["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         assert control == parsed
 
