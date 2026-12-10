@@ -64,6 +64,17 @@ def answer_source(run):
     return source
 
 
+TOOL_SEARCH_MODE = "eager-core-manifest"
+
+
+def tool_search_mode(run):
+    if "toolSearchMode" not in run:
+        return "off"
+    mode = run["toolSearchMode"]
+    require(mode == TOOL_SEARCH_MODE, "TOOL_SEARCH_MODE_INVALID")
+    return mode
+
+
 def task_instruction(question, source):
     suffix = ("Do not modify the tRPC checkout." if source == NATIVE_ANSWER_SOURCE else
               "Save the same answer as plain text in /tmp/ace-cbm-answer.md. Do not modify the tRPC checkout.")
@@ -77,6 +88,7 @@ def prepare(input_dir, work, output):
             and run.get("model") == "openai-codex/gpt-6-luna"
             and run.get("reasoningEffort") == "medium", "RUN_IDENTITY_INVALID")
     source = answer_source(run)
+    search_mode = tool_search_mode(run)
     prereg = json.loads(verified_bytes(input_dir / "preregistration.json", run["preregistrationSha256"]))
     questions = json.loads(verified_bytes(input_dir / "questions.json", prereg["questionManifest"]["sha256"]))
     tasks = json.loads(verified_bytes(input_dir / "task-manifest.json", run["taskManifestSha256"]))
@@ -143,6 +155,10 @@ def prepare(input_dir, work, output):
                 and task["sourceDigest"] == run["taskSourceArchiveSha256"]
                 and task["taskDigest"] == digest, "TASK_DIGEST_MISMATCH")
     shared = None
+    expected_kwargs = {"version", "reasoning_effort", "bifrost_endpoint_sha256",
+                       "ace_context_enabled", "ace_workspace_root", "ace_allowed_roots", "cbm_native"}
+    if search_mode != "off":
+        expected_kwargs.add("tool_search_mode")
     for row in order:
         cfg = json.loads(verified_bytes(work / row["path"], row["sha256"]))
         q, r, arm = row["taskId"], row["repetitionIndex"], row["arm"]
@@ -154,8 +170,8 @@ def prepare(input_dir, work, output):
         require(set(cfg) == {"job_name", "jobs_dir", "tasks", "agents", "n_attempts",
                              "n_concurrent_trials", "skip_credential_checks", "environment", "quiet"}
                 and set(agent) == {"import_path", "model_name", "kwargs"}
-                and set(kwargs) == {"version", "reasoning_effort", "bifrost_endpoint_sha256",
-                                    "ace_context_enabled", "ace_workspace_root", "ace_allowed_roots", "cbm_native"}
+                and set(kwargs) == expected_kwargs
+                and kwargs.get("tool_search_mode", "off") == search_mode
                 and set(env) == {"type", "force_build", "delete", "kwargs"}
                 and set(env["kwargs"]) == {"namespace", "image_mode", "image_builder", "image_pull_policy",
                                             "compose_strategy", "service_account", "automount_service_account_token", "pod_labels"}

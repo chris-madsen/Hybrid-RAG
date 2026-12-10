@@ -184,6 +184,52 @@ class CohortTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NATIVE_ANSWER_MISMATCH"):
             native_final_answer(json_bytes(trajectory), json_bytes({"messages": [message, {"role": "tool"}]}))
 
+    def test_tool_search_candidate_freezes_all_jobs_and_preserves_input(self):
+        from scripts.prepare_harbor_cbm_run import package
+        output = self.input.parent / "cbm-medium-tool-search-fixture"
+        original_tar = (self.input / "task.tar").read_bytes()
+        original_order = (self.input / "order.json").read_bytes()
+        original_run = (self.input / "run-manifest.json").read_bytes()
+        image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
+        package(self.input, output, image, "b" * 40, "fixture",
+                tool_search_mode="eager-core-manifest")
+        self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
+        self.assertEqual((self.input / "order.json").read_bytes(), original_order)
+        self.assertEqual((self.input / "run-manifest.json").read_bytes(), original_run)
+        run = json.loads((output / "run-manifest.json").read_bytes())
+        self.assertEqual(run["toolSearchMode"], "eager-core-manifest")
+        order = json.loads((output / "order.json").read_bytes())
+        with tarfile.open(output / "task.tar") as archive:
+            for row in order:
+                raw = archive.extractfile(row["path"]).read()
+                self.assertEqual(sha(raw), row["sha256"])
+                kwargs = json.loads(raw)["agents"][0]["kwargs"]
+                self.assertEqual(kwargs["tool_search_mode"], "eager-core-manifest")
+        self.input = output
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.invocations, self.expected)
+
+    def test_tool_search_mixed_arm_config_rejected_even_with_matching_hashes(self):
+        from scripts.prepare_harbor_cbm_run import package
+        output = self.input.parent / "cbm-medium-tool-search-mixed"
+        image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
+        package(self.input, output, image, "b" * 40, "fixture",
+                tool_search_mode="eager-core-manifest")
+        self.input = output
+        self.change_job(lambda cfg: cfg["agents"][0]["kwargs"].update(tool_search_mode="off"))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "JOB_IDENTITY_INVALID")
+
+    def test_tool_search_unrecognized_manifest_mode_rejected(self):
+        path = self.input / "run-manifest.json"
+        run = json.loads(path.read_bytes())
+        run["toolSearchMode"] = "unknown"
+        path.write_bytes(json_bytes(run))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "TOOL_SEARCH_MODE_INVALID")
+
     def test_native_candidate_preserves_original_and_validates_final_answer(self):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-native-answer-fixture"

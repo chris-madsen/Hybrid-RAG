@@ -923,7 +923,7 @@ async def exercise_pinned_install():
         runner.options = types.SimpleNamespace(cbm_native=None, ace_context_enabled=False,
             bifrost_endpoint_sha256="f" * 64, ace_workspace_root="/workspace",
             ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
-            reasoning_effort="high", max_turns=None, toolsets=None)
+            reasoning_effort="high", max_turns=None, toolsets=None, tool_search_mode="off")
         runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": "https://bifrost.local/chatgpt_passthrough/backend-api/codex", "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "bifrost.local"}
         try:
             await runner.run("fixture task", None, None)
@@ -1208,7 +1208,7 @@ with tempfile.TemporaryDirectory() as routing_directory:
     assert not route_key_path.exists()
 
 # Exercise the trusted Runner lifecycle without credentials, provider calls or a task pod.
-async def exercise_run(failure, arm=None, resume=False):
+async def exercise_run(failure, arm=None, resume=False, tool_search_mode="off"):
     runner = module.HermesCodexOAuth()
     runner.logs_dir = Path("/tmp/fixture-logs")
     runner.verify_runner_image = lambda: None
@@ -1221,6 +1221,7 @@ async def exercise_run(failure, arm=None, resume=False):
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
         context_length=500000, compression_threshold_tokens=40000,
+        tool_search_mode=tool_search_mode,
         ace_workspace_root="/workspace", ace_evidence_source_commit="",
         ace_evidence_source_manifest_sha256="", cbm_native=arm,
     )
@@ -1238,6 +1239,10 @@ async def exercise_run(failure, arm=None, resume=False):
         return {"namespace": "ace-harbor-task-fixture", "pod": "harbor-task-fixture", "uid": "01234567-89ab-cdef-0123-456789abcdef", "api": task_api}
     runner._task_identity = task_identity
     def prepare(config, *, resume):
+        search = module.yaml.safe_load(config)["tools"]["tool_search"]
+        assert search["enabled"] == ("off" if tool_search_mode == "off" else "on")
+        if tool_search_mode == "eager-core-manifest":
+            assert search["defer"] == [] and search["listing"] == "auto"
         events.append("profile")
         if failure == "profile": raise RuntimeError("profile setup failed")
         return Path("/run/ace/hermes")
@@ -1329,6 +1334,8 @@ for arm in (None, {"enabled": False}, valid_cbm):
     for failure in ("profile", "workspace-routing", "route", "run", None):
         asyncio.run(exercise_run(failure, arm))
         asyncio.run(exercise_run(failure, arm, resume=True))
+    asyncio.run(exercise_run(None, arm, tool_search_mode="eager-core-manifest"))
+    asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="eager-core-manifest"))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.
 def exercise_exact_export(stderr, rows, expected):
