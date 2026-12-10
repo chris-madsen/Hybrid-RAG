@@ -36,3 +36,14 @@ A workspace selector, request/session header or trusted-workspace approval is no
 - Streaming, cancellation, multi-turn tool/reasoning continuity, independent task quality and paired usage economics remain separate acceptance evidence.
 
 See the [Hermes task-runtime probe](hermes-task-runtime-probe.md), [integrated native-CBM review](../reviews/2026-12-04-ncbm-integrated-review.md), and the [G11 tracker](../../openspec/changes/013-gateway-g11-production-acceptance/tasks.md). These documents report evidence as observed; no live user subscription or paid trial is implied by configuration examples.
+### Stored native cooldown diagnostics
+
+The Harbor adapter does not schedule provider cooldowns, compute a retry
+deadline or interpret a native exception as a fresh HTTP 429. Its read-only
+preflight reports a persisted Hermes quota stop as
+oauth-native-cooldown-unverified. It leaves the original auth-store state
+unchanged. Current account availability must be established through the
+supported native Hermes recovery path; stored status is not a new provider
+response. Do not clear the persisted state in ACE, adopt another login, or
+reroute generation to bypass it. Historical numeric retry hints remain
+retained as historical diagnostics, not current quota evidence.
