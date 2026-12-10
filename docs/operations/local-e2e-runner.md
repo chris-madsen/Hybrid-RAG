@@ -125,3 +125,20 @@ available. These are not quality-adjusted or independently verified physical
 savings. The existing per-verifier-pass observedFactor and acceptance limits
 remain unchanged. The sourceDigest of each fixed-question task must match the
 preregistered tRPC archive SHA-256, not merely its Git revision.
+
+Use the existing serial cohort inputs (frozen task-manifest, question and
+preregistration bytes, order and task archive) to create a normal GitOps run
+directory with the published Runner digest:
+
+    python3 scripts/prepare_harbor_cbm_run.py \
+      --candidate "$EVIDENCE/cohort-run-input-candidate" \
+      --output "$EVIDENCE/cbm-medium-20261210-r1" \
+      --runner-image "$RUNNER_IMAGE" \
+      --runner-source "$RUNNER_SOURCE_COMMIT" \
+      --runner-publication "$RUNNER_PUBLICATION_URL"
+
+The materializer rebinds only the run namespace and per-job hashes, mounts
+the exact serial driver and frozen inputs, and preserves the task bytes and
+pair order. It does not launch a trial or change the active queue. Copy the
+new directory into the existing runs directory for the ordinary reviewed
+queue request; the same trusted chart and retained output claim are used.
