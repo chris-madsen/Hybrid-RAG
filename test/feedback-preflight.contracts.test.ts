@@ -419,10 +419,11 @@ test('OAuth preflight inspects the dedicated Hermes auth store, not Codex CLI st
 });
 
 
-test('Hermes paired arms leave provider-owned context-window configuration untouched', async () => {
+test('Hermes paired arms preserve native context defaults unless explicitly configured', async () => {
   const adapter = await readFile('scripts/harbor_hermes_codex_oauth.py', 'utf8');
   const beforeBranch = adapter.split('if ace_context_enabled:')[0];
-  assert.doesNotMatch(beforeBranch, /model_config\["context_length"\]\s*=/u);
+  assert.match(beforeBranch, /if context_length is not None:\s+model_config\["context_length"\]\s*=\s*context_length/u);
+  assert.match(beforeBranch, /if compression_threshold_tokens is not None:/u);
   assert.match(beforeBranch, /model_config\["provider"\]\s*=\s*"openai-codex"/u);
   assert.match(beforeBranch, /model_config\["base_url"\]\s*=\s*gateway_endpoint/u);
   assert.match(beforeBranch, /config\["model"\]\s*=\s*model_config/u);
