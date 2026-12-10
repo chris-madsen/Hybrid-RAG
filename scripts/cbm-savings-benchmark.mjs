@@ -142,14 +142,19 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   }
   const expected = new Set(p.trialOrder.map((row) => row.taskId + ':' + row.repetitionIndex));
   const taskMap = new Map();
+  const digestByQuestion = new Map();
   for (const trial of t.tasks) {
     if (!object(trial) || typeof trial.id !== 'string' || !trial.id) return fail('Invalid CBM trial identity');
     const key = trial.baseTaskId + ':' + trial.repetitionIndex;
     if (!expected.has(key) || taskMap.has(trial.id) || !HEAD.test(trial.sourceRevision) ||
         trial.sourceRevision !== p.repository.commit ||
-        !SHA.test(trial.sourceDigest) || !SHA.test(trial.taskDigest)) {
+        trial.sourceDigest !== p.repository.archiveSha256 || !SHA.test(trial.taskDigest)) {
       return fail('Duplicate/unpinned/missing CBM D1-D5 task or source revision');
     }
+    if (digestByQuestion.has(trial.baseTaskId) && digestByQuestion.get(trial.baseTaskId) !== trial.taskDigest) {
+      return fail('CBM repetitions must use byte-identical task definitions for each question');
+    }
+    digestByQuestion.set(trial.baseTaskId, trial.taskDigest);
     taskMap.set(trial.id, key);
   }
   if (new Set(taskMap.values()).size !== 15) return fail('Missing or duplicated D1-D5 repetition');
@@ -195,8 +200,14 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   const cbmPerAccepted = cbmAccepted && !unknownUsage ? cbmTokens / cbmAccepted : null;
   const ratio = baselinePerAccepted !== null && cbmPerAccepted !== null && cbmPerAccepted > 0
     ? baselinePerAccepted / cbmPerAccepted : null;
+  // Descriptive full-cohort reported usage is distinct from cost per accepted task.
+  // Keep this visible even before independent answer grading, without a savings claim.
+  const reportedTokenFactor = !unknownUsage && cbmTokens > 0 ? baselineTokens / cbmTokens : null;
+  const reportedTokenReductionPercent = !unknownUsage && baselineTokens > 0
+    ? 100 * (baselineTokens - cbmTokens) / baselineTokens : null;
   const result = {
     questionCount: 5, pairs: 15, trials: 30,
+    reportedTokenFactor, reportedTokenReductionPercent,
     cohort: variant, preregistrationSha256: cohort.preregistrationSha256,
     questionSha256: cohort.questionSha256, oracleSha256: cohort.oracleSha256,
     baselineTokens: unknownUsage ? null : baselineTokens, cbmTokens: unknownUsage ? null : cbmTokens,

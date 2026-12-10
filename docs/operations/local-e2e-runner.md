@@ -118,3 +118,10 @@ replacement aggregates or rewrite per-trial rewards. A verifier result with
 artifact_integrity=1 is only an artifact check: independent answer quality
 remains unknown, and missing admission/physical usage remains unverified.
 The original single-aggregate collector behavior is unchanged.
+
+The CBM grader also reports the descriptive full-cohort reportedTokenFactor
+and reportedTokenReductionPercent when every trial's reported counters are
+available. These are not quality-adjusted or independently verified physical
+savings. The existing per-verifier-pass observedFactor and acceptance limits
+remain unchanged. The sourceDigest of each fixed-question task must match the
+preregistered tRPC archive SHA-256, not merely its Git revision.
