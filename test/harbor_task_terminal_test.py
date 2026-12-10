@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -31,6 +33,25 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.broker.close()
         self.temp.cleanup()
+
+    async def test_native_terminal_contract_through_bound_broker(self):
+        from integrations.hermes.harbor_task_terminal import HarborTaskEnvironment
+        await self.broker.close()
+
+        async def execute(command, cwd, timeout_sec, stdin_data):
+            self.calls.append((command, cwd, timeout_sec, stdin_data))
+            return {"stdout": "remote output", "stderr": " failure", "return_code": 7}
+
+        self.broker = HarborTaskExecBroker(self.socket, execute)
+        await self.broker.start()
+        with patch.dict(os.environ, {"ACE_HARBOR_TASK_SOCKET": str(self.socket)}):
+            env = HarborTaskEnvironment("/workspace", 20)
+        result = await asyncio.to_thread(env.execute, "false", bounded_capture=True,
+                                         rewrite_compound_background=False)
+        self.assertEqual(result, {"output": "remote output failure", "returncode": 7})
+        self.assertEqual(self.calls, [("false", "/workspace", 20, None)])
+        with self.assertRaises(ValueError):
+            await asyncio.to_thread(env.execute, "false", env={"TOKEN": "fixture"})
 
     async def test_v1_request_executes_only_through_bound_harbor_environment(self):
         response = await asyncio.to_thread(request_once, self.socket, {

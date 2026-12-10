@@ -1124,7 +1124,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
             cli_args.extend(["--resume", session_id or "latest"])
         cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex",
-                         "--toolsets", "terminal", "-q", instruction])
+                         "--toolsets", "terminal,codebase-memory-mcp" if cbm_config is not None else "terminal",
+                         "-q", instruction])
         try:
             async with self._openbao_session(task["uid"], task["api"]) as oauth:
                 self._stage_workspace_routing(
@@ -1155,6 +1156,28 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 await broker.close()
             finally:
                 self._cleanup_workspace_routing()
+
+    @override
+    def _convert_hermes_session_to_atif(self, jsonl_text: str, session_id: str):
+        trajectory = super()._convert_hermes_session_to_atif(jsonl_text, session_id)
+        if trajectory is None or trajectory.final_metrics is None:
+            return trajectory
+        try:
+            session = json.loads(jsonl_text)
+        except ValueError:
+            return trajectory
+        if not isinstance(session, dict):
+            return trajectory
+        fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+        counters = [session.get(field) for field in fields]
+        if all(type(value) is int and value >= 0 for value in counters):
+            # Hermes v0.22.3 exports cumulative uncached input and separate cache
+            # buckets, not per-message usage. Harbor prompt totals include cache.
+            uncached, output, cached, written = counters
+            trajectory.final_metrics.total_prompt_tokens = uncached + cached + written
+            trajectory.final_metrics.total_completion_tokens = output
+            trajectory.final_metrics.total_cached_tokens = cached
+        return trajectory
 
     async def _export_session(self) -> None:
         self._native_session_id = None

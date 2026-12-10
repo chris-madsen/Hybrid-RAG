@@ -23,12 +23,31 @@ def test_remote_workspace_root_uses_task_pod_mount():
     ) == remote_root
 
 
+def test_native_session_counters_feed_harbor_metrics():
+    runner = object.__new__(HermesCodexOAuth)
+    runner.model_name = "openai-codex/gpt-6-luna"
+    runner._version = "v0.22.3"
+    session = {
+        "id": "fixture-session", "messages": [
+            {"role": "user", "content": "fixture"},
+            {"role": "assistant", "content": "answer"},
+        ],
+        "input_tokens": 23, "output_tokens": 5,
+        "cache_read_tokens": 28, "cache_write_tokens": 2,
+    }
+    trajectory = runner._convert_hermes_session_to_atif(json.dumps(session), "fixture")
+    assert trajectory.final_metrics.total_prompt_tokens == 53
+    assert trajectory.final_metrics.total_completion_tokens == 5
+    assert trajectory.final_metrics.total_cached_tokens == 28
+
+
 async def main():
     endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
     remote_root = "/workspace/trpc"
     pod_uid = "01234567-89ab-cdef-0123-456789abcdef"
     runner = object.__new__(HermesCodexOAuth)
     test_remote_workspace_root_uses_task_pod_mount()
+    test_native_session_counters_feed_harbor_metrics()
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory) / "hermes"
         routing = home / "plugins/ace-workspace-routing"
@@ -100,6 +119,9 @@ bootstrap.install_original(binary, home, Path.cwd())
 bootstrap.configure_native_profile(binary, home, Path(os.environ['CBM_ALLOWED_ROOT']),
     Path(os.environ['CBM_CACHE_DIR']), Path(os.environ['CBM_RUNTIME_DIR']), diagnostics=True)
 bootstrap.approve_original_hook(binary)
+from hermes_cli.oneshot import _validate_explicit_toolsets
+selected, error = _validate_explicit_toolsets("terminal,codebase-memory-mcp")
+assert error is None and set(selected) == {"terminal", "codebase-memory-mcp"}
 """), env=runner._runtime_environment({
             **env, "ACE_HARBOR_CBM_CLI_PROXY": "/opt/ace/scripts/harbor_kubernetes_exec_proxy.py",
             "ACE_HARBOR_CBM_PROXY_PYTHON": "/opt/harbor/bin/python",
