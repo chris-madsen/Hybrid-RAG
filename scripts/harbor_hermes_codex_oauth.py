@@ -81,7 +81,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
     tool_search_mode: Literal["off", "eager-core-manifest"] = Field(
-        default="off", description="Matched benchmark mode for native Hermes progressive tool disclosure.",
+        default="eager-core-manifest", description="Native Hermes progressive disclosure; off only for an explicit control.",
     )
     ace_context_enabled: bool = Field(
         default=False,
@@ -1012,7 +1012,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         workspace_root: str = "/workspace", *,
         context_length: int | None = None,
         compression_threshold_tokens: int | None = None,
-        tool_search_mode: str = "off",
+        tool_search_mode: str = "eager-core-manifest",
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -1050,8 +1050,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             agent = {}
         agent["reasoning_effort"] = reasoning_effort
         config["agent"] = agent
-        # Historical benchmark arms remain eager. Only an explicitly frozen
-        # matched experiment enables native disclosure, retaining every core tool.
+        # Native disclosure is the default; explicit controls keep every tool eager.
         tools = config.setdefault("tools", {})
         if not isinstance(tools, dict):
             raise ValueError("Hermes tools configuration must be a mapping")

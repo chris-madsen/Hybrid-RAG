@@ -109,18 +109,18 @@ async def main():
         assert parsed["compression"]["abort_on_summary_failure"] is True
         assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
         assert parsed["auxiliary"]["title_generation"]["model_upgrade_enabled"] is False
-        assert parsed["tools"]["tool_search"]["enabled"] == "off"
-        experimental = yaml.safe_load(runner._provider_config(
+        assert parsed["tools"]["tool_search"]["enabled"] == "on"
+        assert parsed["tools"]["tool_search"]["defer"] == []
+        assert parsed["tools"]["tool_search"]["listing"] == "auto"
+        control = yaml.safe_load(runner._provider_config(
             runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
             context_length=500_000, compression_threshold_tokens=400_000,
-            tool_search_mode="eager-core-manifest",
+            tool_search_mode="off",
         ))
-        assert experimental["tools"]["tool_search"]["enabled"] == "on"
-        assert experimental["tools"]["tool_search"]["defer"] == []
-        assert experimental["tools"]["tool_search"]["listing"] == "auto"
+        assert control["tools"]["tool_search"]["enabled"] == "off"
         # No unrelated config changes between the two profiles.
-        experimental["tools"]["tool_search"] = parsed["tools"]["tool_search"]
-        assert experimental == parsed
+        control["tools"]["tool_search"] = parsed["tools"]["tool_search"]
+        assert control == parsed
 
         config.write_text(requested, encoding="utf-8")
         # Original Dispatch + native spillover with an isolated fake Harbor exec endpoint.
@@ -351,10 +351,13 @@ try:
     names = set(discover_mcp_tools(allowed_mcp_names=["codebase-memory-mcp"]))
     assert names == expected, (names, expected - names)
     assert expected <= _select_tool_names(selected, None, quiet_mode=True)
-    assert tool_search_config().enabled == "off"
+    assert tool_search_config().enabled == "on"
     visible = {tool["function"]["name"] for tool in get_tool_definitions(selected, quiet_mode=True)}
-    assert expected <= visible, (expected - visible, visible)
-    assert not visible.intersection({"tool_search", "tool_describe", "tool_call"})
+    baseline = {tool["function"]["name"] for tool in get_tool_definitions(["terminal", "file"], quiet_mode=True)}
+    assert not expected.intersection(visible), visible
+    assert {"tool_search", "tool_describe", "tool_call"} <= visible, visible
+    assert baseline <= visible, (baseline - visible, visible)
+    assert not baseline.intersection({"tool_search", "tool_describe", "tool_call"})
 finally:
     shutdown_mcp_servers(names={"codebase-memory-mcp"})
 """), env=runner._runtime_environment({

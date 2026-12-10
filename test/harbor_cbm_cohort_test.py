@@ -103,6 +103,13 @@ class CohortTest(unittest.TestCase):
         self.expected = [row["jobName"] for row in order]
         self.invocations = []
         self.failure = None
+        # The source candidate is immutable; old-answer tests explicitly freeze a control.
+        from scripts.prepare_harbor_cbm_run import package
+        self.original_input = self.input
+        self.input = root / "cbm-medium-control-fixture"
+        package(self.original_input, self.input,
+                "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64,
+                "b" * 40, "fixture", native_answer=False, tool_search_mode="off")
 
     def fake_harbor(self, argv, **kwargs):
         self.assertEqual(argv[:3], ["/fixture/harbor", "run", "--config"])
@@ -143,7 +150,7 @@ class CohortTest(unittest.TestCase):
 
         output = self.input.parent / "cbm-medium-reader-fixture"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture")
+        package(self.original_input, output, image, "b" * 40, "fixture")
         reader = (output / "diagnostic-reader.yaml").read_text()
         self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
         self.assertIn("      image: " + image + "\n", reader)
@@ -187,12 +194,12 @@ class CohortTest(unittest.TestCase):
     def test_tool_search_candidate_freezes_all_jobs_and_preserves_input(self):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-tool-search-fixture"
+        self.input = self.original_input
         original_tar = (self.input / "task.tar").read_bytes()
         original_order = (self.input / "order.json").read_bytes()
         original_run = (self.input / "run-manifest.json").read_bytes()
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture",
-                tool_search_mode="eager-core-manifest")
+        package(self.input, output, image, "b" * 40, "fixture", native_answer=False)
         self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
         self.assertEqual((self.input / "order.json").read_bytes(), original_order)
         self.assertEqual((self.input / "run-manifest.json").read_bytes(), original_run)
@@ -213,13 +220,28 @@ class CohortTest(unittest.TestCase):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-tool-search-mixed"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture",
-                tool_search_mode="eager-core-manifest")
+        package(self.original_input, output, image, "b" * 40, "fixture")
         self.input = output
         self.change_job(lambda cfg: cfg["agents"][0]["kwargs"].update(tool_search_mode="off"))
         self.assertEqual(self.launch(), 2)
         self.assertEqual(self.invocations, [])
         self.assertEqual(self.progress()["reason"], "JOB_IDENTITY_INVALID")
+
+    def test_historical_manifest_requires_its_original_runner(self):
+        self.input = self.original_input
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "TOOL_SEARCH_MODE_INVALID")
+
+    def test_explicit_control_freezes_off_in_every_job(self):
+        run = json.loads((self.input / "run-manifest.json").read_bytes())
+        self.assertEqual(run["toolSearchMode"], "off")
+        order = json.loads((self.input / "order.json").read_bytes())
+        with tarfile.open(self.input / "task.tar") as archive:
+            for row in order:
+                raw = archive.extractfile(row["path"]).read()
+                self.assertEqual(sha(raw), row["sha256"])
+                self.assertEqual(json.loads(raw)["agents"][0]["kwargs"]["tool_search_mode"], "off")
 
     def test_tool_search_unrecognized_manifest_mode_rejected(self):
         path = self.input / "run-manifest.json"
@@ -233,14 +255,16 @@ class CohortTest(unittest.TestCase):
     def test_native_candidate_preserves_original_and_validates_final_answer(self):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-native-answer-fixture"
+        self.input = self.original_input
         original_tar = (self.input / "task.tar").read_bytes()
         original_manifest = (self.input / "task-manifest.json").read_bytes()
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture", native_answer=True)
+        package(self.input, output, image, "b" * 40, "fixture")
         self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
         self.assertEqual((self.input / "task-manifest.json").read_bytes(), original_manifest)
         run = json.loads((output / "run-manifest.json").read_bytes())
         self.assertEqual(run["answerSource"], NATIVE_ANSWER_SOURCE)
+        self.assertEqual(run["toolSearchMode"], "eager-core-manifest")
         self.assertEqual(run["parentTaskManifestSha256"], sha(original_manifest))
         original_harbor = self.fake_harbor
 
