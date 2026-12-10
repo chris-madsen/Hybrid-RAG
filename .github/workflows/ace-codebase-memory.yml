@@ -28,15 +28,15 @@ jobs:
           cache: npm
       - name: Install ACE dependencies
         run: npm ci
-      - name: Install pinned upstream Codebase Memory native executable
-        # Isolated read-only CI job; no repository credentials persist. Upstream
-        # installer verifies release artifact checksums before execution.
-        run: | # zizmor: ignore[adhoc-packages] version 0.13.0 pinned; native archive checksum verified upstream
-          npm install --global codebase-memory-mcp@0.13.0
-          native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
-          test -x "$native"
-          "$native" --version
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Build verified native CBM
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
           printf 'ACE_CBM_COMMAND=%s\n' "$native" >> "$GITHUB_ENV"
+          dirname "$native" >> "$GITHUB_PATH"
       - name: Typecheck and lint
         run: |
           npm run check
@@ -64,10 +64,14 @@ jobs:
           cache: npm
       - name: Install ACE pinned dependencies
         run: npm ci
-      - name: Install pinned upstream Codebase Memory for native retrieval evidence
-        run: | # zizmor: ignore[adhoc-packages] pinned v0.13.0 verifies native archive checksum
-          npm install --global codebase-memory-mcp@0.13.0
-          codebase-memory-mcp --version
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Build verified native CBM
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
+          dirname "$native" >> "$GITHUB_PATH"
       - name: Enforce retirement of separate vector runtime dependencies
         run: |
           set -eu
@@ -99,6 +103,14 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Stage verified native CBM
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
+          install -Dm0555 "$native" .ace-native-build/codebase-memory-mcp
       - name: Resolve the exact CI base digest and build native image
         # This is integration evidence, not a signed release image approval.
         run: |

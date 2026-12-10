@@ -110,6 +110,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run build
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Stage verified native CBM
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
+          install -Dm0555 "$native" .ace-native-build/codebase-memory-mcp
       - name: Read pinned ACE base image
         id: base
         run: |
@@ -156,6 +164,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run build
+      - name: Bootstrap pinned Nix
+        run: |
+          bash scripts/bootstrap-local-nix.sh
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: Stage verified native CBM
+        run: |
+          native="$(bash scripts/pinned-native-cbm-path.sh)"
+          install -Dm0555 "$native" .ace-native-build/codebase-memory-mcp
       - name: Read pinned ACE base image
         id: base
         run: |

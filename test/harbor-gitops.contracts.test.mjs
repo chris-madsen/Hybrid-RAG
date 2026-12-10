@@ -1144,3 +1144,20 @@ test('R30 preserves D1 bytes and uses the separately frozen medium protocol and 
   assert.match(read(next + '/diagnostic-reader.yaml'), /^  name: artifact-reader-r31$/mu);
   assert.ok(read(next + '/diagnostic-reader.yaml').includes(manifest.outputClaim));
 });
+
+test('all current native image builders bind the same immutable fork source and binary', () => {
+  const bootstrap = read('integrations/hermes/ace-workspace-routing/native_bootstrap.py');
+  const source = /^PINNED_SOURCE_COMMIT = "([a-f0-9]{40})"$/mu.exec(bootstrap)?.[1];
+  assert.ok(source);
+  assert.match(bootstrap, /^PINNED_LINUX_AMD64_SHA256 = "[a-f0-9]{64}"$/mu);
+  assert.ok(read('nix/codebase-memory.nix').includes('/tar.gz/' + source));
+  assert.ok(read('nix/local-environment.nix').includes('import ./codebase-memory.nix'));
+  for (const path of ['scripts/build-harbor-runner-image.sh', 'scripts/build-harbor-cbm-trpc-task-image.sh']) {
+    const builder = read(path);
+    assert.ok(builder.includes('PINNED_SOURCE_COMMIT'));
+    assert.ok(builder.includes('codebaseMemorySourceCommit:$codebaseMemorySourceCommit'));
+    assert.ok(builder.includes('PINNED_LINUX_AMD64_SHA256'));
+  }
+  assert.ok(read('Dockerfile.ace').includes('sha256sum --check --status'));
+  assert.ok(read('scripts/build-ace-oci.sh').includes('pinned-native-cbm-path.sh'));
+});

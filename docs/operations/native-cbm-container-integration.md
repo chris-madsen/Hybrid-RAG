@@ -15,6 +15,8 @@ With a clean source checkout, Node 22.23.4, Docker and an approved base digest:
 ```sh
 npm ci
 npm run build
+native="$(bash scripts/pinned-native-cbm-path.sh)"
+install -Dm0555 "$native" .ace-native-build/codebase-memory-mcp
 docker build --target native-cbm --build-arg "ACE_NODE_IMAGE=$ACE_NODE_IMAGE" -f Dockerfile.ace -t ace-native-local .
 docker run --rm --network none --entrypoint codebase-memory-mcp ace-native-local --version
 ```

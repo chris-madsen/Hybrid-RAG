@@ -1,6 +1,6 @@
 # Codebase Memory: native Hermes code discovery
 
-**Current integration:** Hermes uses the original upstream Codebase Memory v0.12.1 native tool server, skill and hooks for code discovery. The Hermes agent selects the operation and arguments; Codebase Memory owns indexing, parsing, graph/semantic/BM25 discovery, ranking, pagination and native results. ACE does not run code retrieval automatically for a model request and does not inject CBM results into a Responses body.
+**Current integration:** Hermes uses the native Codebase Memory v0.13.0 fork (commit e1ea64750abbcfe3bffb13ab744f140ae9017652) tool server, skill and hooks for code discovery. The Hermes agent selects the operation and arguments; Codebase Memory owns indexing, parsing, graph/semantic/BM25 discovery, ranking, pagination and native results. ACE does not run code retrieval automatically for a model request and does not inject CBM results into a Responses body.
 
 This is a narrow upstream code-discovery exception. It does not create an ACE model-tool server, a second model gateway or an ACE-owned retrieval planner. Bifröst remains the sole model-generation route and applies the unchanged-body admission and physical-send policy described by [ADR-021](../references/ADR-021-bifrost-single-gateway-ace-context-service.md).
 

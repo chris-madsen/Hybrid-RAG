@@ -47,6 +47,9 @@ native_store="$(nix build --no-link --print-out-paths "$root#ace-codebase-memory
 native_binary="$native_store/bin/codebase-memory-mcp"
 expected_native_sha256="$(awk -F '"' '/^PINNED_LINUX_AMD64_SHA256 =/ { print $2 }' \
   "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
+cbm_source_commit="$(awk -F '"' '/^PINNED_SOURCE_COMMIT =/ { print $2 }' "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
+[[ "$cbm_source_commit" =~ ^[a-f0-9]{40}$ ]]
+grep -Fq "https://codeload.github.com/chris-madsen/codebase-memory-mcp/tar.gz/$cbm_source_commit" "$root/nix/codebase-memory.nix"
 native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
 [[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
 [[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.13.0' ]]
@@ -89,7 +92,7 @@ install -m 0444 "$root/integrations/hermes/harbor_task_terminal/plugin.yaml" \
 cp -a "$root/integrations/hermes/harbor_task_terminal/upstream_dispatch" "$context/ace/integrations/hermes/harbor_task_terminal/"
 install -m 0555 "$native_binary" "$context/ace/runtime/native/codebase-memory-mcp"
 jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg hermesRevision "$hermes_revision" \
-  --arg codebaseMemoryVersion '0.13.0' --arg nativeBinarySha256 "$native_binary_sha256" \
+  --arg codebaseMemoryVersion '0.13.0' --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
@@ -99,7 +102,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
-    codebaseMemoryVersion:$codebaseMemoryVersion,nativeBinarySha256:$nativeBinarySha256,
+    codebaseMemoryVersion:$codebaseMemoryVersion,codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
     terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
@@ -118,7 +121,7 @@ buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$output/build-metadata.json")"
 printf '%s@%s\n' "${tag%:*}" "$digest" > "$output/image.txt"
 jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg pythonVersion "$python_version" --arg uv "$uv_image" --arg digest "$digest" \
-  --arg aceSourceCommit "$ace_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
+  --arg aceSourceCommit "$ace_commit" --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
@@ -129,7 +132,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.13.0",
-    nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
+    codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
     terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,

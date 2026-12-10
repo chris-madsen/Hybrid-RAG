@@ -25,3 +25,6 @@ __pycache__/
 *.cred
 *.kubeconfig
 /secrets/
+
+# Verified Nix-built native executable staged only for OCI builds.
+/.ace-native-build/

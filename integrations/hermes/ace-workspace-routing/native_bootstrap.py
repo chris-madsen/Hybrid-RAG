@@ -19,8 +19,9 @@ import subprocess
 import threading
 
 NATIVE_ID = "codebase-memory-mcp"
-# The upstream v0.13.0 portable Linux amd64 executable observed in hosted CI.
-PINNED_LINUX_AMD64_SHA256 = "5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e"
+# Exact fixed CBM fork, built with the locked Nix toolchain.
+PINNED_SOURCE_COMMIT = "e1ea64750abbcfe3bffb13ab744f140ae9017652"
+PINNED_LINUX_AMD64_SHA256 = "db262fac9456b7089399b458054783c5a2c351dcbbfeaba38e6e366fd37913a8"
 READ_TOOLS = frozenset({
     "search_graph", "search_code", "trace_path", "get_code_snippet",
     "get_architecture", "query_graph", "get_graph_schema", "get_file_outline",

@@ -136,8 +136,8 @@ pnpm run test:affected
 pnpm run verify:pr
 # Read-only provider/environment probe
 pnpm run probe:providers
-npm install --global codebase-memory-mcp@0.13.0
-codebase-memory-mcp --version
+native="$(bash scripts/pinned-native-cbm-path.sh)"
+"$native" --version
 ```
 
 Full deterministic verification includes runtime provenance generation, which is still npm-lock-based. Run `npm ci --ignore-scripts --no-audit --no-fund` followed by `npm run verify:full` in a separate disposable checkout for scheduled/manual release qualification; do not generate npm-based release provenance from the shared pnpm agent-development installation. See [pnpm worktree qualification](docs/operations/pnpm-worktrees.md).

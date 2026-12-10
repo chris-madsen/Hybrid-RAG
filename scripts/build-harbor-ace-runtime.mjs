@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const CBM_VERSION = '0.13.0';
@@ -120,15 +119,9 @@ run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--bin-links=false'], { cwd:
 const nativeDir = join(output, 'runtime/native');
 await mkdir(nativeDir, { recursive: true });
 const binary = join(nativeDir, 'codebase-memory-mcp');
-const installRoot = await mkdtemp(join(tmpdir(), 'ace-pinned-cbm-'));
-try {
-  // The pinned upstream installer verifies the native release checksum.
-  run('npm', ['install', '--prefix', installRoot, '--no-save', '--package-lock=false', 'codebase-memory-mcp@' + CBM_VERSION], { stdio: 'inherit' });
-  await cp(join(installRoot, 'node_modules/codebase-memory-mcp/bin/codebase-memory-mcp'), binary);
-  await chmod(binary, 0o755);
-} finally {
-  await rm(installRoot, { recursive: true, force: true });
-}
+const native = run('bash', [join(sourceRoot, 'scripts/pinned-native-cbm-path.sh')]).trim();
+await cp(native, binary);
+await chmod(binary, 0o755);
 const assertNativeVersion = (value) => {
   if (!/(?:^|\s)0\.13\.0(?:\s|$)/u.test(value)) throw new Error('BLOCKED: unexpected native CBM version');
 };
