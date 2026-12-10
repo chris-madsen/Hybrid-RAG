@@ -7,12 +7,12 @@ const runPlan = (...args) => spawnSync(process.execPath, ['scripts/deployment-pl
   encoding: 'utf8',
 });
 
-test('PR CI runs Flux rendering for all local and Harbor manifest inputs', () => {
+test('PR CI selects bounded contracts for local and Harbor manifests; Flux rendering is full-only', () => {
   const workflow = readFileSync('.github/workflows/ace-contracts.yml', 'utf8');
   const caseBranch = workflow.match(
     /^\s{14}(infra\/k8s\/ace-local\/\*\|infra\/k8s\/harbor-sandbox\/\*\|infra\/k8s\/app-template\.oci-ref\|test\/flux-manifests\.sh\|test\/flux-obsolete-source-cleanup\.sh\))\n\s+#[^\n]*\n\s+#[^\n]*\n\s+node=true; local_environment=true ;;/mu,
   );
-  assert.ok(caseBranch, 'Flux-rendered manifests must opt into the actual local_environment CI lane');
+  assert.ok(caseBranch, 'Flux-rendered manifests must opt into bounded deployment contracts');
   for (const fragment of [
     'infra/k8s/ace-local/*',
     'infra/k8s/harbor-sandbox/*',
@@ -20,8 +20,8 @@ test('PR CI runs Flux rendering for all local and Harbor manifest inputs', () =>
     'test/flux-manifests.sh',
     'test/flux-obsolete-source-cleanup.sh',
   ]) assert.ok(caseBranch[1].includes(fragment), fragment);
-  assert.ok(workflow.includes("if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule'"),
-    'the selected lane must execute Flux chart and Kubernetes manifest rendering');
+  assert.ok(workflow.includes("- name: Render Flux target manifests without applying them to a cluster\n        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"));
+  assert.ok(workflow.includes('ACE_TEST_HELM_RENDER: "0"'), 'PR verification must not fetch/render Helm charts');
   assert.ok(workflow.includes('nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh'));
   // Validate Bash's actual case-glob semantics, including nested Helm files.
   // A text-only assertion of the source patterns would not prove they match.
@@ -38,7 +38,7 @@ test('PR CI runs Flux rendering for all local and Harbor manifest inputs', () =>
   }
   const unrelated = spawnSync('bash', ['-c',
     'case "$1" in ' + caseBranch[1] + ' exit 0 ;; *) exit 1 ;; esac', '--', 'docs/readme.md']);
-  assert.equal(unrelated.status, 1, 'documentation must not trigger Nix/Flux rendering');
+  assert.equal(unrelated.status, 1, 'documentation must not trigger deployment contracts');
 });
 
 test('documentation-only changes select no application images', () => {

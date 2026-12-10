@@ -171,7 +171,7 @@ test('full Harbor acceptance is nightly/manual only, with both real k3s modes', 
   ]) assert.ok(contracts.includes(testPath), 'required Python test missing: ' + testPath);
   assert.ok(contracts.includes('.github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml'));
   assert.match(contracts, /- name: Install pinned native Codebase Memory code-intelligence provider\n        if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
-  assert.match(contracts, /- name: Bootstrap pinned Nix for scoped rendering or full verification\n        if: needs.scope.outputs.local_environment == 'true' \|\| github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
+  assert.match(contracts, /- name: Bootstrap pinned Nix for full verification\n        if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
   assert.match(contracts, /- name: Render Flux target manifests without applying them to a cluster/u);
   assert.match(contracts, /- name: Full nightly deterministic TypeScript, architecture, build and property suite\n        if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
 

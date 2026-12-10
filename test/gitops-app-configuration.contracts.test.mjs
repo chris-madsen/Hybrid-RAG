@@ -126,19 +126,17 @@ test('CI recipe edits select bounded contracts without unrelated Go or dependenc
 test('exhaustive verification is explicitly limited to scheduled and manual events', () => {
   const verification = readFileSync('.github/workflows/ace-contracts.yml', 'utf8');
   assert.match(verification, /run-name: .*Minimal PR CI.*Nightly Full CI/u);
+  assert.match(verification, /bifrost-plugin-build:\n    name: Build pinned Bifröst ACE plugin\n    needs: scope\n    if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
   for (const name of [
     'Full nightly deterministic TypeScript, architecture, build and property suite',
     'Real TypeScript LSP in full verification',
+    'Bootstrap pinned Nix for full verification',
     'Render Flux target manifests without applying them to a cluster',
     'Verify source-clean compiled runtime provenance',
   ]) {
     const start = verification.indexOf('- name: ' + name);
     assert.ok(start >= 0, name);
     const line = verification.slice(start).split('\n')[1].trim();
-    if (name === 'Render Flux target manifests without applying them to a cluster') {
-      assert.equal(line, "if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
-    } else {
-      assert.equal(line, "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
-    }
+    assert.equal(line, "if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", name);
   }
 });
