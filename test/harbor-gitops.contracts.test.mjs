@@ -1084,7 +1084,7 @@ test('R30 preserves D1 bytes and uses the separately frozen medium protocol and 
   const next = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261210-r30-live-d1';
   const previous = JSON.parse(read(prior + '/run-manifest.json'));
   const manifest = JSON.parse(read(next + '/run-manifest.json'));
-  assert.ok(read('infra/k8s/harbor-sandbox/runs/kustomization.yaml').includes(manifest.runId));
+  assert.ok(!read('infra/k8s/harbor-sandbox/runs/kustomization.yaml').includes(manifest.runId));
   assert.equal(manifest.runnerSourceCommit, 'ad56db6b5ef182ff98af9d2032a5dfcbb9a779bb');
   assert.equal(manifest.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:cecf5c7fdcb4014c294b32ac4c2fabbee97b5e497073faace15baa292c2d6441');
   assert.equal(manifest.runnerPublication, 'https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48445495813');
