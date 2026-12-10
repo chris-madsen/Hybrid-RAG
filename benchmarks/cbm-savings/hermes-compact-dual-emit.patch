@@ -1,0 +1,118 @@
+diff --git a/tests/tools/test_mcp_structured_content.py b/tests/tools/test_mcp_structured_content.py
+index cd5bd4e..f5469fd 100644
+--- a/tests/tools/test_mcp_structured_content.py
++++ b/tests/tools/test_mcp_structured_content.py
+@@ -257,6 +257,35 @@ class TestContentStructuredArbitration:
+         )
+         assert json.loads(handler({})) == {"result": "done"}
+ 
++    def test_agent_compacts_only_pageable_equivalent_single_json(self, monkeypatch):
++        from tools import tool_output_limits
++        from tools.tool_result_storage import _pageable_text
++        monkeypatch.setattr(tool_output_limits, "get_max_line_length", lambda: 2000)
++        payload = {"rows": [{"name": "item", "path": "src/file.ts", "line": i} for i in range(50)]}
++        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
++        fixture = _FakeCallToolResult([_FakeContentBlock(text)], structuredContent=payload,
++                                      meta={"com.example/kept": True, "mcp.internal/hidden": True})
++        before = _mcp_handlers._render_call_tool_result(fixture, "test-server")
++        after = _mcp_handlers._render_call_tool_result(fixture, "test-server", compact_dual_emit=True)
++        assert json.loads(before)["result"] == text
++        assert json.loads(after) == {"result": payload, "_meta": {"com.example/kept": True}}
++        assert len(after.encode()) < len(before.encode())
++        assert "\n" in after and _pageable_text(after) == after
++        assert max(map(len, after.splitlines())) <= 2000
++
++    def test_agent_keeps_other_result_shapes_and_long_lines(self, monkeypatch):
++        from tools import tool_output_limits
++        monkeypatch.setattr(tool_output_limits, "get_max_line_length", lambda: 2000)
++        payload = {"long": "x" * 2500}
++        text = json.dumps(payload, separators=(",", ":"))
++        fixture = _FakeCallToolResult([_FakeContentBlock(text)], structuredContent=payload)
++        assert _mcp_handlers._render_call_tool_result(fixture, "test-server", compact_dual_emit=True) == (
++            _mcp_handlers._render_call_tool_result(fixture, "test-server"))
++        fixture = _FakeCallToolResult([_FakeContentBlock(text), _FakeContentBlock("status")],
++                                      structuredContent=payload)
++        assert _mcp_handlers._render_call_tool_result(fixture, "test-server", compact_dual_emit=True) == (
++            _mcp_handlers._render_call_tool_result(fixture, "test-server"))
++
+     def test_summary_plus_data_keeps_structured(self, _patch_mcp_server):
+         """#115430 reproducer shape: a status summary in content with the real data
+         (the jid needed by follow-up calls) only in structuredContent. A text-only
+diff --git a/tools/mcp_tool_handlers.py b/tools/mcp_tool_handlers.py
+index b93fb3b..63118cb 100644
+--- a/tools/mcp_tool_handlers.py
++++ b/tools/mcp_tool_handlers.py
+@@ -575,7 +575,41 @@ def _content_dual_emits_structured(result, structured) -> bool:
+     return False
+ 
+ 
+-def _render_call_tool_result(result, server_name: str, image_paths: Optional[list[str]] = None) -> str:
++def _compact_dual_result(result, text, structured, meta) -> Optional[str]:
++    """One canonical JSON text block and its equivalent object, for agent delivery only."""
++    blocks = result.content or []
++    if (len(blocks) != 1 or getattr(blocks[0], "type", None) != "text"
++            or getattr(blocks[0], "text", None) != text or not isinstance(structured, dict)):
++        return None
++    try:
++        parsed = json.loads(text)
++        if not isinstance(parsed, dict):
++            return None
++        # Exact round trip rejects duplicate keys, modified/truncated text, and escape changes.
++        opts = {"ensure_ascii": False, "separators": (",", ":"), "allow_nan": False}
++        if (json.dumps(parsed, **opts) != text
++                or json.dumps(parsed, sort_keys=True, **opts) != json.dumps(structured, sort_keys=True, **opts)):
++            return None
++        payload = {"result": parsed}
++        if meta is not None:
++            payload["_meta"] = meta
++        # A multiline object envelope remains verbatim and pageable in native spillover.
++        candidate = json.dumps(payload, indent=0, **opts)
++        from tools.tool_output_limits import get_max_line_length
++        max_line_length = get_max_line_length()
++        if any(len(line) > max_line_length for line in candidate.splitlines()):
++            return None
++        original = json.dumps({**payload, "result": text}, ensure_ascii=False)
++        # Leave short results untouched, including the untrusted-result wrapper threshold.
++        if len(candidate) >= 256 and len(candidate.encode("utf-8")) < len(original.encode("utf-8")):
++            return candidate
++    except (TypeError, ValueError, RecursionError, UnicodeError):
++        pass
++    return None
++
++
++def _render_call_tool_result(result, server_name: str, image_paths: Optional[list[str]] = None,
++                             *, compact_dual_emit: bool = False) -> str:
+     """Pure: ``CallToolResult`` -> handler JSON (``image_paths``, when given, receives the files this
+     call's image blocks were cached to). ``content`` and ``structuredContent`` are both
+     forwarded, except that a ``structuredContent`` whose JSON also sits verbatim in a text block
+@@ -586,7 +620,9 @@ def _render_call_tool_result(result, server_name: str, image_paths: Optional[lis
+     data lived only in ``structuredContent``, while the residual duplicate for a faithful
+     reorganisation costs only tokens, so data-preservation wins. No richness or size heuristic is
+     used. ``structuredContent`` fills ``result`` when the blocks rendered effectively empty
+-    (structuredContent-only servers); ``_meta`` minus reserved keys is always surfaced."""
++    (structuredContent-only servers); ``_meta`` minus reserved keys is always surfaced.
++    Registered agent tools may compact one canonical dual-emitted JSON object into a smaller
++    multiline envelope that native spillover preserves verbatim."""
+     if mcp_field(result, "is_error", "isError", False):
+         return tool_error(_sanitize_error(_truncate_mcp_text_result(_error_result_text(result) or "MCP tool returned an error")))
+     text_result, usable_parts, cached_images = _render_content_blocks(result, server_name)
+@@ -594,6 +630,10 @@ def _render_call_tool_result(result, server_name: str, image_paths: Optional[lis
+         image_paths.extend(cached_images)
+     structured = _capped_structured_content(result)
+     meta = _strip_reserved_meta_keys(mcp_field(result, "meta", "meta"))
++    if compact_dual_emit:
++        compact = _compact_dual_result(result, text_result, structured, meta)
++        if compact is not None:
++            return compact
+     # A str here is the over-cap truncation stand-in (wire structuredContent is always an object): next to
+     # usable text it would be a second multi-MB copy — the flood #56059 caps — so it only fills an empty result.
+     if structured is not None and usable_parts > 0 and (isinstance(structured, str) or _content_dual_emits_structured(result, structured)):
+@@ -659,7 +699,7 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float, *,
+             if getattr(server, "_mark_session_proven", None) is not None:  # round-trip done: transport healthy
+                 server._mark_session_proven()
+             image_paths.clear()
+-            return _render_call_tool_result(result, server_name, image_paths)
++            return _render_call_tool_result(result, server_name, image_paths, compact_dual_emit=native_images)
+ 
+         def _on_failure(exc):
+             _core._bump_server_error(server_name)
