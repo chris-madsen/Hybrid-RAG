@@ -82,7 +82,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
     tool_search_mode: Literal["off", "eager-core-manifest"] = Field(
-        default="eager-core-manifest", description="Native Hermes progressive disclosure; off only for an explicit control.",
+        default="off", description="Expose native CBM tools directly; progressive disclosure is an explicit experiment.",
     )
     ace_context_enabled: bool = Field(
         default=False,
@@ -1054,7 +1054,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         workspace_root: str = "/workspace", *,
         context_length: int | None = None,
         compression_threshold_tokens: int | None = None,
-        tool_search_mode: str = "eager-core-manifest",
+        tool_search_mode: str = "off",
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -1092,7 +1092,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             agent = {}
         agent["reasoning_effort"] = reasoning_effort
         config["agent"] = agent
-        # Native disclosure is the default; explicit controls keep every tool eager.
+        # Keep CBM tools directly available by default; discovery is an opt-in comparison.
         tools = config.setdefault("tools", {})
         if not isinstance(tools, dict):
             raise ValueError("Hermes tools configuration must be a mapping")

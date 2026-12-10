@@ -174,6 +174,13 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(sha(driver),
                          json.loads((output / "run-manifest.json").read_bytes())["driverSha256"])
         reader = (output / "diagnostic-reader.yaml").read_text()
+        self.assertEqual(json.loads((output / "run-manifest.json").read_bytes())["toolSearchMode"], "off")
+        with tarfile.open(output / "task.tar") as archive:
+            for row in json.loads((output / "order.json").read_bytes()):
+                self.assertEqual(
+                    json.loads(archive.extractfile(row["path"]).read())["agents"][0]["kwargs"]["tool_search_mode"],
+                    "off",
+                )
         self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
         self.assertIn("      image: " + image + "\n", reader)
         self.assertIn("claimName: " + json.loads((output / "run-manifest.json").read_text())["outputClaim"], reader)
@@ -249,7 +256,8 @@ class CohortTest(unittest.TestCase):
         original_order = (self.input / "order.json").read_bytes()
         original_run = (self.input / "run-manifest.json").read_bytes()
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture", native_answer=False, **self.publication)
+        package(self.input, output, image, "b" * 40, "fixture",
+                native_answer=False, tool_search_mode="eager-core-manifest", **self.publication)
         self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
         self.assertEqual((self.input / "order.json").read_bytes(), original_order)
         self.assertEqual((self.input / "run-manifest.json").read_bytes(), original_run)
@@ -272,7 +280,7 @@ class CohortTest(unittest.TestCase):
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
         package(self.original_input, output, image, "b" * 40, "fixture", **self.publication)
         self.input = output
-        self.change_job(lambda cfg: cfg["agents"][0]["kwargs"].update(tool_search_mode="off"))
+        self.change_job(lambda cfg: cfg["agents"][0]["kwargs"].update(tool_search_mode="eager-core-manifest"))
         self.assertEqual(self.launch(), 2)
         self.assertEqual(self.invocations, [])
         self.assertEqual(self.progress()["reason"], "JOB_IDENTITY_INVALID")
@@ -359,7 +367,7 @@ class CohortTest(unittest.TestCase):
         self.assertEqual((self.input / "task-manifest.json").read_bytes(), original_manifest)
         run = json.loads((output / "run-manifest.json").read_bytes())
         self.assertEqual(run["answerSource"], NATIVE_ANSWER_SOURCE)
-        self.assertEqual(run["toolSearchMode"], "eager-core-manifest")
+        self.assertEqual(run["toolSearchMode"], "off")
         self.assertEqual(run["parentTaskManifestSha256"], sha(original_manifest))
         original_harbor = self.fake_harbor
 
