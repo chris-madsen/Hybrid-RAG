@@ -125,6 +125,47 @@ async def test_parallel_task_commands_use_distinct_harbor_clients():
     assert len(seen) == 2 and len(environment.closed) == 3
 
 
+async def test_task_client_released_on_cancellation():
+    from unittest.mock import patch
+    runner = object.__new__(HermesCodexOAuth)
+    uid = "01234567-89ab-cdef-0123-456789abcdef"
+    started = asyncio.Event()
+
+    class TaskEnvironment(_FixtureTaskEnvironment):
+        async def exec(self, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+    environment = TaskEnvironment(uid)
+    original = environment._api
+    identity = {"api": original, "namespace": "fixture", "pod": "fixture", "uid": uid}
+    with patch("scripts.harbor_kubernetes_exec_proxy._validate_pod"):
+        task = asyncio.create_task(runner._execute_task_command(
+            environment, identity, "cancel", "/workspace/trpc", 30, None))
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("command cancellation was swallowed")
+    assert len(environment.clients) == 2
+    assert environment.closed == [environment.clients[1]]
+    assert environment._api is original
+
+    environment._compose_mode = True
+    try:
+        await runner._execute_task_command(
+            environment, identity, "never", "/workspace/trpc", 30, None)
+    except RuntimeError as error:
+        assert "single-container" in str(error)
+    else:
+        raise AssertionError("compose task was accepted")
+    assert len(environment.clients) == 2
+    assert environment._api is original
+
+
 async def test_large_stdin_uses_native_harbor_upload():
     from unittest.mock import patch
     runner = object.__new__(HermesCodexOAuth)
@@ -158,6 +199,7 @@ async def test_large_stdin_uses_native_harbor_upload():
 
 async def main():
     await test_parallel_task_commands_use_distinct_harbor_clients()
+    await test_task_client_released_on_cancellation()
     await test_large_stdin_uses_native_harbor_upload()
     endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
     remote_root = "/workspace/trpc"
