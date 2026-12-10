@@ -1,0 +1,1 @@
+Unmodified Dispatch source from NousResearch/hermes-labs-plugins, commit 99a50507c44916e5e963d72901dfeca0c510a92f, dispatch/. MIT license; Hermes >=0.22.4. The parent plugin adds only the trusted Harbor task binding and dispatch program.

@@ -284,7 +284,7 @@ for malformed_key in ("", "ab", "AB" * 32, "zz" * 32):
 assert cbm_config({"enabled": False}) is None
 valid_cbm = {
     "enabled": True,
-    "version": "0.12.1",
+    "version": "0.13.0",
     "binary_sha256": "f" * 64,
     "project_name": "workspace-trpc",
     "workspace_root": "/workspace/trpc",
@@ -296,7 +296,7 @@ for invalid_cbm in (
     {**valid_cbm, "representative_symbol": ""},
     {**valid_cbm, "workspace_root": "../workspace"},
     {**valid_cbm, "unexpected": True},
-    {"enabled": False, "version": "0.12.1"},
+    {"enabled": False, "version": "0.13.0"},
 ):
     try:
         cbm_config(invalid_cbm)
@@ -310,7 +310,7 @@ activation_spec = importlib.util.spec_from_file_location(
 activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
 native_bootstrap = activation_module._load_native_bootstrap()
-assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
+assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e"
 remote_root_fixture = "/__ace_remote_task__/trpc"
 assert not Path(remote_root_fixture).exists()
 assert native_bootstrap.canonical_workspace_root(remote_root_fixture, remote_workspace=True) == Path(remote_root_fixture)
@@ -408,7 +408,7 @@ with tempfile.TemporaryDirectory() as activation_fixture:
     project = "remote-trpc"
     args = types.SimpleNamespace(
         binary=str(binary), expected_binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-        expected_version="0.12.1", project_name=project, source_commit=commit,
+        expected_version="0.13.0", project_name=project, source_commit=commit,
         representative_symbol="initTRPC", workspace_root=remote_root, profile=str(profile),
         cache=str(cache), runtime=str(runtime), receipt=str(fixture / "receipt.json"), resume=False,
     )
@@ -497,7 +497,7 @@ with tempfile.TemporaryDirectory() as harbor_logs:
         "--profile", "/fixture/profile", "--cache", "/fixture/cache",
         "--runtime", "/fixture/runtime", "--workspace-root", "/workspace/trpc",
         "--project-name", "remote-trpc", "--source-commit", "a" * 40,
-        "--representative-symbol", "initTRPC", "--expected-version", "0.12.1",
+        "--representative-symbol", "initTRPC", "--expected-version", "0.13.0",
         "--expected-binary-sha256", "f" * 64, "--failure-diagnostic", str(harbor_diagnostic),
     ]
     with patch.object(activation_module, "_activate", side_effect=command_failure), patch.object(sys, "argv", argv):
@@ -683,7 +683,7 @@ with tempfile.TemporaryDirectory() as temporary:
     receipt_bytes = json.dumps(initial_receipt).encode()
     receipt_path.write_bytes(receipt_bytes)
     args = types.SimpleNamespace(binary=str(binary), expected_binary_sha256=hashlib.sha256(b"fixture").hexdigest(),
-        expected_version="0.12.1", project_name="fixture-repo", source_commit=initial_sha,
+        expected_version="0.13.0", project_name="fixture-repo", source_commit=initial_sha,
         representative_symbol="original_symbol", workspace_root=str(checkout), profile=str(profile),
         cache=str(cache), runtime=str(runtime), receipt=str(receipt_path), resume=True)
     refresh_calls = []
@@ -902,9 +902,9 @@ else:
 
 # Runtime identity is checked from the trusted Hermes interpreter.
 async def exercise_pinned_install():
-    runner = module.HermesCodexOAuth(version="v0.22.3")
+    runner = module.HermesCodexOAuth(version="v0.22.4")
     runner.verify_runner_image = lambda: None
-    expected = "5b147ab036d6d19131bff8d20701b5001eab844a"
+    expected = "4d04303818b61bf3aa09278af48356315515965b"
     info = {"base_version": "unknown", "distance": None, "commit": expected, "dirty": False}
     def fake_run(*args, **kwargs):
         return types.SimpleNamespace(stdout=json.dumps(info), returncode=0)
@@ -1665,7 +1665,7 @@ test('feedback collector signature-checks final-wire bytes but leaves missing He
       sourceCommit: sourceRevision,
       taskManifestSha256: sha256(taskBytes),
       agent: 'hermes',
-      agentVersion: 'v0.22.3',
+      agentVersion: 'v0.22.4',
       model: 'openai-codex/test-model',
       reasoningEffort: 'high',
       bifrostEndpointSha256: 'e'.repeat(64),

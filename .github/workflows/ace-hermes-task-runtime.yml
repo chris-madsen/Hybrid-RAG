@@ -77,8 +77,8 @@ jobs:
           node-version: '22.23.4'
       - name: Install pinned native CBM for disposable Hermes qualification
         id: native-binary
-        run: | # zizmor: ignore[adhoc-packages] pinned v0.12.1 verifies native archive checksum
-          npm install --global codebase-memory-mcp@0.12.1
+        run: | # zizmor: ignore[adhoc-packages] pinned v0.13.0 verifies native archive checksum
+          npm install --global codebase-memory-mcp@0.13.0
           native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
           test -x "$native"
           "$native" --version

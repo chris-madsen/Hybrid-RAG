@@ -23,7 +23,7 @@ import time
 from unittest.mock import patch
 
 HERMES_REVISION = "5b147ab036d6d19131bff8d20701b5001eab844a"
-NATIVE_VERSION = "0.12.1"
+NATIVE_VERSION = "0.13.0"
 NATIVE_ID = "codebase-memory-mcp"
 
 
@@ -1758,7 +1758,7 @@ def main():
         })
         assert run(["git", "-C", upstream, "rev-parse", "HEAD"]).stdout.strip() == HERMES_REVISION
         version = run([binary, "--version"]).stdout.strip()
-        assert re.search(r"(?<![0-9.])0\.12\.1(?![0-9.])", version), version
+        assert re.search(r"(?<![0-9.])0\.13\.0(?![0-9.])", version), version
         # The original installer owns the configuration, hook and skill.
         # Never force binary activation, reset indexes or invoke daemon stop.
         config_path = profile / "config.yaml"

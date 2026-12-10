@@ -14,7 +14,7 @@ const approvedNativeCLI = new RegExp(`(?<![\\w-])codebase-memory-${removed}(?![\
 // The portable archive exception is the exact reviewed release URL, not
 // a basename wildcard usable for another origin, version or suffix.
 const approvedNativeRelease = new RegExp(
-  String.raw`(?<![\w./-])https://github\.com/DeusData/codebase-memory-${removed}/releases/download/v0\.12\.1/codebase-memory-${removed}-linux-amd64-portable\.tar\.gz(?=$|[\s"'\x60,;)])`,
+  String.raw`(?<![\w./-])https://github\.com/DeusData/codebase-memory-${removed}/releases/download/v0\.(?:12\.1|13\.0)/codebase-memory-${removed}-linux-amd64-portable\.tar\.gz(?=$|[\s"'\x60,;)])`,
   'g',
 );
 // Only maintained lockfiles and canonical, correctly sized SRI fields

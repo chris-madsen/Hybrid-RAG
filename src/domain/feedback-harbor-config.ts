@@ -5,9 +5,9 @@ import { err, ok, type Result } from './result.js';
 export type FeedbackReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export const feedbackHermesAgentImportPath = 'scripts.harbor_hermes_codex_oauth:HermesCodexOAuth' as const;
-export const feedbackHermesVersion = 'v0.22.3' as const;
+export const feedbackHermesVersion = 'v0.22.4' as const;
 export const feedbackHermesProviderPrefix = 'openai-codex/' as const;
-export const feedbackNativeCbmVersion = '0.12.1' as const;
+export const feedbackNativeCbmVersion = '0.13.0' as const;
 
 export interface FeedbackNativeCbmIdentity {
   readonly enabled: boolean;

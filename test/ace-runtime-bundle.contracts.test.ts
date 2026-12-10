@@ -18,7 +18,7 @@ const validManifest = {
   sourceCommit: 'a'.repeat(40),
   bundleSha256: 'b'.repeat(64),
   taskImages: [{ reference: 'example/task:1', digest: `sha256:${'c'.repeat(64)}` }],
-  codebaseMemoryVersion: '0.12.1',
+  codebaseMemoryVersion: '0.13.0',
   nativeBinarySha256: createHash('sha256').update('original').digest('hex'),
 };
 
@@ -100,7 +100,7 @@ test('verifies bundle bytes rather than accepting an unverified manifest digest'
 
 test('Docker runtime uses pinned native CBM without an embedding environment', async () => {
   const dockerfile = await readFile('Dockerfile.ace', 'utf8');
-  assert.match(dockerfile, /codebase-memory-mcp@0\.12\.1/u);
+  assert.match(dockerfile, /codebase-memory-mcp@0\.13\.0/u);
   assert.doesNotMatch(dockerfile, /fastembed|onnxruntime|historical-vector|python3 -m venv/u);
 
   // Host Git owns source identity; Docker verifies exactly those source bytes
@@ -176,7 +176,7 @@ test('Harbor runtime builder bootstraps missing source dependencies before TypeS
 
 test('Harbor runtime builder installs pinned native binary and rejects retired runtime', async () => {
   const builder = await readFile('scripts/build-harbor-ace-runtime.mjs', 'utf8');
-  assert.match(builder, /const CBM_VERSION = '0\.12\.1'/u);
+  assert.match(builder, /const CBM_VERSION = '0\.13\.0'/u);
   assert.match(builder, /codebase-memory-mcp@/u);
   assert.match(builder, /--bin-links=false/u);
   assert.match(builder, /--network', 'none'/u);

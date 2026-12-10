@@ -51,10 +51,11 @@ RUN set -eux; test -x /bin/bash && test -r /src/hermes/hermes_cli/main.py && \
     test -r /opt/ace/scripts/activate_harbor_native_cbm.py && \
     test -r /opt/ace/integrations/hermes/harbor_task_terminal/transport.py && \
     test -r /opt/ace/integrations/hermes/harbor_task_terminal/plugin.yaml && \
+    test -r /opt/ace/integrations/hermes/harbor_task_terminal/upstream_dispatch/dispatch_env.py && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/__init__.py && \
     test -r /opt/ace/integrations/hermes/ace-workspace-routing/plugin.yaml && \
-    /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
+    /opt/ace/runtime/native/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.13.0' && \
     /opt/hermes/bin/hermes --version >/dev/null && \
     /opt/harbor/bin/python -c 'from scripts.harbor_hermes_codex_oauth import HermesCodexOAuth; HermesCodexOAuth.verify_runner_image(); from scripts.harbor_oauth_lease import KubernetesLeaseLock; from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession; assert OpenBaoOAuthStoreSession.__name__ == "OpenBaoOAuthStoreSession"; assert HermesCodexOAuth.__name__ == "HermesCodexOAuth"; assert HermesCodexOAuth.capabilities.reasoning_effort is True; assert KubernetesLeaseLock.__name__ == "KubernetesLeaseLock"' && \
     /opt/hermes/bin/python -c 'from integrations.hermes.harbor_task_terminal import register; class_context = type("Context", (), {"register_terminal_environment_provider": lambda self, provider: setattr(self, "provider", provider), "register_hook": lambda self, name, callback: setattr(self, name, callback)})(); register(class_context); assert class_context.provider.name == "ace_harbor_task"; assert callable(class_context.pre_llm_call)' && \

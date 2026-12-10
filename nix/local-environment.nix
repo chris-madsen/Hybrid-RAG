@@ -49,10 +49,10 @@ let
 
   codebaseMemoryCli = pkgs.stdenvNoCC.mkDerivation {
     pname = "codebase-memory-mcp";
-    version = "0.12.1";
+    version = "0.13.0";
     src = pkgs.fetchurl {
-      url = "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz";
-      hash = "sha256-jD0DQQZDAeeOzITPc0jU4sZWKg9XRIJD6lYKqjTeNsE=";
+      url = "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.13.0/codebase-memory-mcp-linux-amd64-portable.tar.gz";
+      hash = "sha256-HV+qFaGduSN/xcy6WCD5yMCXueUAHijpnfevmGFMdoE=";
     };
     nativeBuildInputs = [ pkgs.gnutar ];
     dontUnpack = true;
@@ -67,7 +67,7 @@ let
     '';
     doInstallCheck = true;
     installCheckPhase = ''
-      "$out/bin/codebase-memory-mcp" --version | grep -F "0.12.1"
+      "$out/bin/codebase-memory-mcp" --version | grep -F "0.13.0"
     '';
   };
 

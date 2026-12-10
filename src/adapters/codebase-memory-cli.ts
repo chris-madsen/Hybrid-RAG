@@ -12,7 +12,7 @@ import type { ProviderTraceSink } from '../application/ports.js';
  * argument document on stdin and returns payload JSON; it does not open an
  * long-lived stdio session or expose commands as tools to Hermes, Bifröst, or a model.
  *
- * Upstream: DeusData/codebase-memory-mcp v0.12.1, documented `cli` mode.
+ * Upstream: DeusData/codebase-memory-mcp v0.13.0, documented `cli` mode.
  */
 export interface CodebaseMemoryCliOptions {
   readonly rootPath: string;
@@ -35,7 +35,7 @@ export interface CodebaseMemoryCli {
   readonly close: () => Promise<void>;
 }
 
-const expectedVersion = '0.12.1';
+const expectedVersion = '0.13.0';
 const allowedCommands = new Set([
   'index_repository', 'get_file_outline', 'search_graph',
   'trace_path', 'query_graph', 'detect_changes',
@@ -227,9 +227,9 @@ export const makeCodebaseMemoryCli = (options: CodebaseMemoryCliOptions): Codeba
     if (versionCheck !== undefined) return versionCheck;
     const attempt = (async (): Promise<Result<void, DomainError>> => {
       const result = await run(['--version'], undefined, versionTimeoutMs);
-      const versionMatches = /(?:^|\s)0\.12\.1(?:\s|$)/u.test(result.stdout.trim());
+      const versionMatches = /(?:^|\s)0\.13\.0(?:\s|$)/u.test(result.stdout.trim());
       if (result.exitCode !== 0 || !versionMatches || result.timedOut || result.spawnFailed || result.outputExceeded) {
-        return err(domainError('UNSUPPORTED_PROVIDER', 'codebase_memory.version', 'native CLI version is unavailable or not pinned to 0.12.1'));
+        return err(domainError('UNSUPPORTED_PROVIDER', 'codebase_memory.version', 'native CLI version is unavailable or not pinned to 0.13.0'));
       }
       return ok(undefined);
     })();

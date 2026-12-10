@@ -20,7 +20,7 @@ const codeInput = (deployment: 'host' | 'k3s' = 'host'): RuntimeConfigEvidenceIn
   codeRetrieval: {
     enabled: true,
     localFallbackAllowed: false,
-    codeProviderIdentity: 'codebase-memory/v0.12.1',
+    codeProviderIdentity: 'codebase-memory/v0.13.0',
     semanticProvider: 'not_configured',
   },
   documentation: { enabled: false, cloudDocsOptIn: false },

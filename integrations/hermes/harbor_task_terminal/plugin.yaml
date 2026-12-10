@@ -1,4 +1,5 @@
 name: ace_harbor_task
 version: 0.1.0
-description: Hermes terminal commands delegated to the Harbor task pod
+description: Upstream Dispatch bound to the existing Harbor task pod
+requires_hermes: ">=0.22.4"
 kind: backend

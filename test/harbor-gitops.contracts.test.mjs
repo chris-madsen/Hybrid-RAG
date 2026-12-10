@@ -662,7 +662,7 @@ test('main-only Runner publication builds and attests the pinned CBM task image'
   assert.ok(taskDockerfile.includes('test "$(stat -c') && taskDockerfile.includes('/workspace/trpc)" = "0:0"'));
   assert.ok(taskDockerfile.includes('/usr/local/bin/codebase-memory-mcp'));
   assert.ok(!taskDockerfile.includes('/tmp/hermes/native/codebase-memory-mcp'));
-  assert.ok(taskDockerfile.includes('codebase-memory-mcp 0.12.1'));
+  assert.ok(taskDockerfile.includes('codebase-memory-mcp 0.13.0'));
   const taskProxy = read('scripts/harbor_kubernetes_exec_proxy.py');
   assert.ok(taskProxy.includes('_REMOTE_BINARY = "/usr/local/bin/codebase-memory-mcp"'));
   assert.ok(!taskDockerfile.includes('chown -R 10001:10001 /home/agent /workspace/trpc'),

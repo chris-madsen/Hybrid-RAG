@@ -13,8 +13,8 @@ export type BundleId = string & { readonly __brand: 'ContextBundleId' };
 export const nativeCodeRetrieval = {
   strategy: 'native_cbm',
   providerIdentities: {
-    code_graph: 'codebase-memory/v0.12.1',
-    structural: 'codebase-memory/v0.12.1:outline:v1',
+    code_graph: 'codebase-memory/v0.13.0',
+    structural: 'codebase-memory/v0.13.0:outline:v1',
   },
 } as const;
 

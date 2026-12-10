@@ -19,8 +19,8 @@ import subprocess
 import threading
 
 NATIVE_ID = "codebase-memory-mcp"
-# The upstream v0.12.1 portable Linux amd64 executable observed in hosted CI.
-PINNED_LINUX_AMD64_SHA256 = "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705"
+# The upstream v0.13.0 portable Linux amd64 executable observed in hosted CI.
+PINNED_LINUX_AMD64_SHA256 = "5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e"
 READ_TOOLS = frozenset({
     "search_graph", "search_code", "trace_path", "get_code_snippet",
     "get_architecture", "query_graph", "get_graph_schema", "get_file_outline",
@@ -98,7 +98,7 @@ def verify_binary(binary):
     if hashlib.sha256(binary.read_bytes()).hexdigest() != PINNED_LINUX_AMD64_SHA256:
         raise RuntimeError("Native CBM executable digest mismatch")
     version = subprocess.check_output([str(binary), "--version"], text=True, timeout=15).strip()
-    if version != NATIVE_ID + " 0.12.1":
+    if version != NATIVE_ID + " 0.13.0":
         raise RuntimeError("Native CBM executable version mismatch")
     return binary
 
@@ -145,7 +145,7 @@ def install_original(binary, profile, cwd):
     """Install the original integration only when its upstream-owned surface is missing."""
     binary = verify_binary(binary)
     profile = verify_profile(profile)
-    # CBM 0.12.1's Hermes YAML writer refuses an existing server entry with
+    # CBM 0.12.1's Hermes YAML writer refused an existing server entry with
     # client-owned fields. ACE adds those fields to scope tools and bind the
     # workspace, so a refresh must retain a complete original installation.
     if original_install_is_current(binary, profile):
@@ -509,7 +509,7 @@ def refresh_workspace(binary, root, checkout, *, environment=None, connected_dis
     """One native incremental index request at the turn boundary.
 
     The upstream owns indexing, cache, concurrency, persistence and updates.
-    A worktree not rooted in the client session is not watched by CBM v0.12.1.
+    A worktree not rooted in the client session is not watched by the previous CBM v0.12.1.
     Do not substitute the parent graph when a child index cannot be prepared.
     """
     root = canonical_workspace_root(root, remote_workspace=remote_workspace)

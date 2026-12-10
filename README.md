@@ -136,7 +136,7 @@ pnpm run test:affected
 pnpm run verify:pr
 # Read-only provider/environment probe
 pnpm run probe:providers
-npm install --global codebase-memory-mcp@0.12.1
+npm install --global codebase-memory-mcp@0.13.0
 codebase-memory-mcp --version
 ```
 

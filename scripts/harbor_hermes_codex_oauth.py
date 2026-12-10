@@ -65,7 +65,7 @@ class NativeCbmOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
-    version: Literal["0.12.1"] | None = None
+    version: Literal["0.13.0"] | None = None
     binary_sha256: str | None = None
     project_name: str | None = None
     workspace_root: str | None = None
@@ -198,8 +198,15 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "5b147ab036d6d19131bff8d20701b5001eab844a"
-                     and manifest.get("codebaseMemoryVersion") == "0.12.1")
+                     and manifest.get("hermesRevision") == "4d04303818b61bf3aa09278af48356315515965b"
+                     and manifest.get("codebaseMemoryVersion") == "0.13.0")
+            dispatch = ace_root / "integrations/hermes/harbor_task_terminal/upstream_dispatch"
+            dispatch_pins = {'__init__.py': 'c5a228b32ddc20da33d8822267cc923d69a8e0e5e8f8a0e406b1ac7e3dad6b75', 'provider.py': 'f69ff8ae83fcca72983c9d4120021c0853dac1b0adf0da9cbbe7bc83aecf4e86', 'dispatch_env.py': 'b8c108a2f4102fb3450e6fe4ac44f4b43431cb8f09600c47290333fd9a8130c8', 'plugin.yaml': '248e56d2b1c3e551893e74b14c039791baeacd377bb0c7cd4355211f9ef58bcb', 'LICENSE': '5f79d321c17de8ef6e5f34967dc5b484afebeeefd87180890d9741941f6b815f'}
+            valid = valid and all(
+                (dispatch / name).is_file()
+                and hashlib.sha256((dispatch / name).read_bytes()).hexdigest() == digest
+                for name, digest in dispatch_pins.items()
+            )
             valid = valid and all(
                 Path(path).is_file()
                 and hashlib.sha256(Path(path).read_bytes()).hexdigest() == manifest.get(key)
@@ -239,6 +246,8 @@ class HermesCodexOAuth(Hermes):
             return commit == requested
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
+        if requested == "0.22.4":
+            return commit == "4d04303818b61bf3aa09278af48356315515965b"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:
@@ -298,8 +307,8 @@ class HermesCodexOAuth(Hermes):
         expected_fields = {"enabled", "version", "binary_sha256", "project_name", "workspace_root", "source_commit", "representative_symbol"}
         if set(config) != expected_fields:
             raise ValueError("Enabled native CBM treatment requires its complete pinned identity")
-        if config["version"] != "0.12.1":
-            raise ValueError("Native CBM version must be pinned to 0.12.1")
+        if config["version"] != "0.13.0":
+            raise ValueError("Native CBM version must be pinned to 0.13.0")
         if not isinstance(config["binary_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", config["binary_sha256"]):
             raise ValueError("Native CBM binary requires a SHA-256 pin")
         if not isinstance(config["project_name"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", config["project_name"]):
@@ -347,7 +356,7 @@ class HermesCodexOAuth(Hermes):
         if any(manifest.get(name) != value or actual.get(name, value) != value
                for name, value in expected.items()):
             raise RuntimeError("Native CBM job identity does not match the Harbor Runner image")
-        if version != "codebase-memory-mcp 0.12.1" or actual["nativeBinarySha256"] != config["binary_sha256"]:
+        if version != "codebase-memory-mcp 0.13.0" or actual["nativeBinarySha256"] != config["binary_sha256"]:
             raise RuntimeError("Native CBM binary version or digest does not match the Harbor job")
         return binary, activation, bootstrap, proxy
 
@@ -661,6 +670,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         for name in ("__init__.py", "plugin.yaml", "transport.py"):
             shutil.copyfile(plugin_source / name, plugin_target / name)
             os.chmod(plugin_target / name, 0o600)
+        shutil.copytree(plugin_source / "upstream_dispatch", plugin_target / "upstream_dispatch",
+                        dirs_exist_ok=True, symlinks=False)
         routing_source = ace_root / "integrations/hermes/ace-workspace-routing"
         routing_target = home / "plugins/ace-workspace-routing"
         routing_target.mkdir(mode=0o700, parents=True, exist_ok=True)

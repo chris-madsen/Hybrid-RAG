@@ -5,7 +5,7 @@ export interface AceRuntimeBundleManifest {
   readonly sourceCommit: string;
   readonly bundleSha256: string;
   readonly taskImages: readonly { readonly reference: string; readonly digest: string }[];
-  readonly codebaseMemoryVersion: '0.12.1';
+  readonly codebaseMemoryVersion: '0.13.0';
   readonly nativeBinarySha256: string;
 }
 
@@ -40,7 +40,7 @@ export const validateAceRuntimeBundleManifest = (value: unknown): readonly strin
     failures.push('task_images_invalid');
   }
   if (manifest.retrieval !== 'native_cbm') failures.push('retrieval_mode_invalid');
-  if (manifest.codebaseMemoryVersion !== '0.12.1') failures.push('codebase_memory_pin_invalid');
+  if (manifest.codebaseMemoryVersion !== '0.13.0') failures.push('codebase_memory_pin_invalid');
   if (!isSha256(manifest.nativeBinarySha256)) failures.push('native_binary_digest_invalid');
   return failures;
 };

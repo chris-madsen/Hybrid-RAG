@@ -22,53 +22,23 @@ SOCKET_ENV = "ACE_HARBOR_TASK_SOCKET"
 WORKSPACE_ENV = "ACE_HARBOR_TASK_WORKSPACE_ROOT"
 
 
-class HarborTaskEnvironment:
-    def __init__(self, cwd: str, timeout: int) -> None:
-        self.cwd = cwd
-        self.timeout = timeout
-        self.socket_path = Path(os.environ.get(SOCKET_ENV, ""))
-        self.workspace_root = os.environ.get(WORKSPACE_ENV, "/workspace")
-
-    def execute(
-        self,
-        command: str,
-        cwd: str = "",
-        *,
-        timeout: int | None = None,
-        stdin_data: str | None = None,
-        rewrite_compound_background: bool = True,
-        bounded_capture: bool = False,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        if kwargs:
-            raise ValueError("Harbor task terminal does not accept local execution options")
-        if rewrite_compound_background:
-            from tools.terminal_tool_sudo import _rewrite_compound_background
-            command = _rewrite_compound_background(command)
-        # Broker output is already bounded; Hermes finalizes model-facing truncation.
-        effective_timeout = timeout or self.timeout
-        result = request_once(
-            self.socket_path,
-            {"version": 1, "command": command, "cwd": cwd or self.cwd,
-             "timeoutSec": effective_timeout, "stdinData": stdin_data},
-            timeout_seconds=effective_timeout + 10,
-            workspace_root=self.workspace_root,
-        )
-        self.cwd = cwd or self.cwd
-        return {"output": result["stdout"] + result["stderr"], "returncode": result["returnCode"]}
-
-    def cleanup(self) -> None:
-        return None
-
-
 def register(ctx: Any) -> None:
-    from agent.terminal_env_provider import TerminalEnvironmentProvider
+    from .upstream_dispatch.provider import DispatchProvider
+    import sys
 
-    class HarborTaskTerminalProvider(TerminalEnvironmentProvider):
+    class HarborTaskTerminalProvider(DispatchProvider):
+        # Original Dispatch implementation with the existing task-binding identity.
         name = "ace_harbor_task"
-        display_name = "ACE Harbor task"
-        is_remote = True
-        is_container = True
+        display_name = "Harbor task (upstream Dispatch)"
+        supports_streams = False
+
+        def settings(self) -> dict[str, Any]:
+            return {
+                "program": [sys.executable, str(Path(__file__).with_name("transport.py"))],
+                "sync_files": False,
+                "disposable": False,
+                "spawn_timeout": 30,
+            }
 
         @property
         def default_cwd(self) -> str:
@@ -129,18 +99,11 @@ def register(ctx: Any) -> None:
             except (KeyError, OSError, RuntimeError):
                 return False
 
-        def create_environment(
-            self,
-            *,
-            cwd: str,
-            timeout: int,
-            task_id: str = "default",
-            image: str | None = None,
-            container_config: dict[str, Any] | None = None,
-            **kwargs: Any,
-        ) -> HarborTaskEnvironment:
-            workspace_root = self.default_cwd
-            return HarborTaskEnvironment(cwd=cwd or workspace_root, timeout=timeout)
+        def create_environment(self, **kwargs):
+            if not self.is_available():
+                raise RuntimeError("ACE_HARBOR_TASK_BINDING_INVALID")
+            # Harbor owns the pod lifecycle. Dispatch owns the native shell.
+            return super().create_environment(**kwargs)
 
     ctx.register_terminal_environment_provider(HarborTaskTerminalProvider())
 

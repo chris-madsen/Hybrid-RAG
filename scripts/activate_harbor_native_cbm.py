@@ -229,7 +229,7 @@ def _activate(args: argparse.Namespace) -> dict[str, Any]:
     _set_activation_phase("binary_pin")
     if _sha256(binary.read_bytes()) != args.expected_binary_sha256:
         raise RuntimeError("native CBM binary does not match the Harbor job pin")
-    if args.expected_version != "0.12.1":
+    if args.expected_version != "0.13.0":
         raise RuntimeError("native CBM version does not match the supported Harbor pin")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", args.project_name):
         raise RuntimeError("native CBM project name is invalid")
