@@ -353,10 +353,12 @@ def bind_headers(request, key, selector, session):
     return {**request, "extra_headers": headers}
 
 
-def validate_endpoint(endpoint):
+def validate_endpoint(endpoint, *, harbor=False):
     endpoint = str(endpoint).rstrip("/")
     parts = urlsplit(endpoint)
-    if (parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port
+    local = parts.hostname == "127.0.0.1" and bool(parts.port)
+    service = harbor and parts.hostname == "bifrost.ace-local.svc.cluster.local" and parts.port == 8080
+    if (parts.scheme != "http" or not (local or service)
             or parts.username or parts.password or parts.query or parts.fragment
             or parts.path != "/chatgpt_passthrough/backend-api/codex"):
         raise RuntimeError("ACE_HERMES_GATEWAY_ENDPOINT_INVALID")
@@ -584,7 +586,7 @@ def load_native_bootstrap():
     return module
 
 
-def install_execution_binding(root, endpoint, key, *, native_binary=None, managed=None):
+def install_execution_binding(root, endpoint, key, *, native_binary=None, managed=None, harbor=False):
     from agent import conversation_loop, turn_api_call, auxiliary_client
     from agent.delegation_context import is_delegated_child_context
     from gateway import session_kanban
@@ -595,7 +597,7 @@ def install_execution_binding(root, endpoint, key, *, native_binary=None, manage
     from hermes_constants import get_hermes_home
 
     root = Path(root).resolve(strict=True)
-    endpoint = validate_endpoint(endpoint)
+    endpoint = validate_endpoint(endpoint, harbor=harbor)
     native = load_native_bootstrap() if native_binary else None
     if native is not None:
         native_binary = native.verify_binary(native_binary)
@@ -876,4 +878,5 @@ def register(ctx):
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
     verify_source(source, require_guard=config.get("managed") is not None)
     install_execution_binding(config["root"], config["endpoint"], workspace_routing_key_for_binding(config),
-                              native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"))
+                              native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"),
+                              harbor=config.get("routingKeyFile") is not None)

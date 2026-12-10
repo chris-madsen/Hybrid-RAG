@@ -135,6 +135,19 @@ class WorktreeRouting(unittest.TestCase):
                 routing.read_key(keyfile)
 
 
+    def test_harbor_service_endpoint_is_scoped_to_prederived_binding(self):
+        endpoint = "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
+        self.assertEqual(routing.validate_endpoint(endpoint, harbor=True), endpoint)
+        with self.assertRaisesRegex(RuntimeError, "GATEWAY_ENDPOINT_INVALID"):
+            routing.validate_endpoint(endpoint)
+        for invalid in (
+            endpoint.replace(":8080", ":8081"),
+            endpoint.replace("bifrost.ace-local.svc.cluster.local", "other.ace-local.svc.cluster.local"),
+            "https://chatgpt.com/backend-api/codex",
+        ):
+            with self.subTest(endpoint=invalid), self.assertRaisesRegex(RuntimeError, "GATEWAY_ENDPOINT_INVALID"):
+                routing.validate_endpoint(invalid, harbor=True)
+
     def test_prederived_gateway_workspace_key_is_loaded_without_rebinding_to_task_root(self):
         derived = bytes.fromhex("a1" * 32)
         with tempfile.TemporaryDirectory() as temporary:
