@@ -81,3 +81,5 @@ No live launcher is currently installed, and a rendered chart does not prove a
 GHCR pull or Flux-managed Harbor execution. Follow the post-merge smoke and
 paired-run sequence in the Harbor GitOps benchmark plan before using benchmark
 results as economic evidence.
+
+The public D1-D5 benchmark returns BLOCKED while independent physical usage and blind quality are unverified, even if a collector manifest self-declares release acceptance. Its observed factor, when available, is diagnostic Harbor-reported session tokens per verifier-pass task, not a certified 5x result. Explicitly invalid Harbor rewards are unknown (recorded exceptions remain failures).
