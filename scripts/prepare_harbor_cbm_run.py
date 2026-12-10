@@ -1,0 +1,155 @@
+"""Package an existing frozen medium cohort for the normal Harbor GitOps queue.
+
+This is the materialization step, not a second scheduler. It creates a new run
+directory and leaves the queue untouched. The published Runner invokes the
+existing serial driver. The original candidate and previous runs stay intact.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / "infra/k8s/harbor-sandbox/runs"
+TEMPLATE = RUNS / "trpc-image-smoke-20261210-r31-live-d1"
+DRIVER = ROOT / "scripts/run_harbor_cbm_cohort.py"
+
+
+def encode(value):
+    return (json.dumps(value, indent=2) + "\n").encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def package(candidate, output, runner_image, runner_source, publication):
+    run_id = output.name
+    if not re.fullmatch(r"cbm-medium-[a-z0-9-]{1,34}", run_id):
+        raise ValueError("Use a unique cbm-medium-* run directory")
+    if not re.fullmatch(r"ghcr\.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}", runner_image):
+        raise ValueError("Use the published immutable Runner image")
+    if not re.fullmatch(r"[a-f0-9]{40}", runner_source):
+        raise ValueError("Use the exact published Runner source commit")
+    old = json.loads((TEMPLATE / "run-manifest.json").read_bytes())
+    original = json.loads((candidate / "run-manifest.json").read_bytes())
+    namespace = "ace-harbor-" + run_id
+    release = "ace-harbor-run-" + run_id
+    configmap = "ace-harbor-input-" + run_id
+    claim = "ace-harbor-output-" + digest(run_id.encode())[:16]
+    if max(map(len, (namespace, release, configmap))) > 63:
+        raise ValueError("Run resource name too long")
+    # The archived paths are Runner paths (/work), not the host's paths.
+    # Keep task bytes untouched and validate the resulting package in the Runner.
+    order_bytes = (candidate / "order.json").read_bytes()
+    archive_bytes = (candidate / "task.tar").read_bytes()
+    if digest(order_bytes) != original["orderSha256"] or digest(archive_bytes) != original["taskArchiveSha256"]:
+        raise ValueError("Frozen candidate input changed")
+    rows = json.loads(order_bytes)
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as tar:
+        for member in tar.getmembers():
+            if not member.isfile() or member.name in files:
+                raise ValueError("Expected distinct regular files in the frozen archive")
+            files[member.name] = (tar.extractfile(member).read(), member.mode)
+    for row in rows:
+        raw, mode = files[row["path"]]
+        if digest(raw) != row["sha256"]:
+            raise ValueError("Frozen job changed")
+        config = json.loads(raw)
+        kwargs = config["environment"]["kwargs"]
+        kwargs["namespace"] = namespace
+        kwargs["pod_labels"]["ace-harbor-run"] = namespace
+        raw = encode(config)
+        row["sha256"] = digest(raw)
+        files[row["path"]] = (raw, mode)
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, (raw, mode) in sorted(files.items()):
+            member = tarfile.TarInfo(name)
+            member.size, member.mode = len(raw), mode
+            tar.addfile(member, io.BytesIO(raw))
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    run = {key: value for key, value in original.items()
+           if key not in {"status", "questionId", "pairOrder", "executedArm", "taskPath", "jobConfigSha256", "purposeLimit"}}
+    run.update(runId=run_id, queueBaseCommit=source, sourceCommit=source,
+               runnerImage=runner_image, runnerSourceCommit=runner_source, runnerPublication=publication,
+               taskNamespace=namespace, outputClaim=claim, taskArchiveSha256=digest(archive.getvalue()),
+               orderSha256=digest(encode(rows)), driverSha256=digest(DRIVER.read_bytes()),
+               purposeLimit="15 paired D1-D5 medium comparisons (30 sessions); reported usage and retained answers, independent grading separate")
+    inputs = {name: (candidate / name).read_bytes()
+              for name in ("preregistration.json", "questions.json", "task-manifest.json")}
+    inputs.update({"run-manifest.json": encode(run), "order.json": encode(rows),
+                   "run_harbor_cbm_cohort.py": DRIVER.read_bytes()})
+    output.mkdir(parents=True, exist_ok=False)
+    for name, raw in inputs.items():
+        (output / name).write_bytes(raw)
+    (output / "task.tar").write_bytes(archive.getvalue())
+    pairs = [
+        (old["runId"], run_id), (old["taskNamespace"], namespace), (old["outputClaim"], claim),
+        (old["runnerImage"], runner_image),
+        ("ace-harbor-input-cbm-d1-live-smoke-r31-20261210", configmap),
+        ("ace-harbor-run-harbor-d1-cbm-live-smoke-r31-20261210", release),
+        ("artifact-reader-r32", "artifact-reader-" + run_id),
+    ]
+    for name in ("kustomization.yaml", "task-namespace.yaml", "task-resources.yaml",
+                 "task-pull-secret.yaml", "diagnostic-reader.yaml"):
+        content = (TEMPLATE / name).read_text()
+        for before, after in pairs:
+            content = content.replace(before, after)
+        (output / name).write_text(content)
+    release_text = (TEMPLATE / "run-helmrelease.yaml").read_text()
+    for before, after in pairs + [
+        (old["sourceCommit"], source),
+        (old["taskManifestSha256"], run["taskManifestSha256"]),
+        (old["runnerImage"].split("@")[1], runner_image.split("@")[1]),
+    ]:
+        release_text = release_text.replace(before, after)
+    start = release_text.index('            command:')
+    end = release_text.index('    persistence:', start)
+    release_text = (release_text[:start] +
+                    '            command: ["/opt/harbor/bin/python"]\n'
+                    '            args: ["/input/run_harbor_cbm_cohort.py"]\n' + release_text[end:])
+    (output / "run-helmrelease.yaml").write_text(release_text)
+    header = (
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n"
+        f"  name: {configmap}\n  namespace: ace-harbor-trusted\n"
+        f"  labels:\n    ace.local/benchmark-run: {run_id}\n"
+        f"  annotations:\n    ace.local/task-manifest-sha256: {run['taskManifestSha256']}\n"
+        "data:\n"
+    )
+    for name, raw in inputs.items():
+        text = raw.decode("utf-8")
+        header += "  " + name + ": |\n" + "".join(("    " + line if line else "") + "\n" for line in text.splitlines())
+    header += "binaryData:\n  task.tar: " + base64.b64encode(archive.getvalue()).decode() + "\n"
+    (output / "input-configmap.yaml").write_text(header)
+    (output / "README.md").write_text(
+        "# Medium CBM D1-D5 cohort\n\n"
+        "Run through the existing trusted Harbor Helm Runner. One serial driver executes "
+        "the frozen 30 jobs and retains answers and usage on the named output PVC. "
+        "This directory is not an active queue entry. No results are claimed.\n"
+    )
+    print(f"Prepared {output}: 15 task directories, 30 Harbor jobs, queue unchanged.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--runner-image", required=True)
+    parser.add_argument("--runner-source", required=True)
+    parser.add_argument("--runner-publication", required=True)
+    args = parser.parse_args()
+    package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication)
+
+
+if __name__ == "__main__":
+    main()

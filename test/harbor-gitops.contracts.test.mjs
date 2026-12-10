@@ -263,6 +263,40 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
       'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:' + runnerDigest,
       'queued run ' + runId + ' must record the exact Runner digest that Flux deploys',
     );
+    if (runManifest.purpose === 'harbor-native-cbm-medium-cohort') {
+      // The serial driver owns per-job validation; the ordinary queue contract
+      // binds what is actually mounted and invoked, just as for one-off smokes.
+      for (const [file, hash] of [
+        ['task-manifest.json', runManifest.taskManifestSha256],
+        ['preregistration.json', runManifest.preregistrationSha256],
+        ['order.json', runManifest.orderSha256],
+        ['run_harbor_cbm_cohort.py', runManifest.driverSha256],
+        ['questions.json', JSON.parse(read(path + '/preregistration.json')).questionManifest.sha256],
+      ]) {
+        const bytes = read(path + '/' + file);
+        const key = '  ' + file + ': |\n';
+        const start = input.indexOf(key);
+        assert.ok(start >= 0, 'missing serial input ' + file);
+        const block = input.slice(start + key.length).match(/^(?:    .*\n|\n)+/u)?.[0];
+        assert.equal(block?.split('\n').map((line) => line.slice(4)).join('\n'), bytes);
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), hash);
+      }
+      const runBlock = input.match(/^  run-manifest\.json: \|\n((?:    .*\n)+)/mu)?.[1];
+      assert.deepEqual(JSON.parse(runBlock.split('\n').map((line) => line.slice(4)).join('\n')), runManifest);
+      const archive = Buffer.from(input.match(/^  task\.tar: ([A-Za-z0-9+/=]+)$/mu)[1], 'base64');
+      assert.equal(createHash('sha256').update(archive).digest('hex'), runManifest.taskArchiveSha256);
+      assert.equal(JSON.parse(read(path + '/task-manifest.json')).tasks.length, 15);
+      assert.equal(JSON.parse(read(path + '/order.json')).length, 30);
+      assert.equal(read(path + '/run_harbor_cbm_cohort.py'), read('scripts/run_harbor_cbm_cohort.py'));
+      assert.ok(release.includes('args: ["/input/run_harbor_cbm_cohort.py"]'));
+      assert.ok(release.includes('command: ["/opt/harbor/bin/python"]'));
+      assert.ok(release.includes(runManifest.outputClaim));
+      assert.ok(release.includes('ace.local/task-manifest-sha256: ' + runManifest.taskManifestSha256));
+      assert.ok(read(path + '/task-resources.yaml').includes('policyTypes: [Ingress, Egress]'));
+      assert.ok(read(path + '/task-resources.yaml').includes('name: deny-all'));
+      assert.ok(read(path + '/task-resources.yaml').includes('podSelector: {}'));
+      continue;
+    }
     const jobConfigText = read(`${path}/job.json`);
     const jobConfig = JSON.parse(jobConfigText);
     const embeddedJobConfigBlock = input.match(/^  job\.json: \|\n((?:    .*\n)+)/mu)?.[1];
