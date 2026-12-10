@@ -55,7 +55,8 @@ def package(candidate, output, runner_image, runner_source, publication, *,
     task_image_raw = task_inputs.read_bytes()
     runner_metadata, task_metadata = json.loads(runner_raw), json.loads(task_image_raw)
     image = str(task_metadata.get("imageRepository")) + "@" + str(task_metadata.get("manifestDigest"))
-    native_cbm = {**original["nativeCbm"], "binary_sha256": runner_metadata.get("nativeBinarySha256")}
+    native_cbm = {**original["nativeCbm"], "version": runner_metadata.get("codebaseMemoryVersion"),
+                  "binary_sha256": runner_metadata.get("nativeBinarySha256")}
     publication_identity = {
         "runnerSourceCommit": runner_source, "runnerImage": runner_image,
         "taskImage": image, "nativeCbm": native_cbm,
@@ -88,6 +89,8 @@ def package(candidate, output, runner_image, runner_source, publication, *,
             raise ValueError("Frozen job changed")
         config = json.loads(raw)
         agent_kwargs = config["agents"][0]["kwargs"]
+        # The frozen candidate predates the pinned Hermes v0.22.4 Runner.
+        agent_kwargs["version"] = "v0.22.4"
         if "tool_search_mode" in agent_kwargs:
             raise ValueError("Original candidate already changes the tool search mode")
         agent_kwargs["tool_search_mode"] = tool_search_mode
