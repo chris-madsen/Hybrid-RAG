@@ -1,17 +1,7 @@
 name: Hermes SDLC native graph conformance
 on:
-  pull_request:
-    paths:
-      - 'integrations/hermes/ace-sdlc-kanban/**'
-      - 'integrations/hermes/ace-sdlc-guard/**'
-      - 'integrations/hermes/ace-workspace-routing/**'
-      - 'integrations/hermes/ace_sdlc_*.py'
-      - 'test/hermes_sdlc_runtime_test.py'
-      - 'scripts/hermes-sdlc.py'
-      - 'scripts/install-hermes-worktree-routing.py'
-      - '.agents/skills/**'
-      - 'test/hermes_sdlc_kanban_test.py'
-      - '.github/workflows/ace-hermes-sdlc-native-graph.yml'
+  schedule:
+    - cron: "23 2 * * *"
   workflow_dispatch:
 permissions:
   contents: read

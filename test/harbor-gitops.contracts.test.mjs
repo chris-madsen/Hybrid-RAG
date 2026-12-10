@@ -61,7 +61,7 @@ test('Kubernetes acceptance binds granular candidate admission rules and native 
   assert.ok(resources.includes('limits.ephemeral-storage: 4Gi'));
 });
 
-test('real Harbor PR matrix includes rootless BuildKit before merge when its inputs change', async () => {
+test('optional Harbor changed-path diagnostic selects rootless BuildKit for its inputs', async () => {
   const { selectHarborK3sModes } = await import('../scripts/select-harbor-k3s-modes.mjs');
   assert.deepEqual(selectHarborK3sModes(['infra/k8s/harbor-sandbox/runs/run-1/values.yaml']), ['helm']);
   for (const path of [
@@ -100,11 +100,7 @@ test('real Harbor PR matrix includes rootless BuildKit before merge when its inp
   assert.deepEqual(selectHarborK3sModes(['infra/k8s/harbor-sandbox/runs/run-1/values.yaml', 'scripts/build-local-images.sh']),
     ['helm', 'helm-rootless-builder']);
   for (const invalid of [[], [''], [undefined]]) assert.throws(() => selectHarborK3sModes(invalid), /BLOCKED/u);
-  const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
-  assert.match(workflow, /needs: select-modes/u);
-  assert.ok(workflow.includes('fromJSON(needs.select-modes.outputs.matrix)'));
-  assert.ok(workflow.includes('node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"'));
-  assert.ok(workflow.includes('modes=\x27["helm","helm-rootless-builder"]\x27'));
+
 });
 
 test('real-k3s mode selector binds to exact Git commits and rejects invalid identities', () => {
@@ -150,72 +146,47 @@ test('real-k3s mode selector binds to exact Git commits and rejects invalid iden
   }
 });
 
-test('real Harbor/k3s CI gates runtime PRs, Python proxy and pinned task image changes', () => {
+test('full Harbor acceptance is nightly/manual only, with both real k3s modes', () => {
   const workflow = read('.github/workflows/ace-harbor-kubernetes.yml');
-  const prTrigger = workflow.slice(workflow.indexOf('  pull_request:'), workflow.indexOf('  push:'));
-  const pushTrigger = workflow.slice(workflow.indexOf('  push:'), workflow.indexOf('  schedule:'));
-  assert.ok(prTrigger.startsWith('  pull_request:\n    paths:\n'));
-  assert.ok(pushTrigger.includes('branches: [main]'));
-  const listedPaths = (fragment) => Array.from(fragment.matchAll(/^      - (.+)$/gmu), (match) => match[1]);
-  assert.deepEqual(listedPaths(prTrigger), listedPaths(pushTrigger),
-    'pull requests and main pushes must have identical real-k3s path coverage');
-  const requiredPaths = [
-    '.github/workflows/ace-harbor-kubernetes.yml',
-    '.github/workflows/ace-harbor-runner-publish.yml',
-    'infra/k8s/app-template.oci-ref',
-    'Dockerfile.ace',
-    'infra/k8s/ace-local/Dockerfile.bifrost',
-    'infra/release/ace-node-image.ref',
-    'scripts/bootstrap-local-nix.sh',
-    'scripts/resolve-harbor-kubernetes-task-image.sh',
-    'scripts/select-harbor-k3s-modes.mjs',
-    'test/harbor-gitops.contracts.test.mjs',
-    'infra/k8s/flux/clusters/local-k3s/kustomization.yaml',
-    'infra/k8s/flux/clusters/local-k3s/kustomizations.yaml',
-    'infra/k8s/flux/clusters/local-k3s/platform-security.yaml',
-    'infra/k8s/flux/platform/local-k3s/**',
-    'harbor-trusted-runner.yaml',
-    'harbor-candidate-admission.yaml',
-    'candidate-namespace-resources.yaml',
-    'runner-values.yaml',
-    'Dockerfile.runner',
-    'Dockerfile.cbm-trpc-task',
-    'runner-image-inputs.json',
-    'task-image-inputs.json',
-    'scripts/harbor_*.py',
-    'scripts/activate_harbor_native_cbm.py',
-    'integrations/hermes/harbor_task_terminal/**',
-    'integrations/hermes/ace-workspace-routing/**',
-    'infra/k8s/harbor-sandbox/runs/**',
-    'scripts/build-harbor-runner-image.sh',
-    'scripts/build-harbor-cbm-trpc-task-image.sh',
-    'test/harbor_*_test.py',
-    'test/harbor-kubernetes-acceptance.sh',
-  ];
-  for (const requiredPath of requiredPaths) {
-    assert.ok(prTrigger.includes(requiredPath),
-      `critical Harbor PR must trigger real disposable k3s: ${requiredPath}`);
-    assert.ok(pushTrigger.includes(requiredPath),
-      `protected-main Harbor CI must cover: ${requiredPath}`);
-  }
-  assert.ok(workflow.includes('mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}'),
-    'PRs changing rootless BuildKit inputs must run both real-k3s modes before merge');
-  assert.ok(workflow.includes('name: Select affected k3s BuildKit modes'),
-    'the selector must execute as its own required upstream job');
-  assert.ok(workflow.includes("mode: ${{ fromJSON("),
-    'Matrix must select PR and post-merge modes by event');
+  const triggers = workflow.slice(workflow.indexOf('\non:'), workflow.indexOf('\npermissions:'));
+  assert.match(triggers, /^\non:\n  schedule:\n    - cron: "[^"]+"\n  workflow_dispatch:\n$/u);
+  assert.match(workflow, /^        mode: \[helm, helm-rootless-builder\]$/mu);
+  for (const step of [
+    'Stop Docker before Kubernetes acceptance',
+    'Bootstrap pinned Nix',
+    'Build all local OCI images using automatic rootless BuildKit provisioning',
+    'Execute Helm-managed Harbor Runner Job without Docker or host Harbor',
+    'Execute the BuildKit-built task image in the Helm Runner',
+    'Stop disposable k3s',
+  ]) assert.ok(workflow.includes(step), 'full scope lost acceptance step: ' + step);
+  assert.doesNotMatch(workflow, /continue-on-error|pull_request|select-harbor-k3s-modes/u);
 
   const contracts = read('.github/workflows/ace-contracts.yml');
-  assert.ok(contracts.includes('Run Harbor Python runtime unit tests'),
-    'the existing required PR contract job must run native Harbor Python tests');
+  assert.ok(contracts.includes('Run Harbor Python runtime unit tests'));
   for (const testPath of [
     'test/harbor_kubernetes_exec_proxy_test.py',
     'test/harbor_oauth_lease_test.py',
     'test/harbor_openbao_oauth_test.py',
     'test/harbor_task_terminal_test.py',
-  ]) assert.ok(contracts.includes(testPath), `required Python test missing: ${testPath}`);
-  assert.ok(contracts.includes('.github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml'),
-    'changing Harbor CI itself must activate PR language checks');
+  ]) assert.ok(contracts.includes(testPath), 'required Python test missing: ' + testPath);
+  assert.ok(contracts.includes('.github/workflows/ace-harbor-kubernetes.yml|.github/workflows/ace-harbor-runner-publish.yml'));
+  assert.match(contracts, /- name: Install pinned native Codebase Memory code-intelligence provider\n        if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
+  assert.match(contracts, /- name: Bootstrap pinned Nix for scoped rendering or full verification\n        if: needs.scope.outputs.local_environment == 'true' \|\| github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
+  assert.match(contracts, /- name: Render Flux target manifests without applying them to a cluster/u);
+  assert.match(contracts, /- name: Full nightly deterministic TypeScript, architecture, build and property suite\n        if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
+
+  const graph = read('.github/workflows/ace-hermes-sdlc-native-graph.yml');
+  const graphTriggers = graph.slice(graph.indexOf('\non:'), graph.indexOf('\npermissions:'));
+  assert.match(graphTriggers, /^\non:\n  schedule:\n    - cron: "[^"]+"\n  workflow_dispatch:$/u);
+  assert.match(graph, /uv sync --locked/u);
+  assert.match(graph, /ACE_HERMES_KANBAN_NATIVE_TEST=1/u);
+  assert.match(graph, /sudo unshare --net/u);
+  const policy = read('.github/workflows/ace-hermes-sdlc-policy.yml');
+  for (const path of ['test/hermes_sdlc_runtime_test.py', 'test/hermes_sdlc_kanban_test.py']) {
+    assert.ok(policy.includes('python -B ' + path), 'offline PR regression missing: ' + path);
+    assert.ok(policy.includes("- '" + path + "'"), 'offline PR path missing: ' + path);
+  }
+  assert.doesNotMatch(policy, /uv sync|ACE_HERMES_KANBAN_NATIVE_TEST=1/u);
 });
 
 test('controller ownership denial is isolated from the universal candidate sandbox guard', () => {

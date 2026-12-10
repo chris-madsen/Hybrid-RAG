@@ -24,6 +24,15 @@ on:
       - 'scripts/ace-phase-plan-check.mjs'
       - 'scripts/sdd-preparation-check.mjs'
       - '.github/workflows/ace-hermes-sdlc-policy.yml'
+      - 'integrations/hermes/ace-sdlc-kanban/**'
+      - 'integrations/hermes/ace-sdlc-guard/**'
+      - 'integrations/hermes/ace-workspace-routing/**'
+      - 'integrations/hermes/ace_sdlc_*.py'
+      - 'test/hermes_sdlc_runtime_test.py'
+      - 'scripts/hermes-sdlc.py'
+      - 'scripts/install-hermes-worktree-routing.py'
+      - '.agents/skills/**'
+      - 'test/hermes_sdlc_kanban_test.py'
   workflow_dispatch:
 
 permissions:
@@ -57,6 +66,8 @@ jobs:
           python -B test/hermes_sdlc_evidence_test.py
           python -B test/hermes_sdlc_route_stage_test.py
           python -B test/hermes_sdlc_acceptance_test.py
+          python -B test/hermes_sdlc_runtime_test.py
+          python -B test/hermes_sdlc_kanban_test.py
       - name: Validate canonical phase links and fingerprints
         run: |
           set -eu

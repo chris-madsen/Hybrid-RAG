@@ -50,7 +50,7 @@ For host OpenBao, selective GHCR publication, GitHub App digest promotion and Fl
 5. selects directly changed test files;
 6. for `scripts/` changes, selects tests that directly reference the changed script/name;
 7. for broad build/test configuration edits (package, lockfiles or TS/ESLint config), adds a **small explicit smoke set** and any affected tests; never silently invokes the entire suite. This does not assert full transitive dependency coverage.
-8. when zero tests are selected, prints an explicit `NO MATCHING TESTS` limitation; typecheck/lint and the next nightly full run are independent signals, not proof that the changed behavior is tested.
+8. real native CBM/LSP evidence tests are explicitly deferred to the full suite and the selector prints the deferred test path; when zero tests are selected, prints an explicit `NO MATCHING TESTS` limitation; typecheck/lint and the next nightly full run are independent signals, not proof that the changed behavior is tested.
 
 Type-only dependency edges are owned by the TypeScript gate rather than runtime tests. Documentation-only changes normally select no TypeScript tests, and CI checks their diff without installing Node dependencies.
 
@@ -105,7 +105,7 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 3. Source/test/toolchain: one locked npm install and `ACE_TEST_BASE=<PR base SHA> npm run verify:pr`: typecheck, affected deterministic tests, bounded configuration smoke, lint, architecture and SDLC preflight.
 4. Go/Bifröst: scoped connector test/vet and existing required pinned plugin compile. Keep lightweight Hermes Python/contract tests in the affected deterministic scope; the actual native runtime is not a PR job.
 5. Keep secret scanning, workflow security and scoped CodeQL. No automatic PR mutation run.
-6. No automatic PR Harbor k3s, real CBM/provider/container integration, pnpm or Riftri worktree qualification, native Nix profile, real Hermes runtime/SDK probe, full Bifröst server admission build or real LSP E2E. These are full/nightly or explicit manual jobs.
+6. No automatic PR or push-to-main Harbor k3s or rootless BuildKit acceptance, no automatic PR real CBM/provider/container integration, pnpm or Riftri worktree qualification, native Nix profile, real Hermes runtime/SDK probe, full Bifröst server admission build or real LSP E2E. These are full/nightly or explicit manual jobs. Native Hermes SDLC graph/runtime qualification also belongs to this scope; its pure Python fixtures remain in scoped PR CI. Native CBM provisioning in the language-contract workflow is full-only; pinned Nix/Flux rendering remains scoped to relevant configuration changes, without creating a cluster.
 7. Dependency changes retain focused verification, dependency analysis, deterministic CBM contracts and existing compiler identity/TypeSpec codegen checks. Effect major changes retain offline npm lock regeneration; real LSP and compiled provenance qualification belong to the full scope.
 8. The implementing agent owns changed-capability E2E and acceptance evidence at the tested head under the applicable SDLC phase. CI does not repeat those expensive checks on every edit. Manual workflow dispatch is available when hosted infrastructure is needed; it is not an extra blanket PR gate.
 
@@ -113,7 +113,7 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 
 1. `npm run verify:full` in `ace-contracts`: all deterministic tests, build/provenance, architecture, preflight and Gateway properties.
 2. Real CBM source-index/retrieval, zero-egress container integration and real TypeScript/non-TypeScript LSP. Duplicate generic CBM full regression is manual-only.
-3. Complete pnpm and Riftri worktree qualification, both Harbor k3s modes, pinned Hermes runtime and SDK route, pinned full Bifröst server build/admission and actual Nix profile generation.
+3. Complete pnpm and Riftri worktree qualification, both Harbor k3s modes (always Helm and rootless BuildKit; the former changed-path selector is retained only as a standalone diagnostic), pinned Hermes runtime, native SDLC graph and SDK route, pinned full Bifröst server build/admission and actual Nix profile generation.
 4. Go/Bifröst test/vet, CodeQL, targeted critical mutation, Knip and OSV scheduled reports.
 5. Failures stay failures. Retain exact tested SHA and evidence. Nightly regression is not a substitute for the implementing agent's acceptance evidence or permission for live provider egress.
 
