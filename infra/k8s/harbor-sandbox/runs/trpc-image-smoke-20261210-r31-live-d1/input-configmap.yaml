@@ -70,7 +70,7 @@ data:
       "runId": "trpc-image-smoke-20261210-r31-live-d1",
       "queueBaseCommit": "f2d873056151812cad3384bbee51d99397374799",
       "sourceCommit": "f2d873056151812cad3384bbee51d99397374799",
-      "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:cecf5c7fdcb4014c294b32ac4c2fabbee97b5e497073faace15baa292c2d6441",
+      "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:98246d4a28d9ffc61af0ae7a019a374d95b592f39a15bfdd2c409b5916ade820",
       "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8",
       "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
       "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
@@ -94,8 +94,8 @@ data:
       ],
       "purposeLimit": "single provisional D1 CBM-first integration smoke; only queue after current subscription viability is established through the authorized native recovery path; historical retry estimates are not additional scheduling gates; not confirmatory token-savings evidence",
       "executedArm": "ace_optional",
-      "runnerSourceCommit": "ad56db6b5ef182ff98af9d2032a5dfcbb9a779bb",
-      "runnerPublication": "https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48445495813"
+      "runnerSourceCommit": "bd6cae1b4ef2f352b3cd909890f37fb1c507f44d",
+      "runnerPublication": "https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48486517549"
     }
   task-manifest.json: |
     {
