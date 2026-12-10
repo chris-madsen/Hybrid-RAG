@@ -1,0 +1,179 @@
+"""Offline D2 source-oracle review. No model calls, no keyword-based grades."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+
+if __package__:
+    from .run_harbor_cbm_cohort import artifact_bytes, native_final_answer, sha
+else:
+    from run_harbor_cbm_cohort import artifact_bytes, native_final_answer, sha
+
+ROOT = Path(__file__).resolve().parents[1]
+FROZEN = ROOT / "benchmarks/cbm-savings"
+GRADES = {"pass", "partial", "fail"}
+VERDICTS = {"supported", "incomplete", "contradicted"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def encode(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def frozen_review_input():
+    prereg = json.loads((FROZEN / "native-d1-d5-preregistration-medium-v1.json").read_bytes())
+    oracle_raw = (ROOT / prereg["oracle"]["path"]).read_bytes()
+    questions_raw = (ROOT / prereg["questionManifest"]["path"]).read_bytes()
+    require(sha(oracle_raw) == prereg["oracle"]["sha256"]
+            and sha(questions_raw) == prereg["questionManifest"]["sha256"], "Frozen oracle or questions changed")
+    oracle = json.loads(oracle_raw)
+    require(oracle["sourceCommit"] == prereg["repository"]["commit"], "Oracle source mismatch")
+    question = next(q for q in json.loads(questions_raw)["questions"] if q["id"] == "D2")
+    d2 = oracle["sourceOracle"]["D2"]
+    criteria = [
+        {"id": f"{group}-{i}", "sourceEvidence": fact}
+        for group in ("directCallSites", "aliasCallSites", "immediateCallees", "depthTwoCallees")
+        for i, fact in enumerate(d2[group], 1)
+    ]
+    criteria.append({"id": "reExport", "sourceEvidence": d2["reExport"]})
+    for key in ("requestPathClarification", "errorShapeClarification", "procedurePipelineClarification"):
+        criteria.append({"id": key, "sourceEvidence": d2[key]})
+    criteria.append({"id": "depthTwoInbound", "sourceEvidence":
+                     "Question requires depth-two callers; verify each branch in the pinned source. "
+                     "The frozen oracle does not enumerate every second-level caller."})
+    return {"questionId": "D2", "question": question, "rubric": oracle["rubric"],
+            "sourceCommit": oracle["sourceCommit"], "oracleSha256": sha(oracle_raw),
+            "questionSha256": sha(questions_raw), "criteria": criteria}
+
+
+def review_input(trial, arm):
+    raw = artifact_bytes(trial, trial / "result.json")
+    result = json.loads(raw)
+    config = result["config"]["agent"]
+    kwargs = config["kwargs"]
+    task_path = result["task_id"]["path"]
+    require(isinstance(task_path, str) and re.fullmatch(r"/work/tasks/D2/r[1-3]", task_path)
+            and result["exception_info"] is None and result["reward_valid"] is True
+            and result["verifier_result"]["rewards"].get("artifact_integrity") == 1
+            and config["model_name"] == "openai-codex/gpt-6-luna"
+            and kwargs["reasoning_effort"] == "medium"
+            and kwargs["cbm_native"]["enabled"] is (arm == "cbm"),
+            "Unexpected D2 trial identity or integrity")
+    trajectory = artifact_bytes(trial, trial / "agent/trajectory.json")
+    session = artifact_bytes(trial, trial / "agent/hermes-session.jsonl")
+    answer = native_final_answer(trajectory, session)
+    return (task_path, kwargs["version"], answer.decode("utf-8"),
+            {"arm": arm, "answerSha256": sha(answer), "resultSha256": sha(raw),
+             "trajectorySha256": sha(trajectory), "sessionSha256": sha(session)})
+
+
+def prepare(native_trial, cbm_trial, output):
+    frozen = frozen_review_input()
+    native = review_input(native_trial, "native")
+    cbm = review_input(cbm_trial, "cbm")
+    require(native[:2] == cbm[:2], "Pair task or runtime mismatch")
+    entries, bindings = [], {}
+    for _, _, answer, binding in (native, cbm):
+        item_id = secrets.token_hex(16)
+        entries.append({"id": item_id, "answer": answer, "answerSha256": binding["answerSha256"]})
+        bindings[item_id] = binding
+    packet = {"schemaVersion": 1, **frozen, "items": sorted(entries, key=lambda x: x["id"]),
+              "reviewInstructions": "Judge exact answer text against the pinned source and rubric. "
+              "For every criterion supply supported/incomplete/contradicted, a source-grounded reason "
+              "with file/range, and an exact answer quote for supported/contradicted. Supported means "
+              "both factually correct and source-cited in the answer. Report additional incorrect "
+              "claims. An answer can reveal its own tool provenance; no arm or usage metadata is provided."}
+    packet_raw = encode(packet)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    (output / "review-packet.json").write_bytes(packet_raw)
+    (output / "private-binding.json").write_bytes(encode({
+        "schemaVersion": 1, "packetSha256": sha(packet_raw), "taskPath": native[0],
+        "runtimeVersion": native[1], "bindings": bindings,
+    }))
+    return packet
+
+
+def adjudicate(bundle, review_path, output):
+    packet_raw = (bundle / "review-packet.json").read_bytes()
+    packet = json.loads(packet_raw)
+    binding_raw = (bundle / "private-binding.json").read_bytes()
+    binding = json.loads(binding_raw)
+    review_raw = review_path.read_bytes()
+    review = json.loads(review_raw)
+    require(packet["schemaVersion"] == binding["schemaVersion"] == review["schemaVersion"] == 1
+            and binding["packetSha256"] == review["packetSha256"] == sha(packet_raw)
+            and all(packet.get(k) == v for k, v in frozen_review_input().items()),
+            "Review does not bind to the frozen packet")
+    require(isinstance(review.get("reviewer"), str) and review["reviewer"].strip(), "Reviewer required")
+    entries = {item["id"]: item for item in packet["items"]}
+    decisions = {item["id"]: item for item in review["items"]}
+    require(len(entries) == len(packet["items"]) == len(decisions) == len(review["items"]) == 2
+            and set(entries) == set(decisions) == set(binding["bindings"])
+            and {b["arm"] for b in binding["bindings"].values()} == {"native", "cbm"}, "Review pair mismatch")
+    criterion_ids = {c["id"] for c in packet["criteria"]}
+    results = []
+    for item_id, item in entries.items():
+        evidence = binding["bindings"][item_id]
+        require(item["answerSha256"] == evidence["answerSha256"] == sha(item["answer"].encode()),
+                "Answer digest mismatch")
+        decision = decisions[item_id]
+        require(decision["grade"] in GRADES and isinstance(decision.get("reason"), str)
+                and decision["reason"].strip(), "Grade and rationale required")
+        findings = decision["findings"]
+        require(set(findings) == criterion_ids, "Every source-oracle criterion requires a decision")
+        for finding in findings.values():
+            require(finding["verdict"] in VERDICTS and isinstance(finding.get("reason"), str)
+                    and finding["reason"].strip(), "Finding rationale required")
+            if finding["verdict"] in {"supported", "contradicted"}:
+                quote = finding.get("quote")
+                require(isinstance(quote, str) and quote.strip() and quote in item["answer"],
+                        "Finding must cite exact answer text")
+        additional = decision["additionalIncorrectClaims"]
+        require(isinstance(additional, list) and all(isinstance(s, str) and s.strip() for s in additional),
+                "Additional incorrect claims must be explicit")
+        if decision["grade"] == "pass":
+            require(all(f["verdict"] == "supported" for f in findings.values()) and not additional,
+                    "PASS requires every criterion and no incorrect claim")
+        results.append({**evidence, "grade": decision["grade"], "reason": decision["reason"],
+                        "findings": findings, "additionalIncorrectClaims": additional})
+    report = {"schemaVersion": 1, "questionId": "D2", "qualityBasis": "manual-source-oracle-review",
+              "reviewer": review["reviewer"], "packetSha256": sha(packet_raw),
+              "bindingSha256": sha(binding_raw), "reviewSha256": sha(review_raw),
+              "oracleSha256": packet["oracleSha256"], "questionSha256": packet["questionSha256"],
+              "sourceCommit": packet["sourceCommit"], "taskPath": binding["taskPath"],
+              "independenceVerified": False, "fiveXClaimAllowed": False,
+              "results": sorted(results, key=lambda x: x["arm"])}
+    with output.open("xb") as file:
+        file.write(encode(report))
+    return report
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    pack = commands.add_parser("prepare")
+    pack.add_argument("--native", type=Path, required=True)
+    pack.add_argument("--cbm", type=Path, required=True)
+    pack.add_argument("--output", type=Path, required=True)
+    grade = commands.add_parser("adjudicate")
+    grade.add_argument("--bundle", type=Path, required=True)
+    grade.add_argument("--review", type=Path, required=True)
+    grade.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.command == "prepare":
+        prepare(args.native, args.cbm, args.output)
+    else:
+        adjudicate(args.bundle, args.review, args.output)
+
+
+if __name__ == "__main__":
+    main()

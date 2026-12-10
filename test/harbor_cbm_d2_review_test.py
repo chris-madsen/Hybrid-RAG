@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.review_harbor_cbm_d2 import adjudicate, encode, prepare, sha
+
+
+class D2ReviewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.native = self.trial("native", False)
+        self.cbm = self.trial("cbm", True)
+        self.bundle = self.root / "bundle"
+        self.packet = prepare(self.native, self.cbm, self.bundle)
+        self.review_path = self.root / "review.json"
+        self.out = self.root / "report.json"
+        self.review = {
+            "schemaVersion": 1,
+            "packetSha256": sha((self.bundle / "review-packet.json").read_bytes()),
+            "reviewer": "synthetic fixture reviewer",
+            "items": [{
+                "id": item["id"], "grade": "partial", "reason": "Incomplete citations",
+                "findings": {criterion["id"]: {"verdict": "incomplete", "reason": "Fixture omission"}
+                             for criterion in self.packet["criteria"]},
+                "additionalIncorrectClaims": [],
+            } for item in self.packet["items"]],
+        }
+
+    def trial(self, name, cbm):
+        path = self.root / name
+        (path / "agent").mkdir(parents=True)
+        result = {"task_id": {"path": "/work/tasks/D2/r1"}, "exception_info": None,
+                  "reward_valid": True, "verifier_result": {"rewards": {"artifact_integrity": 1}},
+                  "config": {"agent": {"model_name": "openai-codex/gpt-6-luna",
+                                       "kwargs": {"version": "v0.22.4", "reasoning_effort": "medium",
+                                                  "cbm_native": {"enabled": cbm}}}}}
+        answer = "A fixture answer " + ("two" if cbm else "one")
+        (path / "result.json").write_bytes(encode(result))
+        (path / "agent/trajectory.json").write_bytes(encode({
+            "schema_version": "ATIF-v1.2", "steps": [{"source": "agent", "message": answer}]}))
+        (path / "agent/hermes-session.jsonl").write_bytes(encode({
+            "messages": [{"role": "assistant", "content": answer}]}))
+        return path
+
+    def grade(self):
+        self.review_path.write_bytes(encode(self.review))
+        return adjudicate(self.bundle, self.review_path, self.out)
+
+    def test_blind_packet_and_manual_quality(self):
+        self.assertEqual(len(self.packet["items"]), 2)
+        for item in self.packet["items"]:
+            self.assertEqual(set(item), {"id", "answer", "answerSha256"})
+        result = self.grade()
+        self.assertEqual({r["arm"]: r["grade"] for r in result["results"]},
+                         {"native": "partial", "cbm": "partial"})
+        self.assertFalse(result["independenceVerified"])
+        self.assertFalse(result["fiveXClaimAllowed"])
+
+    def test_pass_requires_all_supported(self):
+        self.review["items"][0]["grade"] = "pass"
+        with self.assertRaisesRegex(ValueError, "PASS requires"):
+            self.grade()
+
+    def test_missing_criterion_rejected(self):
+        self.review["items"][0]["findings"].pop(next(iter(self.review["items"][0]["findings"])))
+        with self.assertRaisesRegex(ValueError, "Every source-oracle criterion"):
+            self.grade()
+
+    def test_fabricated_quote_rejected(self):
+        finding = next(iter(self.review["items"][0]["findings"].values()))
+        finding.update(verdict="supported", quote="not in the answer")
+        with self.assertRaisesRegex(ValueError, "exact answer text"):
+            self.grade()
+
+    def test_changed_packet_rejected(self):
+        path = self.bundle / "review-packet.json"
+        path.write_bytes(path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "frozen packet"):
+            self.grade()
+
+    def test_changed_answer_binding_rejected(self):
+        path = self.bundle / "private-binding.json"
+        binding = json.loads(path.read_bytes())
+        binding["bindings"][self.packet["items"][0]["id"]]["answerSha256"] = "0" * 64
+        path.write_bytes(encode(binding))
+        with self.assertRaisesRegex(ValueError, "Answer digest mismatch"):
+            self.grade()
+
+
+if __name__ == "__main__":
+    unittest.main()
