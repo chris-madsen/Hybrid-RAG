@@ -47,6 +47,8 @@ Use `offline` after ordinary source changes; `smoke` after local runtime changes
 
 ```bash
 pnpm run e2e:local -- --mode benchmark
+# Select the distinct owner-requested medium-reasoning cohort:
+pnpm run e2e:local -- --mode benchmark --benchmark-cohort medium
 # Re-grade genuine already-collected Harbor pairs, without another model run:
 pnpm run e2e:local -- --mode benchmark --benchmark-results /private/harbor/collected
 # Or connect the approved existing local k3s/Hermes benchmark launcher:
@@ -54,6 +56,8 @@ ACE_E2E_LIVE_RUNNER=/absolute/path/to/approved-runner pnpm run e2e:local -- --mo
 ```
 
 The **questions are not synthesized by this runner**. It reuses the unchanged public [CBM v0.12.1 TypeScript D1–D5 prompts](../../benchmarks/cbm-savings/typescript-d1-d5.json) from [the upstream working evaluation plan](https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md), the original [tRPC source oracle v2](../../benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json) and [preregistered order](../../benchmarks/cbm-savings/native-d1-d5-preregistration.json). The independently reviewed and merged [D5 correction PR #605](https://github.com/chris-madsen/Hybrid-RAG/pull/605) provides the preferred versioned v3 source oracle and v2 preregistration; the runner selects them automatically. Older checkouts with only D5-v2 remain diagnostic and cannot produce a benchmark PASS. Their exact SHA-256, five questions, three repetitions, original tRPC source SHA and 15 paired trial identities are checked before any numerical verdict. The upstream 120x report is not reproducible from its unavailable raw inputs. The task questions are known, not a held-out unseen dataset.
+
+The default is the historical xhigh protocol. Use the explicit `--benchmark-cohort medium` selector for both execution and re-grading of the separately frozen medium protocol; do not combine results across reasoning efforts. When explicitly selected, the launcher receives the same `--benchmark-cohort` argument. The dataset identity binds the upstream CBM question manifest, while task source revisions bind the pinned tRPC checkout.
 
 The baseline arm is ordinary Hermes **without** native CBM; treatment is identical Hermes/route/model/source **with** upstream CBM tools, skill and hook. The two arms must run as 15 matched pairs / 30 independent sessions via the already-approved Harbor k3s/Helm runtime. Neither this wrapper nor CBM itself can collect physical provider tokens. The existing `scripts/collect-feedback-loop.ts` must produce `metrics.json`, `task-manifest.json` and `manifest.json` in the supplied directory from the real Harbor results and independently graded responses. The benchmark uses those files rather than a new collector or an invented judge. No new Harbor job configurations or task prompts are generated here.
 

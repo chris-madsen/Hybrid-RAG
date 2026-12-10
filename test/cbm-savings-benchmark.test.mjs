@@ -14,7 +14,7 @@ const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 const original = verifyCbmCohort(root).prereg;
 const corrected = original.oracle.path.endsWith('-v3.json');
 
-function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main' } = {}) {
+function writeCollection({ native = 5000, cbm = 400, regression = false, missing = false, certified = true, selection = 'main', protocol = original, datasetRevision = 'a7158ac2f48ca646b4527341b76f930f2aeff87e', datasetSha256 = original.questionManifest.sha256 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ace-upstream-cbm-benchmark-'));
   const tasks = original.trialOrder.map(({ taskId, repetitionIndex }) => ({
     id: taskId + '-r' + repetitionIndex,
@@ -38,15 +38,15 @@ function writeCollection({ native = 5000, cbm = 400, regression = false, missing
   };
   const task = {
     schemaVersion: 1, selection, repetitions: 3, holdout: [],
-    dataset: { id: 'upstream/codebase-memory-typescript', revision: original.repository.commit,
-      rawSha256: original.repository.archiveSha256 }, tasks,
+    dataset: { id: 'upstream/codebase-memory-typescript', revision: datasetRevision,
+      rawSha256: datasetSha256 }, tasks,
   };
   const taskBytes = Buffer.from(JSON.stringify(task));
   const metricsBytes = Buffer.from(JSON.stringify(metrics));
   const manifest = {
     schemaVersion: 1,
-    experiment: { agent: 'hermes', sourceCommit, model: original.model,
-      reasoningEffort: original.reasoningEffort, taskManifestSha256: sha256(taskBytes) },
+    experiment: { agent: 'hermes', sourceCommit, model: protocol.model,
+      reasoningEffort: protocol.reasoningEffort, taskManifestSha256: sha256(taskBytes) },
     taskManifestSha256: sha256(taskBytes), metricsSha256: sha256(metricsBytes),
     acceptance: { status: certified ? 'measured-not-necessarily-5x' : 'diagnostic-only',
       blockers: certified ? [] : ['PHYSICAL_ATTEMPT_USAGE_NOT_VERIFIED'] },
@@ -118,4 +118,31 @@ test('changed source identity and tampered collector metrics fail closed', () =>
   raw.rows[0].aceTotalTokens++;
   writeFileSync(path, JSON.stringify(raw));
   assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory }).status, 'FAIL');
+});
+
+test('binds the freezer dataset to CBM question bytes, not the tRPC source archive', () => {
+  const valid = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection() });
+  assert.equal(valid.status, corrected ? 'PASS' : 'BLOCKED', valid.reason);
+  const confused = gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection({
+    datasetRevision: original.repository.commit, datasetSha256: original.repository.archiveSha256,
+  }) });
+  assert.equal(confused.status, 'FAIL');
+});
+
+test('the explicit medium cohort preserves the original questions, oracle and order without mixing efforts', () => {
+  const medium = verifyCbmCohort(root, 'medium');
+  assert.equal(medium.status, 'PASS', medium.reason);
+  assert.equal(medium.prereg.reasoningEffort, 'medium');
+  assert.equal(medium.prereg.model, original.model);
+  assert.equal(original.reasoningEffort, 'xhigh');
+  assert.deepEqual(medium.prereg.trialOrder, original.trialOrder);
+  assert.equal(medium.questionSha256, original.questionManifest.sha256);
+  assert.equal(medium.oracleSha256, original.oracle.sha256);
+  const resultDirectory = writeCollection({ protocol: medium.prereg });
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory, variant: 'medium' }).status, 'PASS');
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory }).status, 'FAIL');
+  assert.equal(gradeCollectedCbm({ root, sourceCommit, resultDirectory: writeCollection(), variant: 'medium' }).status, 'FAIL');
+  assert.equal(verifyCbmCohort(root, 'bogus').status, 'FAIL');
+  assert.equal(parseArgs(['--mode', 'benchmark', '--benchmark-cohort', 'medium']).benchmarkCohort, 'medium');
+  assert.throws(() => parseArgs(['--mode', 'benchmark', '--benchmark-cohort', 'bogus']));
 });
