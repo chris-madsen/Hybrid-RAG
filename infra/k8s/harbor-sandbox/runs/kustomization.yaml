@@ -1,4 +1,4 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - cbm-medium-20261210-fork-latest
+  - cbm-medium-v28-20261210-r1
