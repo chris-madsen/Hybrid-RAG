@@ -277,6 +277,19 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(self.invocations, [])
         self.assertEqual(self.progress()["reason"], "FROZEN_INPUT_HASH_MISMATCH")
 
+    def test_mixed_source_with_recomputed_hash_is_rejected(self):
+        path = self.input / "task-image-inputs.json"
+        data = json.loads(path.read_bytes())
+        data["codebaseMemorySourceCommit"] = "f" * 40
+        path.write_bytes(json_bytes(data))
+        manifest = self.input / "run-manifest.json"
+        run = json.loads(manifest.read_bytes())
+        run["taskImageInputsSha256"] = sha(path.read_bytes())
+        manifest.write_bytes(json_bytes(run))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "PUBLICATION_IDENTITY_INVALID")
+
     def test_explicit_control_freezes_off_in_every_job(self):
         run = json.loads((self.input / "run-manifest.json").read_bytes())
         self.assertEqual(run["toolSearchMode"], "off")
