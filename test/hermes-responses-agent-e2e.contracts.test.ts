@@ -1220,6 +1220,7 @@ async def exercise_run(failure, arm=None, resume=False):
     runner.options = types.SimpleNamespace(
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
         max_turns=1, reasoning_effort="high", toolsets=None,
+        context_length=500000, compression_threshold_tokens=40000,
         ace_workspace_root="/workspace", ace_evidence_source_commit="",
         ace_evidence_source_manifest_sha256="", cbm_native=arm,
     )
@@ -1228,6 +1229,7 @@ async def exercise_run(failure, arm=None, resume=False):
         "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "127.0.0.1",
     }
     runner._build_config_yaml = lambda *args: "{}"
+
     events = []
     runner._task_identity = lambda environment: None
     task_api = object()
@@ -1273,9 +1275,9 @@ async def exercise_run(failure, arm=None, resume=False):
         return OAuth()
     runner._openbao_session = openbao_session
     async def run_hermes(args, env, oauth):
-        expected_toolsets = "terminal,codebase-memory-mcp" if arm and arm.get("enabled") else "terminal"
+        expected_toolsets = "terminal,file,codebase-memory-mcp" if arm and arm.get("enabled") else "terminal,file"
         assert "--toolsets" in args and args[args.index("--toolsets") + 1] == expected_toolsets
-        assert ("--skills" in args) == (expected_toolsets != "terminal")
+        assert ("--skills" in args) == bool(arm and arm.get("enabled"))
         if "--skills" in args:
             assert args[args.index("--skills") + 1] == "codebase-memory"
         assert "--resume" in args if resume else True
