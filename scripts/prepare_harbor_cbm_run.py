@@ -98,13 +98,15 @@ def package(candidate, output, runner_image, runner_source, publication):
         (old["runnerImage"], runner_image),
         ("ace-harbor-input-cbm-d1-live-smoke-r31-20261210", configmap),
         ("ace-harbor-run-harbor-d1-cbm-live-smoke-r31-20261210", release),
-        ("artifact-reader-r32", "artifact-reader-" + run_id),
+        ("artifact-reader-r32", "artifact-reader-r" + str(int(digest(run_id.encode())[:16], 16))),
     ]
     for name in ("kustomization.yaml", "task-namespace.yaml", "task-resources.yaml",
                  "task-pull-secret.yaml", "diagnostic-reader.yaml"):
         content = (TEMPLATE / name).read_text()
         for before, after in pairs:
             content = content.replace(before, after)
+        if name == "diagnostic-reader.yaml":
+            content = re.sub(r"(?m)^(      image: ).+$", r"\g<1>" + runner_image, content)
         (output / name).write_text(content)
     release_text = (TEMPLATE / "run-helmrelease.yaml").read_text()
     for before, after in pairs + [
