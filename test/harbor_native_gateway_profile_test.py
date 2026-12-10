@@ -197,7 +197,46 @@ async def test_large_stdin_uses_native_harbor_upload():
     assert calls[3].startswith("rm -f -- /tmp/ace-hermes-stdin-")
 
 
+async def test_gateway_pre_send_exit_75_retried_once_only():
+    from unittest.mock import AsyncMock, patch
+
+    observed = "Hermes couldn't start the model connection: Gateway could not start: the gateway\r\nexited with status 75 before it could serve:. Your message was not sent."
+    runner = object.__new__(HermesCodexOAuth)
+    oauth_checks = []
+    oauth = SimpleNamespace(assert_healthy=lambda: oauth_checks.append("healthy"))
+    with tempfile.TemporaryDirectory() as d:
+        runner.logs_dir = d
+        results = [(1, observed, ""), (0, "accepted", "")]
+        attempts = []
+
+        async def fake_run(args, env, oauth_arg):
+            assert oauth_arg is oauth
+            attempts.append(tuple(args))
+            return results.pop(0)
+
+        with patch.object(runner, "_run_hermes", side_effect=fake_run), \
+             patch("scripts.harbor_hermes_codex_oauth.asyncio.sleep", new=AsyncMock()) as sleep:
+            assert await runner._run_hermes_with_gateway_startup_retry(["-Q"], {}, oauth) == (0, "accepted", "")
+            sleep.assert_awaited_once_with(2)
+        assert len(attempts) == 2 and oauth_checks == ["healthy"]
+        assert json.loads((Path(d) / "gateway-startup-retry.json").read_text()) == {
+            "reason": "gateway-exit-75-before-send", "retryCount": 1}
+        # No retry for quota, credential failures, other exit-75s, or a request that may have sent.
+        for code, message in [(75, observed), (1, "provider 429"),
+                              (1, "gateway exited with status 75"),
+                              (1, observed.replace("Your message was not sent", "Request may have been sent"))]:
+            runner = object.__new__(HermesCodexOAuth)
+            runner.logs_dir = d
+            with patch.object(runner, "_run_hermes", new=AsyncMock(return_value=(code, message, ""))) as fake, \
+                 patch("scripts.harbor_hermes_codex_oauth.asyncio.sleep", new=AsyncMock()) as sleep:
+                assert await runner._run_hermes_with_gateway_startup_retry(["-Q"], {}, oauth) == (code, message, "")
+                fake.assert_awaited_once()
+                sleep.assert_not_awaited()
+        assert oauth_checks == ["healthy"]
+
+
 async def main():
+    await test_gateway_pre_send_exit_75_retried_once_only()
     await test_parallel_task_commands_use_distinct_harbor_clients()
     await test_task_client_released_on_cancellation()
     await test_large_stdin_uses_native_harbor_upload()
