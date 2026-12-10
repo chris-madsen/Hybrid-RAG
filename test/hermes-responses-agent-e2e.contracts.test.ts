@@ -1275,6 +1275,9 @@ async def exercise_run(failure, arm=None, resume=False):
     async def run_hermes(args, env, oauth):
         expected_toolsets = "terminal,codebase-memory-mcp" if arm and arm.get("enabled") else "terminal"
         assert "--toolsets" in args and args[args.index("--toolsets") + 1] == expected_toolsets
+        assert ("--skills" in args) == (expected_toolsets != "terminal")
+        if "--skills" in args:
+            assert args[args.index("--skills") + 1] == "codebase-memory"
         assert "--resume" in args if resume else True
         events.append("run")
         if failure == "run": raise RuntimeError("Hermes process failed")

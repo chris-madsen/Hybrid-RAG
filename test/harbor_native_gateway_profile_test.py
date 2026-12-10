@@ -139,12 +139,17 @@ selected, error = _validate_explicit_toolsets("terminal,codebase-memory-mcp")
 assert error is None and set(selected) == {"terminal", "codebase-memory-mcp"}
 from tools.mcp_tool_discovery import discover_mcp_tools
 from tools.mcp_tool_lifecycle import shutdown_mcp_servers
-from model_tools import _select_tool_names
+from model_tools import _select_tool_names, get_tool_definitions
+from tools.tool_search import load_config_readonly as tool_search_config
 try:
     expected = {"mcp__codebase_memory_mcp__" + name for name in bootstrap.READ_TOOLS}
     names = set(discover_mcp_tools(allowed_mcp_names=["codebase-memory-mcp"]))
     assert names == expected, (names, expected - names)
     assert expected <= _select_tool_names(selected, None, quiet_mode=True)
+    assert tool_search_config().enabled == "off"
+    visible = {tool["function"]["name"] for tool in get_tool_definitions(selected, quiet_mode=True)}
+    assert expected <= visible, (expected - visible, visible)
+    assert not visible.intersection({"tool_search", "tool_describe", "tool_call"})
 finally:
     shutdown_mcp_servers(names={"codebase-memory-mcp"})
 """), env=runner._runtime_environment({
