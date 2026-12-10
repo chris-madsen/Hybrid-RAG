@@ -102,8 +102,23 @@ routing.register(None)
 assert getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
 assert conversation_loop.perform_api_call is turn_api_call.perform_api_call
 """), env=runner._runtime_environment(env), check=True, timeout=30)
-        # Mirror the real Runner's profile mutation by the original CBM installer.
-        # Remote commands are only configured, never executed, in this offline test.
+        # Use the pinned Hermes stdio client and CBM server. Only the Kubernetes
+        # transport is replaced by a local subprocess in this offline fixture.
+        proxy = Path(directory) / "cbm-proxy.py"
+        proxy.write_text("""
+import os, sys
+assert sys.argv[1:] == ["mcp"]
+assert os.environ["ACE_HARBOR_TASK_NAMESPACE"] == "fixture-namespace"
+assert os.environ["ACE_HARBOR_TASK_POD"] == "fixture-pod"
+assert os.environ["ACE_HARBOR_TASK_POD_UID"] == "01234567-89ab-cdef-0123-456789abcdef"
+assert os.environ["ACE_HARBOR_REMOTE_CBM_CACHE_DIR"] == "/root/.cache/ace-harbor/cbm-cache"
+assert os.environ["KUBERNETES_SERVICE_HOST"] == "127.0.0.1"
+assert os.environ["KUBERNETES_SERVICE_PORT"] == "443"
+assert os.environ["HERMES_HOME"].endswith("/hermes")
+assert "ACE_FIXTURE_PRIVATE_TOKEN" not in os.environ
+binary = "/opt/ace/runtime/native/codebase-memory-mcp"
+os.execv(binary, [binary])
+""", encoding="utf-8")
         cache, runtime = Path(directory) / "cbm-cache", Path(directory) / "cbm-run"
         cache.mkdir(mode=0o700)
         runtime.mkdir(mode=0o700)
@@ -122,11 +137,26 @@ bootstrap.approve_original_hook(binary)
 from hermes_cli.oneshot import _validate_explicit_toolsets
 selected, error = _validate_explicit_toolsets("terminal,codebase-memory-mcp")
 assert error is None and set(selected) == {"terminal", "codebase-memory-mcp"}
+from tools.mcp_tool_discovery import discover_mcp_tools
+from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+from model_tools import _select_tool_names
+try:
+    expected = {"mcp__codebase_memory_mcp__" + name for name in bootstrap.READ_TOOLS}
+    names = set(discover_mcp_tools(allowed_mcp_names=["codebase-memory-mcp"]))
+    assert names == expected, (names, expected - names)
+    assert expected <= _select_tool_names(selected, None, quiet_mode=True)
+finally:
+    shutdown_mcp_servers(names={"codebase-memory-mcp"})
 """), env=runner._runtime_environment({
-            **env, "ACE_HARBOR_CBM_CLI_PROXY": "/opt/ace/scripts/harbor_kubernetes_exec_proxy.py",
+            **env, "ACE_HARBOR_CBM_CLI_PROXY": str(proxy),
             "ACE_HARBOR_CBM_PROXY_PYTHON": "/opt/harbor/bin/python",
             "CBM_ALLOWED_ROOT": remote_root, "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime),
-        }), capture_output=True, check=True, timeout=120)
+            "ACE_HARBOR_TASK_NAMESPACE": "fixture-namespace",
+            "ACE_HARBOR_TASK_POD": "fixture-pod",
+            "ACE_HARBOR_REMOTE_CBM_CACHE_DIR": "/root/.cache/ace-harbor/cbm-cache",
+            "KUBERNETES_SERVICE_HOST": "127.0.0.1", "KUBERNETES_SERVICE_PORT": "443",
+            "ACE_FIXTURE_PRIVATE_TOKEN": "fixture-only",
+        }), check=True, timeout=120)
         approved = config.read_text(encoding="utf-8")
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"

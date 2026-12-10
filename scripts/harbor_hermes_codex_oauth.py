@@ -900,8 +900,9 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         cache.mkdir(mode=0o700, exist_ok=True)
         runtime.mkdir(mode=0o700, exist_ok=True)
         receipt_path = Path(self.logs_dir) / "cbm-native-activation.json"
-        native_env = self._runtime_environment({
-            **env, "CBM_ALLOWED_ROOT": config["workspace_root"],
+        # The original hook runs in the subsequent Hermes process too.
+        env.update({
+            "CBM_ALLOWED_ROOT": config["workspace_root"],
             "CBM_CACHE_DIR": str(cache), "CBM_RUNTIME_DIR": str(runtime), "CBM_DIAGNOSTICS": "1",
             "ACE_HARBOR_CBM_CLI_PROXY": str(proxy),
             "ACE_HARBOR_CBM_PROXY_PYTHON": "/opt/harbor/bin/python",
@@ -925,7 +926,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         program = "import runpy,sys; sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
         result = await asyncio.to_thread(
             subprocess.run, self._native_runtime_program(program, args), capture_output=True,
-            text=True, timeout=600, check=False, env=native_env,
+            text=True, timeout=600, check=False, env=env,
         )
         if result.returncode:
             raise RuntimeError(_native_cbm_activation_error_message(result.stderr))
