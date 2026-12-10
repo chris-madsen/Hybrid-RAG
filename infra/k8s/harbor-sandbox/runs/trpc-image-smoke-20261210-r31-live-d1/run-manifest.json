@@ -26,7 +26,7 @@
     "ace_optional",
     "native"
   ],
-  "purposeLimit": "single provisional D1 CBM-first integration smoke; only queue after the recorded R30 cooldown has elapsed and current subscription viability is established; not confirmatory token-savings evidence",
+  "purposeLimit": "single provisional D1 CBM-first integration smoke; only queue after current subscription viability is established through the authorized native recovery path; historical retry estimates are not additional scheduling gates; not confirmatory token-savings evidence",
   "executedArm": "ace_optional",
   "runnerSourceCommit": "ad56db6b5ef182ff98af9d2032a5dfcbb9a779bb",
   "runnerPublication": "https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48445495813"
