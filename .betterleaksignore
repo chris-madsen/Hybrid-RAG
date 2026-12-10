@@ -3,3 +3,7 @@
 
 # Verified public upstream Git blob ID, not a credential: NousResearch/hermes-agent at 5b147ab036d6d19131bff8d20701b5001eab844a, hermes_cli/auth_codex.py.
 c60db431dcf7de3dc2c67721e5571ca6746a7bf2:integrations/hermes/ace-workspace-routing/__init__.py:generic-api-key:36
+
+# Verified published SHA-256 of scripts/harbor_oauth_lease.py at ACE 77b903311f51200caf02ff17e64f311b55372cd3; not an OAuth secret. Exact original artifact and mounted copy only.
+e8e88bdc63854c46fd46c82362a48e37071f5246:infra/k8s/harbor-sandbox/runs/cbm-medium-20261210-fork-latest/runner-inputs.json:generic-api-key:15
+e8e88bdc63854c46fd46c82362a48e37071f5246:infra/k8s/harbor-sandbox/runs/cbm-medium-20261210-fork-latest/input-configmap.yaml:generic-api-key:490

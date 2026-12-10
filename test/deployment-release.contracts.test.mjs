@@ -610,6 +610,27 @@ test('Harbor queue is frozen to at most one run, with exact manifest and OCI dig
   }), /Unqueued Harbor run manifest/);
 });
 
+test('serial Harbor cohort visibility requires its own frozen job order and paired image identities', () => {
+  const fixture = releaseVisibilityFixture();
+  const manifest = JSON.parse(fixture.runManifestText);
+  delete manifest.jobConfigSha256;
+  manifest.purpose = 'harbor-native-cbm-medium-cohort';
+  const digestFields = ['orderSha256', 'driverSha256', 'taskManifestSha256',
+    'preregistrationSha256', 'runnerInputsSha256', 'taskImageInputsSha256'];
+  for (const field of digestFields) manifest[field] = 'a'.repeat(64);
+  manifest.nativeCbmSourceCommit = 'b'.repeat(40);
+  const report = buildGitReleaseVisibility({ ...fixture, runManifestText: JSON.stringify(manifest) });
+  assert.equal(report.harbor.queuedRun.runId, manifest.runId);
+  assert.equal(report.harbor.observedRunStatus, 'UNKNOWN');
+  assert.equal(report.decision.liveOrBillableRunAuthorized, false);
+  for (const field of [...digestFields, 'nativeCbmSourceCommit']) {
+    const incomplete = { ...manifest, jobConfigSha256: 'c'.repeat(64) };
+    delete incomplete[field];
+    assert.throws(() => buildGitReleaseVisibility({ ...fixture, runManifestText: JSON.stringify(incomplete) }),
+      /missing pinned identities/);
+  }
+});
+
 test('release visibility reads the real Git tree without probing or authorizing the owner host', () => {
   const report = readGitReleaseVisibility();
   assert.match(report.repositoryCommit, /^[a-f0-9]{40}$/u);
