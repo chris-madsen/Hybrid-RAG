@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
-const CBM_VERSION = '0.12.1';
+const CBM_VERSION = '0.13.0';
 
 const usage = () => {
   process.stdout.write('Usage: node scripts/build-harbor-ace-runtime.mjs --source-root <clean-checkout> --output <bundle-dir> --task-image <reference>@sha256:<64hex> [--task-image ...]\n');
@@ -130,7 +130,7 @@ try {
   await rm(installRoot, { recursive: true, force: true });
 }
 const assertNativeVersion = (value) => {
-  if (!/(?:^|\s)0\.12\.1(?:\s|$)/u.test(value)) throw new Error('BLOCKED: unexpected native CBM version');
+  if (!/(?:^|\s)0\.13\.0(?:\s|$)/u.test(value)) throw new Error('BLOCKED: unexpected native CBM version');
 };
 assertNativeVersion(run(binary, ['--version']));
 for (const image of imageRefs) {

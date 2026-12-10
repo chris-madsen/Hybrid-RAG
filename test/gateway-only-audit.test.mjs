@@ -84,17 +84,17 @@ test('Legacy protocol inventory reports content and filenames without blocking G
     writeFileSync(cbmEvaluation, nativeHermesDelivery);
     const releaseAssetPath = join(root, 'src', 'cbm-runtime.nix');
     writeFileSync(releaseAssetPath,
-      "asset = 'https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.12.1/codebase-memory-mcp-linux-amd64-portable.tar.gz';\n");
+      "asset = 'https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.13.0/codebase-memory-mcp-linux-amd64-portable.tar.gz';\n");
     assert.equal(exec('git', ['add', '-A'], root).status, 0);
     const pinnedNativeReleaseAsset = exec(process.execPath, [script], root);
     assert.equal(pinnedNativeReleaseAsset.status, 0, pinnedNativeReleaseAsset.stdout);
     assert.equal(JSON.parse(pinnedNativeReleaseAsset.stdout).matchingFiles, 0);
 
     const nativeRelease = 'https://github.com/DeusData/codebase-memory-' + retiredToken
-      + '/releases/download/v0.12.1/codebase-memory-' + retiredToken + '-linux-amd64-portable.tar.gz';
+      + '/releases/download/v0.13.0/codebase-memory-' + retiredToken + '-linux-amd64-portable.tar.gz';
     for (const invalidRelease of [
       nativeRelease.replace('github.com/DeusData/', 'example.invalid/DeusData/'),
-      nativeRelease.replace('/v0.12.1/', '/v0.12.2/'),
+      nativeRelease.replace('/v0.13.0/', '/v0.13.1/'),
       nativeRelease + '.unexpected',
     ]) {
       writeFileSync(releaseAssetPath, "asset = '" + invalidRelease + "';\n");

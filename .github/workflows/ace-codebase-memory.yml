@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   cbm-real:
-    name: Real CBM v0.12.1 source index and retrieval
+    name: Real CBM v0.13.0 source index and retrieval
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,8 +31,8 @@ jobs:
       - name: Install pinned upstream Codebase Memory native executable
         # Isolated read-only CI job; no repository credentials persist. Upstream
         # installer verifies release artifact checksums before execution.
-        run: | # zizmor: ignore[adhoc-packages] version 0.12.1 pinned; native archive checksum verified upstream
-          npm install --global codebase-memory-mcp@0.12.1
+        run: | # zizmor: ignore[adhoc-packages] version 0.13.0 pinned; native archive checksum verified upstream
+          npm install --global codebase-memory-mcp@0.13.0
           native="$(npm root -g)/codebase-memory-mcp/bin/codebase-memory-mcp"
           test -x "$native"
           "$native" --version
@@ -65,8 +65,8 @@ jobs:
       - name: Install ACE pinned dependencies
         run: npm ci
       - name: Install pinned upstream Codebase Memory for native retrieval evidence
-        run: | # zizmor: ignore[adhoc-packages] pinned v0.12.1 verifies native archive checksum
-          npm install --global codebase-memory-mcp@0.12.1
+        run: | # zizmor: ignore[adhoc-packages] pinned v0.13.0 verifies native archive checksum
+          npm install --global codebase-memory-mcp@0.13.0
           codebase-memory-mcp --version
       - name: Enforce retirement of separate vector runtime dependencies
         run: |

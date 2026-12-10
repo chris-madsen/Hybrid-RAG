@@ -763,7 +763,7 @@ const nativeCbmHarborJob = (
 ): Record<string, unknown> => {
   const agent = hermesAgent(false);
   const cbmNative = cbmNativeEnabled
-    ? { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: 'workspace-trpc', workspace_root: '/workspace/trpc', source_commit: 'a'.repeat(40), representative_symbol: 'initTRPC' }
+    ? { enabled: true, version: '0.13.0', binary_sha256: digest('f'), project_name: 'workspace-trpc', workspace_root: '/workspace/trpc', source_commit: 'a'.repeat(40), representative_symbol: 'initTRPC' }
     : { enabled: false };
   return harborJob(false, {
     ...overrides,
@@ -893,7 +893,7 @@ test('matched Harbor CBM pair preserves the treatment-arm identity', () => {
       bifrost_endpoint_sha256: digest('a'),
       cbm_native: {
         enabled: true,
-        version: '0.12.1',
+        version: '0.13.0',
         binary_sha256: digest('f'),
         project_name: 'workspace-trpc',
         workspace_root: '/workspace/trpc',
@@ -943,7 +943,7 @@ test('Harbor job retains the pinned native CBM treatment identity', () => {
         ...agent.kwargs,
         cbm_native: {
           enabled: true,
-          version: '0.12.1',
+          version: '0.13.0',
           binary_sha256: digest('f'),
           project_name: 'workspace-trpc',
           workspace_root: '/workspace/trpc',
@@ -958,7 +958,7 @@ test('Harbor job retains the pinned native CBM treatment identity', () => {
   if (checked._tag === 'Ok') {
     assert.deepEqual(checked.value.nativeCbm, {
       enabled: true,
-      version: '0.12.1',
+      version: '0.13.0',
       binarySha256: digest('f'),
       projectName: 'workspace-trpc',
       workspaceRoot: '/workspace/trpc',
@@ -971,10 +971,10 @@ test('Harbor job retains the pinned native CBM treatment identity', () => {
 test('native CBM treatment rejects an unpinned binary, unsafe project name and disabled metadata', () => {
   const base = hermesAgent(false);
   const invalidTreatments = [
-    { enabled: true, version: '0.12.1', project_name: 'workspace' },
-    { enabled: true, version: '0.12.1', binary_sha256: 'not-a-digest', project_name: 'workspace' },
-    { enabled: true, version: '0.12.1', binary_sha256: digest('f'), project_name: '../workspace' },
-    { enabled: false, version: '0.12.1' },
+    { enabled: true, version: '0.13.0', project_name: 'workspace' },
+    { enabled: true, version: '0.13.0', binary_sha256: 'not-a-digest', project_name: 'workspace' },
+    { enabled: true, version: '0.13.0', binary_sha256: digest('f'), project_name: '../workspace' },
+    { enabled: false, version: '0.13.0' },
   ];
   for (const cbmNative of invalidTreatments) {
     const job = harborJob(false, {

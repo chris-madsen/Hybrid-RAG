@@ -279,7 +279,7 @@ jobs:
             .#ace-codebase-memory-cli --no-write-lock-file --out-link "$RUNNER_TEMP/ace-cbm"
           native="$(realpath "$RUNNER_TEMP/ace-cbm/bin/codebase-memory-mcp")"
           test -x "$native"
-          "$native" --version | grep -F '0.12.1'
+          "$native" --version | grep -F '0.13.0'
           dirname "$native" >> "$GITHUB_PATH"
           printf 'ACE_CBM_COMMAND=%s\n' "$native" >> "$GITHUB_ENV"
       - name: Focused PR typecheck, affected tests, lint and architecture

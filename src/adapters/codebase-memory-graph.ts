@@ -7,14 +7,14 @@ import type { RepoPath } from '../domain/workspace.js';
 import { makeCodebaseMemoryCli } from './codebase-memory-cli.js';
 
 /**
- * Thin adapter for the upstream Codebase Memory CLI, v0.12.1.
+ * Thin adapter for the upstream Codebase Memory CLI, v0.13.0.
  *
  * CBM, not ACE, owns parsing, indexing, semantic retrieval and graph edges.
  * ACE consumes only file/symbol names returned by CBM. The evidence bytes and
  * digests still come from ACE's independently verified workspace snapshot.
  * In particular, these hints are NEVER accepted as direct source evidence.
  *
- * Upstream: DeusData / Codebase Memory, pinned native v0.12.1.
+ * Upstream: DeusData / Codebase Memory, pinned native v0.13.0.
  */
 export interface CodebaseMemoryOptions {
   readonly rootPath: string;

@@ -8,7 +8,7 @@ const log = (value) => {
 };
 
 if (commandArgs.includes('--version')) {
-  process.stdout.write(`codebase-memory-mcp ${commandArgs.includes('--wrong-version') ? '0.0.0' : '0.12.1'}\n`);
+  process.stdout.write(`codebase-memory-mcp ${commandArgs.includes('--wrong-version') ? '0.0.0' : '0.13.0'}\n`);
   process.exit(0);
 }
 
@@ -282,7 +282,7 @@ if (commandArgs.includes(`--hang-tool=${tool}`)) {
       data = { error: 'unsupported' };
   }
   if (input.name === 'search_graph' && data.cols?.includes('rank')) {
-    // Match the native v0.12.1 BM25 metadata emitter.
+    // Match the native BM25 metadata emitter.
     data = { total_relation: 'eq', search_mode: 'bm25', returned: data.rows.length, count: data.rows.length, ...data };
   }
   if (input.name === 'query_graph' && commandArgs.includes('--tool-error')) {

@@ -5,7 +5,7 @@ if [[ "$#" != 1 ]]; then
   printf '%s\n' 'Usage: fetch-hermes-runtime-source.sh NEW_ABSOLUTE_CHECKOUT' >&2
   exit 2
 fi
-readonly revision='5b147ab036d6d19131bff8d20701b5001eab844a'
+readonly revision='4d04303818b61bf3aa09278af48356315515965b'
 readonly repository='https://github.com/NousResearch/hermes-agent.git'
 readonly destination="$1"
 [[ "$destination" == /* && ! -e "$destination" && ! -L "$destination" ]] \

@@ -26,6 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
+HARBOR_PINNED_COMMIT = "4d04303818b61bf3aa09278af48356315515965b"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -90,7 +91,7 @@ def git(root, *args):
     )
 
 
-def verify_source(root, *, require_guard=False):
+def verify_source(root, *, require_guard=False, harbor=False):
     root = Path(root).resolve(strict=True)
     guard = root / "hermes_cli/ace_sdlc_guard.py"
     guarded = guard.exists() or guard.is_symlink()
@@ -109,12 +110,14 @@ def verify_source(root, *, require_guard=False):
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         if digest != expected:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
+    # All 31 unguarded execution seam blobs are unchanged in the Harbor v0.22.4 pin.
+    allowed_commits = {PINNED_COMMIT, HARBOR_PINNED_COMMIT} if harbor and not guarded else {PINNED_COMMIT}
     if (root / ".git").exists():
-        if git(root, "rev-parse", "HEAD").strip() != PINNED_COMMIT:
+        if git(root, "rev-parse", "HEAD").strip() not in allowed_commits:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_SOURCE_COMMIT")
     else:
         stamp = json.loads((root / "install-stamp.json").read_text())
-        if stamp.get("commit") != PINNED_COMMIT or stamp.get("dirty") is not False:
+        if stamp.get("commit") not in allowed_commits or stamp.get("dirty") is not False:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_INSTALL_STAMP")
     return root
 
@@ -876,7 +879,8 @@ def register(ctx):
     import agent.conversation_loop
     source = Path(agent.conversation_loop.__file__).resolve().parents[1]
     config = json.loads((Path(__file__).parent / "binding.json").read_text())
-    verify_source(source, require_guard=config.get("managed") is not None)
+    verify_source(source, require_guard=config.get("managed") is not None,
+                  harbor=config.get("routingKeyFile") is not None)
     install_execution_binding(config["root"], config["endpoint"], workspace_routing_key_for_binding(config),
                               native_binary=config.get("nativeCbmBinary"), managed=config.get("managed"),
                               harbor=config.get("routingKeyFile") is not None)

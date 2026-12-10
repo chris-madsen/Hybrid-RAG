@@ -32,7 +32,7 @@ expected_native_sha256="$(awk -F '"' '/^PINNED_LINUX_AMD64_SHA256 =/ { print $2 
   "$root/integrations/hermes/ace-workspace-routing/native_bootstrap.py")"
 native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
 [[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
-[[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.12.1' ]]
+[[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.13.0' ]]
 ace_commit="$(git -C "$root" rev-parse HEAD)"
 [[ "$ace_commit" =~ ^[a-f0-9]{40}$ ]]
 mkdir -- "$output"
@@ -55,7 +55,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg taskSourceRepository "$(jq -er .
   --arg taskSourceRevision "$revision" --arg taskSourceTree "$tree" \
   --arg pythonImage "$base" --arg platform "$platform" \
   --arg dockerfileSha256 "$dockerfile_sha256" --arg imageRepository "$repository" \
-  --arg codebaseMemoryVersion '0.12.1' --arg nativeBinarySha256 "$native_binary_sha256" \
+  --arg codebaseMemoryVersion '0.13.0' --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg manifestDigest "$digest" \
   '{schemaVersion:1,aceSourceCommit:$aceSourceCommit,taskSourceRepository:$taskSourceRepository,
     taskSourceRevision:$taskSourceRevision,taskSourceTree:$taskSourceTree,

@@ -136,7 +136,7 @@ def prepare(input_dir, work, output):
                 and cfg["skip_credential_checks"] is True
                 and agent["import_path"] == "scripts.harbor_hermes_codex_oauth:HermesCodexOAuth"
                 and agent["model_name"] == run["model"] and kwargs["reasoning_effort"] == "medium"
-                and kwargs["version"] == "v0.22.3" and kwargs["ace_context_enabled"] is False
+                and kwargs["version"] == "v0.22.4" and kwargs["ace_context_enabled"] is False
                 and kwargs["bifrost_endpoint_sha256"] == run["gatewayEndpointSha256"]
                 and env["type"] == "kubernetes" and env["delete"] is True and env["force_build"] is False
                 and env["kwargs"]["namespace"] == run["taskNamespace"]

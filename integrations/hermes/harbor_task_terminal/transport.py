@@ -110,3 +110,34 @@ def request_once(socket_path: str|Path, value: dict[str,Any], timeout_seconds: f
     response=json.loads(chunks[:-1])
     if not isinstance(response,dict) or set(response)!={"version","stdout","stderr","returnCode"} or response["version"]!=1 or not isinstance(response["stdout"],str) or not isinstance(response["stderr"],str) or type(response["returnCode"]) is not int: raise ValueError("invalid broker response")
     return response
+
+
+def dispatch_main(argv: list[str]) -> int:
+    """Upstream Dispatch program: attach to the bound pod; Harbor owns lifecycle."""
+    import re, shlex, sys
+    if len(argv) < 2 or not re.fullmatch(r"hermes-[a-f0-9]{16}", argv[1]):
+        return 2
+    operation, _sandbox, *command = argv
+    if operation in {"pause", "delete"} and not command:
+        return 0
+    if operation == "spawn" and not command:
+        command = ["true"]
+    elif operation != "exec" or not command:
+        return 2
+    root = os.environ["ACE_HARBOR_TASK_WORKSPACE_ROOT"]
+    raw = sys.stdin.buffer.read(524289)
+    if len(raw) > 524288:
+        raise ValueError("dispatch stdin exceeds transport capacity")
+    # Do not forward Dispatch passthrough values or synchronize host credentials.
+    result = request_once(os.environ["ACE_HARBOR_TASK_SOCKET"], {
+        "version": 1, "command": shlex.join(command), "cwd": root,
+        "timeoutSec": MAX_TIMEOUT_SECONDS, "stdinData": raw.decode("utf-8") if raw else None,
+    }, MAX_TIMEOUT_SECONDS + 10, workspace_root=root)
+    sys.stdout.write(result["stdout"])
+    sys.stderr.write(result["stderr"])
+    return result["returnCode"]
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(dispatch_main(sys.argv[1:]))

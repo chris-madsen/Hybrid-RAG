@@ -208,7 +208,7 @@ test('exact-current preflight binds experiment identity to checkout, jobs, Harbo
     actualHarborVersion: 'harbor 0.24.0',
     expectedAuthenticationRoute: hermesCodexAuthenticationRoute,
     jobAgent: 'hermes' as const,
-    jobAgentVersion: 'v0.22.3',
+    jobAgentVersion: 'v0.22.4',
     jobModel: 'openai-codex/gpt-6-luna',
     jobReasoningEffort: 'xhigh' as const,
     actualBifrostEndpointSha256: '9'.repeat(64),
@@ -216,7 +216,7 @@ test('exact-current preflight binds experiment identity to checkout, jobs, Harbo
     experiment: {
       sourceCommit: 'a'.repeat(40),
       agent: 'hermes' as const,
-      agentVersion: 'v0.22.3',
+      agentVersion: 'v0.22.4',
       model: 'openai-codex/gpt-6-luna',
       reasoningEffort: 'xhigh' as const,
       harborVersion: 'harbor 0.24.0',
@@ -273,7 +273,7 @@ test('Hermes feedback jobs and manifests preserve exact gpt-6-luna model and xhi
         ...(cbmNativeEnabled === undefined ? {} : {
           cbm_native: cbmNativeEnabled ? {
             enabled: true,
-            version: '0.12.1',
+            version: '0.13.0',
             binary_sha256: 'f'.repeat(64),
             project_name: 'workspace-trpc',
             workspace_root: '/workspace/trpc',
@@ -640,8 +640,8 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
           ...baselineAgent.kwargs,
           cbm_native: {
             enabled: true,
-            version: '0.12.1',
-            binary_sha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+            version: '0.13.0',
+            binary_sha256: '5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e',
             project_name: 'workspace-trpc',
             workspace_root: '/workspace/trpc',
             source_commit: 'a'.repeat(40),
@@ -660,8 +660,8 @@ test('local and paired preflights use k3s readiness without host Harbor or Docke
       schemaVersion: 1,
       aceSourceCommit: currentSourceCommit,
       harborRevision: runnerInputs.harborRevision,
-      codebaseMemoryVersion: '0.12.1',
-      nativeBinarySha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+      codebaseMemoryVersion: '0.13.0',
+      nativeBinarySha256: '5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e',
       agentAdapterSha256: await fileSha256('scripts/harbor_hermes_codex_oauth.py'),
       activationHelperSha256: await fileSha256('scripts/activate_harbor_native_cbm.py'),
       nativeBootstrapSha256: await fileSha256('integrations/hermes/ace-workspace-routing/native_bootstrap.py'),
@@ -799,8 +799,8 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
     const taskManifestSha256 = createHash('sha256').update(taskManifestBytes).digest('hex');
     const nativeCbm = {
       enabled: true,
-      version: '0.12.1',
-      binary_sha256: '77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705',
+      version: '0.13.0',
+      binary_sha256: '5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e',
       project_name: 'workspace-trpc',
       workspace_root: '/workspace/trpc',
       source_commit: tRPCRevision,
@@ -856,7 +856,7 @@ test('ready paired Harbor preflight publishes the validated native CBM runtime i
       schemaVersion: 1,
       aceSourceCommit: sourceCommit,
       harborRevision: runnerInputs.harborRevision,
-      codebaseMemoryVersion: '0.12.1',
+      codebaseMemoryVersion: '0.13.0',
       nativeBinarySha256: nativeCbm.binary_sha256,
       agentAdapterSha256: await sha256File('scripts/harbor_hermes_codex_oauth.py'),
       activationHelperSha256: await sha256File('scripts/activate_harbor_native_cbm.py'),

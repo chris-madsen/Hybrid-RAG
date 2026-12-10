@@ -43,6 +43,12 @@ class CohortTest(unittest.TestCase):
         template = json.loads((smoke / "job.json").read_bytes())
         run = json.loads((smoke / "run-manifest.json").read_bytes())
         run["purpose"] = "harbor-native-cbm-medium-cohort"
+        # Reuse the historical task/source fixture without changing its retained evidence.
+        template["agents"][0]["kwargs"]["version"] = "v0.22.4"
+        template["agents"][0]["kwargs"]["cbm_native"].update(
+            version="0.13.0",
+            binary_sha256="5de0b8c9dcf511fe1960c5f42f1b06f3bb9426a3a1beb5e7b3c7bb12567b090e",
+        )
         run["nativeCbm"] = template["agents"][0]["kwargs"]["cbm_native"]
         run["taskNamespace"] = template["environment"]["kwargs"]["namespace"]
         files, tasks, order = {}, [], []

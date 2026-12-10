@@ -26,7 +26,7 @@ def test_remote_workspace_root_uses_task_pod_mount():
 def test_native_session_counters_feed_harbor_metrics():
     runner = object.__new__(HermesCodexOAuth)
     runner.model_name = "openai-codex/gpt-6-luna"
-    runner._version = "v0.22.3"
+    runner._version = "v0.22.4"
     session = {
         "id": "fixture-session", "messages": [
             {"role": "user", "content": "fixture"},
@@ -110,62 +110,86 @@ async def main():
         assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
 
         config.write_text(requested, encoding="utf-8")
-        # Exercise Hermes's actual lazy provider lifecycle and lossless spill
-        # storage before the first terminal tool call. No model or real task pod.
-        subprocess.run(runner._native_runtime_program("""
-import importlib.util, os
+        # Original Dispatch + native spillover with an isolated fake Harbor exec endpoint.
+        subprocess.run(runner._native_runtime_program(r"""
 from pathlib import Path
+import asyncio, json, os, shutil, tempfile, sys, hashlib
 from types import SimpleNamespace
 from unittest.mock import patch
-from agent.terminal_env_registry import register_provider
-from tools.terminal_tool_lifecycle import get_active_env
-from tools.tool_result_storage import maybe_persist_tool_result, extract_persisted_path
-from tools.budget_config import budget_for_context_window
+import importlib.util
+transport_spec=importlib.util.spec_from_file_location("dispatch_transport", Path(os.environ["ACE_FIXTURE_TERMINAL_PLUGIN"]).with_name("transport.py"))
+transport=importlib.util.module_from_spec(transport_spec);transport_spec.loader.exec_module(transport)
+HarborTaskExecBroker=transport.HarborTaskExecBroker
 from agent.context_compressor import ContextCompressor
-for reservation in (None, 32768, 65536):
-    compressor = ContextCompressor(
-        model="gpt-6-luna", provider="openai-codex", config_context_length=500000,
-        threshold_percent=0.95, threshold_tokens_cap=400000,
-        max_tokens=reservation, quiet_mode=True,
-    )
-    assert compressor.context_length == 500000 and compressor.threshold_tokens == 400000
-spec = importlib.util.spec_from_file_location("harbor_fixture", os.environ["ACE_FIXTURE_TERMINAL_PLUGIN"])
-plugin = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plugin)
-hooks = {}
-plugin.register(SimpleNamespace(register_terminal_environment_provider=register_provider,
-    register_hook=lambda name, callback: hooks.update({name: callback})))
-assert get_active_env("fixture") is None
-with patch("tools.terminal_tool._start_cleanup_thread"):
-    hooks["pre_llm_call"](task_id="fixture", session_id="fixture")
-active = get_active_env("fixture")
-assert isinstance(active, plugin.HarborTaskEnvironment)
-payload = "graph row\\n" * 15000
-stored = {}
-def remote(socket, request, **kwargs):
-    command = request["command"]
-    if command.startswith("test -r "):
-        return {"stdout": "", "stderr": "", "returnCode": 1}
-    if "cat > " in command:
-        stored["payload"] = request["stdinData"]
-        return {"stdout": "", "stderr": "", "returnCode": 0}
-    if command.startswith("wc -c < "):
-        return {"stdout": str(len(stored["payload"].encode())), "stderr": "", "returnCode": 0}
-    raise AssertionError(command)
-plugin.request_once = remote
-budget = budget_for_context_window(500000)
-assert budget.resolve_threshold("mcp__codebase_memory_mcp__search_code") == 100000
-result = maybe_persist_tool_result(payload, "mcp__codebase_memory_mcp__search_code", "fixture", env=active, config=budget)
-assert extract_persisted_path(result) == "/tmp/hermes-results/fixture.txt", result[:400]
-assert stored["payload"] == payload
-print("Native eager environment + lossless 150K spill: PASS")
+for reservation in (None,32768,65536):
+ c=ContextCompressor(model="gpt-6-luna",provider="openai-codex",config_context_length=500000,threshold_percent=.95,threshold_tokens_cap=400000,max_tokens=reservation,quiet_mode=True)
+ assert c.context_length==500000 and c.threshold_tokens==400000
+
+async def main():
+ with tempfile.TemporaryDirectory() as directory:
+  root=Path(directory);home=root/"hermes";home.mkdir(mode=0o700)
+  workspace=root/"workspace";workspace.mkdir()
+  plugin_dir=home/"plugins/ace_harbor_task"
+  shutil.copytree(Path(os.environ["ACE_FIXTURE_TERMINAL_PLUGIN"]).parent,plugin_dir)
+  uid="01234567-89ab-cdef-0123-456789abcdef"
+  b=plugin_dir/"task-binding.json";b.write_text(json.dumps({"hostRoot":"/workspace","remoteRoot":str(workspace),"sourceCommit":"a"*40,"sourceTree":"b"*40,"taskPodUid":uid}));b.chmod(0o600)
+  (home/"config.yaml").write_text("terminal:\n  backend: ace_harbor_task\n  cwd: "+str(workspace)+"\n")
+  sock=root/"broker.sock";remote_home=root/"task-home";remote_home.mkdir()
+  os.environ.update(HERMES_HOME=str(home),TERMINAL_ENV="ace_harbor_task",TERMINAL_CWD=str(workspace),ACE_HARBOR_TASK_SOCKET=str(sock),ACE_HARBOR_TASK_WORKSPACE_ROOT=str(workspace),ACE_HARBOR_TASK_POD_UID=uid,ACE_FIXTURE_SECRET="must-not-cross")
+  calls=[]
+  async def execute(command,cwd,timeout,stdin):
+   calls.append((command,len(stdin or b"")))
+   # A real task pod cannot read the controller's Hermes home.
+   if str(home)+"/cache/spillover/" in command:
+    return {"stdout":"","stderr":"","return_code":1}
+   proc=await asyncio.create_subprocess_shell(command,cwd=cwd,env={"HOME":str(remote_home),"PATH":"/usr/local/bin:/usr/bin:/bin","LANG":"C.UTF-8"},stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+   out,err=await proc.communicate(stdin)
+   return {"stdout":out.decode(),"stderr":err.decode(),"return_code":proc.returncode}
+  broker=HarborTaskExecBroker(sock,execute,str(workspace));await broker.start()
+  env=None
+  try:
+   import importlib.util
+   spec=importlib.util.spec_from_file_location("harbor_fixture",plugin_dir/"__init__.py",submodule_search_locations=[str(plugin_dir)])
+   plugin=importlib.util.module_from_spec(spec);sys.modules[spec.name]=plugin;spec.loader.exec_module(plugin)
+   from agent.terminal_env_registry import register_provider
+   from tools.terminal_tool_lifecycle import get_active_env
+   from tools.tool_result_storage import maybe_persist_tool_result,extract_persisted_path
+   from tools.budget_config import budget_for_context_window
+   hooks={};plugin.register(SimpleNamespace(register_terminal_environment_provider=register_provider,register_hook=lambda n,c: hooks.update({n:c})))
+   with patch("tools.terminal_tool._start_cleanup_thread"):
+    await asyncio.to_thread(hooks["pre_llm_call"],task_id="dispatch-fixture")
+   env=get_active_env("dispatch-fixture")
+   assert env.__class__.__name__=="DispatchEnvironment",type(env)
+   assert env._sync_manager is None
+   print("UPSTREAM",type(env).__module__,type(env).__name__)
+   def command(c,**kw):return env.execute(c,**kw)
+   r=await asyncio.to_thread(command,'printf %s "$ACE_FIXTURE_SECRET"; printf "native-dispatch"')
+   assert r["returncode"]==0 and r["output"].strip()=="native-dispatch",r
+   payload="graph row: retained unicode π\n"*7000
+   r=await asyncio.to_thread(maybe_persist_tool_result,payload,"mcp__codebase_memory_mcp__search_code","dispatch-fixture",env=env,config=budget_for_context_window(500000),threshold=100000)
+   path=extract_persisted_path(r)
+   assert path and path.startswith("/tmp/hermes-results/"),r[:400]
+   import shlex
+   result=await asyncio.to_thread(command,"sha256sum "+shlex.quote(path))
+   assert result["returncode"]==0 and result["output"].split()[0]==hashlib.sha256(payload.encode()).hexdigest(),result
+   from tools.file_tools import read_file_tool
+   page=json.loads(await asyncio.to_thread(read_file_tool,path,offset=1,limit=5,task_id="dispatch-fixture"))
+   assert page["total_lines"] == 7000 and page["file_size"] == len(payload.encode())
+   assert "graph row: retained unicode π" in str(page)
+   await asyncio.to_thread(command,"rm -- "+shlex.quote(path))
+   assert workspace.is_dir() and sock.is_socket()
+   assert max(n for c,n in calls)==len(payload.encode())
+   print("PASS: native Dispatch, bound broker, no secret propagation, lossless",len(payload.encode()),"bytes, native read_file recovery")
+  finally:
+   if env:await asyncio.to_thread(env.cleanup,True)
+   await broker.close()
+asyncio.run(main())
 """), env=runner._runtime_environment({
             "HOME": directory, "HERMES_HOME": str(home),
-            "ACE_HARBOR_TASK_WORKSPACE_ROOT": remote_root,
-            "TERMINAL_ENV": "ace_harbor_task", "TERMINAL_CWD": remote_root,
-            "ACE_HARBOR_TASK_SOCKET": str(Path(directory) / "fixture.sock"),
-            "ACE_FIXTURE_TERMINAL_PLUGIN": str(next(path for path in (Path(__file__).resolve().parents[1] / "integrations/hermes/harbor_task_terminal/__init__.py", Path("/opt/ace/integrations/hermes/harbor_task_terminal/__init__.py")) if path.is_file())),
-        }), check=True, timeout=30)
+            "ACE_FIXTURE_TERMINAL_PLUGIN": str(next(path for path in (
+                Path(__file__).resolve().parents[1] / "integrations/hermes/harbor_task_terminal/__init__.py",
+                Path("/opt/ace/integrations/hermes/harbor_task_terminal/__init__.py")) if path.is_file())),
+        }), check=True, timeout=60)
         config.write_text(approved, encoding="utf-8")
         auth = home / "auth.json"
         auth.write_text(json.dumps({

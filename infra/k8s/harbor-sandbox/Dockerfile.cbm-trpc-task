@@ -23,7 +23,7 @@ RUN test "$(git rev-parse HEAD)" = "$TRPC_REVISION" && \
     command -v git >/dev/null && \
     command -v rg >/dev/null && \
     test -x /usr/local/bin/codebase-memory-mcp && \
-    /usr/local/bin/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.12.1' && \
+    /usr/local/bin/codebase-memory-mcp --version | grep -Fx 'codebase-memory-mcp 0.13.0' && \
     chown -R 10001:10001 /home/agent
 ENV HOME=/home/agent PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001

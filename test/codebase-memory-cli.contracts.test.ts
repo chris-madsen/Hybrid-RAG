@@ -62,7 +62,7 @@ test('ACE graph operations use pinned CBM CLI commands without an agent-tool ses
     ]);
     assert.deepEqual(traces.map((event) => event.operation).filter((operation) => operation.endsWith('_request_queued')),
       ['index_repository_request_queued']);
-    assert.ok(traces.every((event) => event.providerVersion === 'codebase-memory-mcp/0.12.1'));
+    assert.ok(traces.every((event) => event.providerVersion === 'codebase-memory-mcp/0.13.0'));
     assert.ok(traces.every((event) => !('query' in event) && !('arguments' in event) && !('result' in event)));
     const entries = readLog(log);
     const cliEntries = entries.filter((item) => item.method === 'cli');
