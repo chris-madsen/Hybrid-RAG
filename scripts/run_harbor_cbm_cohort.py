@@ -39,12 +39,44 @@ def verified_bytes(path, expected):
     return data
 
 
+NATIVE_ANSWER_SOURCE = "native-atif-v1"
+NATIVE_VERIFIER = r'''
+#!/usr/bin/env bash
+set -euo pipefail
+root=/workspace/trpc
+status=0
+[[ "$(git --no-optional-locks -C "$root" rev-parse --show-toplevel)" == "$root" ]] || status=1
+[[ "$(git --no-optional-locks -C "$root" rev-parse HEAD)" == "05ad118fd697c28a596690cb6b071b6d5cb6dbd5" ]] || status=1
+[[ "$(git --no-optional-locks -C "$root" rev-parse 'HEAD^{tree}')" == "ad7627ec2208b0d37965e53c6fba996fe520ef2c" ]] || status=1
+worktree_status="$(git --no-optional-locks -C "$root" status --porcelain=v1 --untracked-files=all)" || status=1
+[[ -z "$worktree_status" ]] || status=1
+mkdir -p /logs/verifier
+if [[ "$status" == 0 ]]; then
+    printf '{"artifact_integrity":1}\n' > /logs/verifier/reward.json
+else
+    printf '{"artifact_integrity":0}\n' > /logs/verifier/reward.json
+fi
+'''.lstrip('\n')
+
+def answer_source(run):
+    source = run.get("answerSource", "legacy-verifier-file")
+    require(source in ("legacy-verifier-file", NATIVE_ANSWER_SOURCE), "ANSWER_SOURCE_INVALID")
+    return source
+
+
+def task_instruction(question, source):
+    suffix = ("Do not modify the tRPC checkout." if source == NATIVE_ANSWER_SOURCE else
+              "Save the same answer as plain text in /tmp/ace-cbm-answer.md. Do not modify the tRPC checkout.")
+    return question["prompt"] + "\n\n" + question["runInstruction"] + "\n\n" + suffix + "\n"
+
+
 def prepare(input_dir, work, output):
     """Validate immutable inputs before starting any trial."""
     run = read_json(input_dir / "run-manifest.json")
     require(run.get("purpose") == "harbor-native-cbm-medium-cohort"
             and run.get("model") == "openai-codex/gpt-6-luna"
             and run.get("reasoningEffort") == "medium", "RUN_IDENTITY_INVALID")
+    source = answer_source(run)
     prereg = json.loads(verified_bytes(input_dir / "preregistration.json", run["preregistrationSha256"]))
     questions = json.loads(verified_bytes(input_dir / "questions.json", prereg["questionManifest"]["sha256"]))
     tasks = json.loads(verified_bytes(input_dir / "task-manifest.json", run["taskManifestSha256"]))
@@ -95,8 +127,9 @@ def prepare(input_dir, work, output):
         q = task["baseTaskId"]
         root = work / task["taskPath"]
         question = question_map[q]
-        instruction = question["prompt"] + "\n\n" + question["runInstruction"] + "\n\nSave the same answer as plain text in /tmp/ace-cbm-answer.md. Do not modify the tRPC checkout.\n"
-        require((root / "instruction.md").read_text() == instruction, "QUESTION_BYTES_MISMATCH")
+        require((root / "instruction.md").read_text() == task_instruction(question, source), "QUESTION_BYTES_MISMATCH")
+        if source == NATIVE_ANSWER_SOURCE:
+            require((root / "tests/test.sh").read_text() == NATIVE_VERIFIER, "NATIVE_VERIFIER_MISMATCH")
         entries = []
         for name in ("instruction.md", "task.toml", "tests/test.sh"):
             path = root / name
@@ -181,7 +214,25 @@ def artifact_bytes(root, path, limit=64 * 1024 * 1024):
         raise ValueError("UNSAFE_ARTIFACT") from None
 
 
-def inspect_trial(row, config, output):
+def native_final_answer(trajectory_raw, session_raw):
+    """Use the last native agent turn, not an earlier draft or a tool result."""
+    trajectory = json.loads(trajectory_raw)
+    session = json.loads(session_raw)
+    require(trajectory.get("schema_version") == "ATIF-v1.2"
+            and trajectory.get("steps") and session.get("messages"), "NATIVE_ANSWER_MISSING")
+    step = trajectory["steps"][-1]
+    message = session["messages"][-1]
+    answer = step.get("message")
+    require(step.get("source") == "agent" and step.get("tool_calls") in (None, [])
+            and step.get("observation") is None and message.get("role") == "assistant"
+            and message.get("tool_calls") in (None, []) and isinstance(answer, str)
+            and answer.strip() and answer == message.get("content"), "NATIVE_ANSWER_MISMATCH")
+    raw = answer.encode("utf-8")
+    require(len(raw) <= 262144, "NATIVE_ANSWER_TOO_LARGE")
+    return raw
+
+
+def inspect_trial(row, config, output, source="legacy-verifier-file"):
     directory = output / "jobs" / row["jobName"]
     aggregate_raw = artifact_bytes(output, directory / "result.json")
     aggregate = json.loads(aggregate_raw)
@@ -202,10 +253,15 @@ def inspect_trial(row, config, output):
     require(result["reward_valid"] is True
             and result["verifier_result"]["rewards"].get("artifact_integrity") == 1,
             "ARTIFACT_INTEGRITY_FAILED")
-    answer = path.parent / "verifier" / "answer.md"
     session = path.parent / "agent" / "hermes-session.jsonl"
-    answer_raw = artifact_bytes(output, answer, 262144)
     session_raw = artifact_bytes(output, session)
+    answer_evidence = {}
+    if source == NATIVE_ANSWER_SOURCE:
+        trajectory_raw = artifact_bytes(output, path.parent / "agent" / "trajectory.json")
+        answer_raw = native_final_answer(trajectory_raw, session_raw)
+        answer_evidence = {"trajectorySha256": sha(trajectory_raw)}
+    else:
+        answer_raw = artifact_bytes(output, path.parent / "verifier" / "answer.md", 262144)
     activation = path.parent / "agent" / "cbm-native-activation.json"
     if row["arm"] == "ace_optional":
         evidence = json.loads(artifact_bytes(output, activation, 262144))
@@ -222,7 +278,8 @@ def inspect_trial(row, config, output):
     return {"jobName": row["jobName"], "taskId": row["taskId"], "repetitionIndex": row["repetitionIndex"],
             "arm": row["arm"], "trialPath": str(path.relative_to(output)),
             "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
-            "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), "reportedInputTokens": input_tokens,
+            "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), **answer_evidence,
+            "reportedInputTokens": input_tokens,
             "reportedOutputTokens": output_tokens, "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
 
@@ -260,6 +317,7 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
     try:
         require(read_json(input_dir / "run-manifest.json").get("status") != "NOT_AUTHORIZED_FOR_LIVE_EXECUTION",
                 "OFFLINE_CANDIDATE")
+        source = answer_source(read_json(input_dir / "run-manifest.json"))
         order = prepare(input_dir, work, output)
         for row in order:
             cfg_path = work / row["path"]
@@ -272,14 +330,17 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
                 result = subprocess.run([harbor, "run", "--config", str(cfg_path)], cwd=work,
                                         stdout=log, stderr=subprocess.STDOUT, check=False)
             require(result.returncode == 0, "HARBOR_EXIT_NONZERO")
-            progress["completed"].append(inspect_trial(row, cfg, output))
+            progress["completed"].append(inspect_trial(row, cfg, output, source))
             clean_trial_profile(profile)
             save()
         for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
-            index = {"schemaVersion": 1, "kind": "harbor-serial-job-results", "arm": arm,
+            index = {"schemaVersion": 2 if source == NATIVE_ANSWER_SOURCE else 1,
+                     "kind": "harbor-serial-job-results", "arm": arm,
                      "results": [{"path": f"jobs/{row['jobName']}/result.json", "sha256": row["aggregateSha256"],
                                   "trialPath": row["trialPath"], "trialSha256": row["resultSha256"],
-                                  "answerSha256": row["answerSha256"], "sessionSha256": row["sessionSha256"]}
+                                  "answerSha256": row["answerSha256"], "sessionSha256": row["sessionSha256"],
+                                  **({"trajectorySha256": row["trajectorySha256"]}
+                                     if source == NATIVE_ANSWER_SOURCE else {})}
                                  for row in progress["completed"] if row["arm"] == arm]}
             require(len(index["results"]) == 15, "COHORT_ORDER_INVALID")
             with (output / name).open("x", encoding="utf-8") as file:

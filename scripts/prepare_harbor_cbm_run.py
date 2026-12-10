@@ -31,7 +31,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def package(candidate, output, runner_image, runner_source, publication):
+def package(candidate, output, runner_image, runner_source, publication, *, native_answer=False):
     run_id = output.name
     if not re.fullmatch(r"cbm-medium-[a-z0-9-]{1,34}", run_id):
         raise ValueError("Use a unique cbm-medium-* run directory")
@@ -71,6 +71,39 @@ def package(candidate, output, runner_image, runner_source, publication):
         raw = encode(config)
         row["sha256"] = digest(raw)
         files[row["path"]] = (raw, mode)
+    task_manifest_bytes = (candidate / "task-manifest.json").read_bytes()
+    if native_answer:
+        if __package__:
+            from .run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction
+        else:
+            from run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction
+        prereg_bytes = (candidate / "preregistration.json").read_bytes()
+        questions_bytes = (candidate / "questions.json").read_bytes()
+        if (digest(task_manifest_bytes) != original["taskManifestSha256"]
+                or digest(prereg_bytes) != original["preregistrationSha256"]
+                or digest(questions_bytes) != json.loads(prereg_bytes)["questionManifest"]["sha256"]):
+            raise ValueError("Frozen task or question manifest changed")
+        tasks = json.loads(task_manifest_bytes)
+        questions = {q["id"]: q for q in json.loads(questions_bytes)["questions"]}
+        for task in tasks["tasks"]:
+            q, path = task["baseTaskId"], task["taskPath"]
+            names = ("instruction.md", "task.toml", "tests/test.sh")
+
+            def task_digest():
+                entries = [{"path": name, "mode": files[f"{path}/{name}"][1],
+                            "sha256": digest(files[f"{path}/{name}"][0]),
+                            "sizeBytes": len(files[f"{path}/{name}"][0])} for name in names]
+                return digest((json.dumps({"schemaVersion": 1, "taskId": q,
+                                           "sourceRevision": original["taskSourceRevision"], "entries": entries},
+                                          sort_keys=True, separators=(",", ":")) + "\n").encode())
+
+            if task_digest() != task["taskDigest"] or files[f"{path}/instruction.md"][0] != task_instruction(
+                    questions[q], "legacy-verifier-file").encode():
+                raise ValueError("Frozen task changed")
+            files[f"{path}/instruction.md"] = (task_instruction(questions[q], NATIVE_ANSWER_SOURCE).encode(), 0o644)
+            files[f"{path}/tests/test.sh"] = (NATIVE_VERIFIER.encode(), 0o755)
+            task["taskDigest"] = task_digest()
+        task_manifest_bytes = encode(tasks)
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name, (raw, mode) in sorted(files.items()):
@@ -85,8 +118,12 @@ def package(candidate, output, runner_image, runner_source, publication):
                taskNamespace=namespace, outputClaim=claim, taskArchiveSha256=digest(archive.getvalue()),
                orderSha256=digest(encode(rows)), driverSha256=digest(DRIVER.read_bytes()),
                purposeLimit="15 paired D1-D5 medium comparisons (30 sessions); reported usage and retained answers, independent grading separate")
+    if native_answer:
+        run.update(answerSource=NATIVE_ANSWER_SOURCE, taskManifestSha256=digest(task_manifest_bytes),
+                   parentTaskManifestSha256=original["taskManifestSha256"])
     inputs = {name: (candidate / name).read_bytes()
-              for name in ("preregistration.json", "questions.json", "task-manifest.json")}
+              for name in ("preregistration.json", "questions.json")}
+    inputs["task-manifest.json"] = task_manifest_bytes
     inputs.update({"run-manifest.json": encode(run), "order.json": encode(rows),
                    "run_harbor_cbm_cohort.py": DRIVER.read_bytes()})
     output.mkdir(parents=True, exist_ok=False)
@@ -149,8 +186,10 @@ def main():
     parser.add_argument("--runner-image", required=True)
     parser.add_argument("--runner-source", required=True)
     parser.add_argument("--runner-publication", required=True)
+    parser.add_argument("--native-answer", action="store_true", help="Freeze a new ATIF-answer candidate; do not rewrite historical tasks")
     args = parser.parse_args()
-    package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication)
+    package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication,
+            native_answer=args.native_answer)
 
 
 if __name__ == "__main__":
