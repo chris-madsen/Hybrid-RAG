@@ -103,9 +103,9 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 1. Classify changed paths against actual PR base/head, including both sides of renames. No silent full-suite fallback.
 2. Docs-only: ordinary non-executable prose findings (terminology, architecture vocabulary and broken links) are advisory, not merge blockers. Keep stable required job names, changed-path classification and secret/security checks; no dependency install, CodeQL or mutation lane for ordinary prose. Active specifications, agent instructions, executable files and mixed code changes retain applicable implementation gates.
 3. Source/test/toolchain: one locked npm install and `ACE_TEST_BASE=<PR base SHA> npm run verify:pr`: typecheck, affected deterministic tests, bounded configuration smoke, lint, architecture and SDLC preflight.
-4. Go/Bifröst: scoped connector test/vet and existing required pinned plugin compile. Keep lightweight Hermes Python/contract tests in the affected deterministic scope; the actual native runtime is not a PR job.
+4. Go/Bifröst: scoped connector test/vet. The pinned upstream plugin compile is nightly/manual; the stable required job reports skipped on PRs. Keep lightweight Hermes Python/contract tests in the affected deterministic scope; the actual native runtime is not a PR job.
 5. Keep secret scanning, workflow security and scoped CodeQL. No automatic PR mutation run.
-6. No automatic PR or push-to-main Harbor k3s or rootless BuildKit acceptance, no automatic PR real CBM/provider/container integration, pnpm or Riftri worktree qualification, native Nix profile, real Hermes runtime/SDK probe, full Bifröst server admission build or real LSP E2E. These are full/nightly or explicit manual jobs. Native Hermes SDLC graph/runtime qualification also belongs to this scope; its pure Python fixtures remain in scoped PR CI. Native CBM provisioning in the language-contract workflow is full-only; pinned Nix/Flux rendering remains scoped to relevant configuration changes, without creating a cluster.
+6. No automatic PR or push-to-main Harbor k3s or rootless BuildKit acceptance, no automatic PR real CBM/provider/container integration, pnpm or Riftri worktree qualification, native Nix profile, real Hermes runtime/SDK probe, full Bifröst server admission build or real LSP E2E. These are full/nightly or explicit manual jobs. Native Hermes SDLC graph/runtime qualification also belongs to this scope; its pure Python fixtures remain in scoped PR CI. Native CBM provisioning and pinned Nix/Flux rendering in the language-contract workflow are full-only. PRs run bounded deployment contracts without fetching Helm charts.
 7. Dependency changes retain focused verification, dependency analysis, deterministic CBM contracts and existing compiler identity/TypeSpec codegen checks. Effect major changes retain offline npm lock regeneration; real LSP and compiled provenance qualification belong to the full scope.
 8. The implementing agent owns changed-capability E2E and acceptance evidence at the tested head under the applicable SDLC phase. CI does not repeat those expensive checks on every edit. Manual workflow dispatch is available when hosted infrastructure is needed; it is not an extra blanket PR gate.
 
@@ -113,7 +113,7 @@ There are **exactly two automatic verification scopes**: minimal PR and full nig
 
 1. `npm run verify:full` in `ace-contracts`: all deterministic tests, build/provenance, architecture, preflight and Gateway properties.
 2. Real CBM source-index/retrieval, zero-egress container integration and real TypeScript/non-TypeScript LSP. Duplicate generic CBM full regression is manual-only.
-3. Complete pnpm and Riftri worktree qualification, both Harbor k3s modes (always Helm and rootless BuildKit; the former changed-path selector is retained only as a standalone diagnostic), pinned Hermes runtime, native SDLC graph and SDK route, pinned full Bifröst server build/admission and actual Nix profile generation.
+3. Complete pnpm and Riftri worktree qualification, both Harbor k3s modes (always Helm and rootless BuildKit; the former changed-path selector is retained only as a standalone diagnostic), pinned Hermes runtime, native SDLC graph and SDK route, pinned full Bifröst server build/admission, pinned Bifröst plugin compile, Nix/Flux rendering and actual Nix profile generation.
 4. Go/Bifröst test/vet, CodeQL, targeted critical mutation, Knip and OSV scheduled reports.
 5. Failures stay failures. Retain exact tested SHA and evidence. Nightly regression is not a substitute for the implementing agent's acceptance evidence or permission for live provider egress.
 
@@ -142,7 +142,7 @@ Configure the following baseline in GitHub Settings → Branches (classic rule f
 | `Focused TypeScript and contracts` | Required Node verification when applicable |
 | `docs-links` | Changed Markdown links (advisory findings; scope and checker self-tests remain blocking) |
 | `bifrost-connector` | Go connector tests and vet when applicable |
-| `Build pinned Bifröst ACE plugin` | Pinned Go plugin build when applicable |
+| `Build pinned Bifröst ACE plugin` | Stable job; skipped on PR, pinned build nightly/manual |
 
 The architecture audits create a check on every PR. Ordinary prose-only changes audit only their changed documentation; unrelated pre-existing implementation findings do not block them. Mixed changes retain the full implementation audits. The other listed jobs belong to workflows that run on every ordinary PR; language-specific jobs use job-level conditions and may legitimately be skipped when the successful scope classifier determines they are irrelevant. A skipped job is not evidence that its tests ran. A failed scope classifier must block merging.
 

@@ -85,8 +85,8 @@ jobs:
               flake.nix|flake.lock|nix/*|scripts/local-environment*|scripts/bootstrap-local-nix.sh|test/local-environment*)
                 node=true; local_environment=true ;;
               infra/k8s/ace-local/*|infra/k8s/harbor-sandbox/*|infra/k8s/app-template.oci-ref|test/flux-manifests.sh|test/flux-obsolete-source-cleanup.sh)
-                # Helm/Kustomize inputs require actual pinned Nix/Flux rendering
-                # on every PR, not only generic Node/TypeScript checks.
+                # Helm/Kustomize inputs select bounded deployment contracts.
+                # Actual pinned Nix/Flux rendering runs nightly or manually.
                 node=true; local_environment=true ;;
               scripts/release-preflight.ts|scripts/release-external-artifacts.mjs|test/deployment-release.contracts.test.mjs)
                 # Retained evidence and its final hash guard must exercise
@@ -261,11 +261,11 @@ jobs:
         run: |
           node --test test/deployment-plan.contracts.test.mjs test/deployment-release.contracts.test.mjs test/github-app-auth.contracts.test.mjs test/e2e-gitops-local.contracts.test.mjs test/protected-pr-contract.test.mjs test/ghcr-retention.contracts.test.mjs test/gitops-app-configuration.contracts.test.mjs test/ghcr-pull-credential.contracts.test.mjs
           bash test/openbao-host-manager.sh
-      - name: Bootstrap pinned Nix for scoped rendering or full verification
-        if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      - name: Bootstrap pinned Nix for full verification
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: bash scripts/bootstrap-local-nix.sh
       - name: Render Flux target manifests without applying them to a cluster
-        if: needs.scope.outputs.local_environment == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
           nix develop .#default --no-write-lock-file --command bash test/flux-manifests.sh
@@ -287,7 +287,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          ACE_TEST_HELM_RENDER: ${{ needs.scope.outputs.local_environment == 'true' && '1' || '0' }}
+          ACE_TEST_HELM_RENDER: "0"
         run: |
           comparison="$(node --input-type=module -e 'import { resolveAuditComparison } from "./scripts/read-audit-path.mjs"; const c = resolveAuditComparison(process.env.PR_BASE_SHA, process.env.PR_HEAD_SHA); console.log(c.base, c.target)')"
           read -r ACE_TEST_BASE checked_target <<< "$comparison"
@@ -499,7 +499,7 @@ jobs:
   bifrost-plugin-build:
     name: Build pinned Bifröst ACE plugin
     needs: scope
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || (github.event_name == 'pull_request' && needs.scope.outputs.go == 'true')
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
