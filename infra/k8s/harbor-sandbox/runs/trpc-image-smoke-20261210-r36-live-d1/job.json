@@ -1,0 +1,53 @@
+{
+  "job_name": "harbor-d1-cbm-live-smoke-r36-20261210",
+  "jobs_dir": "/output/jobs",
+  "tasks": [
+    {
+      "path": "/work/tasks/D1"
+    }
+  ],
+  "agents": [
+    {
+      "import_path": "scripts.harbor_hermes_codex_oauth:HermesCodexOAuth",
+      "model_name": "openai-codex/gpt-6-luna",
+      "kwargs": {
+        "version": "v0.22.3",
+        "reasoning_effort": "medium",
+        "bifrost_endpoint_sha256": "61962d73182c70383963db24657cee4fce828aa1bb473cd11e4ad862786efb9b",
+        "ace_context_enabled": false,
+        "ace_workspace_root": "/workspace/trpc",
+        "ace_allowed_roots": "/workspace/trpc",
+        "cbm_native": {
+          "enabled": true,
+          "version": "0.12.1",
+          "binary_sha256": "77745491f0a9c346d6da23eed4d92b5feaa31a27a883c9faa4fa9f47c8183705",
+          "project_name": "workspace-trpc",
+          "workspace_root": "/workspace/trpc",
+          "source_commit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+          "representative_symbol": "initTRPC"
+        }
+      }
+    }
+  ],
+  "n_attempts": 1,
+  "n_concurrent_trials": 1,
+  "skip_credential_checks": true,
+  "environment": {
+    "type": "kubernetes",
+    "force_build": false,
+    "delete": true,
+    "kwargs": {
+      "namespace": "ace-harbor-cbm-d1-r36-20261210",
+      "image_mode": "prebuilt",
+      "image_builder": "none",
+      "image_pull_policy": "IfNotPresent",
+      "compose_strategy": "pods",
+      "service_account": "ace-harbor-task",
+      "automount_service_account_token": false,
+      "pod_labels": {
+        "ace-harbor-run": "ace-harbor-cbm-d1-r36-20261210"
+      }
+    }
+  },
+  "quiet": false
+}

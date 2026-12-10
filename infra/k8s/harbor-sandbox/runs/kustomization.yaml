@@ -1,4 +1,4 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - trpc-image-smoke-20261210-r35-live-d1
+  - trpc-image-smoke-20261210-r36-live-d1
