@@ -214,6 +214,14 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
     if diagnostics:
         env["CBM_DIAGNOSTICS"] = "1"
     env["CBM_ALLOWED_ROOT"] = str(root)
+    if remote_workspace:
+        # Hermes deliberately filters the MCP child's inherited environment.
+        # Pass only the non-secret task and in-cluster API coordinates.
+        env.update({name: os.environ[name] for name in (
+            "HERMES_HOME", "ACE_HARBOR_TASK_NAMESPACE", "ACE_HARBOR_TASK_POD",
+            "ACE_HARBOR_TASK_POD_UID", "ACE_HARBOR_REMOTE_CBM_CACHE_DIR",
+            "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT",
+        )})
     server_command, server_args, hook_command = _native_commands(binary)
     entry.update({
         "enabled": True,

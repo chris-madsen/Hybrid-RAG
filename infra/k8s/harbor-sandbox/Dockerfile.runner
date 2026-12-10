@@ -13,7 +13,7 @@ ARG HERMES_REVISION
 COPY . .
 RUN uv sync --locked --no-dev --no-editable --extra kubernetes --python /usr/local/bin/python3 && \
     /opt/harbor/bin/python -c 'from importlib.metadata import version; from harbor.environments.kubernetes import KubernetesEnvironment; assert version("harbor") == "0.27.0"; assert KubernetesEnvironment.type().value == "kubernetes"'
-RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --no-dev --python /usr/local/bin/python3 && \
+RUN UV_PROJECT_ENVIRONMENT=/opt/hermes uv sync --project /src/hermes --locked --no-dev --extra mcp --python /usr/local/bin/python3 && \
     /opt/hermes/bin/python /src/hermes/scripts/write_install_stamp.py \
       --output /src/hermes/install-stamp.json --commit "$HERMES_REVISION" \
       --source docker --distribution docker --update-mechanism external && \
