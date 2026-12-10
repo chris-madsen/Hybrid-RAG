@@ -9,9 +9,9 @@ import re
 import secrets
 
 if __package__:
-    from .run_harbor_cbm_cohort import artifact_bytes, native_final_answer, sha
+    from .run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, sha
 else:
-    from run_harbor_cbm_cohort import artifact_bytes, native_final_answer, sha
+    from run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN = ROOT / "benchmarks/cbm-savings"
@@ -70,16 +70,27 @@ def review_input(trial, arm):
     trajectory = artifact_bytes(trial, trial / "agent/trajectory.json")
     session = artifact_bytes(trial, trial / "agent/hermes-session.jsonl")
     answer = native_final_answer(trajectory, session)
-    return (task_path, kwargs["version"], answer.decode("utf-8"),
+    mode = kwargs.get("tool_search_mode", "off")
+    require(mode in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
+    # Compare every shared agent setting, not just the Hermes version.
+    shared = {key: value for key, value in kwargs.items() if key != "cbm_native"}
+    usage = result.get("agent_result") or {}
+    input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
+    reported = None
+    if type(input_tokens) is int and input_tokens > 0 and type(output_tokens) is int and output_tokens >= 0:
+        reported = {"inputTokens": input_tokens, "outputTokens": output_tokens,
+                    "totalTokens": input_tokens + output_tokens}
+    return (task_path, shared, answer.decode("utf-8"),
             {"arm": arm, "answerSha256": sha(answer), "resultSha256": sha(raw),
-             "trajectorySha256": sha(trajectory), "sessionSha256": sha(session)})
+             "trajectorySha256": sha(trajectory), "sessionSha256": sha(session),
+             "reportedUsage": reported})
 
 
 def prepare(native_trial, cbm_trial, output):
     frozen = frozen_review_input()
     native = review_input(native_trial, "native")
     cbm = review_input(cbm_trial, "cbm")
-    require(native[:2] == cbm[:2], "Pair task or runtime mismatch")
+    require(native[:2] == cbm[:2], "Pair task or runtime settings mismatch")
     entries, bindings = [], {}
     for _, _, answer, binding in (native, cbm):
         item_id = secrets.token_hex(16)
@@ -96,7 +107,8 @@ def prepare(native_trial, cbm_trial, output):
     (output / "review-packet.json").write_bytes(packet_raw)
     (output / "private-binding.json").write_bytes(encode({
         "schemaVersion": 1, "packetSha256": sha(packet_raw), "taskPath": native[0],
-        "runtimeVersion": native[1], "bindings": bindings,
+        "runtimeVersion": native[1]["version"],
+        "toolSearchMode": native[1].get("tool_search_mode", "off"), "bindings": bindings,
     }))
     return packet
 
@@ -151,6 +163,25 @@ def adjudicate(bundle, review_path, output):
               "sourceCommit": packet["sourceCommit"], "taskPath": binding["taskPath"],
               "independenceVerified": False, "fiveXClaimAllowed": False,
               "results": sorted(results, key=lambda x: x["arm"])}
+    report["toolSearchMode"] = binding.get("toolSearchMode", "off")
+    require(report["toolSearchMode"] in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
+    by_arm = {entry["arm"]: entry for entry in results}
+    n, c = by_arm["native"].get("reportedUsage"), by_arm["cbm"].get("reportedUsage")
+    report["pairedReportedUsage"] = None
+    if n is not None and c is not None:
+        for usage in (n, c):
+            require(type(usage.get("inputTokens")) is int and usage["inputTokens"] > 0
+                    and type(usage.get("outputTokens")) is int and usage["outputTokens"] >= 0
+                    and usage.get("totalTokens") == usage["inputTokens"] + usage["outputTokens"],
+                    "Invalid reported usage")
+        both_pass = all(entry["grade"] == "pass" for entry in results)
+        ratio = n["totalTokens"] / c["totalTokens"]
+        report["pairedReportedUsage"] = {
+            "basis": "Harbor-reported input plus output tokens; not provider cost",
+            "nativeTotalTokens": n["totalTokens"], "cbmTotalTokens": c["totalTokens"],
+            "diagnosticNativeOverCbm": ratio, "bothPass": both_pass,
+            "acceptedTaskRatio": ratio if both_pass else None,
+        }
     with output.open("xb") as file:
         file.write(encode(report))
     return report

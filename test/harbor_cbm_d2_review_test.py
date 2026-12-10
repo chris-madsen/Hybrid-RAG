@@ -61,6 +61,36 @@ class D2ReviewTest(unittest.TestCase):
         self.assertFalse(result["independenceVerified"])
         self.assertFalse(result["fiveXClaimAllowed"])
 
+    def test_mixed_tool_search_modes_rejected(self):
+        path = self.cbm / "result.json"
+        result = json.loads(path.read_bytes())
+        result["config"]["agent"]["kwargs"]["tool_search_mode"] = "eager-core-manifest"
+        path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
+            prepare(self.native, self.cbm, self.root / "mixed")
+
+    def test_matched_mode_reports_usage_but_partial_is_not_accepted(self):
+        for trial, tokens in ((self.native, 200), (self.cbm, 90)):
+            path = trial / "result.json"
+            result = json.loads(path.read_bytes())
+            result["config"]["agent"]["kwargs"]["tool_search_mode"] = "eager-core-manifest"
+            result["agent_result"] = {"n_input_tokens": tokens, "n_output_tokens": 10}
+            path.write_bytes(encode(result))
+        self.bundle = self.root / "matched"
+        packet = prepare(self.native, self.cbm, self.bundle)
+        self.review["packetSha256"] = sha((self.bundle / "review-packet.json").read_bytes())
+        for item, new in zip(self.review["items"], packet["items"]):
+            item["id"] = new["id"]
+        report = self.grade()
+        self.assertEqual(report["toolSearchMode"], "eager-core-manifest")
+        usage = report["pairedReportedUsage"]
+        self.assertEqual(usage["nativeTotalTokens"], 210)
+        self.assertEqual(usage["cbmTotalTokens"], 100)
+        self.assertAlmostEqual(usage["diagnosticNativeOverCbm"], 2.1)
+        self.assertFalse(usage["bothPass"])
+        self.assertIsNone(usage["acceptedTaskRatio"])
+        self.assertFalse(report["fiveXClaimAllowed"])
+
     def test_pass_requires_all_supported(self):
         self.review["items"][0]["grade"] = "pass"
         with self.assertRaisesRegex(ValueError, "PASS requires"):

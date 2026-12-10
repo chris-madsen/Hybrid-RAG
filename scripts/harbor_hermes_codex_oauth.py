@@ -80,6 +80,9 @@ class HermesCodexOAuthOptions(HermesOptions):
     )
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
+    tool_search_mode: Literal["off", "eager-core-manifest"] = Field(
+        default="off", description="Matched benchmark mode for native Hermes progressive tool disclosure.",
+    )
     ace_context_enabled: bool = Field(
         default=False,
         description="Retired ACE native context mode (always rejected); configure Bifrost Gateway instead.",
@@ -1009,6 +1012,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         workspace_root: str = "/workspace", *,
         context_length: int | None = None,
         compression_threshold_tokens: int | None = None,
+        tool_search_mode: str = "off",
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -1046,9 +1050,20 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             agent = {}
         agent["reasoning_effort"] = reasoning_effort
         config["agent"] = agent
-        # A small fixed tool surface should not require model-driven discovery.
-        # Apply the same native setting to both benchmark arms.
-        config.setdefault("tools", {}).setdefault("tool_search", {})["enabled"] = "off"
+        # Historical benchmark arms remain eager. Only an explicitly frozen
+        # matched experiment enables native disclosure, retaining every core tool.
+        tools = config.setdefault("tools", {})
+        if not isinstance(tools, dict):
+            raise ValueError("Hermes tools configuration must be a mapping")
+        search = tools.setdefault("tool_search", {})
+        if not isinstance(search, dict):
+            raise ValueError("Hermes tool search configuration must be a mapping")
+        if tool_search_mode == "off":
+            search["enabled"] = "off"
+        elif tool_search_mode == "eager-core-manifest":
+            search.update(enabled="on", defer=[], listing="auto")
+        else:
+            raise ValueError("Unsupported matched benchmark tool search mode")
         # Only explicit benchmark overrides; keep native Hermes compression and its recovery.
         config["compression"] = {
             "codex_responses_native": False,
@@ -1077,6 +1092,11 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             **vision, "provider": "openai-codex", "base_url": gateway_endpoint,
             "api_mode": "codex_responses",
         }
+        # Keep instant titles but exclude an unrelated model call from both arms.
+        title = auxiliary.get("title_generation", {})
+        if not isinstance(title, dict):
+            raise ValueError("Hermes title generation configuration must be a mapping")
+        auxiliary["title_generation"] = {**title, "model_upgrade_enabled": False}
         config["auxiliary"] = auxiliary
         terminal = config.get("terminal", {})
         if not isinstance(terminal, dict):
@@ -1139,6 +1159,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             self.options.reasoning_effort, self.options.ace_context_enabled, endpoint, workspace_root,
             context_length=self.options.context_length,
             compression_threshold_tokens=self.options.compression_threshold_tokens,
+            tool_search_mode=self.options.tool_search_mode,
         )
         env = self._runtime_environment({
             **self._agent_gateway_environment(endpoint),

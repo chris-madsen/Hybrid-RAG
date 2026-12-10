@@ -31,7 +31,10 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def package(candidate, output, runner_image, runner_source, publication, *, native_answer=False):
+def package(candidate, output, runner_image, runner_source, publication, *,
+            native_answer=False, tool_search_mode=None):
+    if tool_search_mode not in (None, "eager-core-manifest"):
+        raise ValueError("Unsupported matched benchmark tool search mode")
     run_id = output.name
     if not re.fullmatch(r"cbm-medium-[a-z0-9-]{1,34}", run_id):
         raise ValueError("Use a unique cbm-medium-* run directory")
@@ -41,6 +44,8 @@ def package(candidate, output, runner_image, runner_source, publication, *, nati
         raise ValueError("Use the exact published Runner source commit")
     old = json.loads((TEMPLATE / "run-manifest.json").read_bytes())
     original = json.loads((candidate / "run-manifest.json").read_bytes())
+    if "toolSearchMode" in original:
+        raise ValueError("Use the original candidate, not an already modified tool search run")
     namespace = "ace-harbor-" + run_id
     release = "ace-harbor-run-" + run_id
     configmap = "ace-harbor-input-" + run_id
@@ -65,6 +70,11 @@ def package(candidate, output, runner_image, runner_source, publication, *, nati
         if digest(raw) != row["sha256"]:
             raise ValueError("Frozen job changed")
         config = json.loads(raw)
+        agent_kwargs = config["agents"][0]["kwargs"]
+        if "tool_search_mode" in agent_kwargs:
+            raise ValueError("Original candidate already changes the tool search mode")
+        if tool_search_mode is not None:
+            agent_kwargs["tool_search_mode"] = tool_search_mode
         kwargs = config["environment"]["kwargs"]
         kwargs["namespace"] = namespace
         kwargs["pod_labels"]["ace-harbor-run"] = namespace
@@ -118,6 +128,9 @@ def package(candidate, output, runner_image, runner_source, publication, *, nati
                taskNamespace=namespace, outputClaim=claim, taskArchiveSha256=digest(archive.getvalue()),
                orderSha256=digest(encode(rows)), driverSha256=digest(DRIVER.read_bytes()),
                purposeLimit="15 paired D1-D5 medium comparisons (30 sessions); reported usage and retained answers, independent grading separate")
+    if tool_search_mode is not None:
+        run["toolSearchMode"] = tool_search_mode
+        run["purposeLimit"] += "; matched native Tool Search experiment with eager core tools"
     if native_answer:
         run.update(answerSource=NATIVE_ANSWER_SOURCE, taskManifestSha256=digest(task_manifest_bytes),
                    parentTaskManifestSha256=original["taskManifestSha256"])
@@ -187,9 +200,11 @@ def main():
     parser.add_argument("--runner-source", required=True)
     parser.add_argument("--runner-publication", required=True)
     parser.add_argument("--native-answer", action="store_true", help="Freeze a new ATIF-answer candidate; do not rewrite historical tasks")
+    parser.add_argument("--tool-search-mode", choices=["eager-core-manifest"],
+                        help="Freeze a new matched native Tool Search experiment")
     args = parser.parse_args()
     package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication,
-            native_answer=args.native_answer)
+            native_answer=args.native_answer, tool_search_mode=args.tool_search_mode)
 
 
 if __name__ == "__main__":
