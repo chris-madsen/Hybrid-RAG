@@ -37,12 +37,10 @@ test('Harbor collision sentinel uses an existing namespace service account', () 
 
 test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
   const workflow = readFileSync(join(repositoryRoot, '.github', 'workflows', 'ace-harbor-kubernetes.yml'), 'utf8');
-  assert.ok(workflow.includes('mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}'),
-    'real k3s matrix must consume the exact PR change-based mode selector');
-  assert.ok(workflow.includes('modes=\x27["helm","helm-rootless-builder"]\x27'),
-    'main, scheduled and manual acceptance must run both Helm and rootless BuildKit');
-  assert.ok(workflow.includes('node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"'),
-    'PR changes must be selected by exact source commit identities');
+  assert.match(workflow, /^        mode: \[helm, helm-rootless-builder\]$/mu,
+    'scheduled and manual acceptance must run both Helm and rootless BuildKit');
+  assert.doesNotMatch(workflow, /^  (pull_request|push):/mu,
+    'disposable real k3s builds belong only to the full CI scope');
   assert.doesNotMatch(workflow, /mode: \[parity|ACE_HARBOR_DOCKER_REFERENCE|docker pull|Install exact contributor Harbor for reference trials|Compare real Docker and Kubernetes/u);
   assert.equal(workflow.match(/bash scripts\/resolve-harbor-kubernetes-task-image\.sh/gu)?.length, 1);
   const preloadStep = workflow.match(/- name: Preload the synthetic task image through containerd alone([\s\S]*?)(?=\n      - name:)/u)?.[1];

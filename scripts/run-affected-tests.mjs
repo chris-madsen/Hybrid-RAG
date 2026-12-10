@@ -18,6 +18,8 @@ const BROAD_CONFIG_TRIGGERS = new Set([
   'eslint.config.mjs',
   'scripts/run-affected-tests.mjs',
 ]);
+// This contract launches actual CBM and a language server; npm test retains it in full scope.
+const FULL_ONLY_TESTS = new Set(['test/real-same-name-evidence.contracts.test.ts']);
 const SMOKE_TESTS = new Set([
   'test/foundation.test.ts',
   'test/gateway-runtime-readiness.test.ts',
@@ -142,11 +144,14 @@ export const selectAffectedTests = ({ trackedFiles, changedFiles, contents }) =>
     const smoke = tests.filter((file) => SMOKE_TESTS.has(file));
     for (const file of smoke.length > 0 ? smoke : tests.slice(0, 3)) selected.add(file);
   }
+  const deferred = [...selected].filter((file) => FULL_ONLY_TESTS.has(file)).sort();
+  for (const file of deferred) selected.delete(file);
   return {
-    mode: broadConfiguration ? 'smoke' : selected.size === 0 ? 'none' : 'affected',
+    mode: selected.size === 0 ? 'none' : broadConfiguration ? 'smoke' : 'affected',
     tests: [...selected].sort(),
     reasons: [
       ...(broadConfiguration ? ['broad config changed: bounded smoke + affected tests; exhaustive suite runs nightly'] : []),
+      ...deferred.map((file) => 'FULL SCOPE ONLY (not run): ' + file),
       ...(selected.size === 0 ? ['NO MATCHING TESTS: do not treat this as behavioral acceptance'] : []),
     ],
   };
@@ -258,6 +263,17 @@ const runSelfTest = () => {
     `).sort(),
     ['./dependency.js', './lazy-with-options.js'],
   );
+  const fullOnly = 'test/real-same-name-evidence.contracts.test.ts';
+  const deferred = selectAffectedTests({
+    trackedFiles: [...trackedFiles, fullOnly],
+    changedFiles: [fullOnly, 'src/a.ts'],
+    contents,
+  });
+  assert.deepEqual(deferred.tests, ['test/a.test.ts', 'test/b.test.ts']);
+  assert.ok(deferred.reasons.includes('FULL SCOPE ONLY (not run): ' + fullOnly));
+  const onlyFull = selectAffectedTests({ trackedFiles: [fullOnly], changedFiles: [fullOnly], contents });
+  assert.equal(onlyFull.mode, 'none');
+  assert.deepEqual(onlyFull.tests, []);
   // A Unicode path is quoted by default Git output, which used to be
   // mistaken for a different path and silently bypass the affected test.
   const fixtureRoot = mkdtempSync(join(tmpdir(), 'ace-impact-unicode-'));

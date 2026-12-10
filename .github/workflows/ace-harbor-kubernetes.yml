@@ -1,106 +1,5 @@
 name: Harbor native k3s candidate acceptance
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ace-harbor-kubernetes.yml
-      - infra/k8s/app-template.oci-ref
-      - infra/k8s/ace-local/Dockerfile.bifrost
-      - infra/release/ace-node-image.ref
-      - Dockerfile.ace
-      - .dockerignore
-      - scripts/bootstrap-local-nix.sh
-      - scripts/resolve-harbor-kubernetes-task-image.sh
-      - scripts/select-harbor-k3s-modes.mjs
-      - test/harbor-gitops.contracts.test.mjs
-      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
-      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
-      - infra/k8s/flux/harbor-sandbox-overlays/**
-      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
-      - infra/k8s/flux/platform/local-k3s/**
-      - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
-      - infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
-      - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
-      - infra/k8s/harbor-sandbox/runner-values.yaml
-      - infra/k8s/harbor-sandbox/buildkit-values.yaml
-      - infra/k8s/harbor-sandbox/buildkit-image.ref
-      - test/harbor-kubernetes-acceptance.sh
-      - scripts/build-local-images.sh
-      - scripts/build-ace-oci.sh
-      - scripts/build-bifrost-subscriber-server.sh
-      - scripts/build-bifrost-ace-plugin.sh
-      - scripts/ensure-local-bifrost-source.sh
-      - infra/upstream/bifrost
-      - integrations/bifrost/ace-connector/**
-      - scripts/build-harbor-runner-image.sh
-      - .github/workflows/ace-harbor-runner-publish.yml
-      - infra/k8s/harbor-sandbox/Dockerfile.runner
-      - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
-      - infra/k8s/harbor-sandbox/runner-image-inputs.json
-      - benchmarks/cbm-savings/task-image-inputs.json
-      - scripts/build-harbor-cbm-trpc-task-image.sh
-      - scripts/harbor_*.py
-      - scripts/activate_harbor_native_cbm.py
-      - integrations/hermes/harbor_task_terminal/**
-      - integrations/hermes/ace-workspace-routing/**
-      - test/harbor_*_test.py
-      - infra/k8s/harbor-sandbox/runs/**
-      - scripts/fetch-harbor-kubernetes-source.sh
-      - scripts/fetch-hermes-runtime-source.sh
-      - scripts/fetch-cbm-trpc-source.sh
-      - flake.nix
-      - flake.lock
-      - nix/**
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/ace-harbor-kubernetes.yml
-      - infra/k8s/app-template.oci-ref
-      - infra/k8s/ace-local/Dockerfile.bifrost
-      - infra/release/ace-node-image.ref
-      - Dockerfile.ace
-      - .dockerignore
-      - scripts/bootstrap-local-nix.sh
-      - scripts/resolve-harbor-kubernetes-task-image.sh
-      - scripts/select-harbor-k3s-modes.mjs
-      - test/harbor-gitops.contracts.test.mjs
-      - infra/k8s/flux/clusters/local-k3s/kustomization.yaml
-      - infra/k8s/flux/clusters/local-k3s/kustomizations.yaml
-      - infra/k8s/flux/harbor-sandbox-overlays/**
-      - infra/k8s/flux/clusters/local-k3s/platform-security.yaml
-      - infra/k8s/flux/platform/local-k3s/**
-      - infra/k8s/flux/clusters/local-k3s/harbor-trusted-runner.yaml
-      - infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml
-      - infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml
-      - infra/k8s/harbor-sandbox/runner-values.yaml
-      - infra/k8s/harbor-sandbox/buildkit-values.yaml
-      - infra/k8s/harbor-sandbox/buildkit-image.ref
-      - test/harbor-kubernetes-acceptance.sh
-      - scripts/build-local-images.sh
-      - scripts/build-ace-oci.sh
-      - scripts/build-bifrost-subscriber-server.sh
-      - scripts/build-bifrost-ace-plugin.sh
-      - scripts/ensure-local-bifrost-source.sh
-      - infra/upstream/bifrost
-      - integrations/bifrost/ace-connector/**
-      - scripts/build-harbor-runner-image.sh
-      - .github/workflows/ace-harbor-runner-publish.yml
-      - infra/k8s/harbor-sandbox/Dockerfile.runner
-      - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
-      - infra/k8s/harbor-sandbox/runner-image-inputs.json
-      - benchmarks/cbm-savings/task-image-inputs.json
-      - scripts/build-harbor-cbm-trpc-task-image.sh
-      - scripts/harbor_*.py
-      - scripts/activate_harbor_native_cbm.py
-      - integrations/hermes/harbor_task_terminal/**
-      - integrations/hermes/ace-workspace-routing/**
-      - test/harbor_*_test.py
-      - infra/k8s/harbor-sandbox/runs/**
-      - scripts/fetch-harbor-kubernetes-source.sh
-      - scripts/fetch-hermes-runtime-source.sh
-      - scripts/fetch-cbm-trpc-source.sh
-      - flake.nix
-      - flake.lock
-      - nix/**
   schedule:
     - cron: "47 1 * * *"
   workflow_dispatch:
@@ -109,46 +8,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
-  select-modes:
-    name: Select affected k3s BuildKit modes
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: matrix
-        shell: bash
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            modes="$(node scripts/select-harbor-k3s-modes.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA")"
-          else
-            modes='["helm","helm-rootless-builder"]'
-          fi
-          printf 'matrix=%s\n' "$modes" >> "$GITHUB_OUTPUT"
-          printf 'Selected real-k3s matrix: %s\n' "$modes"
-
   real-harbor-k3s:
-    needs: select-modes
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # Rootless build changes require both modes before merge; other PRs
-        # stay bounded to the real Helm runner. Main always executes both.
-        mode: ${{ fromJSON(needs.select-modes.outputs.matrix) }}
+        # Full acceptance always exercises both real Kubernetes modes.
+        mode: [helm, helm-rootless-builder]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
