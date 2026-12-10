@@ -147,7 +147,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
     const key = trial.baseTaskId + ':' + trial.repetitionIndex;
     if (!expected.has(key) || taskMap.has(trial.id) || !HEAD.test(trial.sourceRevision) ||
         trial.sourceRevision !== p.repository.commit ||
-        !SHA.test(trial.sourceDigest) || !SHA.test(trial.taskDigest)) {
+        trial.sourceDigest !== p.repository.archiveSha256 || !SHA.test(trial.taskDigest)) {
       return fail('Duplicate/unpinned/missing CBM D1-D5 task or source revision');
     }
     taskMap.set(trial.id, key);
@@ -195,8 +195,14 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   const cbmPerAccepted = cbmAccepted && !unknownUsage ? cbmTokens / cbmAccepted : null;
   const ratio = baselinePerAccepted !== null && cbmPerAccepted !== null && cbmPerAccepted > 0
     ? baselinePerAccepted / cbmPerAccepted : null;
+  // Descriptive full-cohort reported usage is distinct from cost per accepted task.
+  // Keep this visible even before independent answer grading, without a savings claim.
+  const reportedTokenFactor = !unknownUsage && cbmTokens > 0 ? baselineTokens / cbmTokens : null;
+  const reportedTokenReductionPercent = !unknownUsage && baselineTokens > 0
+    ? 100 * (baselineTokens - cbmTokens) / baselineTokens : null;
   const result = {
     questionCount: 5, pairs: 15, trials: 30,
+    reportedTokenFactor, reportedTokenReductionPercent,
     cohort: variant, preregistrationSha256: cohort.preregistrationSha256,
     questionSha256: cohort.questionSha256, oracleSha256: cohort.oracleSha256,
     baselineTokens: unknownUsage ? null : baselineTokens, cbmTokens: unknownUsage ? null : cbmTokens,
