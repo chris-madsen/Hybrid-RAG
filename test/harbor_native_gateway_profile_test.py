@@ -108,6 +108,7 @@ async def main():
         assert parsed["compression"]["threshold"] == 0.95
         assert parsed["compression"]["abort_on_summary_failure"] is True
         assert parsed["tool_budget"]["mcp_result_size_chars"] == 100_000
+        assert parsed["auxiliary"]["title_generation"]["model_upgrade_enabled"] is False
 
         config.write_text(requested, encoding="utf-8")
         # Original Dispatch + native spillover with an isolated fake Harbor exec endpoint.
@@ -257,6 +258,75 @@ bootstrap.install_original(binary, home, Path.cwd())
 bootstrap.configure_native_profile(binary, home, Path(os.environ['CBM_ALLOWED_ROOT']),
     Path(os.environ['CBM_CACHE_DIR']), Path(os.environ['CBM_RUNTIME_DIR']), diagnostics=True)
 bootstrap.approve_original_hook(binary)
+# The session DB retains the cached base, not the CLI's preloaded skill.
+# Exercise the exact pinned native loader and Responses request assembly, then
+# intercept the actual SDK serialization locally. No credential or provider send.
+import copy, hashlib, json, time
+import httpx
+from openai import OpenAI
+from agent.skill_commands import build_preloaded_skills_prompt
+from agent.turn_context import build_api_messages
+from agent.transports.codex import ResponsesApiTransport
+from agent.title_generator import _model_title_upgrade_enabled
+from tools.skills_tool import skill_view
+assert not _model_title_upgrade_enabled()
+native_skill = json.loads(skill_view("codebase-memory", preprocess=False))
+skill_prompt, loaded, missing = build_preloaded_skills_prompt(["codebase-memory"], task_id="ace-wire-probe")
+assert loaded == ["codebase-memory"] and not missing and skill_prompt
+assert Path(native_skill["skill_dir"]).resolve() == (home / "skills/codebase-memory").resolve()
+assert native_skill["content"].strip() in skill_prompt
+
+class WireProbeAgent:
+    api_mode = "codex_responses"
+    provider = "openai-codex"
+    model = "gpt-6-luna"
+    _compression_warning = None
+    _current_turn_timestamp = time.time()
+    ephemeral_system_prompt = None
+
+    @staticmethod
+    def _copy_reasoning_content_for_api(source, target):
+        pass
+
+    @staticmethod
+    def _should_sanitize_tool_calls():
+        return False
+
+agent = WireProbeAgent()
+history = [{"role": "user", "content": "Synthetic public fixture: locate function."}]
+original = copy.deepcopy(history)
+base = "Synthetic cached base prompt."
+for arm, ephemeral in (("native", None), ("cbm", skill_prompt)):
+    agent.ephemeral_system_prompt = ephemeral
+    messages, effective = build_api_messages(
+        agent, history, current_turn_user_idx=0, ext_prefetch_cache="",
+        plugin_user_context="", moa_config=None, active_system_prompt=base)
+    kwargs = ResponsesApiTransport().build_kwargs(
+        "gpt-6-luna", messages, tools=[], provider="openai-codex",
+        base_url="http://bifrost.invalid/chatgpt_passthrough/backend-api/codex", is_codex_backend=True)
+    assert kwargs["instructions"] == effective
+    assert effective.count(skill_prompt) == (1 if arm == "cbm" else 0)
+    assert history == original
+    observed = []
+
+    def capture(request):
+        body = json.loads(request.content)
+        assert request.url.path == "/chatgpt_passthrough/backend-api/codex/responses"
+        assert body["instructions"] == effective and body["store"] is False
+        observed.append(hashlib.sha256(body["instructions"].encode()).hexdigest())
+        return httpx.Response(200, json={
+            "id": "resp_probe", "object": "response", "created_at": 0,
+            "model": "gpt-6-luna", "status": "completed", "output": [],
+            "parallel_tool_calls": True, "tools": [], "tool_choice": "auto",
+        })
+
+    with OpenAI(api_key="synthetic-local-only",
+                base_url="http://bifrost.invalid/chatgpt_passthrough/backend-api/codex",
+                http_client=httpx.Client(transport=httpx.MockTransport(capture)),
+                max_retries=0) as client:
+        client.responses.create(**kwargs)
+    assert len(observed) == 1
+print("PASS: native CBM skill in serialized Responses instructions; baseline absent; no provider send")
 from hermes_cli.oneshot import _validate_explicit_toolsets
 selected, error = _validate_explicit_toolsets("terminal,file,codebase-memory-mcp")
 assert error is None and set(selected) == {"terminal", "file", "codebase-memory-mcp"}
