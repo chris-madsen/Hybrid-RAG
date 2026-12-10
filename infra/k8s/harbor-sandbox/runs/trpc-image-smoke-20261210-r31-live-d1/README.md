@@ -1,7 +1,7 @@
 # R31 prepared D1 integration smoke (not queued)
 
 A new immutable diagnostic request using the unchanged R30 D1 task package,
-published Runner, model gpt-6-luna and medium reasoning. R30 failed before
+published Runner from #769 with native Hermes recovery, model gpt-6-luna and medium reasoning. R30 failed before
 generation and reported a local Hermes cooldown with an indicated retry time
 of 2026-12-10 07:38:57 UTC. That historical estimate is not a new scheduling
 gate. Queue R31 only when current subscription viability has been established
