@@ -1,0 +1,40 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ace-harbor-run-cbm-medium-20261210-fork-latest
+  namespace: ace-harbor-trusted
+  labels:
+    ace.local/benchmark-run: cbm-medium-20261210-fork-latest
+  annotations:
+    ace.local/source-commit: 77b903311f51200caf02ff17e64f311b55372cd3
+    ace.local/task-manifest-sha256: 928fef8dd0e2da696032e5107779560f42ca0064ab4f8042e91e61706484703b
+spec:
+  interval: 1m
+  releaseName: ace-harbor-run-cbm-medium-20261210-fork-latest
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: flux-system
+  valuesFrom:
+    - kind: ConfigMap
+      name: ace-harbor-runner-values
+      valuesKey: runner-values.yaml
+  values:
+    controllers:
+      runner:
+        forceRename: ace-harbor-run-cbm-medium-20261210-fork-latest
+        containers:
+          main:
+            image:
+              digest: sha256:06fb65ce4155e473b6b34843c7bbc85372c70655eb28eb0a7fcba37dfd0d329f
+            env:
+              ACE_AGENT_GATEWAY_BASE_URL: "http://bifrost.ace-local.svc.cluster.local:8080/chatgpt_passthrough/backend-api/codex"
+              ACE_AGENT_GATEWAY_ALLOWED_HOSTS: bifrost.ace-local.svc.cluster.local
+            command: ["/opt/harbor/bin/python"]
+            args: ["/input/run_harbor_cbm_cohort.py"]
+    persistence:
+      input:
+        name: ace-harbor-input-cbm-medium-20261210-fork-latest
+      output:
+        forceRename: ace-harbor-output-1e5bd98c116cf338
+        retain: true

@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "selection": "main",
+  "repetitions": 3,
+  "dataset": {
+    "id": "upstream/codebase-memory-typescript",
+    "revision": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "rawSha256": "3699481ece540129b4456afb5e2172ce6af14a0c57e6fc355dc1b9b496054258"
+  },
+  "tasks": [
+    {
+      "id": "D1-r1",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "75a106a7065aa25d8b628eb52f25998977daf2603ce3e03f5450fc0fffeae6e1",
+      "taskPath": "tasks/D1/r1",
+      "baseTaskId": "D1",
+      "repetitionIndex": 1
+    },
+    {
+      "id": "D1-r2",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "75a106a7065aa25d8b628eb52f25998977daf2603ce3e03f5450fc0fffeae6e1",
+      "taskPath": "tasks/D1/r2",
+      "baseTaskId": "D1",
+      "repetitionIndex": 2
+    },
+    {
+      "id": "D1-r3",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "75a106a7065aa25d8b628eb52f25998977daf2603ce3e03f5450fc0fffeae6e1",
+      "taskPath": "tasks/D1/r3",
+      "baseTaskId": "D1",
+      "repetitionIndex": 3
+    },
+    {
+      "id": "D2-r1",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "2484773b7032cc4772b4cfe4e21c911f6f809aefbe6e14615718d25afd2784d3",
+      "taskPath": "tasks/D2/r1",
+      "baseTaskId": "D2",
+      "repetitionIndex": 1
+    },
+    {
+      "id": "D2-r2",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "2484773b7032cc4772b4cfe4e21c911f6f809aefbe6e14615718d25afd2784d3",
+      "taskPath": "tasks/D2/r2",
+      "baseTaskId": "D2",
+      "repetitionIndex": 2
+    },
+    {
+      "id": "D2-r3",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "2484773b7032cc4772b4cfe4e21c911f6f809aefbe6e14615718d25afd2784d3",
+      "taskPath": "tasks/D2/r3",
+      "baseTaskId": "D2",
+      "repetitionIndex": 3
+    },
+    {
+      "id": "D3-r1",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "43811fc7b10bfe9d605fde6e48ca4534fe119dd82b894bb09da49b42e8014dac",
+      "taskPath": "tasks/D3/r1",
+      "baseTaskId": "D3",
+      "repetitionIndex": 1
+    },
+    {
+      "id": "D3-r2",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "43811fc7b10bfe9d605fde6e48ca4534fe119dd82b894bb09da49b42e8014dac",
+      "taskPath": "tasks/D3/r2",
+      "baseTaskId": "D3",
+      "repetitionIndex": 2
+    },
+    {
+      "id": "D3-r3",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "43811fc7b10bfe9d605fde6e48ca4534fe119dd82b894bb09da49b42e8014dac",
+      "taskPath": "tasks/D3/r3",
+      "baseTaskId": "D3",
+      "repetitionIndex": 3
+    },
+    {
+      "id": "D4-r1",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "82df867257b60b4f9cac36b41e1b881eafe128beb3a03ef08fb74297ce9c4eb4",
+      "taskPath": "tasks/D4/r1",
+      "baseTaskId": "D4",
+      "repetitionIndex": 1
+    },
+    {
+      "id": "D4-r2",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "82df867257b60b4f9cac36b41e1b881eafe128beb3a03ef08fb74297ce9c4eb4",
+      "taskPath": "tasks/D4/r2",
+      "baseTaskId": "D4",
+      "repetitionIndex": 2
+    },
+    {
+      "id": "D4-r3",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "82df867257b60b4f9cac36b41e1b881eafe128beb3a03ef08fb74297ce9c4eb4",
+      "taskPath": "tasks/D4/r3",
+      "baseTaskId": "D4",
+      "repetitionIndex": 3
+    },
+    {
+      "id": "D5-r1",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "fc11aeb87894cb4887d6606fe04640799a0391fcf1ba6c3c08fbc27f1ab03738",
+      "taskPath": "tasks/D5/r1",
+      "baseTaskId": "D5",
+      "repetitionIndex": 1
+    },
+    {
+      "id": "D5-r2",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "fc11aeb87894cb4887d6606fe04640799a0391fcf1ba6c3c08fbc27f1ab03738",
+      "taskPath": "tasks/D5/r2",
+      "baseTaskId": "D5",
+      "repetitionIndex": 2
+    },
+    {
+      "id": "D5-r3",
+      "sourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+      "sourceDigest": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+      "taskDigest": "fc11aeb87894cb4887d6606fe04640799a0391fcf1ba6c3c08fbc27f1ab03738",
+      "taskPath": "tasks/D5/r3",
+      "baseTaskId": "D5",
+      "repetitionIndex": 3
+    }
+  ],
+  "holdout": []
+}
