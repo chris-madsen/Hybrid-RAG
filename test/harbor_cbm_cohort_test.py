@@ -169,6 +169,10 @@ class CohortTest(unittest.TestCase):
         output = self.input.parent / "cbm-medium-reader-fixture"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
         package(self.original_input, output, image, "b" * 40, "fixture", **self.publication)
+        driver = (output / "run_harbor_cbm_cohort.py").read_bytes()
+        self.assertEqual(driver, (ROOT / "scripts/run_harbor_cbm_cohort.py").read_bytes())
+        self.assertEqual(sha(driver),
+                         json.loads((output / "run-manifest.json").read_bytes())["driverSha256"])
         reader = (output / "diagnostic-reader.yaml").read_text()
         self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
         self.assertIn("      image: " + image + "\n", reader)
@@ -182,6 +186,8 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(len(self.progress()["completed"]), 30)
         self.assertFalse(self.progress()["fiveXClaimAllowed"])
         self.assertEqual(self.progress()["quality"], "UNKNOWN")
+        for entry in self.progress()["completed"]:
+            self.assertEqual(entry["nativeReportedUsage"], {"status": "UNKNOWN"})
         self.assertFalse(self.profile.exists())
         for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
             index = json.loads((self.output / name).read_bytes())
@@ -194,6 +200,31 @@ class CohortTest(unittest.TestCase):
                 self.assertEqual(sha(trial.read_bytes()), entry["trialSha256"])
                 self.assertEqual(sha((trial.parent / "verifier/answer.md").read_bytes()), entry["answerSha256"])
                 self.assertEqual(sha((trial.parent / "agent/hermes-session.jsonl").read_bytes()), entry["sessionSha256"])
+
+    def test_native_usage_missing_or_inconsistent_remains_unknown(self):
+        from scripts.run_harbor_cbm_cohort import native_reported_usage
+
+        base = {"input_tokens": 25, "cache_read_tokens": 70,
+                "cache_write_tokens": 5, "output_tokens": 10}
+        for payload in (
+            {}, [], {**base, "cache_read_tokens": True},
+            {**base, "cache_read_tokens": -1},
+            {**base, "cache_read_tokens": 69},
+            {**base, "output_tokens": 11},
+            {k: v for k, v in base.items() if k != "cache_write_tokens"},
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(native_reported_usage(json_bytes(payload), 100, 10),
+                                 {"status": "UNKNOWN"})
+        self.assertEqual(native_reported_usage(b"not-json", 100, 10), {"status": "UNKNOWN"})
+        self.assertEqual(native_reported_usage(b"\xff", 100, 10), {"status": "UNKNOWN"})
+        self.assertEqual(native_reported_usage(json_bytes({
+            **base, "api_call_count": True, "tool_call_count": -1,
+        }), 100, 10), {
+            "status": "REPORTED", "uncachedInputTokens": 25, "cacheReadTokens": 70,
+            "cacheWriteTokens": 5, "logicalModelCalls": "UNKNOWN",
+            "toolCalls": "UNKNOWN", "reasoningTokens": "UNKNOWN",
+        })
 
     def test_native_answer_requires_matching_terminal_agent_response(self):
         step = {"source": "agent", "message": "answer"}
@@ -342,7 +373,10 @@ class CohortTest(unittest.TestCase):
             (trial / "agent/trajectory.json").write_bytes(json_bytes({
                 "schema_version": "ATIF-v1.2", "steps": [{"source": "agent", "message": "native answer"}]}))
             (trial / "agent/hermes-session.jsonl").write_bytes(json_bytes({
-                "messages": [{"role": "assistant", "content": "native answer"}]}))
+                "messages": [{"role": "assistant", "content": "native answer"}],
+                "input_tokens": 25, "cache_read_tokens": 70, "cache_write_tokens": 5,
+                "output_tokens": 10, "api_call_count": 4, "tool_call_count": 7,
+                "reasoning_tokens": 3}))
             return result
 
         self.input = output
@@ -352,6 +386,15 @@ class CohortTest(unittest.TestCase):
         self.assertNotIn("/tmp/ace-cbm-answer.md", (self.work / "tasks/D2/r1/instruction.md").read_text())
         self.assertEqual((self.work / "tasks/D2/r1/tests/test.sh").read_text(), NATIVE_VERIFIER)
         self.assertEqual(self.progress()["quality"], "UNKNOWN")
+        for entry in self.progress()["completed"]:
+            self.assertEqual(entry["nativeReportedUsage"], {
+                "status": "REPORTED", "uncachedInputTokens": 25,
+                "cacheReadTokens": 70, "cacheWriteTokens": 5,
+                "logicalModelCalls": 4, "toolCalls": 7, "reasoningTokens": 3,
+            })
+            self.assertEqual(entry["reportedInputTokens"], 100)
+            self.assertEqual(entry["reportedOutputTokens"], 10)
+            self.assertEqual(entry["physicalProviderUsage"], "UNKNOWN")
         for name in ("native-results.json", "ace-results.json"):
             index = json.loads((self.output / name).read_bytes())
             self.assertEqual(index["schemaVersion"], 2)

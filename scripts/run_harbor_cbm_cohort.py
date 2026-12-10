@@ -272,6 +272,33 @@ def native_final_answer(trajectory_raw, session_raw):
     return raw
 
 
+def native_reported_usage(session_raw, input_tokens, output_tokens):
+    """Expose native session counters without double-counting cache or inventing usage."""
+    unknown = {"status": "UNKNOWN"}
+    try:
+        session = json.loads(session_raw)
+    except (ValueError, UnicodeError, RecursionError):
+        return unknown
+    if not isinstance(session, dict):
+        return unknown
+    uncached, read, write, output = (
+        session.get(key) for key in
+        ("input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"))
+    if (not all(type(n) is int and n >= 0 for n in (uncached, read, write, output))
+            or uncached + read + write != input_tokens or output != output_tokens):
+        return unknown
+
+    def optional_count(key):
+        value = session.get(key)
+        return value if type(value) is int and value >= 0 else "UNKNOWN"
+
+    return {"status": "REPORTED", "uncachedInputTokens": uncached,
+            "cacheReadTokens": read, "cacheWriteTokens": write,
+            "logicalModelCalls": optional_count("api_call_count"),
+            "toolCalls": optional_count("tool_call_count"),
+            "reasoningTokens": optional_count("reasoning_tokens")}
+
+
 def inspect_trial(row, config, output, source="legacy-verifier-file"):
     directory = output / "jobs" / row["jobName"]
     aggregate_raw = artifact_bytes(output, directory / "result.json")
@@ -320,7 +347,9 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
             "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
             "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), **answer_evidence,
             "reportedInputTokens": input_tokens,
-            "reportedOutputTokens": output_tokens, "quality": "UNKNOWN",
+            "reportedOutputTokens": output_tokens,
+            "nativeReportedUsage": native_reported_usage(session_raw, input_tokens, output_tokens),
+            "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
 
 
