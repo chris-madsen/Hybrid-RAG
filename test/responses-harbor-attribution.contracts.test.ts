@@ -364,10 +364,18 @@ test('fixed CBM collector binds runtime task paths and provider-qualified model 
         const result = JSON.parse(readFileSync(join(root, arm, arm + '-' + task.id, 'result.json'), 'utf8'));
         // Serial candidate retains artifact integrity, not an independent grade.
         result.verifier_result.rewards = { artifact_integrity: 1 };
-        writeFileSync(join(trial, 'result.json'), JSON.stringify(result));
+        const trialBytes = JSON.stringify(result);
+        writeFileSync(join(trial, 'result.json'), trialBytes);
+        mkdirSync(join(trial, 'verifier'));
+        const answer = 'synthetic artifact only';
+        writeFileSync(join(trial, 'verifier', 'answer.md'), answer);
+        writeHermesSession(trial, index + 1);
         const bytes = JSON.stringify({ n_total_trials: 1 });
         writeFileSync(join(job, 'result.json'), bytes);
-        return { path: 'jobs/' + name + '/result.json', sha256: sha256(bytes) };
+        return { path: 'jobs/' + name + '/result.json', sha256: sha256(bytes),
+          trialPath: 'jobs/' + name + '/' + arm + '-' + task.id + '/result.json',
+          trialSha256: sha256(trialBytes), answerSha256: sha256(answer),
+          sessionSha256: sha256(readFileSync(join(trial, 'agent', 'hermes-session.jsonl'))) };
       });
       const path = join(root, arm + '-results.json');
       writeFileSync(path, JSON.stringify({
@@ -396,9 +404,15 @@ test('fixed CBM collector binds runtime task paths and provider-qualified model 
     const originalAceResult = readFileSync(firstAceResult, 'utf8');
     const claimed = JSON.parse(originalAceResult);
     claimed.verifier_result.rewards = { reward: 1 };
-    writeFileSync(firstAceResult, JSON.stringify(claimed));
+    const changedResult = JSON.stringify(claimed);
+    writeFileSync(firstAceResult, changedResult);
+    assert.equal(serial().status, 2, 'modified trial result must block collection even with unchanged aggregate');
+    const originalAceIndex = JSON.stringify(aceIndex);
+    aceIndex.results[0].trialSha256 = sha256(changedResult);
+    writeFileSync(indexes[1]!, JSON.stringify(aceIndex));
     assert.equal(serial().status, 2, 'missing delivery evidence cannot turn a claimed reward into acceptance');
     writeFileSync(firstAceResult, originalAceResult);
+    writeFileSync(indexes[1]!, originalAceIndex);
     const nativeIndex = JSON.parse(readFileSync(indexes[0]!, 'utf8'));
     const original = JSON.stringify(nativeIndex);
     nativeIndex.results[0].sha256 = digest('0');

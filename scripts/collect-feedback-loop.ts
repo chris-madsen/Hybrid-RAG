@@ -464,6 +464,20 @@ const aggregatePathsFor = async (
     if (sha256(bytes) !== hash || object(JSON.parse(bytes.toString('utf8')))?.n_total_trials !== 1) {
       throw new Error('BLOCKED: serial Harbor aggregate digest or count mismatch');
     }
+    const [trialDirectory] = await trialDirectories(candidate);
+    if (trialDirectory === undefined || row?.trialPath !== relative(root, join(trialDirectory, 'result.json'))) {
+      throw new Error('BLOCKED: serial Harbor trial identity mismatch');
+    }
+    for (const [file, expectedHash] of [
+      [join(trialDirectory, 'result.json'), row.trialSha256],
+      [join(trialDirectory, 'verifier', 'answer.md'), row.answerSha256],
+      [join(trialDirectory, 'agent', 'hermes-session.jsonl'), row.sessionSha256],
+    ] as const) {
+      if (typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/u.test(expectedHash)
+        || await realpath(file) !== file || sha256(await readFile(file)) !== expectedHash) {
+        throw new Error('BLOCKED: serial Harbor trial artifact digest mismatch');
+      }
+    }
     paths.add(candidate);
   }
   return [...paths];

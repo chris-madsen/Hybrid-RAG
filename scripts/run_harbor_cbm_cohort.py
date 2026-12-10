@@ -220,7 +220,8 @@ def inspect_trial(row, config, output):
     require(type(input_tokens) is int and input_tokens > 0
             and type(output_tokens) is int and output_tokens >= 0, "REPORTED_USAGE_UNKNOWN")
     return {"jobName": row["jobName"], "taskId": row["taskId"], "repetitionIndex": row["repetitionIndex"],
-            "arm": row["arm"], "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
+            "arm": row["arm"], "trialPath": str(path.relative_to(output)),
+            "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
             "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), "reportedInputTokens": input_tokens,
             "reportedOutputTokens": output_tokens, "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
@@ -276,7 +277,9 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
             save()
         for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
             index = {"schemaVersion": 1, "kind": "harbor-serial-job-results", "arm": arm,
-                     "results": [{"path": f"jobs/{row['jobName']}/result.json", "sha256": row["aggregateSha256"]}
+                     "results": [{"path": f"jobs/{row['jobName']}/result.json", "sha256": row["aggregateSha256"],
+                                  "trialPath": row["trialPath"], "trialSha256": row["resultSha256"],
+                                  "answerSha256": row["answerSha256"], "sessionSha256": row["sessionSha256"]}
                                  for row in progress["completed"] if row["arm"] == arm]}
             require(len(index["results"]) == 15, "COHORT_ORDER_INVALID")
             with (output / name).open("x", encoding="utf-8") as file:

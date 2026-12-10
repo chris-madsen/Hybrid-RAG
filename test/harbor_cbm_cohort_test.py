@@ -147,6 +147,10 @@ class CohortTest(unittest.TestCase):
             self.assertEqual(len(index["results"]), 15)
             for entry in index["results"]:
                 self.assertEqual(sha((self.output / entry["path"]).read_bytes()), entry["sha256"])
+                trial = self.output / entry["trialPath"]
+                self.assertEqual(sha(trial.read_bytes()), entry["trialSha256"])
+                self.assertEqual(sha((trial.parent / "verifier/answer.md").read_bytes()), entry["answerSha256"])
+                self.assertEqual(sha((trial.parent / "agent/hermes-session.jsonl").read_bytes()), entry["sessionSha256"])
 
     def test_failure_retains_first_trial_and_never_retries(self):
         self.failure = "exception"

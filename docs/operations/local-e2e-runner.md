@@ -113,7 +113,7 @@ benchmark receipt. An offline prepared archive is not permission to queue it.
 For a completed serial cohort, pass the retained native-results.json and
 ace-results.json indexes as the two aggregate arguments to
 scripts/collect-feedback-loop.ts. Each index references the 15 original
-Harbor job result.json files by relative path and SHA-256. Do not construct
+Harbor job and trial result.json files by relative path and SHA-256, with\nanswer and native session digests. Do not construct
 replacement aggregates or rewrite per-trial rewards. A verifier result with
 artifact_integrity=1 is only an artifact check: independent answer quality
 remains unknown, and missing admission/physical usage remains unverified.
