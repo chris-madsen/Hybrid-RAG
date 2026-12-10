@@ -1,6 +1,7 @@
 """Offline regression against the real, pinned Hermes/Harbor interpreters."""
 import asyncio
 import json
+import shutil
 import subprocess
 from pathlib import Path
 import tempfile
@@ -66,6 +67,22 @@ async def main():
             "ACE_HARBOR_TASK_WORKSPACE_ROOT": remote_root,
             "ACE_HARBOR_TASK_POD_UID": pod_uid,
         }
+        # Load the actual routing plugin with the same cluster DNS endpoint and
+        # prederived binding as the trusted Runner; verify registration, not just config.
+        shutil.copyfile("/opt/ace/integrations/hermes/ace-workspace-routing/__init__.py",
+                        routing / "__init__.py")
+        subprocess.run(runner._native_runtime_program("""
+import importlib.util, os
+from pathlib import Path
+from agent import conversation_loop, turn_api_call
+path = Path(os.environ["HERMES_HOME"]) / "plugins/ace-workspace-routing/__init__.py"
+spec = importlib.util.spec_from_file_location("routing_fixture", path)
+routing = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(routing)
+routing.register(None)
+assert getattr(conversation_loop.run_conversation, "_ace_workspace_binding", None)
+assert conversation_loop.perform_api_call is turn_api_call.perform_api_call
+"""), env=runner._runtime_environment(env), check=True, timeout=30)
         # Mirror the real Runner's profile mutation by the original CBM installer.
         # Remote commands are only configured, never executed, in this offline test.
         cache, runtime = Path(directory) / "cbm-cache", Path(directory) / "cbm-run"
