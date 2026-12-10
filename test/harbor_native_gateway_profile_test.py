@@ -221,6 +221,16 @@ async def test_gateway_pre_send_exit_75_retried_once_only():
         assert len(attempts) == 2 and oauth_checks == ["healthy"]
         assert json.loads((Path(d) / "gateway-startup-retry.json").read_text()) == {
             "reason": "gateway-exit-75-before-send", "retryCount": 1}
+        # If the startup still fails on attempt two, stop; never launch a third process.
+        runner = object.__new__(HermesCodexOAuth)
+        runner.logs_dir = d
+        again = AsyncMock(side_effect=[(1, observed, ""), (1, observed, "")])
+        with patch.object(runner, "_run_hermes", new=again), \
+             patch("scripts.harbor_hermes_codex_oauth.asyncio.sleep", new=AsyncMock()) as sleep:
+            assert await runner._run_hermes_with_gateway_startup_retry(
+                ["-Q"], {}, SimpleNamespace(assert_healthy=lambda: None)) == (1, observed, "")
+            assert again.await_count == 2
+            sleep.assert_awaited_once_with(2)
         # No retry for quota, credential failures, other exit-75s, or a request that may have sent.
         for code, message in [(75, observed), (1, "provider 429"),
                               (1, "gateway exited with status 75"),
