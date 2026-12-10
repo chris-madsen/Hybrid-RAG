@@ -1,6 +1,6 @@
 # Matched native Tool Search experiment
 
-New Harbor runs default to native ATIF answers and eager-core-manifest Tool Search in both arms. Use the existing candidate packager with an immutable published Runner containing the change. Explicit controls use `--tool-search-mode off` and, only when reproducing the old answer protocol, `--no-native-answer`. Historical manifests without an explicit mode must retain their original immutable Runner and driver; they are not replayed with the new default. The original task/source, benchmark order and historical files are unchanged. Both arms receive the same tool-search mode, which is frozen in the run manifest and job hashes. No queue entry is created by packaging.
+New Harbor runs default to native ATIF answers and eager-core-manifest Tool Search in both arms. Use the existing candidate packager with the immutable Runner and task metadata from the same attested publication. New packages bind the exact shared native binary and source commit; do not carry the historic task image or CBM binary forward. Explicit controls use `--tool-search-mode off` and, only when reproducing the old answer protocol, `--no-native-answer`. Historical manifests without an explicit mode must retain their original immutable Runner and driver; they are not replayed with the new default. The original task/source, benchmark order and historical files are unchanged. Both arms receive the same tool-search mode, which is frozen in the run manifest and job hashes. No queue entry is created by packaging.
 
 ## Offline validation
 

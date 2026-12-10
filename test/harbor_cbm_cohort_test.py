@@ -106,10 +106,22 @@ class CohortTest(unittest.TestCase):
         # The source candidate is immutable; old-answer tests explicitly freeze a control.
         from scripts.prepare_harbor_cbm_run import package
         self.original_input = self.input
+        common = {"aceSourceCommit": "b" * 40, "codebaseMemorySourceCommit": "c" * 40,
+                  "codebaseMemoryVersion": "0.13.0", "nativeBinarySha256": "d" * 64}
+        self.runner_metadata = root / "runner-inputs.json"
+        self.task_metadata = root / "task-image-inputs.json"
+        self.runner_metadata.write_bytes(json_bytes({**common, "manifestDigest": "sha256:" + "a" * 64}))
+        self.task_metadata.write_bytes(json_bytes({
+            **common, "manifestDigest": "sha256:" + "e" * 64,
+            "imageRepository": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task",
+            "taskSourceRepository": "https://github.com/trpc/trpc.git",
+            "taskSourceRevision": run["taskSourceRevision"], "taskSourceTree": run["taskSourceTree"],
+        }))
+        self.publication = {"runner_inputs": self.runner_metadata, "task_inputs": self.task_metadata}
         self.input = root / "cbm-medium-control-fixture"
         package(self.original_input, self.input,
                 "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64,
-                "b" * 40, "fixture", native_answer=False, tool_search_mode="off")
+                "b" * 40, "fixture", native_answer=False, tool_search_mode="off", **self.publication)
 
     def fake_harbor(self, argv, **kwargs):
         self.assertEqual(argv[:3], ["/fixture/harbor", "run", "--config"])
@@ -150,7 +162,7 @@ class CohortTest(unittest.TestCase):
 
         output = self.input.parent / "cbm-medium-reader-fixture"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.original_input, output, image, "b" * 40, "fixture")
+        package(self.original_input, output, image, "b" * 40, "fixture", **self.publication)
         reader = (output / "diagnostic-reader.yaml").read_text()
         self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
         self.assertIn("      image: " + image + "\n", reader)
@@ -199,7 +211,7 @@ class CohortTest(unittest.TestCase):
         original_order = (self.input / "order.json").read_bytes()
         original_run = (self.input / "run-manifest.json").read_bytes()
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture", native_answer=False)
+        package(self.input, output, image, "b" * 40, "fixture", native_answer=False, **self.publication)
         self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
         self.assertEqual((self.input / "order.json").read_bytes(), original_order)
         self.assertEqual((self.input / "run-manifest.json").read_bytes(), original_run)
@@ -220,7 +232,7 @@ class CohortTest(unittest.TestCase):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-tool-search-mixed"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.original_input, output, image, "b" * 40, "fixture")
+        package(self.original_input, output, image, "b" * 40, "fixture", **self.publication)
         self.input = output
         self.change_job(lambda cfg: cfg["agents"][0]["kwargs"].update(tool_search_mode="off"))
         self.assertEqual(self.launch(), 2)
@@ -232,6 +244,51 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(self.launch(), 2)
         self.assertEqual(self.invocations, [])
         self.assertEqual(self.progress()["reason"], "TOOL_SEARCH_MODE_INVALID")
+
+    def test_latest_publication_rebinds_every_task_and_treatment(self):
+        run = json.loads((self.input / "run-manifest.json").read_bytes())
+        self.assertEqual(run["nativeCbmSourceCommit"], "c" * 40)
+        self.assertEqual(run["nativeCbm"]["binary_sha256"], "d" * 64)
+        self.assertTrue(run["taskImage"].endswith("sha256:" + "e" * 64))
+        self.assertEqual(run["runnerInputsSha256"], sha(self.runner_metadata.read_bytes()))
+        self.assertEqual(run["taskImageInputsSha256"], sha(self.task_metadata.read_bytes()))
+        self.assertEqual(self.launch(), 0)
+        for task in (self.work / "tasks").glob("D*/r*/task.toml"):
+            self.assertIn(run["taskImage"], task.read_text())
+        for path in (self.work / "jobs").glob("*.json"):
+            cbm = json.loads(path.read_bytes())["agents"][0]["kwargs"]["cbm_native"]
+            self.assertEqual(cbm, run["nativeCbm"] if cbm["enabled"] else {"enabled": False})
+
+    def test_mixed_binary_publication_rejected_before_packaging(self):
+        from scripts.prepare_harbor_cbm_run import package
+        data = json.loads(self.task_metadata.read_bytes())
+        data["nativeBinarySha256"] = "f" * 64
+        self.task_metadata.write_bytes(json_bytes(data))
+        output = self.input.parent / "cbm-medium-mixed-publication"
+        with self.assertRaisesRegex(ValueError, "PUBLICATION_IDENTITY_INVALID"):
+            package(self.original_input, output,
+                    "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64,
+                    "b" * 40, "fixture", **self.publication)
+        self.assertFalse(output.exists())
+
+    def test_publication_tampering_rejected_before_model(self):
+        (self.input / "runner-inputs.json").write_bytes(b"{}")
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "FROZEN_INPUT_HASH_MISMATCH")
+
+    def test_mixed_source_with_recomputed_hash_is_rejected(self):
+        path = self.input / "task-image-inputs.json"
+        data = json.loads(path.read_bytes())
+        data["codebaseMemorySourceCommit"] = "f" * 40
+        path.write_bytes(json_bytes(data))
+        manifest = self.input / "run-manifest.json"
+        run = json.loads(manifest.read_bytes())
+        run["taskImageInputsSha256"] = sha(path.read_bytes())
+        manifest.write_bytes(json_bytes(run))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.invocations, [])
+        self.assertEqual(self.progress()["reason"], "PUBLICATION_IDENTITY_INVALID")
 
     def test_explicit_control_freezes_off_in_every_job(self):
         run = json.loads((self.input / "run-manifest.json").read_bytes())
@@ -259,7 +316,7 @@ class CohortTest(unittest.TestCase):
         original_tar = (self.input / "task.tar").read_bytes()
         original_manifest = (self.input / "task-manifest.json").read_bytes()
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
-        package(self.input, output, image, "b" * 40, "fixture")
+        package(self.input, output, image, "b" * 40, "fixture", **self.publication)
         self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
         self.assertEqual((self.input / "task-manifest.json").read_bytes(), original_manifest)
         run = json.loads((output / "run-manifest.json").read_bytes())

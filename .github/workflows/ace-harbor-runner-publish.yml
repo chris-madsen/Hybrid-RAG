@@ -153,3 +153,12 @@ jobs:
           subject-name: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task
           subject-digest: ${{ steps.publish.outputs.task_digest }}
           push-to-registry: true
+
+      - name: Retain exact paired image publication inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harbor-image-inputs-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ace-harbor-runner-oci/inputs.json
+            ${{ runner.temp }}/ace-harbor-task-oci/task-image-inputs.json
+          if-no-files-found: error

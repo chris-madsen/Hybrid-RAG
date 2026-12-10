@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import tarfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,7 @@ def digest(data):
 
 
 def package(candidate, output, runner_image, runner_source, publication, *,
-            native_answer=True, tool_search_mode="eager-core-manifest"):
+            runner_inputs, task_inputs, native_answer=True, tool_search_mode="eager-core-manifest"):
     if tool_search_mode not in ("off", "eager-core-manifest"):
         raise ValueError("Unsupported matched benchmark tool search mode")
     run_id = output.name
@@ -46,6 +47,22 @@ def package(candidate, output, runner_image, runner_source, publication, *,
     original = json.loads((candidate / "run-manifest.json").read_bytes())
     if "toolSearchMode" in original:
         raise ValueError("Use the original candidate, not an already modified tool search run")
+    if __package__:
+        from .run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication
+    else:
+        from run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication
+    runner_raw = runner_inputs.read_bytes()
+    task_image_raw = task_inputs.read_bytes()
+    runner_metadata, task_metadata = json.loads(runner_raw), json.loads(task_image_raw)
+    image = str(task_metadata.get("imageRepository")) + "@" + str(task_metadata.get("manifestDigest"))
+    native_cbm = {**original["nativeCbm"], "binary_sha256": runner_metadata.get("nativeBinarySha256")}
+    publication_identity = {
+        "runnerSourceCommit": runner_source, "runnerImage": runner_image,
+        "taskImage": image, "nativeCbm": native_cbm,
+        "nativeCbmSourceCommit": runner_metadata.get("codebaseMemorySourceCommit"),
+        "taskSourceRevision": original["taskSourceRevision"], "taskSourceTree": original["taskSourceTree"],
+    }
+    validate_publication(publication_identity, runner_metadata, task_metadata)
     namespace = "ace-harbor-" + run_id
     release = "ace-harbor-run-" + run_id
     configmap = "ace-harbor-input-" + run_id
@@ -74,6 +91,11 @@ def package(candidate, output, runner_image, runner_source, publication, *,
         if "tool_search_mode" in agent_kwargs:
             raise ValueError("Original candidate already changes the tool search mode")
         agent_kwargs["tool_search_mode"] = tool_search_mode
+        expected_cbm = original["nativeCbm"] if row["arm"] == "ace_optional" else {"enabled": False}
+        if agent_kwargs["cbm_native"] != expected_cbm:
+            raise ValueError("Frozen CBM treatment changed")
+        if row["arm"] == "ace_optional":
+            agent_kwargs["cbm_native"] = native_cbm
         kwargs = config["environment"]["kwargs"]
         kwargs["namespace"] = namespace
         kwargs["pod_labels"]["ace-harbor-run"] = namespace
@@ -81,38 +103,42 @@ def package(candidate, output, runner_image, runner_source, publication, *,
         row["sha256"] = digest(raw)
         files[row["path"]] = (raw, mode)
     task_manifest_bytes = (candidate / "task-manifest.json").read_bytes()
-    if native_answer:
-        if __package__:
-            from .run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction
-        else:
-            from run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction
-        prereg_bytes = (candidate / "preregistration.json").read_bytes()
-        questions_bytes = (candidate / "questions.json").read_bytes()
-        if (digest(task_manifest_bytes) != original["taskManifestSha256"]
-                or digest(prereg_bytes) != original["preregistrationSha256"]
-                or digest(questions_bytes) != json.loads(prereg_bytes)["questionManifest"]["sha256"]):
-            raise ValueError("Frozen task or question manifest changed")
-        tasks = json.loads(task_manifest_bytes)
-        questions = {q["id"]: q for q in json.loads(questions_bytes)["questions"]}
-        for task in tasks["tasks"]:
-            q, path = task["baseTaskId"], task["taskPath"]
-            names = ("instruction.md", "task.toml", "tests/test.sh")
+    prereg_bytes = (candidate / "preregistration.json").read_bytes()
+    questions_bytes = (candidate / "questions.json").read_bytes()
+    if (digest(task_manifest_bytes) != original["taskManifestSha256"]
+            or digest(prereg_bytes) != original["preregistrationSha256"]
+            or digest(questions_bytes) != json.loads(prereg_bytes)["questionManifest"]["sha256"]):
+        raise ValueError("Frozen task or question manifest changed")
+    tasks = json.loads(task_manifest_bytes)
+    questions = {q["id"]: q for q in json.loads(questions_bytes)["questions"]}
+    for task in tasks["tasks"]:
+        q, path = task["baseTaskId"], task["taskPath"]
+        names = ("instruction.md", "task.toml", "tests/test.sh")
 
-            def task_digest():
-                entries = [{"path": name, "mode": files[f"{path}/{name}"][1],
-                            "sha256": digest(files[f"{path}/{name}"][0]),
-                            "sizeBytes": len(files[f"{path}/{name}"][0])} for name in names]
-                return digest((json.dumps({"schemaVersion": 1, "taskId": q,
-                                           "sourceRevision": original["taskSourceRevision"], "entries": entries},
-                                          sort_keys=True, separators=(",", ":")) + "\n").encode())
+        def task_digest():
+            entries = [{"path": name, "mode": files[f"{path}/{name}"][1],
+                        "sha256": digest(files[f"{path}/{name}"][0]),
+                        "sizeBytes": len(files[f"{path}/{name}"][0])} for name in names]
+            return digest((json.dumps({"schemaVersion": 1, "taskId": q,
+                                       "sourceRevision": original["taskSourceRevision"], "entries": entries},
+                                      sort_keys=True, separators=(",", ":")) + "\n").encode())
 
-            if task_digest() != task["taskDigest"] or files[f"{path}/instruction.md"][0] != task_instruction(
-                    questions[q], "legacy-verifier-file").encode():
-                raise ValueError("Frozen task changed")
+        if task_digest() != task["taskDigest"] or files[f"{path}/instruction.md"][0] != task_instruction(
+                questions[q], "legacy-verifier-file").encode():
+            raise ValueError("Frozen task changed")
+        toml_path = f"{path}/task.toml"
+        raw_toml, mode = files[toml_path]
+        prior_image = original["taskImage"]
+        old_line = f'docker_image = "{prior_image}"'.encode()
+        if (tomllib.loads(raw_toml.decode())["environment"]["docker_image"] != prior_image
+                or raw_toml.count(old_line) != 1):
+            raise ValueError("Frozen task image changed")
+        files[toml_path] = (raw_toml.replace(old_line, f'docker_image = "{image}"'.encode()), mode)
+        if native_answer:
             files[f"{path}/instruction.md"] = (task_instruction(questions[q], NATIVE_ANSWER_SOURCE).encode(), 0o644)
             files[f"{path}/tests/test.sh"] = (NATIVE_VERIFIER.encode(), 0o755)
-            task["taskDigest"] = task_digest()
-        task_manifest_bytes = encode(tasks)
+        task["taskDigest"] = task_digest()
+    task_manifest_bytes = encode(tasks)
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name, (raw, mode) in sorted(files.items()):
@@ -129,12 +155,16 @@ def package(candidate, output, runner_image, runner_source, publication, *,
                purposeLimit="15 paired D1-D5 medium comparisons (30 sessions); reported usage and retained answers, independent grading separate")
     run["toolSearchMode"] = tool_search_mode
     run["purposeLimit"] += f"; matched native Tool Search mode: {tool_search_mode}"
+    run.update(publication_identity, runnerInputsSha256=digest(runner_raw),
+               taskImageInputsSha256=digest(task_image_raw), taskManifestSha256=digest(task_manifest_bytes),
+               parentTaskManifestSha256=original["taskManifestSha256"])
     if native_answer:
-        run.update(answerSource=NATIVE_ANSWER_SOURCE, taskManifestSha256=digest(task_manifest_bytes),
-                   parentTaskManifestSha256=original["taskManifestSha256"])
+        run["answerSource"] = NATIVE_ANSWER_SOURCE
     inputs = {name: (candidate / name).read_bytes()
               for name in ("preregistration.json", "questions.json")}
     inputs["task-manifest.json"] = task_manifest_bytes
+    inputs["runner-inputs.json"] = runner_raw
+    inputs["task-image-inputs.json"] = task_image_raw
     inputs.update({"run-manifest.json": encode(run), "order.json": encode(rows),
                    "run_harbor_cbm_cohort.py": DRIVER.read_bytes()})
     output.mkdir(parents=True, exist_ok=False)
@@ -197,12 +227,15 @@ def main():
     parser.add_argument("--runner-image", required=True)
     parser.add_argument("--runner-source", required=True)
     parser.add_argument("--runner-publication", required=True)
+    parser.add_argument("--runner-inputs", required=True, type=Path)
+    parser.add_argument("--task-inputs", required=True, type=Path)
     parser.add_argument("--native-answer", action=argparse.BooleanOptionalAction, default=True,
                         help="Use native ATIF answers by default; disable only for an explicit control")
     parser.add_argument("--tool-search-mode", choices=["eager-core-manifest", "off"],
                         default="eager-core-manifest", help="Freeze the matched native Tool Search mode")
     args = parser.parse_args()
     package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication,
+            runner_inputs=args.runner_inputs, task_inputs=args.task_inputs,
             native_answer=args.native_answer, tool_search_mode=args.tool_search_mode)
 
 

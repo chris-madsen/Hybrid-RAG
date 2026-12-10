@@ -135,10 +135,14 @@ directory with the published Runner digest:
       --output "$EVIDENCE/cbm-medium-20261210-r1" \
       --runner-image "$RUNNER_IMAGE" \
       --runner-source "$RUNNER_SOURCE_COMMIT" \
-      --runner-publication "$RUNNER_PUBLICATION_URL"
+      --runner-publication "$RUNNER_PUBLICATION_URL" \
+      --runner-inputs "$RUNNER_INPUTS_JSON" \
+      --task-inputs "$TASK_IMAGE_INPUTS_JSON"
 
-The materializer rebinds only the run namespace and per-job hashes, mounts
-the exact serial driver and frozen inputs, and preserves the task bytes and
-pair order. It does not launch a trial or change the active queue. Copy the
+Use both exact metadata files from the same attested main-only publication.
+The materializer rebinds the run namespace, current task image, native binary
+digest and native source commit in all jobs, preserves the source and pair
+order, and recomputes task and job hashes. The serial driver verifies the
+publication identities before any model call. It does not launch a trial or change the active queue. Copy the
 new directory into the existing runs directory for the ordinary reviewed
 queue request; the same trusted chart and retained output claim are used.
