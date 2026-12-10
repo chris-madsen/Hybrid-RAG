@@ -83,7 +83,9 @@ test('BifrГ¶st image inputs do not rebuild ACE', () => {
 });
 
 test('host Nix service edits do not rebuild BifrГ¶st; the isolated pinned build shell does', () => {
-  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/local-environment.nix'])).stdout), { images: [] });
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/local-environment.nix'])).stdout), { images: ['ace'] });
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/codebase-memory.nix'])).stdout), { images: ['ace'] });
+  assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['flake.lock'])).stdout), { images: ['ace', 'bifrost'] });
   assert.deepEqual(JSON.parse(runPlan('select-images', '--changed-paths-json', JSON.stringify(['nix/bifrost-build.nix'])).stdout), { images: ['bifrost'] });
 });
 
