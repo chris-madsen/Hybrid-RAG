@@ -36,10 +36,16 @@ class HarborTaskEnvironment:
         *,
         timeout: int | None = None,
         stdin_data: str | None = None,
+        rewrite_compound_background: bool = True,
+        bounded_capture: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         if kwargs:
             raise ValueError("Harbor task terminal does not accept local execution options")
+        if rewrite_compound_background:
+            from tools.terminal_tool_sudo import _rewrite_compound_background
+            command = _rewrite_compound_background(command)
+        # Broker output is already bounded; Hermes finalizes model-facing truncation.
         effective_timeout = timeout or self.timeout
         result = request_once(
             self.socket_path,
@@ -49,7 +55,7 @@ class HarborTaskEnvironment:
             workspace_root=self.workspace_root,
         )
         self.cwd = cwd or self.cwd
-        return {"output": result["stdout"] + result["stderr"], "exit_code": result["returnCode"]}
+        return {"output": result["stdout"] + result["stderr"], "returncode": result["returnCode"]}
 
     def cleanup(self) -> None:
         return None

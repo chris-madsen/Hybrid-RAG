@@ -1273,7 +1273,8 @@ async def exercise_run(failure, arm=None, resume=False):
         return OAuth()
     runner._openbao_session = openbao_session
     async def run_hermes(args, env, oauth):
-        assert "--toolsets" in args and args[args.index("--toolsets") + 1] == "terminal"
+        expected_toolsets = "terminal,codebase-memory-mcp" if arm and arm.get("enabled") else "terminal"
+        assert "--toolsets" in args and args[args.index("--toolsets") + 1] == expected_toolsets
         assert "--resume" in args if resume else True
         events.append("run")
         if failure == "run": raise RuntimeError("Hermes process failed")
