@@ -7,6 +7,7 @@ It never grades answers, resets credentials or retries a failed trial.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -79,11 +80,11 @@ def prepare(input_dir, work, output):
                 and row["path"] == f"jobs/{name}.json", "ORDER_ROW_INVALID")
         files.add(row["path"])
     archive = input_dir / "task.tar"
-    verified_bytes(archive, run["taskArchiveSha256"])
+    archive_bytes = verified_bytes(archive, run["taskArchiveSha256"])
     require(all(not (work / name).exists() and not (work / name).is_symlink() for name in ("tasks", "jobs")),
             "WORKSPACE_NOT_FRESH")
     # The reviewed archive contains only small regular files at known paths.
-    with tarfile.open(archive, "r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:") as tar:
         members = tar.getmembers()
         require(len(members) == len(files) and {m.name for m in members} == files
                 and all(m.isfile() and m.mode in (0o644, 0o755) and 0 < m.size <= 262144 for m in members)
@@ -117,7 +118,18 @@ def prepare(input_dir, work, output):
         kwargs = agent["kwargs"]
         cbm = kwargs["cbm_native"]
         env = cfg["environment"]
-        require(cfg["job_name"] == row["jobName"] and cfg["jobs_dir"] == str(output / "jobs")
+        require(set(cfg) == {"job_name", "jobs_dir", "tasks", "agents", "n_attempts",
+                             "n_concurrent_trials", "skip_credential_checks", "environment", "quiet"}
+                and set(agent) == {"import_path", "model_name", "kwargs"}
+                and set(kwargs) == {"version", "reasoning_effort", "bifrost_endpoint_sha256",
+                                    "ace_context_enabled", "ace_workspace_root", "ace_allowed_roots", "cbm_native"}
+                and set(env) == {"type", "force_build", "delete", "kwargs"}
+                and set(env["kwargs"]) == {"namespace", "image_mode", "image_builder", "image_pull_policy",
+                                            "compose_strategy", "service_account", "automount_service_account_token", "pod_labels"}
+                and cfg["quiet"] is False
+                and kwargs["ace_workspace_root"] == kwargs["ace_allowed_roots"] == "/workspace/trpc"
+                and env["kwargs"]["image_pull_policy"] == "IfNotPresent"
+                and cfg["job_name"] == row["jobName"] and cfg["jobs_dir"] == str(output / "jobs")
                 and cfg["tasks"] == [{"path": str(work / task)}] and len(cfg["agents"]) == 1
                 and type(cfg["n_attempts"]) is int and type(cfg["n_concurrent_trials"]) is int
                 and cfg["n_attempts"] == cfg["n_concurrent_trials"] == 1
@@ -145,16 +157,42 @@ def prepare(input_dir, work, output):
     return order
 
 
+def artifact_bytes(root, path, limit=64 * 1024 * 1024):
+    # Harbor downloads verifier files from the task pod. Never follow links
+    # or open special files from those retained artifacts.
+    try:
+        relative = path.relative_to(root)
+        parent = root
+        for part in relative.parts[:-1]:
+            parent = parent / part
+            require(stat.S_ISDIR(parent.lstat().st_mode), "UNSAFE_ARTIFACT")
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= limit, "UNSAFE_ARTIFACT")
+            data = stream.read(before.st_size + 1)
+            after = os.fstat(stream.fileno())
+            require(len(data) == before.st_size
+                    and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_ctime_ns == after.st_ctime_ns
+                    and before.st_size == after.st_size, "UNSAFE_ARTIFACT")
+            return data
+    except OSError:
+        raise ValueError("UNSAFE_ARTIFACT") from None
+
+
 def inspect_trial(row, config, output):
     directory = output / "jobs" / row["jobName"]
-    aggregate = read_json(directory / "result.json")
+    aggregate_raw = artifact_bytes(output, directory / "result.json")
+    aggregate = json.loads(aggregate_raw)
     trials = list(directory.glob("*/result.json"))
     require(aggregate["n_total_trials"] == 1 and len(trials) == 1, "TRIAL_COUNT_INVALID")
     path = trials[0]
-    raw = path.read_bytes()
+    raw = artifact_bytes(output, path)
     result = json.loads(raw)
     expected_path = config["tasks"][0]["path"]
     require(result["config"]["task"]["path"] == expected_path
+            and result["config"]["agent"]["import_path"] == config["agents"][0]["import_path"]
             and result["task_id"]["path"] == expected_path
             and result["config"]["agent"]["model_name"] == config["agents"][0]["model_name"]
             and result["config"]["agent"]["kwargs"] == config["agents"][0]["kwargs"]
@@ -166,24 +204,25 @@ def inspect_trial(row, config, output):
             "ARTIFACT_INTEGRITY_FAILED")
     answer = path.parent / "verifier" / "answer.md"
     session = path.parent / "agent" / "hermes-session.jsonl"
-    require(answer.is_file() and answer.stat().st_size > 0 and session.is_file() and session.stat().st_size > 0,
-            "RETAINED_ANSWER_OR_SESSION_MISSING")
+    answer_raw = artifact_bytes(output, answer, 262144)
+    session_raw = artifact_bytes(output, session)
     activation = path.parent / "agent" / "cbm-native-activation.json"
     if row["arm"] == "ace_optional":
-        evidence = read_json(activation)
+        evidence = json.loads(artifact_bytes(output, activation, 262144))
         treatment = config["agents"][0]["kwargs"]["cbm_native"]
         require(evidence["status"] == "READY" and evidence["binarySha256"] == treatment["binary_sha256"]
                 and evidence["sourceCommit"] == treatment["source_commit"]
                 and evidence["projectName"] == treatment["project_name"], "CBM_ACTIVATION_MISMATCH")
     else:
-        require(not activation.exists(), "BASELINE_CBM_CONTAMINATION")
+        require(not activation.exists() and not activation.is_symlink(), "BASELINE_CBM_CONTAMINATION")
     usage = result.get("agent_result") or {}
     input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
     require(type(input_tokens) is int and input_tokens > 0
             and type(output_tokens) is int and output_tokens >= 0, "REPORTED_USAGE_UNKNOWN")
     return {"jobName": row["jobName"], "taskId": row["taskId"], "repetitionIndex": row["repetitionIndex"],
-            "arm": row["arm"], "resultSha256": sha(raw), "answerSha256": sha(answer.read_bytes()),
-            "sessionSha256": sha(session.read_bytes()), "reportedInputTokens": input_tokens,
+            "arm": row["arm"], "trialPath": str(path.relative_to(output)),
+            "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
+            "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), "reportedInputTokens": input_tokens,
             "reportedOutputTokens": output_tokens, "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
 
@@ -219,6 +258,8 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
 
     save()
     try:
+        require(read_json(input_dir / "run-manifest.json").get("status") != "NOT_AUTHORIZED_FOR_LIVE_EXECUTION",
+                "OFFLINE_CANDIDATE")
         order = prepare(input_dir, work, output)
         for row in order:
             cfg_path = work / row["path"]
@@ -234,6 +275,15 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
             progress["completed"].append(inspect_trial(row, cfg, output))
             clean_trial_profile(profile)
             save()
+        for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
+            index = {"schemaVersion": 1, "kind": "harbor-serial-job-results", "arm": arm,
+                     "results": [{"path": f"jobs/{row['jobName']}/result.json", "sha256": row["aggregateSha256"],
+                                  "trialPath": row["trialPath"], "trialSha256": row["resultSha256"],
+                                  "answerSha256": row["answerSha256"], "sessionSha256": row["sessionSha256"]}
+                                 for row in progress["completed"] if row["arm"] == arm]}
+            require(len(index["results"]) == 15, "COHORT_ORDER_INVALID")
+            with (output / name).open("x", encoding="utf-8") as file:
+                file.write(json.dumps(index, indent=2) + "\n")
         progress["status"] = "COMPLETE_REPORTED_ONLY"
         save()
         return 0

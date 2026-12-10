@@ -183,8 +183,11 @@ export const observeNativeAttemptUsage = (
 export const readHarborFeedbackTrialObservations = async (
   arm: HarborFeedbackArm,
   aggregatePath: string,
+  nativeCbmSerialDiagnostic = false,
 ): Promise<readonly HarborFeedbackTrialObservation[]> => {
-  const observations = await readHarborFourArmTrialObservations(arm === 'native' ? 'native' : 'dense', aggregatePath);
+  const observations = await readHarborFourArmTrialObservations(
+    arm === 'native' ? 'native' : 'dense', aggregatePath, nativeCbmSerialDiagnostic,
+  );
   const directories = await readHarborFourArmTrialDirectories(aggregatePath);
   if (observations.length !== directories.length) throw new Error('BLOCKED: feedback trial list changed while evidence was read');
   return Promise.all(observations.map(async (observation, index) => {
