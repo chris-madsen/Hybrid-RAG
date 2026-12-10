@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "status": "QUESTION_ORACLE_AND_ORDER_FROZEN_RUNTIME_BINDINGS_PENDING",
+  "sourceAceCommit": "ad56db6b5ef182ff98af9d2032a5dfcbb9a779bb",
+  "scope": "native-D1-D5-medium-fixed-questions-not-unseen-holdout",
+  "repository": {
+    "url": "https://github.com/trpc/trpc",
+    "commit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "tree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
+  },
+  "questionManifest": {
+    "path": "benchmarks/cbm-savings/typescript-d1-d5.json",
+    "gitBlobSha1": "d259616a07486abf95d1e28ce844cae6b5a4a3ef",
+    "sha256": "3699481ece540129b4456afb5e2172ce6af14a0c57e6fc355dc1b9b496054258"
+  },
+  "oracle": {
+    "path": "benchmarks/cbm-savings/trpc-05ad118-oracle-v3.json",
+    "gitBlobSha1": "76f0430203895a972b160614cbb3f035636dc706",
+    "sha256": "b6d46b08ee9a9e9c954234b210171373778c3d5d13c919e3975eb21e9cec9369"
+  },
+  "seed": "ace-cbm-savings-2026-12-02",
+  "model": "gpt-6-luna",
+  "reasoningEffort": "medium",
+  "repetitions": 3,
+  "questionIds": [
+    "D1",
+    "D2",
+    "D3",
+    "D4",
+    "D5"
+  ],
+  "trialOrder": [
+    {
+      "sequence": 1,
+      "taskId": "D1",
+      "repetitionIndex": 1,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 2,
+      "taskId": "D2",
+      "repetitionIndex": 1,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 3,
+      "taskId": "D3",
+      "repetitionIndex": 1,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 4,
+      "taskId": "D4",
+      "repetitionIndex": 1,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 5,
+      "taskId": "D5",
+      "repetitionIndex": 1,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 6,
+      "taskId": "D1",
+      "repetitionIndex": 2,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 7,
+      "taskId": "D2",
+      "repetitionIndex": 2,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 8,
+      "taskId": "D3",
+      "repetitionIndex": 2,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 9,
+      "taskId": "D4",
+      "repetitionIndex": 2,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 10,
+      "taskId": "D5",
+      "repetitionIndex": 2,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 11,
+      "taskId": "D1",
+      "repetitionIndex": 3,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 12,
+      "taskId": "D2",
+      "repetitionIndex": 3,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 13,
+      "taskId": "D3",
+      "repetitionIndex": 3,
+      "firstArm": "ace_optional",
+      "armOrder": [
+        "ace_optional",
+        "native"
+      ]
+    },
+    {
+      "sequence": 14,
+      "taskId": "D4",
+      "repetitionIndex": 3,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    },
+    {
+      "sequence": 15,
+      "taskId": "D5",
+      "repetitionIndex": 3,
+      "firstArm": "native",
+      "armOrder": [
+        "native",
+        "ace_optional"
+      ]
+    }
+  ],
+  "arms": {
+    "native": {
+      "cbm_native": {
+        "enabled": false
+      },
+      "description": "Unrestricted original Hermes, no CBM tools, skill or hook"
+    },
+    "ace_optional": {
+      "cbm_native": {
+        "enabled": true
+      },
+      "description": "Same Hermes with original native CBM tools, skill and hook; exact candidate supplied by A/C"
+    }
+  },
+  "execution": {
+    "harborSourceCommit": "33e3a17b639bdb9b34a07f6418a9fe3d68fe7887",
+    "hermesSourceCommit": "5b147ab036d6d19131bff8d20701b5001eab844a",
+    "environment": "kubernetes",
+    "nConcurrentTrials": 1,
+    "nAttempts": 1,
+    "skipCredentialChecks": true,
+    "extraInstructions": [],
+    "freshSessionPerArm": true,
+    "smokeExcludedFromConfirmatory": true,
+    "stopRule": "Stop on route/identity/usage binding or task infrastructure failure; retain every attempt, no selective reruns; resume only exact frozen cohort or declare a new version."
+  },
+  "measurement": {
+    "primary": "sum of complete physical input+output tokens including retries and failed tasks / independently accepted PASS tasks for each arm",
+    "targetFactor": 5,
+    "quality": "PASS=1, PARTIAL=0.5, FAIL=0; independent blind source-oracle grading; no demonstrated quality degradation",
+    "unknown": "Missing usage, unknown quality or zero accepted tasks cannot establish the target. Cached input and reasoning output are subsets.",
+    "secondary": [
+      "per-pair observed token ratio",
+      "quality score and PASS count",
+      "latency",
+      "tool calls and result bytes",
+      "refresh/index timing",
+      "cost separated from subscription inclusion"
+    ],
+    "provisionalArmsExcluded": true
+  },
+  "pendingBindings": [
+    "actual approved Bifrost endpoint and exact route receipts",
+    "dedicated local OAuth store (never in Git)",
+    "A6/C5 final candidate digest and provenance",
+    "both actual profile digests and shared runtime digest",
+    "derived runnable task image and Runner digest",
+    "materialized frozen Harbor task directories and exact task manifest",
+    "matched job manifests and actual activation",
+    "independent grading and physical provider usage"
+  ],
+  "oracleReviewStatus": "AWAITING_INDEPENDENT_REVIEW",
+  "oracleChangeControl": {
+    "reason": "D5 source-derived correction before native model trials: distinguish unknown-to-TRPCError normalization/construction from unrelated middleware factory and wire formatting",
+    "previousOraclePath": "benchmarks/cbm-savings/trpc-05ad118-oracle-v2.json",
+    "previousOracleSha256": "040439955989d1394747c3cfa3ea4a105a9e2119600631828bf9d521c1089b1d",
+    "sameQuestionsAndTrialOrder": true,
+    "previousLiveModelTrialsExcluded": true,
+    "gate": "Independent blinded grader review and exact final runtime/image binding required before confirmatory results; historical reports keep their original oracle"
+  },
+  "derivedFrom": {
+    "path": "benchmarks/cbm-savings/native-d1-d5-preregistration-v2.json",
+    "sha256": "3170785731e626526d634dfbeb4960e0dc3ad8bc1d66d3195ceffd24f9c3f28d"
+  }
+}

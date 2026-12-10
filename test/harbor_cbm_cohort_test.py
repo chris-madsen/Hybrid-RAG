@@ -102,6 +102,7 @@ class CohortTest(unittest.TestCase):
         (self.input / "run-manifest.json").write_bytes(json_bytes(run))
         self.expected = [row["jobName"] for row in order]
         self.invocations = []
+        self.gateway_stops = []
         self.failure = None
         # The source candidate is immutable; old-answer tests explicitly freeze a control.
         from scripts.prepare_harbor_cbm_run import package
@@ -124,6 +125,11 @@ class CohortTest(unittest.TestCase):
                 "b" * 40, "fixture", native_answer=False, tool_search_mode="off", **self.publication)
 
     def fake_harbor(self, argv, **kwargs):
+        if argv == ["/opt/hermes/bin/hermes", "gateway", "stop", "--interrupt"]:
+            self.assertTrue(self.profile.is_dir(), "stop must run before profile deletion")
+            self.assertEqual(kwargs["env"]["HERMES_HOME"], str(self.profile))
+            self.gateway_stops.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0)
         self.assertEqual(argv[:3], ["/fixture/harbor", "run", "--config"])
         self.assertFalse(self.profile.exists(), "each arm must start with a fresh profile")
         cfg = json.loads(Path(argv[3]).read_bytes())
@@ -171,6 +177,7 @@ class CohortTest(unittest.TestCase):
     def test_all_thirty_in_frozen_order_and_fresh_profiles(self):
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.invocations, self.expected)
+        self.assertEqual(len(self.gateway_stops), 30, "every successful arm must stop Hermes before cleanup")
         self.assertEqual(self.progress()["status"], "COMPLETE_REPORTED_ONLY")
         self.assertEqual(len(self.progress()["completed"]), 30)
         self.assertFalse(self.progress()["fiveXClaimAllowed"])
@@ -327,6 +334,8 @@ class CohortTest(unittest.TestCase):
 
         def native_harbor(argv, **kwargs):
             result = original_harbor(argv, **kwargs)
+            if argv == ["/opt/hermes/bin/hermes", "gateway", "stop", "--interrupt"]:
+                return result
             cfg = json.loads(Path(argv[3]).read_bytes())
             trial = self.output / "jobs" / cfg["job_name"] / "fixture-trial"
             (trial / "verifier/answer.md").unlink()
