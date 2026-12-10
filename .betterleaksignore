@@ -7,3 +7,7 @@ c60db431dcf7de3dc2c67721e5571ca6746a7bf2:integrations/hermes/ace-workspace-routi
 # Verified published SHA-256 of scripts/harbor_oauth_lease.py at ACE 77b903311f51200caf02ff17e64f311b55372cd3; not an OAuth secret. Exact original artifact and mounted copy only.
 e8e88bdc63854c46fd46c82362a48e37071f5246:infra/k8s/harbor-sandbox/runs/cbm-medium-20261210-fork-latest/runner-inputs.json:generic-api-key:15
 e8e88bdc63854c46fd46c82362a48e37071f5246:infra/k8s/harbor-sandbox/runs/cbm-medium-20261210-fork-latest/input-configmap.yaml:generic-api-key:490
+
+# Verified SHA-256 of public scripts/harbor_oauth_lease.py at ACE f7fde39; not a credential. Exact new immutable metadata paths only.
+e4fd7b4513a17ac87f06d627af6fb5eeab671d52c2c0e5a7304c9be1e2bc691d:infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r1/runner-inputs.json:generic-api-key:15
+e4fd7b4513a17ac87f06d627af6fb5eeab671d52c2c0e5a7304c9be1e2bc691d:infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r1/input-configmap.yaml:generic-api-key:490
