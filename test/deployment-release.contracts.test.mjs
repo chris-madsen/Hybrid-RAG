@@ -14,6 +14,8 @@ import {
   allocateDeploymentVersion,
   createInitialReleaseState,
   buildDeploymentBundleFromWorkspace,
+  buildFluxControllerIdentity,
+  hasPinnedFluxControllerIdentity,
   parseDeploymentImpactDeclaration,
   planDeploymentCandidate,
   recordDeploymentE2eFailure,
@@ -42,6 +44,12 @@ import { buildGitReleaseVisibility, parseHarborRunQueue, readGitReleaseVisibilit
 
 const sha = (character) => character.repeat(40);
 const digest = (character) => `sha256:${character.repeat(64)}`;
+const fluxNames = ['helm-controller', 'kustomize-controller', 'notification-controller', 'source-controller'];
+const fluxTags = fluxNames.map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`);
+const pinnedFlux = {
+  fluxControllerImages: fluxTags.map((tag, index) => `${tag}@${digest(String(index + 1))}`),
+  fluxControllerPlatformManifests: fluxNames.map((name, index) => `ghcr.io/fluxcd/${name}@${digest(String(index + 5))}`),
+};
 
 test('deployment impact derives all changed categories and treats docs/tests as no deployment impact', () => {
   assert.equal(classifyDeploymentImpact([]), 'none');
@@ -233,7 +241,7 @@ test('bundle validation binds exact source, image and chart artifacts to one tar
       { name: 'app-template', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('9')}` },
       { name: 'external-secrets', sourceCommit: sha('1') },
     ],
-    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: ['a', 'b', 'c', 'd'].map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`) },
+    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: fluxTags },
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.throws(() => validateDeploymentBundle({ ...bundle, images: bundle.images.map((image) => image.name === 'ace' ? { ...image, reference: 'ghcr.io/chris-madsen/hybrid-rag-ace:latest' } : image) }), /immutable digest/u);
@@ -263,6 +271,18 @@ test('workspace bundle is built from digest-pinned images and exact chart revisi
   assert.ok(livenessProbe);
   assert.match(livenessProbe, /address: 127\.0\.0\.1[\s\S]*?httpGet:\s*\n\s*host: 127\.0\.0\.1[\s\S]*?path: \/healthz/u);
   assert.ok(bundle.configurationFiles.some((file) => file.path === 'scripts/openbao-local-root-token.sh'));
+  const pins = JSON.parse(readFileSync('infra/k8s/flux/controller-image-pins.json', 'utf8'));
+  const runtime = JSON.parse(readFileSync('infra/deployment/platform-runtime.json', 'utf8'));
+  assert.equal(hasPinnedFluxControllerIdentity(bundle), true);
+  assert.deepEqual(bundle.platform.fluxControllerImages, pins.controllers.map((pin) => pin.tag + '@' + pin.indexDigest));
+  assert.deepEqual(bundle.platform.fluxControllerPlatformManifests, pins.controllers.map((pin) => 'ghcr.io/fluxcd/' + pin.name + '@' + pin.amd64ManifestDigest));
+  for (const path of ['infra/k8s/flux/controller-image-pins.json', 'infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml',
+    'scripts/pin-flux-controller-images.mjs', 'scripts/apply-source-controller-memory-policy.sh']) {
+    assert.ok(bundle.configurationFiles.some((file) => file.path === path), path);
+  }
+  assert.throws(() => buildFluxControllerIdentity(runtime, { ...pins, platform: 'linux/arm64' }, 'linux/amd64'), /pins are invalid/u);
+  assert.throws(() => buildFluxControllerIdentity(runtime, { ...pins, controllers: pins.controllers.map((pin, index) => index === 0 ? pins.controllers[1] : pin) }, 'linux/amd64'), /duplicated/u);
+  assert.throws(() => buildFluxControllerIdentity(runtime, { ...pins, controllers: pins.controllers.map((pin, index) => index === 0 ? { ...pin, tag: pin.tag + '-wrong' } : pin) }, 'linux/amd64'), /pins are invalid/u);
   assert.ok(externalSecretsValues.includes('    strategy:\n      type: RollingUpdate\n      rollingUpdate:\n        maxSurge: 0\n        maxUnavailable: 1'), 'host-networked controller rollout must release its host ports before replacement');
   assert.equal((externalSecretsValues.match(/^[ \t]*rollingUpdate:/gmu) ?? []).length, 1, 'External Secrets must declare one valid rollingUpdate strategy');
   assert.deepEqual(bundle.charts.find((chart) => chart.name === 'bifrost'), { name: 'bifrost', sourceName: 'bifrost-chart', version: '2.1.49', reference: 'oci://ghcr.io/maximhq/helm-charts/bifrost@sha256:01e66778169d5e3dfc97ca5c0680b8ba22bc3b3f6c506a6b50d9d00df2c32c86' });
@@ -316,7 +336,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
       { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}` },
       { name: 'external-secrets', sourceName: 'external-secrets-chart', version: '2.15.0', reference: `oci://ghcr.io/external-secrets/charts/external-secrets@${digest('e')}` },
     ],
-    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, fluxControllerImages: ['source-controller', 'kustomize-controller', 'helm-controller', 'notification-controller'].map((name) => `ghcr.io/fluxcd/${name}:v1.0.0`) },
+    platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' }, ...pinnedFlux },
   };
   const snapshot = {
     deploymentVersion: '0.23.44',
@@ -329,7 +349,7 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
       { name: 'app-template', sourceName: 'app-template', version: '4.5.0', reference: `oci://ghcr.io/bjw-s-labs/helm/app-template@${digest('d')}`, artifactRevision: digest('d') },
       { name: 'external-secrets', sourceName: 'external-secrets-chart', version: '2.15.0', reference: `oci://ghcr.io/external-secrets/charts/external-secrets@${digest('e')}`, artifactRevision: digest('e') },
     ],
-    fluxControllers: bundle.platform.fluxControllerImages.map((imageRef, index) => ({ name: imageRef.split('/').pop().split(':')[0], ready: true, imageRef, imageID: `containerd://flux-${index}` })),
+    fluxControllers: bundle.platform.fluxControllerImages.map((imageRef, index) => ({ name: fluxNames[index], ready: true, imageRef, imageID: `containerd://flux-${index}`, repoDigests: [bundle.platform.fluxControllerPlatformManifests[index]] })),
     platform: { targetPlatform: 'linux/amd64', nixFlakeLockSha256: '9'.repeat(64), runtimeVersions: { k3sVersion: '1.37.2+k3s1', openbaoVersion: '2.5.0', fluxVersion: '2.6.4' } },
     containers: bundle.images.map((image, index) => ({
       name: image.name,
@@ -341,6 +361,29 @@ test('live E2E snapshot must match release, Flux, Helm, charts and containerd im
   };
   assert.equal(validateDeploymentBundle(bundle), true);
   assert.equal(validateDeployedBundleSnapshot(bundle, snapshot), true);
+  // Containerd can expose the exact pinned multiarch index or selected platform manifest.
+  const indexEvidence = { ...snapshot, fluxControllers: snapshot.fluxControllers.map((controller) => ({
+    ...controller, repoDigests: [canonicalImageDigestReference(controller.imageRef)],
+  })) };
+  assert.equal(validateDeployedBundleSnapshot(bundle, indexEvidence), true);
+  const oldPlatform = { ...bundle.platform, fluxControllerImages: fluxTags };
+  delete oldPlatform.fluxControllerPlatformManifests;
+  const legacy = { ...bundle, platform: oldPlatform };
+  assert.equal(validateDeploymentBundle(legacy), true);
+  assert.equal(hasPinnedFluxControllerIdentity(legacy), false);
+  assert.throws(() => validateDeployedBundleSnapshot(legacy, snapshot), DeploymentInspectionBlocked);
+  assert.throws(() => validateDeploymentBundle({ ...bundle, platform: { ...bundle.platform, fluxControllerPlatformManifests: undefined } }), /exact target platform identity/u);
+  for (const changes of [
+    { repoDigests: [] },
+    { repoDigests: ['ghcr.io/fluxcd/helm-controller@' + digest('f')] },
+    { repoDigests: ['ghcr.io/other/helm-controller@' + digest('5')] },
+    { imageRef: fluxTags[0] },
+    { imageRef: fluxTags[0] + '@' + digest('f') },
+    { name: fluxNames[1] },
+  ]) {
+    const changed = { ...snapshot, fluxControllers: snapshot.fluxControllers.map((controller, index) => index === 0 ? { ...controller, ...changes } : controller) };
+    assert.throws(() => validateDeployedBundleSnapshot(bundle, changed), /Flux controller runtime identity mismatch/u);
+  }
   const checkout = mkdtempSync(join(tmpdir(), 'ace-rollback-contract-'));
   try {
     const git = (...args) => {

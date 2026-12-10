@@ -47,6 +47,10 @@
           "scripts/bootstrap-openbao-local.sh",
           "scripts/openbao-local-root-token.sh",
           "scripts/bootstrap-flux-local.sh",
+          "scripts/pin-flux-controller-images.mjs",
+          "scripts/apply-source-controller-memory-policy.sh",
+          "infra/k8s/flux/controller-image-pins.json",
+          "infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml",
           "flake.nix",
           "flake.lock"
         ],

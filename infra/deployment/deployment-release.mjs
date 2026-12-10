@@ -472,6 +472,39 @@ export const updateDeploymentVersionVariable = (source, version) => {
   return source.replace(imageTag, (_, indent, line, cr) => `${indent}${line}${cr}\n${indent}ACE_DEPLOYMENT_VERSION: "${version}"`);
 };
 
+const fluxControllerNames = ['helm-controller', 'kustomize-controller', 'notification-controller', 'source-controller'];
+const fluxControllerTag = /^ghcr\.io\/fluxcd\/([a-z-]+):v[0-9]+\.[0-9]+\.[0-9]+$/u;
+const fluxControllerIndex = /^ghcr\.io\/fluxcd\/([a-z-]+):v[0-9]+\.[0-9]+\.[0-9]+@sha256:[a-f0-9]{64}$/u;
+const fluxControllerManifest = /^ghcr\.io\/fluxcd\/([a-z-]+)@sha256:[a-f0-9]{64}$/u;
+const hasExactFluxControllers = (references, pattern) => {
+  if (!Array.isArray(references) || references.length !== fluxControllerNames.length) return false;
+  const names = references.map((reference) => typeof reference === 'string' ? pattern.exec(reference)?.[1] : undefined);
+  return fluxControllerNames.every((name) => names.includes(name));
+};
+
+export const buildFluxControllerIdentity = (runtime, pins, platform) => {
+  if (pins?.schemaVersion !== 1 || pins.fluxVersion !== runtime.fluxVersion || pins.platform !== platform
+    || platform !== 'linux/amd64' || !hasExactFluxControllers(runtime.fluxControllerImages, fluxControllerTag)
+    || !Array.isArray(pins.controllers) || pins.controllers.length !== fluxControllerNames.length
+    || pins.controllers.some((pin) => !pin || !fluxControllerNames.includes(pin.name)
+      || fluxControllerTag.exec(pin.tag)?.[1] !== pin.name || !runtime.fluxControllerImages.includes(pin.tag)
+      || !isDigest(pin.indexDigest) || !isDigest(pin.amd64ManifestDigest))) {
+    throw new Error('deployment platform Flux controller pins are invalid or differ from the runtime descriptor');
+  }
+  const fluxControllerImages = pins.controllers.map((pin) => pin.tag + '@' + pin.indexDigest);
+  const fluxControllerPlatformManifests = pins.controllers.map((pin) => 'ghcr.io/fluxcd/' + pin.name + '@' + pin.amd64ManifestDigest);
+  if (!hasExactFluxControllers(fluxControllerImages, fluxControllerIndex)
+    || !hasExactFluxControllers(fluxControllerPlatformManifests, fluxControllerManifest)) {
+    throw new Error('deployment platform Flux controller pin inventory is incomplete or duplicated');
+  }
+  return { fluxControllerImages, fluxControllerPlatformManifests };
+};
+
+// Historical tag-only bundles remain readable, but cannot prove a new exact deployment.
+export const hasPinnedFluxControllerIdentity = (bundle) => bundle?.platform?.targetPlatform === 'linux/amd64'
+  && hasExactFluxControllers(bundle.platform.fluxControllerImages, fluxControllerIndex)
+  && hasExactFluxControllers(bundle.platform.fluxControllerPlatformManifests, fluxControllerManifest);
+
 export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact, sourceMainSha, selectedImages = [] }) => {
   const target = resolveTarget(targetKey);
   parseVersion(version);
@@ -505,9 +538,11 @@ export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact,
   if (runtimeVersions.schemaVersion !== 1 || ['k3sVersion', 'openbaoVersion', 'fluxVersion'].some((key) => typeof runtimeVersions[key] !== 'string' || runtimeVersions[key].length === 0)) {
     throw new Error('deployment platform runtime versions are incomplete');
   }
-  if (!Array.isArray(runtimeVersions.fluxControllerImages) || runtimeVersions.fluxControllerImages.length !== 4
-    || runtimeVersions.fluxControllerImages.some((image) => typeof image !== 'string' || !/^[a-z0-9./:-]+$/u.test(image))) {
-    throw new Error('deployment platform Flux controller image set is incomplete');
+  const fluxIdentity = buildFluxControllerIdentity(runtimeVersions,
+    readJson('infra/k8s/flux/controller-image-pins.json'), target.platform);
+  const sourceController = fileAtWorkspace('infra/k8s/flux/clusters/local-k3s/source-controller-memory.yaml').toString('utf8');
+  if (uniqueYamlScalar(sourceController, 'image') !== fluxIdentity.fluxControllerImages.find((reference) => fluxControllerIndex.exec(reference)?.[1] === 'source-controller')) {
+    throw new Error('source-controller overlay does not match the reviewed Flux image pin');
   }
   if (!Array.isArray(selectedImages) || selectedImages.some((image) => !['ace', 'bifrost'].includes(image))
     || new Set(selectedImages).size !== selectedImages.length) throw new TypeError('selected image list is invalid');
@@ -531,7 +566,7 @@ export const buildDeploymentBundleFromWorkspace = ({ targetKey, version, impact,
       { name: 'app-template', ...ociChartIdentity(sources, 'app-template') },
       { name: 'external-secrets', ...ociChartIdentity(sources, 'external-secrets-chart') },
     ],
-    platform: { targetPlatform: target.platform, nixFlakeLockSha256: lockHash, runtimeVersions: { k3sVersion: runtimeVersions.k3sVersion, openbaoVersion: runtimeVersions.openbaoVersion, fluxVersion: runtimeVersions.fluxVersion }, fluxControllerImages: [...runtimeVersions.fluxControllerImages] },
+    platform: { targetPlatform: target.platform, nixFlakeLockSha256: lockHash, runtimeVersions: { k3sVersion: runtimeVersions.k3sVersion, openbaoVersion: runtimeVersions.openbaoVersion, fluxVersion: runtimeVersions.fluxVersion }, ...fluxIdentity },
   };
   validateDeploymentBundle(bundle);
   return bundle;
@@ -840,8 +875,9 @@ export const validateDeploymentBundle = (bundle) => {
     || !/^[a-f0-9]{64}$/u.test(platformVersions.nixFlakeLockSha256 ?? '')
     || platformVersions.runtimeVersions === null || typeof platformVersions.runtimeVersions !== 'object'
     || ['k3sVersion', 'openbaoVersion', 'fluxVersion'].some((key) => typeof platformVersions.runtimeVersions[key] !== 'string' || platformVersions.runtimeVersions[key].length === 0)
-    || !Array.isArray(platformVersions.fluxControllerImages) || platformVersions.fluxControllerImages.length !== 4
-    || platformVersions.fluxControllerImages.some((image) => typeof image !== 'string' || !/^[a-z0-9./:-]+$/u.test(image))) {
+    || !(hasPinnedFluxControllerIdentity(bundle)
+      || (platformVersions.fluxControllerPlatformManifests === undefined
+        && hasExactFluxControllers(platformVersions.fluxControllerImages, fluxControllerTag)))) {
     throw new TypeError('deployment bundle is missing its exact target platform identity');
   }
   return true;
@@ -945,6 +981,9 @@ export const canonicalImageDigestReference = (reference) => {
 
 export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
   validateDeploymentBundle(bundle);
+  if (!hasPinnedFluxControllerIdentity(bundle)) {
+    throw new DeploymentInspectionBlocked('historical Flux tags cannot prove exact runtime identity; promote a digest-bound bundle');
+  }
   if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new TypeError('deployment runtime snapshot is invalid');
   const target = readJson('infra/deployment/deployment-targets.json').targets[bundle.targetKey];
   const policy = target.releaseBundle;
@@ -977,11 +1016,22 @@ export const validateDeployedBundleSnapshot = (bundle, snapshot) => {
     || ['k3sVersion', 'openbaoVersion', 'fluxVersion'].some((key) => typeof snapshot.platform.runtimeVersions[key] !== 'string' || snapshot.platform.runtimeVersions[key] !== bundle.platform.runtimeVersions[key])) {
     throw new Error('target platform version mismatch');
   }
-  if (!Array.isArray(snapshot.fluxControllers) || snapshot.fluxControllers.length !== bundle.platform.fluxControllerImages.length
-    || snapshot.fluxControllers.some((controller) => controller.ready !== true || typeof controller.imageID !== 'string'
-      || controller.imageID.length === 0 || !bundle.platform.fluxControllerImages.includes(controller.imageRef))
-    || new Set(snapshot.fluxControllers.map((controller) => controller.imageRef)).size !== bundle.platform.fluxControllerImages.length) {
+  const controllers = snapshot.fluxControllers;
+  if (!Array.isArray(controllers) || controllers.length !== fluxControllerNames.length) {
     throw new Error('Flux controller runtime identity mismatch');
+  }
+  for (const name of fluxControllerNames) {
+    const expectedIndex = bundle.platform.fluxControllerImages.find((reference) => fluxControllerIndex.exec(reference)?.[1] === name);
+    const expectedManifest = bundle.platform.fluxControllerPlatformManifests.find((reference) => fluxControllerManifest.exec(reference)?.[1] === name);
+    const matches = controllers.filter((controller) => controller?.name === name);
+    const observed = matches[0];
+    const expectedDigests = [canonicalImageDigestReference(expectedIndex), expectedManifest];
+    if (matches.length !== 1 || observed.ready !== true || typeof observed.imageID !== 'string' || !observed.imageID
+      || canonicalImageDigestReference(observed.imageRef) !== expectedDigests[0]
+      || !Array.isArray(observed.repoDigests)
+      || !observed.repoDigests.some((reference) => expectedDigests.includes(canonicalImageDigestReference(reference)))) {
+      throw new Error('Flux controller runtime identity mismatch: ' + name);
+    }
   }
 
   if (!Array.isArray(snapshot.containers)) throw new TypeError('runtime container snapshot must be an array');
