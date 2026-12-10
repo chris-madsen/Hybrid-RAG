@@ -353,6 +353,30 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
             "physicalProviderUsage": "UNKNOWN"}
 
 
+def quiesce_trial_gateway(profile, executable="/opt/hermes/bin/hermes"):
+    """Stop the *current private profile's* unmanaged gateway before deleting it.
+
+    Without this, an idle gateway can retain Hermes' host-wide singleton lock
+    after the serial Driver deletes its profile: the next fresh trial fails
+    before model dispatch with EX_TEMPFAIL(75), even after a retry. Never stop
+    another profile, kill by PID, or suppress a failed lifecycle command.
+    """
+    info = profile.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700, "PROFILE_NOT_OWNED")
+    env = dict(os.environ)
+    env["HERMES_HOME"] = str(profile)
+    try:
+        command = subprocess.run([executable, "gateway", "stop", "--interrupt"],
+                                 env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 timeout=35, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError("GATEWAY_SHUTDOWN_FAILED") from None
+    # Never persist CLI output: lifecycle logs may include credential paths.
+    require(command.returncode == 0, "GATEWAY_SHUTDOWN_FAILED")
+
+
 def clean_trial_profile(profile):
     """Only remove the fresh, run-owned tmpfs profile after native export/CAS cleanup."""
     info = profile.lstat()
@@ -400,6 +424,8 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
                                         stdout=log, stderr=subprocess.STDOUT, check=False)
             require(result.returncode == 0, "HARBOR_EXIT_NONZERO")
             progress["completed"].append(inspect_trial(row, cfg, output, source))
+            save()  # Preserve the completed result even if the gateway cannot shut down.
+            quiesce_trial_gateway(profile)
             clean_trial_profile(profile)
             save()
         for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
