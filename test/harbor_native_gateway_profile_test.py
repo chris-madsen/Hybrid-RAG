@@ -79,9 +79,9 @@ bootstrap.approve_original_hook(binary)
         await runner._verify_native_gateway_profile(env)
         assert auth.read_bytes() == original, "read-only verifier mutated fixture credentials"
 
-        async def reject(reason):
+        async def reject(reason, *, recover_quota=False):
             try:
-                await runner._verify_native_gateway_profile(env)
+                await runner._verify_native_gateway_profile(env, recover_quota=recover_quota)
             except RuntimeError as error:
                 prefix = f"Hermes native Bifrost route verification failed: {reason}"
                 assert str(error) == prefix, str(error)
@@ -100,6 +100,49 @@ bootstrap.approve_original_hook(binary)
         blocked_bytes = auth.read_bytes()
         await reject("oauth-native-cooldown-unverified")
         assert auth.read_bytes() == blocked_bytes, "read-only verifier cleared the native cooldown"
+        # Exercise the original resolver, not a local replacement for its
+        # cooldown logic. Stub only the native network probe in the child;
+        # the offline fixture has no real credential or external network.
+        native_program = runner._native_runtime_program
+        marker = Path(directory) / "quota-probe-observed"
+
+        def with_probe(program, args=None, *, restored):
+            fixture = """
+from pathlib import Path
+from hermes_cli import auth_codex
+def fixture_probe(entry):
+    assert auth_codex._codex_usage_probe_url(auth_codex._codex_pool_route_base_url(entry.get("base_url"))) == EXPECTED_USAGE
+    Path(MARKER).write_text("observed")
+    return RESTORED
+auth_codex._probe_codex_pool_entry_quota_restored = fixture_probe
+""".replace("EXPECTED_USAGE", repr(endpoint.removesuffix("/codex") + "/wham/usage")).replace("MARKER", repr(str(marker))).replace("RESTORED", repr(restored))
+            return native_program(fixture + program, args)
+
+        runner._native_runtime_program = lambda program, args=None: with_probe(program, args, restored=False)
+        await reject("oauth-native-cooldown-unverified", recover_quota=True)
+        assert marker.is_file(), "native quota recovery was not attempted"
+        assert auth.read_bytes() == blocked_bytes, "negative quota result cleared the native cooldown"
+        marker.unlink()
+        runner._native_runtime_program = lambda program, args=None: with_probe(program, args, restored=True)
+        await runner._verify_native_gateway_profile(env, recover_quota=True)
+        assert marker.is_file(), "native quota restoration was not observed"
+        await runner._verify_native_gateway_profile(env)
+        assert auth.read_bytes() != blocked_bytes, "native positive recovery did not update cooldown"
+        marker.unlink()
+        auth.write_bytes(blocked_bytes)
+        multiple = json.loads(blocked_bytes)
+        second = dict(multiple["credential_pool"]["openai-codex"][0], id="second-fixture")
+        multiple["credential_pool"]["openai-codex"].append(second)
+        auth.write_text(json.dumps(multiple), encoding="utf-8")
+        multiple_bytes = auth.read_bytes()
+        await reject("oauth-native-cooldown-unverified", recover_quota=True)
+        assert not marker.exists() and auth.read_bytes() == multiple_bytes
+        auth.write_bytes(blocked_bytes)
+        config.write_text(approved.replace(endpoint, "https://chatgpt.com/backend-api/codex"), encoding="utf-8")
+        await reject("model-profile", recover_quota=True)
+        assert not marker.exists() and auth.read_bytes() == blocked_bytes
+        config.write_text(approved, encoding="utf-8")
+        runner._native_runtime_program = native_program
         # Native expiry, including milliseconds, is not a permanent local ban.
         for scale in (1, 1000):
             elapsed = json.loads(blocked_bytes)

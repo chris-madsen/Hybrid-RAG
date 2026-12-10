@@ -441,14 +441,14 @@ class HermesCodexOAuth(Hermes):
         # refreshes, never a formatting/configuration-only rewrite.
         oauth.initial_auth = encoded
 
-    async def _verify_native_gateway_profile(self, env: dict[str, str]) -> None:
-        """Check Hermes' effective native route without refreshing credentials or sending a request."""
+    async def _verify_native_gateway_profile(self, env: dict[str, str], *, recover_quota: bool = False) -> None:
+        """Verify native routing; optionally let Hermes recover a cooldown inside the OAuth Lease."""
         program = """
 phase = "native-import"
-import json, os, re, stat
+import json, os, re, stat, sys
 from pathlib import Path
 from agent.auxiliary_client import _codex_base_url_override, _resolve_task_provider_model
-from hermes_cli.auth_codex import _codex_pool_route_base_url, resolve_codex_runtime_credentials
+from hermes_cli.auth_codex import _codex_pool_route_base_url, _codex_usage_probe_url, resolve_codex_runtime_credentials
 from hermes_cli.auth_constants import AuthError, CODEX_RATE_LIMITED_CODE
 from hermes_cli.config import load_config_readonly, load_env
 from hermes_cli.fallback_config import get_fallback_chain
@@ -494,7 +494,8 @@ if (not isinstance(model, dict) or model.get("provider") != "openai-codex"
         or model.get("openai_runtime") == "codex_app_server"
         or compression.get("codex_responses_native") is not False
         or compression.get("codex_app_server_auto") != "off"
-        or delegation.get("worktree_isolation") or get_fallback_chain(config)):
+        or delegation.get("worktree_isolation") or get_fallback_chain(config)
+        or (config.get("auth") or {}).get("adopt_external_logins") is not False):
     raise RuntimeError("Hermes Gateway profile binding changed")
 phase = "profile-env"
 profile_env = load_env()
@@ -510,11 +511,6 @@ entries = pool.get("openai-codex") if isinstance(pool, dict) else None
 if (not isinstance(entries, list) or not entries
         or any(not isinstance(entry, dict) or entry.get("base_url") != expected for entry in entries)):
     raise RuntimeError("Hermes pooled OAuth routes do not match the pinned Gateway endpoint")
-phase = "native-oauth"
-runtime = resolve_codex_runtime_credentials(read_only=True)
-if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expected
-        or not runtime.get("api_key")):
-    raise RuntimeError("Hermes effective native OAuth route does not match the pinned Gateway endpoint")
 # The native override accessor returns only the legacy profile-scoped
 # HERMES_CODEX_BASE_URL, not the effective model/pool endpoint. Absence is
 # required; compare the effective route separately.
@@ -546,6 +542,20 @@ vision_provider, _, vision_base, vision_key, vision_mode = _resolve_task_provide
 if (vision_provider != "openai-codex" or vision_base != expected
         or vision_key or vision_mode != "codex_responses"):
     raise RuntimeError("Hermes native vision route does not match the pin")
+phase = "native-oauth"
+try:
+    runtime = resolve_codex_runtime_credentials(read_only=True)
+except AuthError as error:
+    # Only the actual Lease-owned run may invoke Hermes' original quota recovery.
+    # Never clear cooldown metadata ourselves or rotate to another credential.
+    if (sys.argv[1:] != ["recover-quota"] or error.code != CODEX_RATE_LIMITED_CODE
+            or len(entries) != 1
+            or _codex_usage_probe_url(expected) != expected.removesuffix("/codex") + "/wham/usage"):
+        raise
+    runtime = resolve_codex_runtime_credentials(read_only=False, refresh_if_expiring=False)
+if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expected
+        or not runtime.get("api_key")):
+    raise RuntimeError("Hermes effective native OAuth route does not match the pinned Gateway endpoint")
 """
         reasons = {
             "Hermes Bifrost workspace routing plugins are not enabled": "plugins",
@@ -585,8 +595,8 @@ if (vision_provider != "openai-codex" or vision_base != expected
         )
         try:
             result = await asyncio.to_thread(
-                subprocess.run, self._native_runtime_program(program), capture_output=True,
-                text=True, timeout=30, check=False, env=self._runtime_environment(env),
+                subprocess.run, self._native_runtime_program(program, ["recover-quota"] if recover_quota else []), capture_output=True,
+                text=True, timeout=60 if recover_quota else 30, check=False, env=self._runtime_environment(env),
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError("Hermes native Bifrost route verification failed: timeout") from None
@@ -973,6 +983,11 @@ if (vision_provider != "openai-codex" or vision_base != expected
         model_config["provider"] = "openai-codex"
         model_config["base_url"] = gateway_endpoint
         config["model"] = model_config
+        # Harbor owns one dedicated OAuth transaction; never adopt a host CLI login.
+        auth = config.get("auth", {})
+        if not isinstance(auth, dict):
+            raise ValueError("Hermes auth configuration must be a mapping")
+        config["auth"] = {**auth, "adopt_external_logins": False}
         # Hermes v0.22.3 creates independent child sessions but may inherit
         # the parent's endpoint even when delegation creates a new worktree.
         # The current Gateway is bound to one workspace, not a session router.
@@ -1112,7 +1127,9 @@ if (vision_provider != "openai-codex" or vision_base != expected
                     run_manifest_path=Path("/input/run-manifest.json"),
                 )
                 self._stage_gateway_credentials(Path("/run/ace/hermes/auth.json"), oauth, endpoint)
-                await self._verify_native_gateway_profile(env)
+                oauth.assert_healthy()
+                await self._verify_native_gateway_profile(env, recover_quota=True)
+                oauth.assert_healthy()
                 try:
                     return_code, stdout, stderr = await self._run_hermes(cli_args, env, oauth)
                     self._last_hermes_stderr = stderr
