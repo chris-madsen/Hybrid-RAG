@@ -126,7 +126,7 @@ export function gradeCollectedCbm({ root, resultDirectory, sourceCommit, variant
   }
   const e = manifest.experiment;
   if (!HEAD.test(sourceCommit || '') || e?.sourceCommit !== sourceCommit ||
-      e?.model !== p.model || e?.reasoningEffort !== p.reasoningEffort ||
+      e?.model !== 'openai-codex/' + p.model || e?.reasoningEffort !== p.reasoningEffort ||
       e?.agent !== 'hermes' || e?.taskManifestSha256 !== sha256(task.bytes) ||
       manifest.taskManifestSha256 !== sha256(task.bytes) ||
       manifest.metricsSha256 !== sha256(report.bytes) ||

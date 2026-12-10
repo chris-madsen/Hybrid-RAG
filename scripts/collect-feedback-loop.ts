@@ -44,7 +44,7 @@ const privateAgentArtifactBasenames = new Set([
 
 const usage = (): never => {
   throw new Error(
-    'Usage: tsx scripts/collect-feedback-loop.ts <task-manifest.json> <experiment-manifest.json> <native-result.json> <ace-result.json> <output-dir> [--final-wire-public-key <public-key.pem>]',
+    'Usage: tsx scripts/collect-feedback-loop.ts <task-manifest.json> <experiment-manifest.json> <native-result.json> <ace-result.json> <output-dir> [--final-wire-public-key <public-key.pem>] [--harbor-task-root <absolute-runtime-root>]',
   );
 };
 
@@ -555,17 +555,29 @@ const parseArgs = (): {
   readonly aceResultPath: string;
   readonly outputDirectory: string;
   readonly finalWirePublicKeyPath?: string;
+  readonly harborTaskRoot?: string;
 } => {
   const [taskManifest, experimentManifest, nativeResult, aceResult, outputDirectory, ...extra] = process.argv.slice(2);
   if ([taskManifest, experimentManifest, nativeResult, aceResult, outputDirectory].some((value) => value === undefined)) return usage();
-  if (extra.length > 2 || extra.length > 0 && (extra[0] !== '--final-wire-public-key' || extra[1] === undefined)) return usage();
+  const options = new Map<string, string>();
+  for (let index = 0; index < extra.length; index += 2) {
+    const flag = extra[index];
+    const value = extra[index + 1];
+    if (flag === undefined || !['--final-wire-public-key', '--harbor-task-root'].includes(flag)
+      || value === undefined || value.startsWith('--') || options.has(flag)) return usage();
+    options.set(flag, value);
+  }
+  const keyPath = options.get('--final-wire-public-key');
+  const harborTaskRoot = options.get('--harbor-task-root');
+  if (harborTaskRoot !== undefined && (!isAbsolute(harborTaskRoot) || resolve(harborTaskRoot) !== harborTaskRoot)) return usage();
   return {
     taskManifestPath: resolve(taskManifest as string),
     experimentManifestPath: resolve(experimentManifest as string),
     nativeResultPath: resolve(nativeResult as string),
     aceResultPath: resolve(aceResult as string),
     outputDirectory: resolve(outputDirectory as string),
-    ...(extra[1] === undefined ? {} : { finalWirePublicKeyPath: resolve(extra[1]) }),
+    ...(keyPath === undefined ? {} : { finalWirePublicKeyPath: resolve(keyPath) }),
+    ...(harborTaskRoot === undefined ? {} : { harborTaskRoot }),
   };
 };
 
@@ -591,8 +603,9 @@ const main = async (): Promise<void> => {
     if (actualTaskManifestSha256 !== experimentManifest.value.taskManifestSha256) throw new Error('BLOCKED: task manifest SHA-256 does not match experiment manifest');
     await mkdir(args.outputDirectory, { recursive: true });
     await writeFile(resolve(args.outputDirectory, 'task-manifest.json'), taskManifestBytes);
-    // The pinned SWE-bench freezer writes frozen/task-manifest.json beside tasks/.
-    const frozenRoot = dirname(dirname(args.taskManifestPath));
+    // Exported Harbor paths refer to the Runner, not the host evidence directory.
+    // Without an explicit runtime root, retain the local freezer layout.
+    const frozenRoot = args.harborTaskRoot ?? dirname(dirname(args.taskManifestPath));
     const native = await observationsFor('native', args.nativeResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
     const ace = await observationsFor('ace_optional', args.aceResultPath, taskManifest.value, frozenRoot, args.outputDirectory, verificationPublicKeyPem, experimentManifest.value);
     const report = reconcileFeedbackTrials({ taskManifest: taskManifest.value, native: native.observations, ace: ace.observations });
@@ -679,6 +692,7 @@ const main = async (): Promise<void> => {
       schemaVersion: 1,
       status: report.value.status,
       experiment: experimentManifest.value,
+      ...(args.harborTaskRoot === undefined ? {} : { harborTaskRoot: args.harborTaskRoot }),
       taskManifestSha256: actualTaskManifestSha256,
       metricsSha256: sha256(metricsBytes),
       nativeResponsesEvidence: {
