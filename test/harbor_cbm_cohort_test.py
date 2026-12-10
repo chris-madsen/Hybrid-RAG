@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.run_harbor_cbm_cohort import execute
+from scripts.run_harbor_cbm_cohort import execute, native_final_answer, NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER
 
 
 def sha(data):
@@ -168,6 +168,64 @@ class CohortTest(unittest.TestCase):
                 self.assertEqual(sha(trial.read_bytes()), entry["trialSha256"])
                 self.assertEqual(sha((trial.parent / "verifier/answer.md").read_bytes()), entry["answerSha256"])
                 self.assertEqual(sha((trial.parent / "agent/hermes-session.jsonl").read_bytes()), entry["sessionSha256"])
+
+    def test_native_answer_requires_matching_terminal_agent_response(self):
+        step = {"source": "agent", "message": "answer"}
+        message = {"role": "assistant", "content": "answer"}
+        trajectory = {"schema_version": "ATIF-v1.2", "steps": [step]}
+        session = {"messages": [message]}
+        self.assertEqual(native_final_answer(json_bytes(trajectory), json_bytes(session)), b"answer")
+        for changed in (
+            {**step, "source": "user"}, {**step, "message": "other"},
+            {**step, "tool_calls": [{"name": "terminal"}]}, {**step, "observation": {"results": []}},
+        ):
+            with self.assertRaisesRegex(ValueError, "NATIVE_ANSWER_MISMATCH"):
+                native_final_answer(json_bytes({**trajectory, "steps": [changed]}), json_bytes(session))
+        with self.assertRaisesRegex(ValueError, "NATIVE_ANSWER_MISMATCH"):
+            native_final_answer(json_bytes(trajectory), json_bytes({"messages": [message, {"role": "tool"}]}))
+
+    def test_native_candidate_preserves_original_and_validates_final_answer(self):
+        from scripts.prepare_harbor_cbm_run import package
+        output = self.input.parent / "cbm-medium-native-answer-fixture"
+        original_tar = (self.input / "task.tar").read_bytes()
+        original_manifest = (self.input / "task-manifest.json").read_bytes()
+        image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
+        package(self.input, output, image, "b" * 40, "fixture", native_answer=True)
+        self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
+        self.assertEqual((self.input / "task-manifest.json").read_bytes(), original_manifest)
+        run = json.loads((output / "run-manifest.json").read_bytes())
+        self.assertEqual(run["answerSource"], NATIVE_ANSWER_SOURCE)
+        self.assertEqual(run["parentTaskManifestSha256"], sha(original_manifest))
+        original_harbor = self.fake_harbor
+
+        def native_harbor(argv, **kwargs):
+            result = original_harbor(argv, **kwargs)
+            cfg = json.loads(Path(argv[3]).read_bytes())
+            trial = self.output / "jobs" / cfg["job_name"] / "fixture-trial"
+            (trial / "verifier/answer.md").unlink()
+            (trial / "agent/trajectory.json").write_bytes(json_bytes({
+                "schema_version": "ATIF-v1.2", "steps": [{"source": "agent", "message": "native answer"}]}))
+            (trial / "agent/hermes-session.jsonl").write_bytes(json_bytes({
+                "messages": [{"role": "assistant", "content": "native answer"}]}))
+            return result
+
+        self.input = output
+        self.fake_harbor = native_harbor
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(len(self.invocations), 30)
+        self.assertNotIn("/tmp/ace-cbm-answer.md", (self.work / "tasks/D2/r1/instruction.md").read_text())
+        self.assertEqual((self.work / "tasks/D2/r1/tests/test.sh").read_text(), NATIVE_VERIFIER)
+        self.assertEqual(self.progress()["quality"], "UNKNOWN")
+        for name in ("native-results.json", "ace-results.json"):
+            index = json.loads((self.output / name).read_bytes())
+            self.assertEqual(index["schemaVersion"], 2)
+            self.assertEqual(len(index["results"]), 15)
+            for entry in index["results"]:
+                trial = (self.output / entry["trialPath"]).parent
+                self.assertEqual(entry["answerSha256"], sha(b"native answer"))
+                self.assertEqual(entry["trajectorySha256"], sha((trial / "agent/trajectory.json").read_bytes()))
+                self.assertEqual(entry["sessionSha256"], sha((trial / "agent/hermes-session.jsonl").read_bytes()))
+                self.assertFalse((trial / "verifier/answer.md").exists())
 
     def test_failure_retains_first_trial_and_never_retries(self):
         self.failure = "exception"

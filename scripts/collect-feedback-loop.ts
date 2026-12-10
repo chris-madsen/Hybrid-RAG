@@ -438,7 +438,7 @@ const aggregatePathsFor = async (
 ): Promise<readonly string[]> => {
   const index = await readJson(input);
   if (index.kind !== 'harbor-serial-job-results') return [input];
-  if (index.schemaVersion !== 1 || index.arm !== arm
+  if ((index.schemaVersion !== 1 && index.schemaVersion !== 2) || index.arm !== arm
     || taskManifest.dataset.id !== 'upstream/codebase-memory-typescript'
     || taskManifest.tasks.length !== 15 || !Array.isArray(index.results)
     || index.results.length !== taskManifest.tasks.length) {
@@ -468,14 +468,35 @@ const aggregatePathsFor = async (
     if (trialDirectory === undefined || row?.trialPath !== relative(root, join(trialDirectory, 'result.json'))) {
       throw new Error('BLOCKED: serial Harbor trial identity mismatch');
     }
-    for (const [file, expectedHash] of [
-      [join(trialDirectory, 'result.json'), row.trialSha256],
-      [join(trialDirectory, 'verifier', 'answer.md'), row.answerSha256],
-      [join(trialDirectory, 'agent', 'hermes-session.jsonl'), row.sessionSha256],
-    ] as const) {
+    const readBoundArtifact = async (file: string, expectedHash: unknown): Promise<Buffer> => {
       if (typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/u.test(expectedHash)
-        || await realpath(file) !== file || sha256(await readFile(file)) !== expectedHash) {
+        || await realpath(file) !== file) {
+        throw new Error('BLOCKED: serial Harbor trial artifact identity mismatch');
+      }
+      const rawBytes = await readFile(file);
+      if (sha256(rawBytes) !== expectedHash) {
         throw new Error('BLOCKED: serial Harbor trial artifact digest mismatch');
+      }
+      return rawBytes;
+    };
+    await readBoundArtifact(join(trialDirectory, 'result.json'), row.trialSha256);
+    const sessionBytes = await readBoundArtifact(join(trialDirectory, 'agent', 'hermes-session.jsonl'), row.sessionSha256);
+    if (index.schemaVersion === 1) {
+      await readBoundArtifact(join(trialDirectory, 'verifier', 'answer.md'), row.answerSha256);
+    } else {
+      const trajectoryBytes = await readBoundArtifact(join(trialDirectory, 'agent', 'trajectory.json'), row.trajectorySha256);
+      const trajectory = object(JSON.parse(trajectoryBytes.toString('utf8')));
+      const session = object(JSON.parse(sessionBytes.toString('utf8')));
+      const step = object(Array.isArray(trajectory?.steps) ? trajectory.steps.at(-1) : undefined);
+      const message = object(Array.isArray(session?.messages) ? session.messages.at(-1) : undefined);
+      const answer = step?.message;
+      if (trajectory?.schema_version !== 'ATIF-v1.2' || step?.source !== 'agent'
+        || (Array.isArray(step.tool_calls) ? step.tool_calls.length !== 0 : step.tool_calls != null)
+        || step.observation != null || message?.role !== 'assistant'
+        || (Array.isArray(message.tool_calls) ? message.tool_calls.length !== 0 : message.tool_calls != null)
+        || typeof answer !== 'string' || !answer.trim() || answer !== message.content
+        || Buffer.byteLength(answer, 'utf8') > 262144 || sha256(Buffer.from(answer, 'utf8')) !== row.answerSha256) {
+        throw new Error('BLOCKED: native final answer differs from retained trajectory or session');
       }
     }
     paths.add(candidate);
