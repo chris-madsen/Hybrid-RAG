@@ -57,10 +57,17 @@ def frozen_review_input():
 def review_input(trial, arm):
     raw = artifact_bytes(trial, trial / "result.json")
     result = json.loads(raw)
-    config = result["config"]["agent"]
+    trial_config = result["config"]
+    config = trial_config["agent"]
     kwargs = config["kwargs"]
     task_path = result["task_id"]["path"]
+    task = trial_config.get("task") or {}
+    environment = trial_config.get("environment") or {}
+    namespace = (environment.get("kwargs") or {}).get("namespace")
     require(isinstance(task_path, str) and re.fullmatch(r"/work/tasks/D2/r[1-3]", task_path)
+            and task.get("path") == task_path
+            and environment.get("type") == "kubernetes"
+            and isinstance(namespace, str) and namespace.startswith("ace-harbor-")
             and result["exception_info"] is None and result["reward_valid"] is True
             and result["verifier_result"]["rewards"].get("artifact_integrity") == 1
             and config["model_name"] == "openai-codex/gpt-6-luna"
@@ -72,8 +79,12 @@ def review_input(trial, arm):
     answer = native_final_answer(trajectory, session)
     mode = kwargs.get("tool_search_mode", "off")
     require(mode in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
-    # Compare every shared agent setting, not just the Hermes version.
-    shared = {key: value for key, value in kwargs.items() if key != "cbm_native"}
+    # Match the entire retained trial configuration, except Harbor-generated
+    # per-trial identifiers and the one experimental treatment.
+    shared = {key: value for key, value in trial_config.items()
+              if key not in {"trial_name", "trials_dir", "job_id", "agent"}}
+    shared["agent"] = {**config, "kwargs": {
+        key: value for key, value in kwargs.items() if key != "cbm_native"}}
     usage = result.get("agent_result") or {}
     input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
     reported = None
@@ -107,8 +118,9 @@ def prepare(native_trial, cbm_trial, output):
     (output / "review-packet.json").write_bytes(packet_raw)
     (output / "private-binding.json").write_bytes(encode({
         "schemaVersion": 1, "packetSha256": sha(packet_raw), "taskPath": native[0],
-        "runtimeVersion": native[1]["version"],
-        "toolSearchMode": native[1].get("tool_search_mode", "off"), "bindings": bindings,
+        "runtimeVersion": native[1]["agent"]["kwargs"]["version"],
+        "toolSearchMode": native[1]["agent"]["kwargs"].get("tool_search_mode", "off"),
+        "cohortNamespace": native[1]["environment"]["kwargs"]["namespace"], "bindings": bindings,
     }))
     return packet
 

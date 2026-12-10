@@ -36,7 +36,12 @@ class D2ReviewTest(unittest.TestCase):
         (path / "agent").mkdir(parents=True)
         result = {"task_id": {"path": "/work/tasks/D2/r1"}, "exception_info": None,
                   "reward_valid": True, "verifier_result": {"rewards": {"artifact_integrity": 1}},
-                  "config": {"agent": {"model_name": "openai-codex/gpt-6-luna",
+                  "config": {"task": {"path": "/work/tasks/D2/r1"},
+                             "environment": {"type": "kubernetes", "kwargs": {
+                                 "namespace": "ace-harbor-cbm-medium-fixture",
+                                 "pod_labels": {"ace-harbor-run": "ace-harbor-cbm-medium-fixture"}}},
+                             "trial_name": name, "trials_dir": "/output/" + name, "job_id": name,
+                             "agent": {"model_name": "openai-codex/gpt-6-luna",
                                        "kwargs": {"version": "v0.22.4", "reasoning_effort": "medium",
                                                   "cbm_native": {"enabled": cbm}}}}}
         answer = "A fixture answer " + ("two" if cbm else "one")
@@ -68,6 +73,31 @@ class D2ReviewTest(unittest.TestCase):
         path.write_bytes(encode(result))
         with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
             prepare(self.native, self.cbm, self.root / "mixed")
+
+    def test_different_cohort_environment_rejected(self):
+        path = self.cbm / "result.json"
+        result = json.loads(path.read_bytes())
+        env = result["config"]["environment"]["kwargs"]
+        env["namespace"] = env["pod_labels"]["ace-harbor-run"] = "ace-harbor-cbm-medium-other"
+        path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
+            prepare(self.native, self.cbm, self.root / "different-cohort")
+
+    def test_task_config_must_match_task_identity(self):
+        path = self.cbm / "result.json"
+        result = json.loads(path.read_bytes())
+        result["config"]["task"]["path"] = "/work/tasks/D2/r2"
+        path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "Unexpected D2 trial identity"):
+            prepare(self.native, self.cbm, self.root / "different-task")
+
+    def test_different_extra_instructions_rejected(self):
+        path = self.cbm / "result.json"
+        result = json.loads(path.read_bytes())
+        result["config"]["extra_instructions"] = "Different question"
+        path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
+            prepare(self.native, self.cbm, self.root / "different-instructions")
 
     def test_matched_mode_reports_usage_but_partial_is_not_accepted(self):
         for trial, tokens in ((self.native, 200), (self.cbm, 90)):
