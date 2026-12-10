@@ -83,3 +83,29 @@ paired-run sequence in the Harbor GitOps benchmark plan before using benchmark
 results as economic evidence.
 
 The public D1-D5 benchmark returns BLOCKED while independent physical usage and blind quality are unverified, even if a collector manifest self-declares release acceptance. Its observed factor, when available, is diagnostic Harbor-reported session tokens per verifier-pass task, not a certified 5x result. Explicitly invalid Harbor rewards are unknown (recorded exceptions remain failures).
+
+### Serial medium-cohort execution inside the trusted Runner
+
+The medium-only scripts/run_harbor_cbm_cohort.py is the in-container
+execution driver, not a host-side GitOps submitter or evidence grader. A
+reviewed run may mount the exact driver at /input/run_harbor_cbm_cohort.py
+and invoke /opt/harbor/bin/python /input/run_harbor_cbm_cohort.py in the
+published Runner, using the existing trusted Runner chart, a fresh work volume
+and a unique retained output PVC. The input ConfigMap must contain the reviewed
+driver, run-manifest.json, preregistration.json, questions.json,
+task-manifest.json, order.json and task.tar.
+
+The run manifest binds the archive, question/task manifests, preregistration,
+order, tRPC source, task image, Gateway and treatment. The archive contains
+exactly three regular files per frozen task and one single-trial job JSON per
+ordered arm. Job names use the global trial sequence (01–30); their paths and
+hashes are recorded in the order manifest. Each arm uses a fresh run-local
+Hermes profile. The driver validates and preserves results and stops at the
+first execution, isolation, artifact or usage failure without retries.
+
+The driver retains a private progress report and per-trial logs under
+/output. COMPLETE_REPORTED_ONLY means execution completed with reported
+usage and retained artifacts; it is not acceptance, independent blind grading
+or physical-provider usage verification. The existing collector and
+independent verifier are still required before producing the host-side
+benchmark receipt. An offline prepared archive is not permission to queue it.
