@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-native-cbm-live-smoke",
+  "runId": "trpc-image-smoke-20261210-r30-live-d1",
+  "queueBaseCommit": "d7feeeb89dc7c22399d781b197818d47094dedad",
+  "sourceCommit": "d7feeeb89dc7c22399d781b197818d47094dedad",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:cecf5c7fdcb4014c294b32ac4c2fabbee97b5e497073faace15baa292c2d6441",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0",
+  "taskManifestSha256": "ccf78f7f35f48db5e45aed7206492312482f652325948e40b7b1e1dc86e9108c",
+  "jobConfigSha256": "d6fc4cfeba05bf375880565935bdc1836cbfc2359cd779900b04dc135eceae46",
+  "taskNamespace": "ace-harbor-cbm-d1-r30-20261210",
+  "taskPath": "/work/tasks/D1",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "outputClaim": "ace-harbor-output-3ca6dc4c2dd787b2",
+  "model": "openai-codex/gpt-6-luna",
+  "reasoningEffort": "medium",
+  "gatewayEndpointSha256": "61962d73182c70383963db24657cee4fce828aa1bb473cd11e4ad862786efb9b",
+  "questionId": "D1",
+  "pairOrder": [
+    "ace_optional",
+    "native"
+  ],
+  "purposeLimit": "single provisional D1 CBM-first integration smoke for medium cohort; not confirmatory token-savings evidence",
+  "executedArm": "ace_optional",
+  "runnerSourceCommit": "ad56db6b5ef182ff98af9d2032a5dfcbb9a779bb",
+  "runnerPublication": "https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48445495813"
+}
