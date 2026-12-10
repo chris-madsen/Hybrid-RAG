@@ -132,6 +132,17 @@ class CohortTest(unittest.TestCase):
     def progress(self):
         return json.loads((self.output / "cohort-progress.json").read_bytes())
 
+    def test_packaged_reader_uses_admitted_name_and_exact_runner(self):
+        from scripts.prepare_harbor_cbm_run import package
+
+        output = self.input.parent / "cbm-medium-reader-fixture"
+        image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
+        package(self.input, output, image, "b" * 40, "fixture")
+        reader = (output / "diagnostic-reader.yaml").read_text()
+        self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
+        self.assertIn("      image: " + image + "\n", reader)
+        self.assertIn("claimName: " + json.loads((output / "run-manifest.json").read_text())["outputClaim"], reader)
+
     def test_all_thirty_in_frozen_order_and_fresh_profiles(self):
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.invocations, self.expected)
