@@ -1,0 +1,251 @@
+"""Execute one reviewed, frozen D1-D5 cohort through the existing Harbor Runner.
+
+Harbor owns trial scheduling, the task pod and native agent execution. This
+driver only orders single-trial jobs and preserves evidence on the run PVC.
+It never grades answers, resets credentials or retries a failed trial.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tomllib
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def read_json(path):
+    return json.loads(path.read_bytes())
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def verified_bytes(path, expected):
+    data = path.read_bytes()
+    require(sha(data) == expected, "FROZEN_INPUT_HASH_MISMATCH")
+    return data
+
+
+def prepare(input_dir, work, output):
+    """Validate immutable inputs before starting any trial."""
+    run = read_json(input_dir / "run-manifest.json")
+    require(run.get("purpose") == "harbor-native-cbm-medium-cohort"
+            and run.get("model") == "openai-codex/gpt-6-luna"
+            and run.get("reasoningEffort") == "medium", "RUN_IDENTITY_INVALID")
+    prereg = json.loads(verified_bytes(input_dir / "preregistration.json", run["preregistrationSha256"]))
+    questions = json.loads(verified_bytes(input_dir / "questions.json", prereg["questionManifest"]["sha256"]))
+    tasks = json.loads(verified_bytes(input_dir / "task-manifest.json", run["taskManifestSha256"]))
+    order = json.loads(verified_bytes(input_dir / "order.json", run["orderSha256"]))
+    require(prereg["model"] == "gpt-6-luna" and prereg["reasoningEffort"] == "medium"
+            and prereg["repository"]["commit"] == run["taskSourceRevision"]
+            and prereg["repository"]["tree"] == run["taskSourceTree"]
+            and prereg["repository"]["archiveSha256"] == run["taskSourceArchiveSha256"]
+            and tasks["selection"] == "main" and tasks["holdout"] == []
+            and tasks["repetitions"] == 3 and tasks["dataset"]["id"] == "upstream/codebase-memory-typescript"
+            and tasks["dataset"]["rawSha256"] == prereg["questionManifest"]["sha256"]
+            and tasks["dataset"]["revision"] == questions["attribution"]["sourceCommit"],
+            "COHORT_IDENTITY_INVALID")
+    expected = [(pair["taskId"], pair["repetitionIndex"], arm)
+                for pair in prereg["trialOrder"] for arm in pair["armOrder"]]
+    require(len(expected) == 30 and len(set(expected)) == 30
+            and set(expected) == {(f"D{q}", r, arm) for q in range(1, 6)
+                                  for r in range(1, 4) for arm in ("native", "ace_optional")},
+            "COHORT_ORDER_INVALID")
+    task_paths = {(t["baseTaskId"], t["repetitionIndex"]): t["taskPath"] for t in tasks["tasks"]}
+    require(len(tasks["tasks"]) == len(task_paths) == 15
+            and all(path == f"tasks/{q}/r{r}" for (q, r), path in task_paths.items()),
+            "TASK_PATH_INVALID")
+    require(isinstance(order, list) and len(order) == len(expected), "ORDER_COUNT_INVALID")
+    files = set()
+    for path in task_paths.values():
+        files.update(f"{path}/{name}" for name in ("instruction.md", "task.toml", "tests/test.sh"))
+    for i, (row, identity) in enumerate(zip(order, expected), 1):
+        q, repeat, arm = identity
+        name = f"cbm-medium-{i:02d}-{q.lower()}-r{repeat}-{'cbm' if arm == 'ace_optional' else 'native'}"
+        require((row["taskId"], row["repetitionIndex"], row["arm"]) == identity
+                and row["sequence"] == i and row["jobName"] == name
+                and row["path"] == f"jobs/{name}.json", "ORDER_ROW_INVALID")
+        files.add(row["path"])
+    archive = input_dir / "task.tar"
+    verified_bytes(archive, run["taskArchiveSha256"])
+    require(all(not (work / name).exists() and not (work / name).is_symlink() for name in ("tasks", "jobs")),
+            "WORKSPACE_NOT_FRESH")
+    # The reviewed archive contains only small regular files at known paths.
+    with tarfile.open(archive, "r:") as tar:
+        members = tar.getmembers()
+        require(len(members) == len(files) and {m.name for m in members} == files
+                and all(m.isfile() and m.mode in (0o644, 0o755) and 0 < m.size <= 262144 for m in members)
+                and sum(m.size for m in members) <= 1048576, "TASK_ARCHIVE_INVALID")
+        tar.extractall(work, filter="data")
+    question_map = {q["id"]: q for q in questions["questions"]}
+    for task in tasks["tasks"]:
+        q = task["baseTaskId"]
+        root = work / task["taskPath"]
+        question = question_map[q]
+        instruction = question["prompt"] + "\n\n" + question["runInstruction"] + "\n\nSave the same answer as plain text in /tmp/ace-cbm-answer.md. Do not modify the tRPC checkout.\n"
+        require((root / "instruction.md").read_text() == instruction, "QUESTION_BYTES_MISMATCH")
+        entries = []
+        for name in ("instruction.md", "task.toml", "tests/test.sh"):
+            path = root / name
+            data = path.read_bytes()
+            entries.append({"path": name, "mode": stat.S_IMODE(path.stat().st_mode),
+                            "sha256": sha(data), "sizeBytes": len(data)})
+        digest = sha((json.dumps({"schemaVersion": 1, "taskId": q,
+                                  "sourceRevision": run["taskSourceRevision"], "entries": entries},
+                                 sort_keys=True, separators=(",", ":")) + "\n").encode())
+        require(task["sourceRevision"] == run["taskSourceRevision"]
+                and task["sourceDigest"] == run["taskSourceArchiveSha256"]
+                and task["taskDigest"] == digest, "TASK_DIGEST_MISMATCH")
+    shared = None
+    for row in order:
+        cfg = json.loads(verified_bytes(work / row["path"], row["sha256"]))
+        q, r, arm = row["taskId"], row["repetitionIndex"], row["arm"]
+        task = task_paths[q, r]
+        agent = cfg["agents"][0]
+        kwargs = agent["kwargs"]
+        cbm = kwargs["cbm_native"]
+        env = cfg["environment"]
+        require(cfg["job_name"] == row["jobName"] and cfg["jobs_dir"] == str(output / "jobs")
+                and cfg["tasks"] == [{"path": str(work / task)}] and len(cfg["agents"]) == 1
+                and type(cfg["n_attempts"]) is int and type(cfg["n_concurrent_trials"]) is int
+                and cfg["n_attempts"] == cfg["n_concurrent_trials"] == 1
+                and cfg["skip_credential_checks"] is True
+                and agent["import_path"] == "scripts.harbor_hermes_codex_oauth:HermesCodexOAuth"
+                and agent["model_name"] == run["model"] and kwargs["reasoning_effort"] == "medium"
+                and kwargs["version"] == "v0.22.3" and kwargs["ace_context_enabled"] is False
+                and kwargs["bifrost_endpoint_sha256"] == run["gatewayEndpointSha256"]
+                and env["type"] == "kubernetes" and env["delete"] is True and env["force_build"] is False
+                and env["kwargs"]["namespace"] == run["taskNamespace"]
+                and env["kwargs"]["image_mode"] == "prebuilt" and env["kwargs"]["image_builder"] == "none"
+                and env["kwargs"]["automount_service_account_token"] is False
+                and env["kwargs"]["service_account"] == "ace-harbor-task"
+                and env["kwargs"]["compose_strategy"] == "pods"
+                and env["kwargs"]["pod_labels"] == {"ace-harbor-run": run["taskNamespace"]}
+                and cbm["enabled"] is (arm == "ace_optional"), "JOB_IDENTITY_INVALID")
+        require(cbm == (run["nativeCbm"] if arm == "ace_optional" else {"enabled": False}), "TREATMENT_INVALID")
+        parity = {**cfg, "job_name": None, "tasks": None,
+                  "agents": [{**agent, "kwargs": {**kwargs, "cbm_native": None}}]}
+        require(shared is None or parity == shared, "ARM_CONFIG_PARITY_INVALID")
+        shared = parity
+        task_toml = tomllib.loads((work / task / "task.toml").read_text())
+        require(task_toml["task"]["name"] == "chris-madsen/hybrid-rag-cbm__" + q.lower()
+                and task_toml["environment"]["docker_image"] == run["taskImage"], "TASK_IMAGE_INVALID")
+    return order
+
+
+def inspect_trial(row, config, output):
+    directory = output / "jobs" / row["jobName"]
+    aggregate = read_json(directory / "result.json")
+    trials = list(directory.glob("*/result.json"))
+    require(aggregate["n_total_trials"] == 1 and len(trials) == 1, "TRIAL_COUNT_INVALID")
+    path = trials[0]
+    raw = path.read_bytes()
+    result = json.loads(raw)
+    expected_path = config["tasks"][0]["path"]
+    require(result["config"]["task"]["path"] == expected_path
+            and result["task_id"]["path"] == expected_path
+            and result["config"]["agent"]["model_name"] == config["agents"][0]["model_name"]
+            and result["config"]["agent"]["kwargs"] == config["agents"][0]["kwargs"]
+            and result["config"]["environment"]["kwargs"]["namespace"] == config["environment"]["kwargs"]["namespace"],
+            "TRIAL_RESULT_BINDING_INVALID")
+    require("exception_info" in result and result["exception_info"] is None, "TRIAL_EXCEPTION")
+    require(result["reward_valid"] is True
+            and result["verifier_result"]["rewards"].get("artifact_integrity") == 1,
+            "ARTIFACT_INTEGRITY_FAILED")
+    answer = path.parent / "verifier" / "answer.md"
+    session = path.parent / "agent" / "hermes-session.jsonl"
+    require(answer.is_file() and answer.stat().st_size > 0 and session.is_file() and session.stat().st_size > 0,
+            "RETAINED_ANSWER_OR_SESSION_MISSING")
+    activation = path.parent / "agent" / "cbm-native-activation.json"
+    if row["arm"] == "ace_optional":
+        evidence = read_json(activation)
+        treatment = config["agents"][0]["kwargs"]["cbm_native"]
+        require(evidence["status"] == "READY" and evidence["binarySha256"] == treatment["binary_sha256"]
+                and evidence["sourceCommit"] == treatment["source_commit"]
+                and evidence["projectName"] == treatment["project_name"], "CBM_ACTIVATION_MISMATCH")
+    else:
+        require(not activation.exists(), "BASELINE_CBM_CONTAMINATION")
+    usage = result.get("agent_result") or {}
+    input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
+    require(type(input_tokens) is int and input_tokens > 0
+            and type(output_tokens) is int and output_tokens >= 0, "REPORTED_USAGE_UNKNOWN")
+    return {"jobName": row["jobName"], "taskId": row["taskId"], "repetitionIndex": row["repetitionIndex"],
+            "arm": row["arm"], "resultSha256": sha(raw), "answerSha256": sha(answer.read_bytes()),
+            "sessionSha256": sha(session.read_bytes()), "reportedInputTokens": input_tokens,
+            "reportedOutputTokens": output_tokens, "quality": "UNKNOWN",
+            "physicalProviderUsage": "UNKNOWN"}
+
+
+def clean_trial_profile(profile):
+    """Only remove the fresh, run-owned tmpfs profile after native export/CAS cleanup."""
+    info = profile.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700, "PROFILE_NOT_OWNED")
+    require(not (profile / "auth.json").exists() and not (profile / "auth.json").is_symlink()
+            and not (profile / "gateway-workspace-key").exists()
+            and not (profile / "gateway-workspace-key").is_symlink(), "PROFILE_CREDENTIAL_CLEANUP_INCOMPLETE")
+    require(not (profile.parent / "task.sock").exists() and not (profile.parent / "task.sock").is_symlink(),
+            "BROKER_CLEANUP_INCOMPLETE")
+    shutil.rmtree(profile)
+
+
+def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/opt/harbor/bin/harbor"):
+    os.umask(0o077)
+    progress_path = output / "cohort-progress.json"
+    require(not progress_path.exists() and not (output / "jobs").exists()
+            and not profile.exists() and not profile.is_symlink(), "RUN_NOT_FRESH")
+    logs = output / "cohort-logs"
+    logs.mkdir(mode=0o700, exist_ok=False)
+    progress = {"schemaVersion": 1, "status": "STARTED", "plannedTrials": 30,
+                "attempted": [], "completed": [], "physicalProviderUsage": "UNKNOWN",
+                "quality": "UNKNOWN", "fiveXClaimAllowed": False}
+
+    def save():
+        temporary = progress_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(progress, indent=2) + "\n")
+        os.replace(temporary, progress_path)
+
+    save()
+    try:
+        order = prepare(input_dir, work, output)
+        for row in order:
+            cfg_path = work / row["path"]
+            cfg = read_json(cfg_path)
+            require(not profile.exists() and not profile.is_symlink(), "PROFILE_NOT_FRESH")
+            progress["attempted"].append(row["jobName"])
+            save()
+            print("Starting", row["jobName"], flush=True)
+            with (logs / (row["jobName"] + ".log")).open("xb") as log:
+                result = subprocess.run([harbor, "run", "--config", str(cfg_path)], cwd=work,
+                                        stdout=log, stderr=subprocess.STDOUT, check=False)
+            require(result.returncode == 0, "HARBOR_EXIT_NONZERO")
+            progress["completed"].append(inspect_trial(row, cfg, output))
+            clean_trial_profile(profile)
+            save()
+        progress["status"] = "COMPLETE_REPORTED_ONLY"
+        save()
+        return 0
+    except Exception as error:
+        # Never surface native exceptions or raw provider output in job logs.
+        reason = str(error) if type(error) is ValueError and re.fullmatch(r"[A-Z_]{1,80}", str(error)) else "COHORT_EXECUTION_ERROR"
+        progress["status"] = "STOPPED"
+        progress["reason"] = reason
+        save()
+        print("Stopped:", reason, flush=True)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(execute(Path("/input"), Path("/work"), Path("/output")))
