@@ -163,6 +163,10 @@ class CohortTest(unittest.TestCase):
         output = self.input.parent / "cbm-medium-reader-fixture"
         image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
         package(self.original_input, output, image, "b" * 40, "fixture", **self.publication)
+        driver = (output / "run_harbor_cbm_cohort.py").read_bytes()
+        self.assertEqual(driver, (ROOT / "scripts/run_harbor_cbm_cohort.py").read_bytes())
+        self.assertEqual(sha(driver),
+                         json.loads((output / "run-manifest.json").read_bytes())["driverSha256"])
         reader = (output / "diagnostic-reader.yaml").read_text()
         self.assertRegex(reader, r"(?m)^  name: artifact-reader(?:-r[0-9]+)?$")
         self.assertIn("      image: " + image + "\n", reader)

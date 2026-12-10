@@ -287,7 +287,8 @@ test('Flux watches a Git-backed run queue with at most one explicitly pinned req
       assert.equal(createHash('sha256').update(archive).digest('hex'), runManifest.taskArchiveSha256);
       assert.equal(JSON.parse(read(path + '/task-manifest.json')).tasks.length, 15);
       assert.equal(JSON.parse(read(path + '/order.json')).length, 30);
-      assert.equal(read(path + '/run_harbor_cbm_cohort.py'), read('scripts/run_harbor_cbm_cohort.py'));
+      // The mounted driver is bound by its frozen manifest digest above. The
+      // canonical driver may evolve for future packages without rewriting a run.
       assert.ok(release.includes('args: ["/input/run_harbor_cbm_cohort.py"]'));
       assert.ok(release.includes('command: ["/opt/harbor/bin/python"]'));
       assert.ok(release.includes(runManifest.outputClaim));
