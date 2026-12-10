@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -158,10 +159,15 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
                 if self.writes:
                     self.open = False
 
-            def read_stdout(self):
-                return b""
+            def read_stdout(self, timeout=None):
+                # The Kubernetes SDK's default None blocks on an empty channel.
+                if timeout != 0:
+                    raise AssertionError("MCP stdout must not block after update")
+                return b'{"jsonrpc":"2.0","id":1,"result":{}}\n'
 
-            def read_stderr(self):
+            def read_stderr(self, timeout=None):
+                if timeout != 0:
+                    raise AssertionError("MCP must not wait for absent stderr before delivering stdout")
                 return b""
 
             def write_stdin(self, data):
@@ -175,9 +181,14 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
                 return 0
 
         remote = Remote()
-        with patch.object(sys, "stdin", SimpleNamespace(buffer=LiveInput())):
+        output, errors = io.BytesIO(), io.BytesIO()
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=LiveInput())), \
+                patch.object(sys, "stdout", SimpleNamespace(buffer=output)), \
+                patch.object(sys, "stderr", SimpleNamespace(buffer=errors)):
             self.assertEqual(_stdio(remote, "mcp"), 0)
         self.assertEqual(remote.writes, [b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n'])
+        self.assertEqual(output.getvalue(), b'{"jsonrpc":"2.0","id":1,"result":{}}\n')
+        self.assertEqual(errors.getvalue(), b"")
 
 
 if __name__ == "__main__":
