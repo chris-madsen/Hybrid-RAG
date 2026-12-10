@@ -154,8 +154,9 @@ def _stdio(ws: Any, mode: str) -> int:
     try:
         while ws.is_open():
             ws.update(timeout=0.25)
-            output = ws.read_stdout()
-            error_output = ws.read_stderr()
+            # SDK reads default to an unbounded wait when a channel is empty.
+            output = ws.read_stdout(timeout=0)
+            error_output = ws.read_stderr(timeout=0)
             if output:
                 sys.stdout.buffer.write(output)
                 sys.stdout.buffer.flush()
