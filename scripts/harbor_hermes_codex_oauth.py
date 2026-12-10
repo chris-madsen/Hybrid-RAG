@@ -934,6 +934,27 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 pass
 
     @staticmethod
+    def _gateway_failed_before_send(return_code: int, stdout: str) -> bool:
+        message = " ".join(stdout.split())  # Hermes wraps this exact startup diagnostic.
+        return (return_code == 1
+                and "Gateway could not start: the gateway exited with status 75 before it could serve" in message
+                and "Your message was not sent" in message)
+
+    async def _run_hermes_with_gateway_startup_retry(
+        self, args: list[str], env: dict[str, str], oauth: OpenBaoOAuthStoreSession,
+    ) -> tuple[int, str, str]:
+        result = await self._run_hermes(args, env, oauth)
+        if self._gateway_failed_before_send(result[0], result[1]):
+            # The native gateway never served or sent the prompt: one delayed
+            # startup retry is safe. Quota, OAuth, and provider failures are not.
+            oauth.assert_healthy()
+            self._write_private_artifact(Path(self.logs_dir) / "gateway-startup-retry.json",
+                                         b'{"reason":"gateway-exit-75-before-send","retryCount":1}\n')
+            await asyncio.sleep(2)
+            return await self._run_hermes(args, env, oauth)
+        return result
+
+    @staticmethod
     def _write_private_artifact(path: Path, content: bytes) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -1230,7 +1251,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 await self._verify_native_gateway_profile(env, recover_quota=True)
                 oauth.assert_healthy()
                 try:
-                    return_code, stdout, stderr = await self._run_hermes(cli_args, env, oauth)
+                    return_code, stdout, stderr = await self._run_hermes_with_gateway_startup_retry(
+                        cli_args, env, oauth)
                     self._last_hermes_stderr = stderr
                     self._write_private_artifact(Path(self.logs_dir) / "hermes.txt",
                                                  (stdout + stderr).encode("utf-8"))
