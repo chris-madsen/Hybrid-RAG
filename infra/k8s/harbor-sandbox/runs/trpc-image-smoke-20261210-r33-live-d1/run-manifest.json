@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "purpose": "harbor-native-cbm-live-smoke",
+  "runId": "trpc-image-smoke-20261210-r33-live-d1",
+  "queueBaseCommit": "a1f7b9346c222037961126028178ad0342543bce",
+  "sourceCommit": "a1f7b9346c222037961126028178ad0342543bce",
+  "runnerImage": "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:9ffff0a8ec88c3a6866d841295bb5d85f11512eca366d5a33392b3924b86bdd5",
+  "taskImage": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:df8fce16cab8fa5bcdcc2e89b2a2b718e72e98c90a8b704e59fcc1e0819485c8",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "taskSourceArchiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945",
+  "taskArchiveSha256": "6ff672e02a7f2cda52545ce3acda0585d2f4a4ab2016e4c8b3de1ba7443c95e0",
+  "taskManifestSha256": "ccf78f7f35f48db5e45aed7206492312482f652325948e40b7b1e1dc86e9108c",
+  "jobConfigSha256": "8f0f4b0a194e559eae971a7f499688082101690be691285599757d5fcb3dffe4",
+  "taskNamespace": "ace-harbor-cbm-d1-r33-20261210",
+  "taskPath": "/work/tasks/D1",
+  "taskNetworkMode": "public",
+  "effectiveTaskEgress": "denied-by-ace-harbor-task-namespace-networkpolicy",
+  "taskNetworkPolicy": "deny-all",
+  "outputClaim": "ace-harbor-output-6df6644af0deffcf",
+  "model": "openai-codex/gpt-6-luna",
+  "reasoningEffort": "xhigh",
+  "gatewayEndpointSha256": "61962d73182c70383963db24657cee4fce828aa1bb473cd11e4ad862786efb9b",
+  "questionId": "D1",
+  "pairOrder": [
+    "ace_optional",
+    "native"
+  ],
+  "purposeLimit": "single D1 native CBM integration smoke to verify Hermes starts in the task Pod workspace and sends through Bifrost; not confirmatory token-savings evidence",
+  "executedArm": "ace_optional",
+  "runnerSourceCommit": "a1f7b9346c222037961126028178ad0342543bce",
+  "runnerPublication": "https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48502379654"
+}
