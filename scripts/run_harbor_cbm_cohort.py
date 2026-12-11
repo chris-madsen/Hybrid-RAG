@@ -71,7 +71,7 @@ def tool_search_mode(run):
     # Old manifests belong to their immutable Runner and driver. Never apply
     # a new Runner default to a historical control silently.
     mode = run.get("toolSearchMode")
-    require(mode in ("off", TOOL_SEARCH_MODE), "TOOL_SEARCH_MODE_INVALID")
+    require(mode in ("off", TOOL_SEARCH_MODE, "selective-cbm"), "TOOL_SEARCH_MODE_INVALID")
     return mode
 
 
