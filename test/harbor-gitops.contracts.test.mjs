@@ -10,7 +10,7 @@ import { test } from 'node:test';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(repositoryRoot, path), 'utf8');
 
-test('direct CBM r3 becomes the sole queued run without mutating retained r2 inputs', () => {
+test('frozen direct CBM r3 retains r2 provenance while the run queue is empty', () => {
   const prior = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r2';
   const direct = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct';
   const before = JSON.parse(read(prior + '/run-manifest.json'));
@@ -24,8 +24,9 @@ test('direct CBM r3 becomes the sole queued run without mutating retained r2 inp
   assert.notEqual(after.outputClaim, before.outputClaim);
   assert.notEqual(after.taskNamespace, before.taskNamespace);
   const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
-  assert.ok(!queue.includes(before.runId), 'the completed r2 must not remain queued');
-  assert.ok(queue.includes(after.runId), 'only r3 may be active after r2 has completed');
+  assert.ok(!queue.includes(before.runId));
+  assert.ok(!queue.includes(after.runId), 'stopping runs must clear the queue without deleting evidence');
+  assert.match(queue, /resources: \[\]/u);
   const order = JSON.parse(read(direct + '/order.json'));
   assert.equal(order.length, 30);
   const check = spawnSync('python3', ['-c', [
