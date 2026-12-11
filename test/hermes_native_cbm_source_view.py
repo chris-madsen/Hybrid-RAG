@@ -56,7 +56,7 @@ def main():
     for path in ("/state/home", "/state/profile", "/state/cache", "/state/runtime"):
         Path(path).mkdir(mode=0o700, exist_ok=True)
     os.chdir(root)
-    assert hashlib.sha256(binary.read_bytes()).hexdigest() == "c1c82753af0a00591566187698ba6185d1fec6909c96214792dab82fe8677234"
+    assert hashlib.sha256(binary.read_bytes()).hexdigest() == "43b59a2c3d7f3277a809179ed72f58842963e4f1e6924404829fcf24c9d06498"
     if args.phase == "index":
         _, indexed = native_call(binary, "index_repository",
                                  {"repo_path": str(root), "mode": "full"})
