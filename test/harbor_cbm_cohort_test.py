@@ -247,7 +247,16 @@ class CohortTest(unittest.TestCase):
                               {"idSha256": sha(b"delegate"), "kind": "delegate", **delegate}],
                  "auxiliaryByTask": {}}
         scoped_raw = json_bytes(scope)
-        usage = native_reported_usage(raw, 140, 17, scoped_raw)
+        # Native-ATIF runs need the complete persisted parent/delegate scope:
+        # falling back to tip-only counters silently understates usage.
+        self.assertEqual(native_reported_usage(raw, 100, 10, require_scope=True),
+                         {"status": "UNKNOWN"})
+        self.assertEqual(native_reported_usage(raw, 140, 17, require_scope=True),
+                         {"status": "UNKNOWN"})
+        # Historical legacy-mode callers can still use their original tip-only
+        # measurement when the scope requirement is not requested.
+        self.assertEqual(native_reported_usage(raw, 100, 10)["status"], "REPORTED")
+        usage = native_reported_usage(raw, 140, 17, scoped_raw, require_scope=True)
         self.assertEqual(usage["status"], "REPORTED")
         self.assertEqual(usage["logicalModelCalls"], 5)
         self.assertEqual(usage["uncachedInputTokens"], 55)
@@ -418,11 +427,9 @@ class CohortTest(unittest.TestCase):
         self.assertEqual((self.work / "tasks/D2/r1/tests/test.sh").read_text(), NATIVE_VERIFIER)
         self.assertEqual(self.progress()["quality"], "UNKNOWN")
         for entry in self.progress()["completed"]:
-            self.assertEqual(entry["nativeReportedUsage"], {
-                "status": "REPORTED", "uncachedInputTokens": 25,
-                "cacheReadTokens": 70, "cacheWriteTokens": 5,
-                "logicalModelCalls": 4, "toolCalls": 7, "reasoningTokens": 3,
-            })
+            # This fake native-ATIF Runner exports no persisted lineage JSON;
+            # its tip counters are not evidence of full-token accounting.
+            self.assertEqual(entry["nativeReportedUsage"], {"status": "UNKNOWN"})
             self.assertEqual(entry["reportedInputTokens"], 100)
             self.assertEqual(entry["reportedOutputTokens"], 10)
             self.assertEqual(entry["physicalProviderUsage"], "UNKNOWN")
