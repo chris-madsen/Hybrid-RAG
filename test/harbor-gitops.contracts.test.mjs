@@ -10,7 +10,7 @@ import { test } from 'node:test';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(repositoryRoot, path), 'utf8');
 
-test('frozen direct CBM r3 retains r2 provenance while the run queue is empty', () => {
+test('r4 latest CBM pins are the sole active queue and preserve retained r2/r3', () => {
   const prior = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r2';
   const direct = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct';
   const before = JSON.parse(read(prior + '/run-manifest.json'));
@@ -25,8 +25,39 @@ test('frozen direct CBM r3 retains r2 provenance while the run queue is empty', 
   assert.notEqual(after.taskNamespace, before.taskNamespace);
   const queue = read('infra/k8s/harbor-sandbox/runs/kustomization.yaml');
   assert.ok(!queue.includes(before.runId));
-  assert.ok(!queue.includes(after.runId), 'stopping runs must clear the queue without deleting evidence');
-  assert.match(queue, /resources: \[\]/u);
+  assert.ok(!queue.includes(after.runId), 'retained r3 must not execute a second time');
+  const latest = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v30-20261211-r4-fresh';
+  const r4 = JSON.parse(read(latest + '/run-manifest.json'));
+  assert.ok(queue.includes('  - ' + r4.runId), 'only r4 is queued');
+  assert.equal(queue.match(/^  - /gmu)?.length, 1, 'never run old and fresh cohorts together');
+  assert.equal(r4.toolSearchMode, 'off');
+  assert.equal(r4.runnerSourceCommit, 'c3c6b8b905d7a0fea58691ddc7e7839ccae50dd6');
+  assert.equal(r4.nativeCbmSourceCommit, 'c04e6bdb9b74ff684d86a5615c28043b2b333dc2');
+  assert.equal(r4.nativeCbm.binary_sha256,
+    'c1c82753af0a00591566187698ba6185d1fec6909c96214792dab82fe8677234');
+  assert.equal(r4.runnerImage,
+    'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:3d827ef4bcbc04f7e34b589c6a4acdf758eb3efa7b272aabffbc9b581624d0d1');
+  assert.equal(r4.taskImage,
+    'ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task@sha256:0ce70dcb14f4891e7545465a37c67203d20ac023b7da4995af73e4d0d3d05071');
+  for (const key of ['preregistrationSha256', 'taskSourceRevision', 'taskSourceTree']) {
+    assert.equal(r4[key], before[key], key);
+  }
+  assert.notEqual(r4.outputClaim, before.outputClaim);
+  assert.notEqual(r4.outputClaim, after.outputClaim);
+  assert.notEqual(r4.taskNamespace, after.taskNamespace);
+  const r4Order = JSON.parse(read(latest + '/order.json'));
+  assert.equal(r4Order.length, 30);
+  const checked = spawnSync('python3', ['-c', [
+    'import hashlib,json,sys,tarfile',
+    'p=sys.argv[1];t=tarfile.open(p+"/task.tar")',
+    'for row in json.load(open(p+"/order.json")):',
+    ' raw=t.extractfile(row["path"]).read()',
+    ' assert hashlib.sha256(raw).hexdigest()==row["sha256"]',
+    ' assert json.loads(raw)["agents"][0]["kwargs"]["tool_search_mode"]=="off"',
+    'print("DIRECT_30")',
+  ].join('\n'), join(repositoryRoot, latest)], { encoding: 'utf8' });
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /DIRECT_30/u);
   const order = JSON.parse(read(direct + '/order.json'));
   assert.equal(order.length, 30);
   const check = spawnSync('python3', ['-c', [

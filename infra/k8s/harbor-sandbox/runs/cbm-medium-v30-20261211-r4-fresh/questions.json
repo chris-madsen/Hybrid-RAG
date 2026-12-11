@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "title": "Codebase Memory v0.12.1 TypeScript D1-D5 questions for ACE",
+  "attribution": {
+    "sourceRepository": "DeusData/codebase-memory-mcp",
+    "sourceRef": "v0.12.1",
+    "sourceCommit": "a7158ac2f48ca646b4527341b76f930f2aeff87e",
+    "sourcePath": "docs/EVALUATION_PLAN.md",
+    "sourceBlobSha1": "efd56207db2fd258c227aae68c45f72a1ef8c89a",
+    "sourceUrl": "https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/EVALUATION_PLAN.md",
+    "license": "MIT",
+    "sourceStatus": "working evaluation plan; not a completed result set"
+  },
+  "repository": {
+    "url": "https://github.com/trpc/trpc",
+    "commit": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+    "tree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+    "archiveSha256": "b52f348e47e805bfc23c3c1973d03dc6b784453c2dc3c1ea7e44c606f2d2a945"
+  },
+  "experiment": {
+    "repetitions": 3,
+    "seed": "ace-cbm-savings-2026-12-02",
+    "model": "gpt-6-luna",
+    "reasoningEffort": "xhigh",
+    "delivery": "Hermes -> Bifröst native Responses via the pinned Gateway; original Codebase Memory tools, skill and hook through native Hermes stdio MCP; local pre-indexed project"
+  },
+  "questions": [
+    {
+      "id": "D1",
+      "dimension": "Definition/API discovery",
+      "prompt": "Find the public API entry points of the server core: locate the definition of the `initTRPC` builder, the `TRPCError` class, and the `callProcedure` function in `packages/server`. Report their qualified names, kind (function/class), and defining file.",
+      "runInstruction": "Report the actual declaration kind for every target. `initTRPC` may be a const builder rather than a function or class."
+    },
+    {
+      "id": "D2",
+      "dimension": "Relationship/call graph",
+      "prompt": "Trace the call graph around `callProcedure` (direction=both): what invokes it on the request path (e.g. `resolveResponse` / `resolveHTTPResponse` [verify]) and what it calls inward (input parsing, the resolver, `getErrorShape` [verify])? Report immediate callers and callees with depth 2.",
+      "runInstruction": "Verify every bracketed target against the pinned source. Distinguish direct call sites from re-exports and nearby request/error-handling functions. State when no direct caller exists."
+    },
+    {
+      "id": "D3",
+      "dimension": "Targeted retrieval",
+      "prompt": "Retrieve the full source of `getErrorShape` [verify] from `packages/server` (the function that maps a thrown error to the wire-format error object). Return the exact body with its line range.",
+      "runInstruction": "Verify the symbol and return its exact source range and file."
+    },
+    {
+      "id": "D4",
+      "dimension": "Architecture/structure",
+      "prompt": "Describe the monorepo's package/dir organization: enumerate the `packages/*` workspaces (`server`, `client`, `react-query`, `next`, `react` [verify]) and the dependency direction between `@trpc/client` and `@trpc/server`. Which package defines the link abstraction (`httpBatchLink`, `httpLink`)?",
+      "runInstruction": "Verify the package list at the pinned commit. State absent workspaces instead of assuming they exist."
+    },
+    {
+      "id": "D5",
+      "dimension": "Cross-cutting/semantic",
+      "prompt": "(graph-favoring) Find all functions that construct or normalize a tRPC error from an unknown thrown value even when they do not literally contain the substring `getErrorShape` -- semantic siblings of error-shaping (`getTRPCErrorFromUnknown` [verify], `getErrorFromUnknown` [verify], `TRPCError` construction sites). Rank by semantic similarity to the concept `convert thrown value into typed RPC error`.",
+      "runInstruction": "Verify each candidate against the pinned source. Do not rank absent symbols as findings; cite exact paths and ranges."
+    }
+  ],
+  "evaluation": {
+    "questionRubric": "PASS=1, PARTIAL=0.5, FAIL=0; judge each arm against the source oracle and cite evidence.",
+    "measurementReference": "https://github.com/DeusData/codebase-memory-mcp/blob/v0.12.1/docs/MEASURING_SAVINGS.md",
+    "reproductionLimit": "The published 120x five-query comparison requires unavailable original prompts and raw artifacts; this experiment does not claim exact reproduction."
+  }
+}
