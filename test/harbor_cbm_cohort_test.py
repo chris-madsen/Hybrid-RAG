@@ -266,9 +266,11 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(native_reported_usage(raw, 140, 17, b"{}"), {"status": "UNKNOWN"})
         # Deeply nested malformed lineage must remain diagnostic, not abort
         # the cohort or the offline D2 review with RecursionError.
-        malformed = b"[" * 10000 + b"0" + b"]" * 10000
-        self.assertEqual(native_reported_usage(raw, 140, 17, malformed, require_scope=True),
-                         {"status": "UNKNOWN"})
+        for malformed in (b"[" * 10000 + b"0" + b"]" * 10000, b"not-json", b"\xff",
+                          json_bytes({**scope, "rootSessionIdSha256": []})):
+            with self.subTest(malformed_size=len(malformed)):
+                self.assertEqual(native_reported_usage(raw, 140, 17, malformed, require_scope=True),
+                                 {"status": "UNKNOWN"})
 
     def test_native_answer_requires_matching_terminal_agent_response(self):
         step = {"source": "agent", "message": "answer"}
