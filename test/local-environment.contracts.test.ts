@@ -753,6 +753,9 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
     '--arg', 'hermesStateUsageSha256', '0'.repeat(64),
     '--arg', 'hermesToolSearchPatchSha256', '1'.repeat(64),
     '--arg', 'hermesToolSearchSha256', '2'.repeat(64),
+    '--arg', 'hermesEagerBridgeRecoveryPatchSha256', '5'.repeat(64),
+    '--arg', 'hermesModelToolsSha256', '6'.repeat(64),
+    '--arg', 'hermesToolExecutorSha256', '7'.repeat(64),
     '--arg', 'hermesRequestProfilePatchSha256', '3'.repeat(64),
     '--arg', 'hermesRequestProfileSha256', '4'.repeat(64),
     '--arg', 'nativeUsageHelperSha256', '1'.repeat(64),
@@ -763,7 +766,7 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   ];
   const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });
   assert.equal(generated.status, 0, generated.stderr || generated.stdout || 'Runner manifest serialization failed');
-  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string; hermesPrunePatchSha256?: string; hermesCompressorSha256?: string; hermesPruneMixinSha256?: string; hermesAuxPatchSha256?: string; hermesStateUsageSha256?: string; hermesToolSearchPatchSha256?: string; hermesToolSearchSha256?: string; hermesRequestProfilePatchSha256?: string; hermesRequestProfileSha256?: string; nativeUsageHelperSha256?: string };
+  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string; hermesPrunePatchSha256?: string; hermesCompressorSha256?: string; hermesPruneMixinSha256?: string; hermesAuxPatchSha256?: string; hermesStateUsageSha256?: string; hermesToolSearchPatchSha256?: string; hermesToolSearchSha256?: string; hermesEagerBridgeRecoveryPatchSha256?: string; hermesModelToolsSha256?: string; hermesToolExecutorSha256?: string; hermesRequestProfilePatchSha256?: string; hermesRequestProfileSha256?: string; nativeUsageHelperSha256?: string };
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.hermesRevision, 'b'.repeat(40));
   assert.equal(manifest.codebaseMemorySourceCommit, 'c'.repeat(40));
@@ -777,6 +780,9 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   assert.equal(manifest.hermesStateUsageSha256, '0'.repeat(64));
   assert.equal(manifest.hermesToolSearchPatchSha256, '1'.repeat(64));
   assert.equal(manifest.hermesToolSearchSha256, '2'.repeat(64));
+  assert.equal(manifest.hermesEagerBridgeRecoveryPatchSha256, '5'.repeat(64));
+  assert.equal(manifest.hermesModelToolsSha256, '6'.repeat(64));
+  assert.equal(manifest.hermesToolExecutorSha256, '7'.repeat(64));
   assert.equal(manifest.hermesRequestProfilePatchSha256, '3'.repeat(64));
   assert.equal(manifest.hermesRequestProfileSha256, '4'.repeat(64));
   assert.equal(manifest.nativeUsageHelperSha256, '1'.repeat(64));
