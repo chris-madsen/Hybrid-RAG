@@ -368,6 +368,9 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
     input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
     require(type(input_tokens) is int and input_tokens > 0
             and type(output_tokens) is int and output_tokens >= 0, "REPORTED_USAGE_UNKNOWN")
+    # The ATIF Runner's persisted root/delegate ancestry is required before
+    # nativeReportedUsage may be labeled REPORTED; a missing sidecar never
+    # licenses a smaller tip-only count. Historical file-verifier mode differs.
     return {"jobName": row["jobName"], "taskId": row["taskId"], "repetitionIndex": row["repetitionIndex"],
             "arm": row["arm"], "trialPath": str(path.relative_to(output)),
             "resultSha256": sha(raw), "aggregateSha256": sha(aggregate_raw),
