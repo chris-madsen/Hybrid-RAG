@@ -160,21 +160,23 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
     def test_rejected_hook_input_closes_waiting_remote_stream(self):
         from scripts.harbor_kubernetes_exec_proxy import _stdio
 
+        class CompletedSender:
+            # Run the sender before the first receive iteration. No timing
+            # assumptions or sleeps are needed to reproduce the deadlock.
+            def __init__(self, *, target, **kwargs):
+                self.target = target
+
+            def start(self):
+                self.target()
+
         class Remote:
             open = True
-            updates = 0
 
             def is_open(self):
                 return self.open
 
             def update(self, timeout):
-                # The remote command is blocked in read until a valid request
-                # is sent. Limit the mock's wait so a regression fails, not hangs.
-                import time
-                self.updates += 1
-                if self.updates > 10:
-                    raise AssertionError("Rejected input left the remote stream open")
-                time.sleep(0.01)
+                raise AssertionError("Rejected input left the remote stream open")
 
             def read_stdout(self, timeout=None):
                 return b""
@@ -189,7 +191,8 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
                 self.open = False
 
         remote = Remote()
-        with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"not-json"))):
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"not-json"))), \
+                patch("scripts.harbor_kubernetes_exec_proxy.threading.Thread", CompletedSender):
             with self.assertRaisesRegex(RuntimeError, "Native CBM task stream failed"):
                 _stdio(remote, "hook", workspace_root="/workspace/trpc")
         self.assertFalse(remote.is_open())
