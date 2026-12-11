@@ -203,7 +203,11 @@ class HermesCodexOAuth(Hermes):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
                      and manifest.get("hermesRevision") == "4d04303818b61bf3aa09278af48356315515965b"
-                     and manifest.get("codebaseMemoryVersion") == "0.13.0")
+                     and manifest.get("codebaseMemoryVersion") == "0.13.0"
+                     and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
+                     and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
+                     and hashlib.sha256(Path("/src/hermes/tools/file_operations_search.py").read_bytes()).hexdigest()
+                         == manifest.get("hermesFileSearchSha256"))
             dispatch = ace_root / "integrations/hermes/harbor_task_terminal/upstream_dispatch"
             dispatch_pins = {'__init__.py': 'c5a228b32ddc20da33d8822267cc923d69a8e0e5e8f8a0e406b1ac7e3dad6b75', 'provider.py': 'f69ff8ae83fcca72983c9d4120021c0853dac1b0adf0da9cbbe7bc83aecf4e86', 'dispatch_env.py': 'b8c108a2f4102fb3450e6fe4ac44f4b43431cb8f09600c47290333fd9a8130c8', 'plugin.yaml': '248e56d2b1c3e551893e74b14c039791baeacd377bb0c7cd4355211f9ef58bcb', 'LICENSE': '5f79d321c17de8ef6e5f34967dc5b484afebeeefd87180890d9741941f6b815f'}
             valid = valid and all(

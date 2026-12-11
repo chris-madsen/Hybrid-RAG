@@ -70,6 +70,14 @@ trap 'rm -rf -- "$context"' EXIT
 git -C "$harbor_source" archive "$revision" pyproject.toml uv.lock README.md LICENSE src packages | tar -xf - -C "$context"
 mkdir -- "$context/hermes"
 git -C "$hermes_source" archive "$hermes_revision" | tar -xf - -C "$context/hermes"
+# Backport the exact upstream native search bug fix to the exported source only.
+hermes_search_patch="$root/patches/hermes/0003-native-file-search-no-printf.patch"
+hermes_search_patch_sha256="$(sha256sum "$hermes_search_patch" | cut -d ' ' -f 1)"
+[[ "$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)" == "36ee02f17ba1bc8089f1688a99230395ce934e81bbbabadf3d811001c3fed78a" ]]
+git -C "$context/hermes" apply --check "$hermes_search_patch"
+git -C "$context/hermes" apply "$hermes_search_patch"
+hermes_file_search_sha256="$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)"
+[[ "$hermes_file_search_sha256" == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d" ]]
 mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
 install -m 0444 "$root/scripts/harbor_hermes_codex_oauth.py" "$context/ace/scripts/harbor_hermes_codex_oauth.py"
 install -m 0444 "$root/test/harbor_native_gateway_profile_test.py" "$context/harbor_native_gateway_profile_test.py"
@@ -98,6 +106,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
+  --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -107,6 +116,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
     terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,
+    hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
 # Retain the pinned Hermes source for its supported editable installation.
@@ -127,6 +137,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
+  --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -136,4 +147,5 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
     terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,
-    activationHelperSha256:$activationHelperSha256,nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"
+    activationHelperSha256:$activationHelperSha256,hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
+    nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"
