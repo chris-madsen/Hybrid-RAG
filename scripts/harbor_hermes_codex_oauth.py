@@ -913,8 +913,10 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             done, _ = await asyncio.wait({wait_task, lease_task}, return_when=asyncio.FIRST_COMPLETED)
             if lease_task in done and oauth.lease.lost.is_set():
                 process.terminate()
+                # A timeout must not cancel process.wait(): after SIGKILL we
+                # still need to reap the child and report the lease failure.
                 try:
-                    await asyncio.wait_for(wait_task, timeout=5)
+                    await asyncio.wait_for(asyncio.shield(wait_task), timeout=5)
                 except TimeoutError:
                     process.kill()
                     await wait_task
@@ -926,7 +928,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         except asyncio.CancelledError:
             process.terminate()
             try:
-                await asyncio.wait_for(wait_task, timeout=5)
+                await asyncio.wait_for(asyncio.shield(wait_task), timeout=5)
             except TimeoutError:
                 process.kill()
                 await wait_task
@@ -1180,11 +1182,18 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
     @with_prompt_template
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        # Keep the previous native resume ID, but never let a failed new attempt
+        # publish the previous attempt's stderr or session/usage artifacts.
+        self._last_hermes_stderr = ""
+        self._clear_native_session_artifacts()
         self.verify_runner_image()
         cbm_config = self._native_cbm_config(getattr(self.options, "cbm_native", None))
         self._last_run_was_resume = self._resume
         if self._requested_version is not None and not await self._requested_runtime_is_installed(environment):
             raise RuntimeError("Pinned Hermes runtime is not installed in the trusted Runner image")
+        session_id = getattr(self, "_native_session_id", None)
+        if self._resume and session_id is None and self._version_was_pinned:
+            raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")
         model = self.model_name.split("/", 1)[1]
@@ -1236,9 +1245,6 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         await broker.start()
         cli_args = ["--yolo", "chat"]
         if self._resume:
-            session_id = getattr(self, "_native_session_id", None)
-            if session_id is None and self._version_was_pinned:
-                raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
             cli_args.extend(["--resume", session_id or "latest"])
         if cbm_config is not None:
             cli_args.extend(["--skills", "codebase-memory"])
@@ -1324,10 +1330,15 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 pass
         return super()._extract_native_session_id(export_output)
 
+    def _clear_native_session_artifacts(self) -> None:
+        self._native_usage_scope = None
+        for name in ("hermes-session.jsonl", "hermes-main-usage.json",
+                     "hermes-auxiliary-usage.json", "trajectory.json"):
+            (Path(self.logs_dir) / name).unlink(missing_ok=True)
+
     async def _export_session(self) -> None:
         self._native_session_id = None
-        self._native_usage_scope = None
-        (Path(self.logs_dir) / "hermes-main-usage.json").unlink(missing_ok=True)
+        self._clear_native_session_artifacts()
         stderr = getattr(self, "_last_hermes_stderr", "")
         session_ids = sorted(set(re.findall(r"^session_id: ([A-Za-z0-9][A-Za-z0-9_-]{0,255})$",
                                             stderr, re.MULTILINE)))
@@ -1335,10 +1346,6 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             return
         session_id = session_ids[0]
         path = Path(self.logs_dir) / "hermes-session.jsonl"
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
         result = await asyncio.to_thread(
             subprocess.run,
             ["/opt/hermes/bin/hermes", "sessions", "export", str(path),
