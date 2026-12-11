@@ -59,6 +59,14 @@ PINNED_BLOBS = {
     "agent/tool_executor.py": "cb58137a2aced3a76da570c0eb9f3a0aab625bf7",
     "tools/thread_context.py": "293a4e916756310b02afa3bb20e209ac7492fd35",
 }
+# The Harbor runner applies the reviewed native eager MCP recovery patch
+# (0008) after the pinned upstream checkout. These are exact Git blob IDs
+# for its two modified, already guarded execution seams; no other runtime
+# or guarded host installation may use this variant.
+HARBOR_BRIDGE_RECOVERY_BLOBS = {
+    "model_tools.py": "5d4429abc7c490d4387e82258c220dcb8f71e30e",
+    "agent/tool_executor.py": "a102d00f617a30caffadc11df4a7e23c7de88703",
+}
 # Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
 # hunks. Updating the guard or its native patch requires refreshing these pins.
@@ -102,6 +110,8 @@ def verify_source(root, *, require_guard=False, harbor=False):
         pins.update(GUARDED_BLOBS)
     else:
         pins["hermes_cli/kanban_db_connect.py"] = "27fcf568db9c4a67a349dd53f17748b55897cf6c"
+        if harbor:
+            pins.update(HARBOR_BRIDGE_RECOVERY_BLOBS)
     for name, expected in pins.items():
         path = root / name
         if path.is_symlink():
@@ -110,8 +120,9 @@ def verify_source(root, *, require_guard=False, harbor=False):
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         if digest != expected:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
-    # All 31 unguarded execution seam blobs are unchanged in the Harbor v0.22.4 pin.
-    allowed_commits = {PINNED_COMMIT, HARBOR_PINNED_COMMIT} if harbor and not guarded else {PINNED_COMMIT}
+    # The Harbor build uses the exact v0.22.4 checkout plus the reviewed
+    # native bridge patch. Host installs retain their original source pins.
+    allowed_commits = {HARBOR_PINNED_COMMIT} if harbor and not guarded else {PINNED_COMMIT}
     if (root / ".git").exists():
         if git(root, "rev-parse", "HEAD").strip() not in allowed_commits:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_SOURCE_COMMIT")
