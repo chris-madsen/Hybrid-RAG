@@ -10,9 +10,9 @@ import re
 import secrets
 
 if __package__:
-    from .run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, native_reported_usage, sha
+    from .run_harbor_cbm_cohort import artifact_bytes, native_final_answer, native_reported_usage, sha, tool_search_mode
 else:
-    from run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, native_reported_usage, sha
+    from run_harbor_cbm_cohort import artifact_bytes, native_final_answer, native_reported_usage, sha, tool_search_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN = ROOT / "benchmarks/cbm-savings"
@@ -79,7 +79,7 @@ def review_input(trial, arm):
     session = artifact_bytes(trial, trial / "agent/hermes-session.jsonl")
     answer = native_final_answer(trajectory, session)
     mode = kwargs.get("tool_search_mode", "off")
-    require(mode in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
+    tool_search_mode({"toolSearchMode": mode})
     # Match the entire retained trial configuration, except Harbor-generated
     # per-trial identifiers and the one experimental treatment.
     shared = {key: value for key, value in trial_config.items()
@@ -193,7 +193,7 @@ def adjudicate(bundle, review_path, output):
               "independenceVerified": False, "fiveXClaimAllowed": False,
               "results": sorted(results, key=lambda x: x["arm"])}
     report["toolSearchMode"] = binding.get("toolSearchMode", "off")
-    require(report["toolSearchMode"] in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
+    tool_search_mode(report)
     by_arm = {entry["arm"]: entry for entry in results}
     tip_n, tip_c = (by_arm["native"].get("tipReportedUsage"),
                     by_arm["cbm"].get("tipReportedUsage"))
