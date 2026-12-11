@@ -295,9 +295,10 @@ def _source_query(name, args):
         path_filter = args.get("path_filter")
         path = None
         if isinstance(path_filter, str) and path_filter.startswith("^") and path_filter.endswith("$"):
-            candidate = path_filter[1:-1].replace(r"\.", ".")
-            if re.fullmatch(r"[a-zA-Z0-9_./-]+", candidate):
-                path = candidate
+            # A bare regex dot is a wildcard, not an exact path character.
+            raw_path = path_filter[1:-1]
+            if re.fullmatch(r"(?:[a-zA-Z0-9_/-]|\\\.)+", raw_path):
+                path = raw_path.replace(r"\.", ".")
         pattern, regex = args.get("pattern"), args.get("regex", True)
     elif name == "search_files" and args.get("target", "content") == "content":
         if args.get("offset", 0) != 0:
@@ -329,7 +330,7 @@ def _source_query_overlap(current, previous):
         return False
     engine, project, path, pattern, regex, symbols = current
     old_engine, old_project, old_path, old_pattern, old_regex, old_symbols = previous
-    if engine == old_engine == "cbm" and project != old_project:
+    if engine == old_engine == "cbm" and project and old_project and project != old_project:
         return False
     if path and old_path:
         # Absolute native and relative CBM file paths may refer to the same
