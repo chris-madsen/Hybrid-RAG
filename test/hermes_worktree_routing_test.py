@@ -19,6 +19,66 @@ spec.loader.exec_module(routing)
 
 
 class WorktreeRouting(unittest.TestCase):
+    def test_harbor_bridge_recovery_seams_are_exact_and_host_isolated(self):
+        import hashlib
+
+        def blob(data):
+            return hashlib.sha1(f"blob {len(data)}\0".encode() + data,
+                                usedforsecurity=False).hexdigest()
+
+        names = ("model_tools.py", "agent/tool_executor.py")
+        self.assertEqual(set(routing.HARBOR_BRIDGE_RECOVERY_BLOBS), set(names))
+        self.assertEqual(routing.HARBOR_BRIDGE_RECOVERY_BLOBS, {
+            names[0]: "5d4429abc7c490d4387e82258c220dcb8f71e30e",
+            names[1]: "a102d00f617a30caffadc11df4a7e23c7de88703",
+        })
+        stock = {name: ("stock " + name).encode() for name in names}
+        patched = {name: ("approved " + name).encode() for name in names}
+        connect = "hermes_cli/kanban_db_connect.py"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in (*names, connect):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / connect).write_bytes(b"fixture connect")
+            # Substitute synthetic content pins for this unit test only. The
+            # production exact blobs are also exercised in the native Runner probe.
+            stock_pins = {name: blob(data) for name, data in stock.items()}
+            patched_pins = {name: blob(data) for name, data in patched.items()}
+            stamp = root / "install-stamp.json"
+
+            def write_pair(files, commit):
+                for name, data in files.items():
+                    (root / name).write_bytes(data)
+                stamp.write_text(json.dumps({"commit": commit, "dirty": False}))
+
+            real_sha1 = hashlib.sha1
+            def fixture_sha1(data, **kwargs):
+                if data == b"blob 15\0fixture connect":
+                    return SimpleNamespace(hexdigest=lambda: "27fcf568db9c4a67a349dd53f17748b55897cf6c")
+                return real_sha1(data, **kwargs)
+
+            with patch.object(routing, "PINNED_BLOBS", stock_pins), \
+                 patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", patched_pins), \
+                 patch.object(routing.hashlib, "sha1", side_effect=fixture_sha1):
+                write_pair(patched, routing.HARBOR_PINNED_COMMIT)
+                self.assertEqual(routing.verify_source(root, harbor=True), root)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                    routing.verify_source(root)
+                (root / names[0]).write_bytes(stock[names[0]])
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                    routing.verify_source(root, harbor=True)
+                write_pair(patched, routing.PINNED_COMMIT)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
+                    routing.verify_source(root, harbor=True)
+                write_pair(stock, routing.PINNED_COMMIT)
+                self.assertEqual(routing.verify_source(root), root)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                    routing.verify_source(root, harbor=True)
+                write_pair(patched, routing.HARBOR_PINNED_COMMIT)
+                (root / names[1]).write_bytes(b"tampered")
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                    routing.verify_source(root, harbor=True)
+
     def test_pnpm_shared_defaults_and_profile_guidance(self):
         spec = importlib.util.spec_from_file_location(
             "ace_pnpm_runtime", ROOT / "integrations/hermes/ace-workspace-routing/pnpm_runtime.py")
