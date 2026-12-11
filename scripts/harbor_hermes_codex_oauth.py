@@ -1332,7 +1332,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
 
     def _clear_native_session_artifacts(self) -> None:
         self._native_usage_scope = None
-        for name in ("hermes-session.jsonl", "hermes-main-usage.json", "hermes-auxiliary-usage.json"):
+        for name in ("hermes-session.jsonl", "hermes-main-usage.json",
+                     "hermes-auxiliary-usage.json", "trajectory.json"):
             (Path(self.logs_dir) / name).unlink(missing_ok=True)
 
     async def _export_session(self) -> None:
