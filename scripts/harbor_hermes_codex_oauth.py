@@ -213,9 +213,16 @@ class HermesCodexOAuth(Hermes):
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
                      and hashlib.sha256(Path("/src/hermes/tools/file_operations_search.py").read_bytes()).hexdigest()
                          == manifest.get("hermesFileSearchSha256")
-                     and manifest.get("hermesToolSearchSha256") == "4ce015229371d2f184605f12ef46ffc06853fe45d7ac7c581f8db27de3c1a27d"
+                     and manifest.get("hermesToolSearchSha256") == "ad680f89a8b65d34425ca54b370b61187cc4f68cd3cc07909da245193459e8cf"
                      and hashlib.sha256(Path("/src/hermes/tools/tool_search.py").read_bytes()).hexdigest()
                          == manifest.get("hermesToolSearchSha256")
+                     and manifest.get("hermesEagerBridgeRecoveryPatchSha256") == "80493d488a487c7b970c665e3042abe479b222ad2d1ee3a32905c713634babca"
+                     and manifest.get("hermesModelToolsSha256") == "b6eb99d62d50f63d537eb36999bec81b12240e433f704d5526e9bd2df820beef"
+                     and hashlib.sha256(Path("/src/hermes/model_tools.py").read_bytes()).hexdigest()
+                         == manifest.get("hermesModelToolsSha256")
+                     and manifest.get("hermesToolExecutorSha256") == "b7536dfcab3f705839c1965e286308a9a8d09ab605f7334323a2a38fbb4ad8b0"
+                     and hashlib.sha256(Path("/src/hermes/agent/tool_executor.py").read_bytes()).hexdigest()
+                         == manifest.get("hermesToolExecutorSha256")
                      and ("hermesRequestProfileSha256" not in manifest or
                           (manifest["hermesRequestProfileSha256"] == "e499872e56ce0cd148be96b9df321fe35023fa5485541f6fb375e4027f9d866f"
                            and hashlib.sha256(Path("/src/hermes/agent/turn_api_request.py").read_bytes()).hexdigest()

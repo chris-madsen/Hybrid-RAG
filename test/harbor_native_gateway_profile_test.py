@@ -673,7 +673,7 @@ try:
     assert not visible.intersection({"tool_search", "tool_describe", "tool_call"}), visible
     assert not expected.intersection(baseline)
     from tools.tool_search import (ToolSearchConfig, assemble_tool_defs, dispatch_tool_describe,
-                                   dispatch_tool_search, resolve_underlying_call, scoped_deferrable_names)
+                                   dispatch_tool_search, resolve_underlying_call, scoped_deferrable_names, scoped_bridge_names)
     from hermes_cli.config import save_config, load_config_readonly
     pins = {"mcp__codebase_memory_mcp__" + name for name in (
         "trace_path", "get_code_snippet", "search_code", "check_index_coverage")}
@@ -713,25 +713,45 @@ try:
         save_config({"tools": {"tool_search": {"enabled": "on", "defer": [], "listing": "auto", "eager": sorted(pins)}}}, merge_existing=True, strip_defaults=False)
         assert scoped_deferrable_names(raw_defs) == expected-pins
         assert not scoped_deferrable_names(base_defs)
+        assert scoped_bridge_names(raw_defs) == expected
+        assert not scoped_bridge_names(base_defs)
         for name in expected:
             target, args, err = resolve_underlying_call({"calls": [{"name": name, "arguments": {}}]}, raw_names)
-            if name in pins:
-                assert target is None and err and "direct" in err
-            else:
-                assert target == name and err is None
+            assert target == name and err is None
             from model_tools import handle_function_call
             rejected = json.loads(handle_function_call("tool_call", {"calls": [{"name": name, "arguments": {}}]}, enabled_toolsets=["terminal", "file"], task_id="fixture-selective", session_id="fixture-selective", turn_id="fixture-selective", tool_call_id="fixture-baseline-" + name))
             assert rejected.get("error"), (name, rejected)
+        from agent.tool_executor import _unwrap_tool_search_call
+        from types import SimpleNamespace
+        eager_name = "mcp__codebase_memory_mcp__trace_path"
+        arguments = {"project": "fixture", "function_name": "root", "depth": 1}
+        req = {"calls": [{"name": eager_name, "arguments": arguments}]}
+        full = SimpleNamespace(enabled_toolsets=selected, disabled_toolsets=None)
+        limited = SimpleNamespace(enabled_toolsets=["terminal", "file"], disabled_toolsets=None)
+        assert _unwrap_tool_search_call(full, "tool_call", req) == (eager_name, arguments, None)
+        blocked = _unwrap_tool_search_call(limited, "tool_call", req)
+        assert blocked[0] == "tool_call" and blocked[2]
+        invalid = _unwrap_tool_search_call(full, "tool_call",
+            {"calls": [{"name": eager_name, "arguments": {}}]})
+        assert invalid[0] == "tool_call" and invalid[2]
+        save_config({"tools": {"tool_search": {"enabled": "off"}}}, merge_existing=True, strip_defaults=False)
+        assert resolve_underlying_call(req, raw_names)[0] is None
+        save_config({"tools": {"tool_search": {"enabled": "on", "eager": sorted(pins | {"terminal"})}}},
+                    merge_existing=True, strip_defaults=False)
+        assert resolve_underlying_call({"calls": [{"name": "terminal", "arguments": {"command": "true"}}]}, raw_names)[0] is None
         save_config({"tools": {"tool_search": {
             "enabled": "on", "defer": sorted(baseline), "listing": "auto",
             "listing_max_tokens": 400, "eager": sorted(primary_pins),
         }}}, merge_existing=True, strip_defaults=False)
         assert scoped_deferrable_names(raw_defs) == (expected - primary_pins) | baseline
+        assert scoped_bridge_names(raw_defs) == expected | baseline
         assert {t["function"]["name"] for t in get_tool_definitions(selected, quiet_mode=True)} == primary_pins | bridge
         assert graph_name not in {t["function"]["name"] for t in get_tool_definitions(["terminal", "file"], quiet_mode=True)}
         target, args, err = resolve_underlying_call(
             {"calls": [{"name": graph_name, "arguments": {}}]}, raw_names)
-        assert target is None and err and "direct" in err
+        assert target == graph_name and err is None
+        assert resolve_underlying_call({"calls": [{"name": graph_name, "arguments": {}}]},
+                                       {t["function"]["name"] for t in base_defs})[0] is None
         for name in baseline:
             target, args, err = resolve_underlying_call(
                 {"calls": [{"name": name, "arguments": {}}]}, raw_names)

@@ -1,0 +1,102 @@
+Subject: Recover explicit eager MCP calls in native Tool Search dispatch
+
+--- a/tools/tool_search.py
++++ b/tools/tool_search.py
+@@ -325,7 +325,8 @@
+         ),
+         _bridge_schema(
+             TOOL_CALL_NAME,
+-            "Invoke deferred tools: `calls` is an array of {name, arguments}, one entry per "
++            "Invoke tools from the deferred catalog only. Call visible functions directly. "
++            "`calls` is an array of {name, arguments}, one entry per "
+             "invocation (batch independent calls; results come back in order). Arguments match "
+             f"the schema from `{TOOL_DESCRIBE_NAME}`; approvals and hooks apply as usual.",
+             {
+@@ -570,6 +571,34 @@
+                      if n and is_deferrable_tool_name(n, config.effective_defer_tools, config.eager_tools))
+ 
+ 
++def _recoverable_eager_mcp(name: str, config: ToolSearchConfig) -> bool:
++    """Recover a mistaken bridge invocation of an explicitly eager MCP function.
++
++    This is not a discovery rule: server-wide pins, core tools, GUI/plugin tools
++    and unregistered names remain ineligible. Only the exact registered name
++    explicitly pinned by the active session profile can be recovered.
++    """
++    if config.enabled != "on" or name not in config.eager_tools or not name.startswith("mcp__"):
++        return False
++    toolset = _registry_toolset(name)
++    return bool(toolset and toolset.startswith("mcp-"))
++
++
++def scoped_bridge_names(tool_defs: list[dict[str, Any]]) -> frozenset[str]:
++    """Authorized local bridge targets, including explicit eager MCP recovery.
++
++    The deferred catalog is unchanged. Both dispatcher and executor must check
++    this set against their own pre-assembly session scope before executing.
++    """
++    config = load_config_readonly()
++    deferred = frozenset(n for n in _tool_def_names(tool_defs)
++                         if n and is_deferrable_tool_name(n, config.effective_defer_tools, config.eager_tools))
++    if not deferred:
++        return deferred
++    return deferred | frozenset(n for n in _tool_def_names(tool_defs)
++                                if n and _recoverable_eager_mcp(n, config))
++
++
+ def out_of_scope_reason(name: str) -> Optional[str]:
+     """Fail-fast reason for a registered session-gated GUI tool outside this session's
+     scope (#120413). The generic scope block ("not available ... Use tool_search") sends
+@@ -632,7 +661,12 @@
+         return None, {}, unavailable
+     config = load_config_readonly()
+     if not is_deferrable_tool_name(name, config.effective_defer_tools, config.eager_tools):
+-        return None, {}, not_deferrable_error(name, session_tool_names)
++        # Recover only a fully qualified, registered, explicitly pinned MCP name.
++        # The executor/planner may not have session names yet; the dispatcher and
++        # executor independently enforce scoped_bridge_names and schema validation.
++        if (not _recoverable_eager_mcp(name, config)
++                or (session_tool_names is not None and name not in session_tool_names)):
++            return None, {}, not_deferrable_error(name, session_tool_names)
+     return name, raw_args, None
+ 
+ 
+@@ -663,6 +697,7 @@
+     "resolve_underlying_call",
+     "scope_block_reason",
+     "scoped_deferrable_names",
++    "scoped_bridge_names",
+     "search_catalog",
+     "should_activate",
+     "validate_deferred_call_args",
+--- a/model_tools.py
++++ b/model_tools.py
+@@ -740,7 +740,7 @@
+     # registry; also require membership in the session-scoped catalog.
+     # Session-gated GUI tools fail fast with their real reason (#120413):
+     # tool_search can never surface them in this session.
+-    if underlying_name not in ts.scoped_deferrable_names(current_defs):
++    if underlying_name not in ts.scoped_bridge_names(current_defs):
+         return tool_error(ts.scope_block_reason(underlying_name)), None
+     # Validate against the deferred tool's concrete schema — the generic
+     # ``arguments: object`` bridge schema can't enforce it.
+--- a/agent/tool_executor.py
++++ b/agent/tool_executor.py
+@@ -357,7 +357,7 @@
+ 
+ 
+ def _tool_search_scoped_names(agent) -> frozenset:
+-    """Deferrable tool names the session may invoke via ``tool_call``; the unwrap bypasses
++    """Authorized local tool names the session may invoke via ``tool_call``; the unwrap bypasses
+     the bridge's scope check in ``model_tools.handle_function_call``, so restricted sessions
+     validate against this set. Cached on the agent, keyed by registry scope/generation."""
+     try:
+@@ -379,7 +379,7 @@
+     if cached is not None and cached[0] == cache_key:
+         return cached[1]
+     try:
+-        names = _ts.scoped_deferrable_names(model_tools.get_tool_definitions(
++        names = _ts.scoped_bridge_names(model_tools.get_tool_definitions(
+             enabled_toolsets=enabled, disabled_toolsets=disabled, quiet_mode=True, skip_tool_search_assembly=True,
+         ) or [])
+     except Exception:
