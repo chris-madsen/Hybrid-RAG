@@ -18,6 +18,7 @@ const rootlessInputs = [
   'scripts/ensure-local-bifrost-source.sh',
   'scripts/build-harbor-runner-image.sh',
   'scripts/harbor_hermes_codex_oauth.py',
+  'scripts/harbor_native_usage.py',
   'scripts/harbor_openbao_oauth.py',
   'scripts/harbor_oauth_lease.py',
   'scripts/harbor_kubernetes_exec_proxy.py',

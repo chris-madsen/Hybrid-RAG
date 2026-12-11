@@ -54,6 +54,7 @@ native_binary_sha256="$(sha256sum "$native_binary" | cut -d ' ' -f 1)"
 [[ "$expected_native_sha256" =~ ^[a-f0-9]{64}$ && "$native_binary_sha256" == "$expected_native_sha256" ]]
 [[ "$("$native_binary" --version)" == 'codebase-memory-mcp 0.13.0' ]]
 adapter_sha256="$(sha256sum "$root/scripts/harbor_hermes_codex_oauth.py" | cut -d ' ' -f 1)"
+native_usage_sha256="$(sha256sum "$root/scripts/harbor_native_usage.py" | cut -d ' ' -f 1)"
 openbao_client_sha256="$(sha256sum "$root/scripts/harbor_openbao_oauth.py" | cut -d ' ' -f 1)"
 oauth_lease_sha256="$(sha256sum "$root/scripts/harbor_oauth_lease.py" | cut -d ' ' -f 1)"
 terminal_transport_sha256="$(sha256sum "$root/integrations/hermes/harbor_task_terminal/transport.py" | cut -d ' ' -f 1)"
@@ -99,6 +100,8 @@ hermes_state_usage_sha256="$(sha256sum "$context/hermes/hermes_state_usage.py" |
 [[ "$hermes_state_usage_sha256" == "a6dc5b11347a8796c375bb8c0eb96cd511e59d11498f4a22060950c5c8189a1f" ]]
 mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
 install -m 0444 "$root/scripts/harbor_hermes_codex_oauth.py" "$context/ace/scripts/harbor_hermes_codex_oauth.py"
+install -m 0444 "$root/scripts/harbor_native_usage.py" "$context/ace/scripts/harbor_native_usage.py"
+install -m 0444 "$root/test/harbor_native_usage_test.py" "$context/harbor_native_usage_test.py"
 install -m 0444 "$root/test/harbor_native_gateway_profile_test.py" "$context/harbor_native_gateway_profile_test.py"
 install -m 0444 "$root/test/harbor_native_prune_test.py" "$context/harbor_native_prune_test.py"
 install -m 0444 "$root/test/harbor_native_auxiliary_lineage_test.py" "$context/harbor_native_auxiliary_lineage_test.py"
@@ -122,7 +125,7 @@ cp -a "$root/integrations/hermes/harbor_task_terminal/upstream_dispatch" "$conte
 install -m 0555 "$native_binary" "$context/ace/runtime/native/codebase-memory-mcp"
 jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg hermesRevision "$hermes_revision" \
   --arg codebaseMemoryVersion '0.13.0' --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
-  --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
+  --arg agentAdapterSha256 "$adapter_sha256" --arg nativeUsageHelperSha256 "$native_usage_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
@@ -135,7 +138,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
     codebaseMemoryVersion:$codebaseMemoryVersion,codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,
-    agentAdapterSha256:$agentAdapterSha256,openBaoClientSha256:$openBaoClientSha256,
+    agentAdapterSha256:$agentAdapterSha256,nativeUsageHelperSha256:$nativeUsageHelperSha256,openBaoClientSha256:$openBaoClientSha256,
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
     terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,
@@ -157,7 +160,7 @@ digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"
 printf '%s@%s\n' "${tag%:*}" "$digest" > "$output/image.txt"
 jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg pythonVersion "$python_version" --arg uv "$uv_image" --arg digest "$digest" \
   --arg aceSourceCommit "$ace_commit" --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
-  --arg agentAdapterSha256 "$adapter_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
+  --arg agentAdapterSha256 "$adapter_sha256" --arg nativeUsageHelperSha256 "$native_usage_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
   --arg terminalPluginSha256 "$terminal_plugin_sha256" --arg terminalPluginManifestSha256 "$terminal_plugin_manifest_sha256" \
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
@@ -170,7 +173,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
   '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.13.0",
-    codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,
+    codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,nativeUsageHelperSha256:$nativeUsageHelperSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,
     terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,
