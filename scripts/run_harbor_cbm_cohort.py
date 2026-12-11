@@ -272,9 +272,17 @@ def native_final_answer(trajectory_raw, session_raw):
     return raw
 
 
-def native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw=None):
-    """Expose native session counters without double-counting cache or inventing usage."""
+def native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw=None, *,
+                          require_scope=False):
+    """Expose only evidence-complete native usage, without guessing tip-only cost.
+
+    Legacy verifier-file cohorts can retain their historical tip-only report.
+    A native-ATIF run, however, requires the pinned persisted SessionDB
+    lineage artifact: absence is UNKNOWN, not permission to count just its tip.
+    """
     unknown = {"status": "UNKNOWN"}
+    if require_scope and scope_raw is None:
+        return unknown
     try:
         session = json.loads(session_raw)
     except (ValueError, UnicodeError, RecursionError):
@@ -366,7 +374,9 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
             "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), **answer_evidence,
             "reportedInputTokens": input_tokens,
             "reportedOutputTokens": output_tokens,
-            "nativeReportedUsage": native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw),
+            "nativeReportedUsage": native_reported_usage(
+                session_raw, input_tokens, output_tokens, scope_raw,
+                require_scope=(source == NATIVE_ANSWER_SOURCE)),
             "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
 
