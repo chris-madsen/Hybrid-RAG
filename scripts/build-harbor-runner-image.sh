@@ -98,6 +98,14 @@ git -C "$context/hermes" apply --check "$hermes_aux_patch"
 git -C "$context/hermes" apply "$hermes_aux_patch"
 hermes_state_usage_sha256="$(sha256sum "$context/hermes/hermes_state_usage.py" | cut -d ' ' -f 1)"
 [[ "$hermes_state_usage_sha256" == "a6dc5b11347a8796c375bb8c0eb96cd511e59d11498f4a22060950c5c8189a1f" ]]
+# Backport upstream Hermes #114578 to the exact pinned revision.
+hermes_tool_search_patch="$root/patches/hermes/0006-native-tool-search-selective-eager.patch"
+hermes_tool_search_patch_sha256="$(sha256sum "$hermes_tool_search_patch" | cut -d ' ' -f 1)"
+[[ "$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)" == "67b73b46a1a4e7d8aae04f2a171f044c737c7346aa813818a8850166d1a4478c" ]]
+git -C "$context/hermes" apply --check "$hermes_tool_search_patch"
+git -C "$context/hermes" apply "$hermes_tool_search_patch"
+hermes_tool_search_sha256="$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)"
+[[ "$hermes_tool_search_sha256" == "4ce015229371d2f184605f12ef46ffc06853fe45d7ac7c581f8db27de3c1a27d" ]]
 mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
 install -m 0444 "$root/scripts/harbor_hermes_codex_oauth.py" "$context/ace/scripts/harbor_hermes_codex_oauth.py"
 install -m 0444 "$root/scripts/harbor_native_usage.py" "$context/ace/scripts/harbor_native_usage.py"
@@ -133,6 +141,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
   --arg hermesPrunePatchSha256 "$hermes_prune_patch_sha256" --arg hermesCompressorSha256 "$hermes_compressor_sha256" --arg hermesPruneMixinSha256 "$hermes_prune_mixin_sha256" \
   --arg hermesAuxPatchSha256 "$hermes_aux_patch_sha256" --arg hermesStateUsageSha256 "$hermes_state_usage_sha256" \
+  --arg hermesToolSearchPatchSha256 "$hermes_tool_search_patch_sha256" --arg hermesToolSearchSha256 "$hermes_tool_search_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -145,6 +154,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
     hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
     hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     hermesAuxPatchSha256:$hermesAuxPatchSha256,hermesStateUsageSha256:$hermesStateUsageSha256,
+    hermesToolSearchPatchSha256:$hermesToolSearchPatchSha256,hermesToolSearchSha256:$hermesToolSearchSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
 # Retain the pinned Hermes source for its supported editable installation.
@@ -168,6 +178,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
   --arg hermesPrunePatchSha256 "$hermes_prune_patch_sha256" --arg hermesCompressorSha256 "$hermes_compressor_sha256" --arg hermesPruneMixinSha256 "$hermes_prune_mixin_sha256" \
   --arg hermesAuxPatchSha256 "$hermes_aux_patch_sha256" --arg hermesStateUsageSha256 "$hermes_state_usage_sha256" \
+  --arg hermesToolSearchPatchSha256 "$hermes_tool_search_patch_sha256" --arg hermesToolSearchSha256 "$hermes_tool_search_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -180,4 +191,5 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
     activationHelperSha256:$activationHelperSha256,hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
     hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     hermesAuxPatchSha256:$hermesAuxPatchSha256,hermesStateUsageSha256:$hermesStateUsageSha256,
+    hermesToolSearchPatchSha256:$hermesToolSearchPatchSha256,hermesToolSearchSha256:$hermesToolSearchSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"

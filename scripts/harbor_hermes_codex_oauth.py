@@ -82,7 +82,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     )
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
-    tool_search_mode: Literal["off", "eager-core-manifest"] = Field(
+    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm"] = Field(
         default="off", description="Expose native CBM tools directly; progressive disclosure is an explicit experiment.",
     )
     ace_context_enabled: bool = Field(
@@ -211,7 +211,10 @@ class HermesCodexOAuth(Hermes):
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
                      and hashlib.sha256(Path("/src/hermes/tools/file_operations_search.py").read_bytes()).hexdigest()
-                         == manifest.get("hermesFileSearchSha256"))
+                         == manifest.get("hermesFileSearchSha256")
+                     and manifest.get("hermesToolSearchSha256") == "4ce015229371d2f184605f12ef46ffc06853fe45d7ac7c581f8db27de3c1a27d"
+                     and hashlib.sha256(Path("/src/hermes/tools/tool_search.py").read_bytes()).hexdigest()
+                         == manifest.get("hermesToolSearchSha256"))
             dispatch = ace_root / "integrations/hermes/harbor_task_terminal/upstream_dispatch"
             dispatch_pins = {'__init__.py': 'c5a228b32ddc20da33d8822267cc923d69a8e0e5e8f8a0e406b1ac7e3dad6b75', 'provider.py': 'f69ff8ae83fcca72983c9d4120021c0853dac1b0adf0da9cbbe7bc83aecf4e86', 'dispatch_env.py': 'b8c108a2f4102fb3450e6fe4ac44f4b43431cb8f09600c47290333fd9a8130c8', 'plugin.yaml': '248e56d2b1c3e551893e74b14c039791baeacd377bb0c7cd4355211f9ef58bcb', 'LICENSE': '5f79d321c17de8ef6e5f34967dc5b484afebeeefd87180890d9741941f6b815f'}
             valid = valid and all(
@@ -1117,10 +1120,15 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         search = tools.setdefault("tool_search", {})
         if not isinstance(search, dict):
             raise ValueError("Hermes tool search configuration must be a mapping")
+        search.pop("eager", None)
         if tool_search_mode == "off":
             search["enabled"] = "off"
-        elif tool_search_mode == "eager-core-manifest":
+        elif tool_search_mode in ("eager-core-manifest", "selective-cbm"):
             search.update(enabled="on", defer=[], listing="auto")
+            if tool_search_mode == "selective-cbm":
+                search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
+                    "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
+                )]
         else:
             raise ValueError("Unsupported matched benchmark tool search mode")
         # Only explicit benchmark overrides; keep native Hermes compression and its recovery.

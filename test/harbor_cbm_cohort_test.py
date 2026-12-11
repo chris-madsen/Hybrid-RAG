@@ -313,6 +313,32 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.invocations, self.expected)
 
+    def test_selective_cbm_candidate_freezes_all_jobs_and_preserves_input(self):
+        from scripts.prepare_harbor_cbm_run import package
+        output = self.input.parent / "cbm-medium-selective-cbm-fixture"
+        self.input = self.original_input
+        original_tar = (self.input / "task.tar").read_bytes()
+        original_order = (self.input / "order.json").read_bytes()
+        original_run = (self.input / "run-manifest.json").read_bytes()
+        image = "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64
+        package(self.input, output, image, "b" * 40, "fixture",
+                native_answer=False, tool_search_mode="selective-cbm", **self.publication)
+        self.assertEqual((self.input / "task.tar").read_bytes(), original_tar)
+        self.assertEqual((self.input / "order.json").read_bytes(), original_order)
+        self.assertEqual((self.input / "run-manifest.json").read_bytes(), original_run)
+        run = json.loads((output / "run-manifest.json").read_bytes())
+        self.assertEqual(run["toolSearchMode"], "selective-cbm")
+        order = json.loads((output / "order.json").read_bytes())
+        with tarfile.open(output / "task.tar") as archive:
+            for row in order:
+                raw = archive.extractfile(row["path"]).read()
+                self.assertEqual(sha(raw), row["sha256"])
+                kwargs = json.loads(raw)["agents"][0]["kwargs"]
+                self.assertEqual(kwargs["tool_search_mode"], "selective-cbm")
+        self.input = output
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.invocations, self.expected)
+
     def test_tool_search_mixed_arm_config_rejected_even_with_matching_hashes(self):
         from scripts.prepare_harbor_cbm_run import package
         output = self.input.parent / "cbm-medium-tool-search-mixed"

@@ -353,6 +353,17 @@ async def main():
             tool_search_mode="eager-core-manifest",
         ))
         assert control["tools"]["tool_search"] == {"enabled": "on", "defer": [], "listing": "auto"}
+        selective = yaml.safe_load(runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="selective-cbm",
+        ))
+        assert selective["tools"]["tool_search"] == {**control["tools"]["tool_search"], "eager": [
+            "mcp__codebase_memory_mcp__trace_path", "mcp__codebase_memory_mcp__get_code_snippet",
+            "mcp__codebase_memory_mcp__search_code", "mcp__codebase_memory_mcp__check_index_coverage",
+        ]}
+        selective["tools"]["tool_search"] = parsed["tools"]["tool_search"]
+        assert selective == parsed
         # The discovery experiment must not alter other native Hermes config.
         control["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         assert control == parsed
@@ -593,6 +604,48 @@ try:
     assert baseline <= visible, (baseline - visible, visible)
     assert not visible.intersection({"tool_search", "tool_describe", "tool_call"}), visible
     assert not expected.intersection(baseline)
+    from tools.tool_search import (ToolSearchConfig, assemble_tool_defs, dispatch_tool_describe,
+                                   dispatch_tool_search, resolve_underlying_call, scoped_deferrable_names)
+    from hermes_cli.config import save_config, load_config_readonly
+    pins = {"mcp__codebase_memory_mcp__" + name for name in (
+        "trace_path", "get_code_snippet", "search_code", "check_index_coverage")}
+    bridge = {"tool_search", "tool_describe", "tool_call"}
+    raw_defs = get_tool_definitions(selected, quiet_mode=True, skip_tool_search_assembly=True)
+    base_defs = get_tool_definitions(["terminal", "file"], quiet_mode=True, skip_tool_search_assembly=True)
+    cfg = ToolSearchConfig.from_raw({"enabled": "on", "defer": [], "listing": "auto", "eager": sorted(pins)})
+    assert ToolSearchConfig.from_raw({"eager": "invalid"}).eager_tools == frozenset()
+    # Explicit config works even while the actual profile is still off.
+    assembled = assemble_tool_defs(raw_defs, config=cfg)
+    assert assembled.deferred_count == 8
+    assert {t["function"]["name"] for t in assembled.tool_defs} == baseline | pins | bridge
+    assert assemble_tool_defs(base_defs, config=cfg).tool_defs == base_defs
+    raw_names = {t["function"]["name"] for t in raw_defs}
+    desc = json.loads(dispatch_tool_describe({"names": sorted(pins) + sorted(expected-pins)[:6]}, current_tool_defs=raw_defs, config=cfg))
+    assert set(desc["errors"]) == pins and not pins.intersection(desc["tools"])
+    search = json.loads(dispatch_tool_search({"queries": ["codebase memory"]}, current_tool_defs=raw_defs, config=cfg))
+    assert search["total_available"] == 8 and not pins.intersection(search["tools"])
+    profile = Path(os.environ["HERMES_HOME"]) / "config.yaml"
+    profile_before = profile.read_bytes()
+    try:
+        save_config({"tools": {"tool_search": {"enabled": "on", "defer": [], "listing": "auto", "eager": sorted(pins)}}}, merge_existing=True, strip_defaults=False)
+        assert scoped_deferrable_names(raw_defs) == expected-pins
+        assert not scoped_deferrable_names(base_defs)
+        for name in expected:
+            target, args, err = resolve_underlying_call({"calls": [{"name": name, "arguments": {}}]}, raw_names)
+            if name in pins:
+                assert target is None and err and "direct" in err
+            else:
+                assert target == name and err is None
+            from model_tools import handle_function_call
+            rejected = json.loads(handle_function_call("tool_call", {"calls": [{"name": name, "arguments": {}}]}, enabled_toolsets=["terminal", "file"], task_id="fixture-selective", session_id="fixture-selective", turn_id="fixture-selective", tool_call_id="fixture-baseline-" + name))
+            assert rejected.get("error"), (name, rejected)
+        # Per-server False and a string "false" have deliberately different meanings.
+        original_servers = load_config_readonly()["mcp_servers"]
+        for flag, pinned in ((False, True), ("false", False)):
+            save_config({"mcp_servers": {"codebase-memory-mcp": {**original_servers["codebase-memory-mcp"], "defer": flag}}, "tools": {"tool_search": {"eager": []}}}, merge_existing=True, strip_defaults=False)
+            assert ("mcp-codebase-memory-mcp" in tool_search_config().eager_tools) is pinned
+    finally:
+        profile.write_bytes(profile_before)
 finally:
     shutdown_mcp_servers(names={"codebase-memory-mcp"})
 """), env=runner._runtime_environment({
