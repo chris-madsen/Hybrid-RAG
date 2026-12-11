@@ -157,6 +157,43 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
             self.assertEqual(_stdio(Remote(), "hook", workspace_root="/workspace/trpc"), 0)
         self.assertEqual(json.loads(writes[0]), {"hook_event_name": "pre_llm_call", "cwd": "/workspace/trpc"})
 
+    def test_rejected_hook_input_closes_waiting_remote_stream(self):
+        from scripts.harbor_kubernetes_exec_proxy import _stdio
+
+        class Remote:
+            open = True
+            updates = 0
+
+            def is_open(self):
+                return self.open
+
+            def update(self, timeout):
+                # The remote command is blocked in read until a valid request
+                # is sent. Limit the mock's wait so a regression fails, not hangs.
+                import time
+                self.updates += 1
+                if self.updates > 10:
+                    raise AssertionError("Rejected input left the remote stream open")
+                time.sleep(0.01)
+
+            def read_stdout(self, timeout=None):
+                return b""
+
+            def read_stderr(self, timeout=None):
+                return b""
+
+            def write_stdin(self, data):
+                raise AssertionError("Invalid input must never reach the task")
+
+            def close(self):
+                self.open = False
+
+        remote = Remote()
+        with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"not-json"))):
+            with self.assertRaisesRegex(RuntimeError, "Native CBM task stream failed"):
+                _stdio(remote, "hook", workspace_root="/workspace/trpc")
+        self.assertFalse(remote.is_open())
+
     def test_native_mcp_does_not_wait_for_a_full_stdin_buffer(self):
         # BufferedReader.read(65536) can block on a live pipe with a smaller
         # JSON-RPC request and no EOF. read1() must forward available bytes.
