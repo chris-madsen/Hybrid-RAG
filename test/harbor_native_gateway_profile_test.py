@@ -527,13 +527,13 @@ try:
     names = set(discover_mcp_tools(allowed_mcp_names=["codebase-memory-mcp"]))
     assert names == expected, (names, expected - names)
     assert expected <= _select_tool_names(selected, None, quiet_mode=True)
-    assert tool_search_config().enabled == "on"
+    assert tool_search_config().enabled == "off"
     visible = {tool["function"]["name"] for tool in get_tool_definitions(selected, quiet_mode=True)}
     baseline = {tool["function"]["name"] for tool in get_tool_definitions(["terminal", "file"], quiet_mode=True)}
-    assert not expected.intersection(visible), visible
-    assert {"tool_search", "tool_describe", "tool_call"} <= visible, visible
+    assert expected <= visible, (expected - visible, visible)
     assert baseline <= visible, (baseline - visible, visible)
-    assert not baseline.intersection({"tool_search", "tool_describe", "tool_call"})
+    assert not visible.intersection({"tool_search", "tool_describe", "tool_call"}), visible
+    assert not expected.intersection(baseline)
 finally:
     shutdown_mcp_servers(names={"codebase-memory-mcp"})
 """), env=runner._runtime_environment({
