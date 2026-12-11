@@ -133,6 +133,29 @@ class D2ReviewTest(unittest.TestCase):
         self.assertIsNone(usage["acceptedTaskRatio"])
         self.assertFalse(report["fiveXClaimAllowed"])
 
+    def test_passing_grade_never_promotes_tip_only_usage(self):
+        for trial, tokens in ((self.native, 200), (self.cbm, 90)):
+            path = trial / "result.json"
+            result = json.loads(path.read_bytes())
+            result["agent_result"] = {"n_input_tokens": tokens, "n_output_tokens": 10}
+            path.write_bytes(encode(result))
+        self.bundle = self.root / "all-pass-unscoped"
+        packet = prepare(self.native, self.cbm, self.bundle)
+        self.review["packetSha256"] = sha((self.bundle / "review-packet.json").read_bytes())
+        for item, new in zip(self.review["items"], packet["items"]):
+            item["id"] = new["id"]
+            item["grade"] = "pass"
+            item["reason"] = "Synthetic reviewer accepts the fixture"
+            for finding in item["findings"].values():
+                finding.update(verdict="supported", reason="Synthetic fixture",
+                               quote="A fixture")
+        report = self.grade()
+        self.assertTrue(all(entry["grade"] == "pass" for entry in report["results"]))
+        self.assertIsNone(report["pairedReportedUsage"])
+        self.assertEqual(report["pairedTipUsage"]["nativeTotalTokens"], 210)
+        self.assertIsNone(report["pairedTipUsage"]["acceptedTaskRatio"])
+        self.assertFalse(report["fiveXClaimAllowed"])
+
     def test_accepted_token_ratio_requires_verified_native_lineage(self):
         for trial, tokens in ((self.native, 200), (self.cbm, 90)):
             result_path = trial / "result.json"
