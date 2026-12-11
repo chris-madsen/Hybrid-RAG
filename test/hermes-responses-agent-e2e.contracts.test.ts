@@ -1056,6 +1056,16 @@ async def exercise_native_gateway_guard():
     task_plugin = hermes_home / "plugins/ace_harbor_task"
     routing_plugin.mkdir(parents=True)
     task_plugin.mkdir(parents=True)
+    # Native API doubles intentionally have no installed Hermes source tree.
+    # Exercise the staged verifier boundary; exact blob checks use the real
+    # native source in the separate routing and Runner tests.
+    source_root = Path(routing_tmp.name) / "native-source"
+    source_root.mkdir()
+    (routing_plugin / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        "def verify_source(root, *, harbor):\n"
+        "    assert harbor is True and root == Path(" + repr(str(source_root)) + ")\n"
+        "    return root\n", encoding="utf-8")
     key_path = hermes_home / "gateway-workspace-key"
     key_path.write_text("a" * 64, encoding="ascii")
     os.chmod(key_path, 0o600)
@@ -1086,6 +1096,8 @@ async def exercise_native_gateway_guard():
     hermes_package.__path__ = []
     modules = {
         "agent": agent_package,
+        "agent.conversation_loop": stub("agent.conversation_loop",
+            __file__=str(source_root / "agent/conversation_loop.py")),
         "agent.auxiliary_client": stub("agent.auxiliary_client", _codex_base_url_override=lambda: native_override,
                                        _resolve_task_provider_model=lambda task: vision_route),
         "hermes_cli": hermes_package,
@@ -1117,6 +1129,20 @@ async def exercise_native_gateway_guard():
            "ACE_HARBOR_TASK_POD_UID": "01234567-89ab-cdef-0123-456789abcdef"}
     with patch.object(module.subprocess, "run", side_effect=run_local):
         await runner._verify_native_gateway_profile(env)
+    staged = routing_plugin / "__init__.py"
+    approved_source = staged.read_text(encoding="utf-8")
+    try:
+        staged.write_text("def verify_source(*args, **kwargs):\n"
+                          "    raise RuntimeError('invalid fixture source')\n", encoding="utf-8")
+        with patch.object(module.subprocess, "run", side_effect=run_local):
+            try:
+                await runner._verify_native_gateway_profile(env, recover_quota=True)
+            except RuntimeError as error:
+                assert str(error) == "Hermes native Bifrost route verification failed: workspace-source"
+            else:
+                raise AssertionError("Invalid workspace source accepted")
+    finally:
+        staged.write_text(approved_source, encoding="utf-8")
     for drift in ("model endpoint", "profile override", "native override", "native route", "fallback", "auxiliary",
                   "vision auto", "vision missing", "vision no endpoint", "vision native route",
                   "auxiliary key env", "auxiliary api mode"):
