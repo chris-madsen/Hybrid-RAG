@@ -871,6 +871,14 @@ configured = json.loads(configure(json.dumps({
 }), "high", False, endpoint, "/workspace/trpc"))
 assert configured["terminal"] == {"backend": "ace_harbor_task", "cwd": "/workspace/trpc"}
 assert 'Bound task workspace: "/workspace/trpc".' in configured["agent"]["environment_hint"]
+# Tool Search and unrelated incoming profile hints cannot change task-root identity.
+for mode in ("off", "eager-core-manifest"):
+    alternate = json.loads(configure(json.dumps({
+        "agent": {"environment_hint": "stale host hint", "max_turns": 17},
+    }), "high", False, endpoint, "/workspace/trpc", tool_search_mode=mode))
+    assert alternate["agent"]["environment_hint"] == configured["agent"]["environment_hint"]
+    assert alternate["agent"]["max_turns"] == 17
+    assert alternate["terminal"]["cwd"] == "/workspace/trpc"
 assert module.HermesCodexOAuth()._runtime_environment({
     "HERMES_ENVIRONMENT_HINT": "unrelated host cwd"
 }).get("HERMES_ENVIRONMENT_HINT") is None
