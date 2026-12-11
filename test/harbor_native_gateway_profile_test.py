@@ -410,6 +410,24 @@ async def main():
             "mcp__codebase_memory_mcp__trace_path", "mcp__codebase_memory_mcp__get_code_snippet",
             "mcp__codebase_memory_mcp__search_code", "mcp__codebase_memory_mcp__check_index_coverage",
         ]}
+        primary_control = yaml.safe_load(runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="cbm-primary", native_cbm_enabled=False,
+        ))
+        assert primary_control == parsed
+        primary = yaml.safe_load(runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="cbm-primary", native_cbm_enabled=True,
+        ))
+        assert primary["tools"]["tool_search"] == {
+            **selective["tools"]["tool_search"],
+            "defer": ["patch", "process_manage", "read_file", "search_files", "terminal", "write_file"],
+            "listing_max_tokens": 400,
+        }
+        primary["tools"]["tool_search"] = parsed["tools"]["tool_search"]
+        assert primary == parsed
         selective["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         assert selective == parsed
         # The discovery experiment must not alter other native Hermes config.
@@ -672,6 +690,18 @@ try:
     assert set(desc["errors"]) == pins and not pins.intersection(desc["tools"])
     search = json.loads(dispatch_tool_search({"queries": ["codebase memory"]}, current_tool_defs=raw_defs, config=cfg))
     assert search["total_available"] == 8 and not pins.intersection(search["tools"])
+    primary_cfg = ToolSearchConfig.from_raw({
+        "enabled": "on", "defer": sorted(baseline), "listing": "auto",
+        "listing_max_tokens": 400, "eager": sorted(pins),
+    })
+    primary = assemble_tool_defs(raw_defs, config=primary_cfg)
+    assert primary.deferred_count == 8 + len(baseline)
+    assert {t["function"]["name"] for t in primary.tool_defs} == pins | bridge
+    catalog = next(t["function"]["description"] for t in primary.tool_defs
+                   if t["function"]["name"] == "tool_search")
+    assert all(n in catalog for n in (expected - pins) | baseline)
+    encoded = lambda defs: len(json.dumps(defs, separators=(",", ":"), ensure_ascii=False).encode())
+    assert encoded(primary.tool_defs) < encoded(assembled.tool_defs)
     profile = Path(os.environ["HERMES_HOME"]) / "config.yaml"
     profile_before = profile.read_bytes()
     try:
@@ -687,6 +717,17 @@ try:
             from model_tools import handle_function_call
             rejected = json.loads(handle_function_call("tool_call", {"calls": [{"name": name, "arguments": {}}]}, enabled_toolsets=["terminal", "file"], task_id="fixture-selective", session_id="fixture-selective", turn_id="fixture-selective", tool_call_id="fixture-baseline-" + name))
             assert rejected.get("error"), (name, rejected)
+        save_config({"tools": {"tool_search": {
+            "enabled": "on", "defer": sorted(baseline), "listing": "auto",
+            "listing_max_tokens": 400, "eager": sorted(pins),
+        }}}, merge_existing=True, strip_defaults=False)
+        assert scoped_deferrable_names(raw_defs) == (expected - pins) | baseline
+        for name in baseline:
+            target, args, err = resolve_underlying_call(
+                {"calls": [{"name": name, "arguments": {}}]}, raw_names)
+            assert target == name and err is None, (name, err)
+        save_config({"tools": {"tool_search": {"defer": []}}},
+                    merge_existing=True, strip_defaults=False)
         # Per-server False and a string "false" have deliberately different meanings.
         original_servers = load_config_readonly()["mcp_servers"]
         for flag, pinned in ((False, True), ("false", False)):
