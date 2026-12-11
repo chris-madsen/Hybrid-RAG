@@ -170,7 +170,8 @@ class HermesCodexOAuth(Hermes):
     def _runtime_environment(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         env = os.environ.copy()
         for name in ("BAO_TOKEN", "VAULT_TOKEN", "ACE_HARBOR_OPENBAO_TOKEN",
-                     "HERMES_AUTH_JSON_PATH", "OPENAI_API_KEY", "HERMES_CODEX_BASE_URL"):
+                     "HERMES_AUTH_JSON_PATH", "OPENAI_API_KEY", "HERMES_CODEX_BASE_URL",
+                     "ACE_HARBOR_ROUND_PROFILE_PATH", "HERMES_OBSERVE_REQUEST_COMPONENTS"):
             env.pop(name, None)
         env.update({
             "HERMES_HOME": "/run/ace/hermes",
@@ -214,7 +215,11 @@ class HermesCodexOAuth(Hermes):
                          == manifest.get("hermesFileSearchSha256")
                      and manifest.get("hermesToolSearchSha256") == "4ce015229371d2f184605f12ef46ffc06853fe45d7ac7c581f8db27de3c1a27d"
                      and hashlib.sha256(Path("/src/hermes/tools/tool_search.py").read_bytes()).hexdigest()
-                         == manifest.get("hermesToolSearchSha256"))
+                         == manifest.get("hermesToolSearchSha256")
+                     and ("hermesRequestProfileSha256" not in manifest or
+                          (manifest["hermesRequestProfileSha256"] == "e499872e56ce0cd148be96b9df321fe35023fa5485541f6fb375e4027f9d866f"
+                           and hashlib.sha256(Path("/src/hermes/agent/turn_api_request.py").read_bytes()).hexdigest()
+                               == manifest["hermesRequestProfileSha256"])))
             dispatch = ace_root / "integrations/hermes/harbor_task_terminal/upstream_dispatch"
             dispatch_pins = {'__init__.py': 'c5a228b32ddc20da33d8822267cc923d69a8e0e5e8f8a0e406b1ac7e3dad6b75', 'provider.py': 'f69ff8ae83fcca72983c9d4120021c0853dac1b0adf0da9cbbe7bc83aecf4e86', 'dispatch_env.py': 'b8c108a2f4102fb3450e6fe4ac44f4b43431cb8f09600c47290333fd9a8130c8', 'plugin.yaml': '248e56d2b1c3e551893e74b14c039791baeacd377bb0c7cd4355211f9ef58bcb', 'LICENSE': '5f79d321c17de8ef6e5f34967dc5b484afebeeefd87180890d9741941f6b815f'}
             valid = valid and all(
@@ -1281,8 +1286,26 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 await self._verify_native_gateway_profile(env, recover_quota=True)
                 oauth.assert_healthy()
                 try:
+                    profile_env = dict(env)
+                    profile_path = Path(self.logs_dir).resolve() / "hermes-round-profile.jsonl"
+                    try:
+                        # A new invocation owns a new sidecar; never follow an existing file.
+                        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+                        fd = os.open(profile_path, flags | (0 if self._resume else os.O_EXCL), 0o600)
+                        try:
+                            info = os.fstat(fd)
+                            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                                    and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1):
+                                profile_env.update({
+                                    "ACE_HARBOR_ROUND_PROFILE_PATH": str(profile_path),
+                                    "HERMES_OBSERVE_REQUEST_COMPONENTS": "1",
+                                })
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        pass  # Optional observation is not a startup gate.
                     return_code, stdout, stderr = await self._run_hermes_with_gateway_startup_retry(
-                        cli_args, env, oauth)
+                        cli_args, profile_env, oauth)
                     self._last_hermes_stderr = stderr
                     self._write_private_artifact(Path(self.logs_dir) / "hermes.txt",
                                                  (stdout + stderr).encode("utf-8"))

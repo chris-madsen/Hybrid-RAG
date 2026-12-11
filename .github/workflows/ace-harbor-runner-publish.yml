@@ -17,6 +17,7 @@ on:
       - patches/hermes/0004-native-prune-preserve-evidence.patch
       - patches/hermes/0005-native-auxiliary-usage-lineage.patch
       - patches/hermes/0006-native-tool-search-selective-eager.patch
+      - patches/hermes/0007-native-request-component-observation.patch
       - scripts/build-harbor-cbm-trpc-task-image.sh
       - scripts/fetch-cbm-trpc-source.sh
       - scripts/fetch-harbor-kubernetes-source.sh

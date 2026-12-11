@@ -5,7 +5,62 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.review_harbor_cbm_d2 import adjudicate, encode, prepare, sha
+from scripts.review_harbor_cbm_d2 import adjudicate, encode, prepare, profile_trajectory, sha
+
+
+class RoundProfileTest(unittest.TestCase):
+    def test_detects_rejected_wrapper_retry_and_overlapping_trace(self):
+        name = "mcp__codebase_memory_mcp__trace_path"
+        args = {"project": "p", "function_name": "f", "direction": "both", "depth": 2}
+
+        def step(n, tool, arguments, content):
+            return {"source": "agent", "step_id": n, "tool_calls": [
+                {"function_name": tool, "arguments": arguments, "tool_call_id": str(n)}],
+                "observation": {"results": [{"source_call_id": str(n), "content": content}]}}
+
+        error = json.dumps({"error": f"'{name}' is a directly-listed tool, not a deferred one. "
+                                     "Call it directly instead of via tool_call."})
+        raw = encode({"steps": [{"source": "user"}, step(2, "tool_call", {"calls": [
+            {"name": name, "arguments": args}]}, error), step(3, name, args, "private-evidence"),
+            step(4, name, {**args, "direction": "inbound"}, "two"),
+            {"source": "agent", "tool_calls": []}]})
+        report = profile_trajectory(raw)
+        self.assertEqual(report["modelResponseRounds"], 4)
+        self.assertEqual(report["directRetriesAfterRejectedWrapper"], 1)
+        self.assertEqual(report["overlappingRequestedScopes"], 1)
+        self.assertEqual(report["exactRepeatedCalls"], 0)
+        self.assertEqual(report["historyBytesProxy"], len(error.encode()) * 3 + 16 * 2 + 3)
+        self.assertNotIn("private-evidence", json.dumps(report))
+        self.assertIsNone(report["liveProfile"])
+
+    def test_native_round_usage_is_reconciled_without_claiming_physical_attempts(self):
+        session = {"id": "session", "input_tokens": 10, "output_tokens": 3,
+                   "cache_read_tokens": 20, "cache_write_tokens": 0, "reasoning_tokens": 0,
+                   "api_call_count": 1, "messages": [], "system_prompt": "private"}
+        raw_session = encode(session)
+        identity = sha(b"session")
+        scope = encode({"schemaVersion": 1, "scope": "native-persisted-session-tree",
+                        "sessionSha256": sha(raw_session), "rootSessionIdSha256": identity,
+                        "tipSessionIdSha256": identity, "segments": [{"idSha256": identity,
+                        "kind": "primary", **{k: session[k] for k in (
+                            "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+                            "reasoning_tokens", "api_call_count")}}], "auxiliaryByTask": {}})
+        trajectory = encode({"steps": [{"source": "agent", "tool_calls": []}],
+                             "final_metrics": {"total_prompt_tokens": 30, "total_completion_tokens": 3,
+                                               "total_cached_tokens": 20}})
+        base = {"schemaVersion": 1, "sessionSha256": identity, "requestSha256": "a" * 64, "round": 1}
+        pre = {**base, "event": "pre", "inputBytes": 100, "instructionsBytes": 20,
+               "toolSchema": {"bytes": 40, "sha256": "b" * 64, "count": 2}}
+        post = {**base, "event": "post", "usage": {k: session[k] for k in (
+            "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")}}
+        raw = b"".join(json.dumps(row).encode() + b"\n" for row in (pre, post))
+        report = profile_trajectory(trajectory, raw_session, scope, raw)["liveProfile"]
+        self.assertTrue(report["nativeCounterReconciliation"])
+        self.assertEqual(report["componentTotals"]["toolSchemaBytes"]["observedBytes"], 40)
+        self.assertIsNone(report["physicalAttemptCount"])
+        bad = profile_trajectory(trajectory, raw_session, scope, raw + b"not-json\n")["liveProfile"]
+        self.assertFalse(bad["nativeCounterReconciliation"])
+        self.assertEqual(bad["invalidEvents"], 1)
 
 
 class D2ReviewTest(unittest.TestCase):

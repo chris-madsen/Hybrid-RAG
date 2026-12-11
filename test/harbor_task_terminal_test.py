@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -182,6 +183,79 @@ class HarborTaskTerminalTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((command, cwd), ("pwd", "/tmp/repo"))
         with self.assertRaises(ValueError):
             validate_request({**request, "cwd": "/tmp/repo/../secrets"}, "/tmp/repo")
+
+class HarborRoundProfileTests(unittest.TestCase):
+    def test_native_hooks_report_metadata_without_request_content(self):
+        from integrations.hermes.harbor_task_terminal import (
+            ROUND_PROFILE_ENV, _compact, _digest, _register_round_profile,
+        )
+
+        class Context:
+            def __init__(self):
+                self.hooks = {}
+
+            def register_hook(self, name, callback):
+                self.hooks[name] = callback
+
+        ctx = Context()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.jsonl"
+            path.touch(mode=0o600)
+            with patch.dict(os.environ, {ROUND_PROFILE_ENV: str(path)}):
+                _register_round_profile(ctx)
+            self.assertEqual(len(ctx.hooks), 5)
+            first = [{"type": "message", "role": "user", "content": "private-user"}]
+            extra = {"type": "function_call_output", "call_id": "private-call", "output": "private-source"}
+            schema = {"bytes": 234, "count": 4, "sha256": "a" * 64}
+            base = {"session_id": "private-session", "turn_id": "private-turn",
+                    "api_request_id": "request-1", "api_call_count": 1,
+                    "retry_count": 0, "started_at": 1.0,
+                    "system_prompt": 'with the "codebase-memory" skill preloaded private-prompt',
+                    "request_tool_profile": schema, "approx_input_tokens": 500}
+            ctx.hooks["pre_api_request"](**base, request_messages=first, request={"secret": "private-header"})
+            self.assertEqual(first, [{"type": "message", "role": "user", "content": "private-user"}])
+            usage = {"input_tokens": 100, "cache_read_tokens": 400, "cache_write_tokens": 0,
+                     "output_tokens": 30, "reasoning_tokens": 0, "prompt_tokens": 500,
+                     "total_tokens": 530, "request_count": 1}
+            ctx.hooks["post_api_request"](**base, usage=usage, assistant_tool_call_count=2, ended_at=2)
+            ctx.hooks["post_tool_call"](**base, result="private-source", tool_call_id="private-call",
+                                         args={"path": "private-path"}, duration_ms=10)
+            ctx.hooks["pre_api_request"](**{**base, "api_request_id": "request-2", "api_call_count": 2},
+                                          request_messages=first + [extra])
+            ctx.hooks["api_request_error"](**base, status_code=429, retryable=True,
+                                           error={"message": "private-error"})
+            ctx.hooks["post_auxiliary_call"](**base, usage=None)
+            raw = path.read_text()
+            self.assertNotIn("private-", raw)
+            rows = [json.loads(line) for line in raw.splitlines()]
+            self.assertEqual([r["event"] for r in rows], ["pre", "post", "tool", "pre", "error", "auxiliary"])
+            self.assertEqual(rows[0]["toolSchema"], schema)
+            self.assertEqual(rows[0]["inputBytes"], len(_compact(first)))
+            self.assertEqual(rows[0]["repeatedItemBytesByKind"], {})
+            self.assertTrue(rows[0]["cbmSkillPreloadMarker"])
+            self.assertEqual(rows[0]["requestSha256"], rows[1]["requestSha256"])
+            self.assertEqual(rows[1]["usage"], usage)
+            self.assertEqual(rows[2]["resultBytes"], len("private-source"))
+            self.assertEqual(rows[2]["toolCallSha256"], _digest(b"private-call"))
+            self.assertEqual(rows[3]["repeatedItemBytesByKind"], {"user": len(_compact(first[0]))})
+            self.assertEqual(rows[3]["inputItemBytesByKind"]["tool_output"], len(_compact(extra)))
+            self.assertEqual(rows[4]["statusCode"], 429)
+            self.assertIsNone(rows[5]["usage"])
+            # Missing/invalid telemetry does not manufacture zero usage or fail the agent.
+            ctx.hooks["pre_api_request"](**{**base, "request_tool_profile": None}, request_messages=None)
+            self.assertIsNone(json.loads(path.read_text().splitlines()[-1])["toolSchema"])
+            # Never follow a replaced path into a different artifact.
+            original = Path(directory) / "original"
+            path.rename(original)
+            path.symlink_to(original)
+            ctx.hooks["post_api_request"](**base, usage=usage)
+            self.assertEqual(len(original.read_text().splitlines()), 7)
+
+    def test_disabled_profile_does_not_register_hooks(self):
+        from integrations.hermes.harbor_task_terminal import ROUND_PROFILE_ENV, _register_round_profile
+        with patch.dict(os.environ, {ROUND_PROFILE_ENV: ""}):
+            _register_round_profile(None)
+
 
 if __name__ == "__main__":
     unittest.main()
