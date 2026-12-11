@@ -63,4 +63,6 @@ RUN set -eux; test -x /bin/bash && test -r /src/hermes/hermes_cli/main.py && \
 # Run the real native profile regression with no network or credentials.
 RUN --network=none --mount=type=bind,source=harbor_native_gateway_profile_test.py,target=/tmp/harbor_native_gateway_profile_test.py,readonly \
     /opt/harbor/bin/python /tmp/harbor_native_gateway_profile_test.py
+RUN --network=none --mount=type=bind,source=harbor_native_prune_test.py,target=/tmp/harbor_native_prune_test.py,readonly \
+    /opt/hermes/bin/python /tmp/harbor_native_prune_test.py
 ENTRYPOINT ["/opt/harbor/bin/harbor"]
