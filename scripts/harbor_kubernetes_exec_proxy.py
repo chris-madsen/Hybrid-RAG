@@ -131,6 +131,30 @@ def _validate_pod(api: Any, namespace: str, pod_name: str, expected_uid: str) ->
         )
 
 
+def _update(ws: Any, timeout: float) -> None:
+    """Drain TLS plaintext already buffered by OpenSSL before polling the fd."""
+    transport = getattr(getattr(ws, "sock", None), "sock", None)
+    pending = getattr(transport, "pending", None)
+    if not ws.is_open() or pending is None or not pending():
+        ws.update(timeout=timeout)
+        return
+
+    # Kubernetes SDK 35.0.0 WSClient.update polls only the underlying fd.
+    # Reuse websocket-client's frame decoder; retain the SDK channel buffers
+    # and exit-status contract when the next frame is already in TLS memory.
+    from kubernetes.stream.ws_client import STDERR_CHANNEL, STDOUT_CHANNEL
+    from websocket import ABNF
+
+    opcode, frame = ws.sock.recv_data_frame(True)
+    if opcode == ABNF.OPCODE_CLOSE:
+        ws._connected = False
+    elif opcode in (ABNF.OPCODE_BINARY, ABNF.OPCODE_TEXT) and len(frame.data) > 1:
+        channel, data = frame.data[0], frame.data[1:]
+        if channel in (STDOUT_CHANNEL, STDERR_CHANNEL):
+            ws._all.write(data)
+        ws._channels[channel] = ws._channels.get(channel, b"") + data
+
+
 def _stdio(ws: Any, mode: str, *, workspace_root: str | None = None) -> int:
     input_done = threading.Event()
     input_error: list[BaseException] = []
@@ -167,7 +191,7 @@ def _stdio(ws: Any, mode: str, *, workspace_root: str | None = None) -> int:
             # Close promptly instead of waiting indefinitely for its output.
             if input_done.is_set() and input_error:
                 raise RuntimeError("Native CBM task stream failed") from input_error[0]
-            ws.update(timeout=0.25)
+            _update(ws, timeout=0.25)
             # SDK reads default to an unbounded wait when a channel is empty.
             output = ws.read_stdout(timeout=0)
             error_output = ws.read_stderr(timeout=0)

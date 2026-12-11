@@ -255,6 +255,103 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), b'{"jsonrpc":"2.0","id":1,"result":{}}\n')
         self.assertEqual(errors.getvalue(), b"")
 
+    def test_tls_buffered_mcp_frames_arrive_without_new_socket_data(self):
+        """Use the pinned SDK and real TLS; the peer waits for the full JSON line."""
+        import shutil
+        import socket
+        import ssl
+        import subprocess
+        import tempfile
+        import threading
+        from scripts.harbor_kubernetes_exec_proxy import _stdio
+
+        try:
+            from kubernetes.stream import ws_client as sdk
+            from websocket import ABNF, WebSocket
+        except ImportError:
+            self.skipTest("Harbor's pinned Kubernetes SDK is required")
+        if not shutil.which("openssl"):
+            self.skipTest("openssl is required for the ephemeral TLS certificate")
+
+        payload = b'{"jsonrpc":"2.0","id":9,"result":{"content":"' + b"x" * 37700 + b'"}}\n'
+        stderr = b"diagnostic\n"
+        delivered = threading.Event()
+        release_input = threading.Event()
+        ready = threading.Event()
+        peer_results = []
+
+        def frame(channel, data):
+            message = ABNF.create_frame(bytes([channel]) + data, ABNF.OPCODE_BINARY)
+            message.mask = 0
+            return message.format()
+
+        class LiveInput:
+            def read1(self, count):
+                release_input.wait(8)
+                return b""
+
+        class Output(io.BytesIO):
+            def write(self, data):
+                count = super().write(data)
+                if self.tell() == len(payload):
+                    delivered.set()
+                return count
+
+        with tempfile.TemporaryDirectory() as directory:
+            cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert)],
+                check=True, capture_output=True, timeout=15,
+            )
+            server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server.load_cert_chain(cert, key)
+            client = ssl.create_default_context(cafile=str(cert))
+            left, right = socket.socketpair()
+            left.settimeout(5)
+            right.settimeout(5)
+
+            def peer():
+                try:
+                    with server.wrap_socket(left, server_side=True) as tls:
+                        frames = [frame(1, payload[i:i + 4096]) for i in range(0, len(payload), 4096)]
+                        frames.insert(1, frame(2, stderr))
+                        tls.sendall(b"".join(frames))
+                        ready.set()
+                        # Crucially, do not send the exit status to wake the
+                        # reader until the entire response has been forwarded.
+                        peer_results.append(delivered.wait(2))
+                        close = ABNF.create_frame(b"", ABNF.OPCODE_CLOSE)
+                        close.mask = 0
+                        tls.sendall(frame(3, b'{"status":"Success"}') + close.format())
+                        tls.recv(1024)
+                except BaseException as exc:
+                    peer_results.append(exc)
+
+            thread = threading.Thread(target=peer, daemon=True)
+            thread.start()
+            output, errors = Output(), io.BytesIO()
+            try:
+                with client.wrap_socket(right, server_hostname="localhost") as tls:
+                    native = WebSocket()
+                    native.sock = tls
+                    native.connected = True
+                    with patch.object(sdk, "create_websocket", return_value=native):
+                        ws = sdk.WSClient(None, "wss://localhost", None, False, binary=True)
+                    self.assertTrue(ready.wait(2))
+                    with patch.object(sys, "stdin", SimpleNamespace(buffer=LiveInput())), \
+                            patch.object(sys, "stdout", SimpleNamespace(buffer=output)), \
+                            patch.object(sys, "stderr", SimpleNamespace(buffer=errors)):
+                        self.assertEqual(_stdio(ws, "mcp"), 0)
+            finally:
+                release_input.set()
+                thread.join(6)
+            self.assertEqual(peer_results, [True], "TLS-buffered tail was not forwarded before peer exit")
+            self.assertEqual(output.getvalue(), payload)
+            self.assertEqual(errors.getvalue(), stderr)
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
