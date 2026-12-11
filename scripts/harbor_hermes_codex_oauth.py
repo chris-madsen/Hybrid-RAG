@@ -180,6 +180,9 @@ class HermesCodexOAuth(Hermes):
         if extra:
             env.update(extra)
         env.pop("HERMES_CODEX_BASE_URL", None)
+        # The trusted task profile owns agent.environment_hint. The native env
+        # override takes precedence, so never inherit an unrelated host hint.
+        env.pop("HERMES_ENVIRONMENT_HINT", None)
         return env
 
     @classmethod
@@ -1098,6 +1101,14 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if not isinstance(agent, dict):
             agent = {}
         agent["reasoning_effort"] = reasoning_effort
+        # Native Hermes deliberately suppresses remote cwd in its default environment
+        # prompt. Give both arms the same trusted task root via its supported hint.
+        # Do not let the agent guess '/' and recursively scan the task filesystem.
+        agent["environment_hint"] = (
+            f"Bound task workspace: {json.dumps(workspace_root)}. "
+            "Use this directory or its descendants for repository searches and terminal workdir; "
+            "do not start repository searches at filesystem root (/)."
+        )
         config["agent"] = agent
         # Keep CBM tools directly available by default; discovery is an opt-in comparison.
         tools = config.setdefault("tools", {})
