@@ -87,6 +87,16 @@ class RoundProfileTest(unittest.TestCase):
         report = profile_trajectory(encode({"steps": steps}))
         self.assertEqual(report["potentialSourceQueryOverlaps"], 2)
 
+    def test_unknown_project_is_not_known_disjoint_from_explicit_project(self):
+        cbm = "mcp__codebase_memory_mcp__search_code"
+        args = {"project": "p", "mode": "lines", "pattern": "ExampleSymbol"}
+        steps = [{"source": "agent", "tool_calls": [
+            {"function_name": cbm, "arguments": a, "tool_call_id": str(i)}
+        ]} for i, a in enumerate((args, {**args, "project": None}))]
+        report = profile_trajectory(encode({"steps": steps}))
+        self.assertEqual(report["potentialSourceQueryOverlaps"], 1)
+        self.assertEqual(report["potentialCrossToolSourceOverlaps"], 0)
+
     def test_native_round_usage_is_reconciled_without_claiming_physical_attempts(self):
         session = {"id": "session", "input_tokens": 10, "output_tokens": 3,
                    "cache_read_tokens": 20, "cache_write_tokens": 0, "reasoning_tokens": 0,
