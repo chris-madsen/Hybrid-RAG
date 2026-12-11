@@ -925,12 +925,24 @@ async def exercise_pinned_install():
             ace_evidence_source_commit="", ace_evidence_source_manifest_sha256="",
             reasoning_effort="high", max_turns=None, toolsets=None, tool_search_mode="off")
         runner._extra_env = {"ACE_AGENT_GATEWAY_BASE_URL": "https://bifrost.local/chatgpt_passthrough/backend-api/codex", "ACE_AGENT_GATEWAY_ALLOWED_HOSTS": "bifrost.local"}
-        try:
-            await runner.run("fixture task", None, None)
-        except RuntimeError as error:
-            assert "runtime is not installed" in str(error), error
-        else:
-            raise AssertionError("resume accepted a mismatched pinned runtime")
+        with tempfile.TemporaryDirectory() as logs_dir:
+            runner.logs_dir = Path(logs_dir)
+            paths = [runner.logs_dir / name for name in (
+                "hermes-session.jsonl", "hermes-main-usage.json",
+                "hermes-auxiliary-usage.json", "trajectory.json")]
+            for path in paths:
+                path.write_text("stale")
+            runner._native_session_id = "previous"
+            runner._last_hermes_stderr = "session_id: previous"
+            try:
+                await runner.run("fixture task", None, None)
+            except RuntimeError as error:
+                assert "runtime is not installed" in str(error), error
+            else:
+                raise AssertionError("resume accepted a mismatched pinned runtime")
+            assert runner._last_hermes_stderr == ""
+            assert runner._native_session_id == "previous"
+            assert not any(path.exists() for path in paths)
 asyncio.run(exercise_pinned_install())
 
 # The isolated Hermes profile must use the native credential-pool route so its
@@ -1369,7 +1381,9 @@ def exercise_exact_export(stderr, rows, expected, scope_ok=False):
             Path(argv[3]).write_text(rows, encoding="utf-8")
             return types.SimpleNamespace(returncode=0)
         # Neither an earlier receipt nor a failed export may supply this run's counters.
-        (Path(logs_dir) / "hermes-main-usage.json").write_text("stale")
+        for name in ("hermes-session.jsonl", "hermes-main-usage.json",
+                     "hermes-auxiliary-usage.json", "trajectory.json"):
+            (Path(logs_dir) / name).write_text("stale")
         archived = []
         async def archive(session_id): archived.append(session_id)
         runner._archive_auxiliary_usage = archive
@@ -1381,7 +1395,10 @@ def exercise_exact_export(stderr, rows, expected, scope_ok=False):
         assert archived == ([expected] if expected is not None else [])
         assert (runner._native_usage_scope is not None) == scope_ok
         assert (Path(logs_dir) / "hermes-main-usage.json").exists() == scope_ok
+        assert not (Path(logs_dir) / "hermes-auxiliary-usage.json").exists()
+        assert not (Path(logs_dir) / "trajectory.json").exists()
         if expected is None:
+            assert not (Path(logs_dir) / "hermes-session.jsonl").exists()
             session_ids = re.findall(r"^session_id: ([A-Za-z0-9][A-Za-z0-9_-]{0,255})$", stderr, re.MULTILINE)
             assert len(calls) == (1 if len(set(session_ids)) == 1 else 0)
         else:
@@ -1405,6 +1422,64 @@ metered_session = json.dumps({"id": "metered", "messages": [], "input_tokens": 2
                               "output_tokens": 5, "cache_read_tokens": 28, "cache_write_tokens": 2,
                               "reasoning_tokens": 1, "api_call_count": 2})
 exercise_exact_export("session_id: metered\n", metered_session, "metered", scope_ok=True)
+
+# A SIGTERM timeout must not cancel the sole process waiter. Check both
+# lease loss and ordinary task cancellation without starting a real process.
+async def exercise_hermes_kill_reap():
+    from unittest.mock import AsyncMock
+    runner = module.HermesCodexOAuth()
+    real_wait_for = asyncio.wait_for
+    for cancelled in (False, True):
+        entered = asyncio.Event()
+        killed = asyncio.Event()
+        reaped = asyncio.Event()
+        lost = asyncio.Event()
+
+        class Process:
+            stdout = asyncio.StreamReader()
+            stderr = asyncio.StreamReader()
+            def terminate(self):
+                pass
+            def kill(self):
+                killed.set()
+            async def wait(self):
+                entered.set()
+                await killed.wait()
+                reaped.set()
+                return -9
+
+        process = Process()
+        process.stdout.feed_eof()
+        process.stderr.feed_eof()
+
+        def unhealthy():
+            raise RuntimeError("lease lost")
+
+        oauth = types.SimpleNamespace(lease=types.SimpleNamespace(lost=lost), assert_healthy=unhealthy)
+
+        async def fast_wait_for(awaitable, timeout):
+            assert timeout == 5
+            return await real_wait_for(awaitable, timeout=0)
+
+        with patch.object(module.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=process)), patch.object(
+                module.asyncio, "wait_for", new=fast_wait_for):
+            task = asyncio.create_task(runner._run_hermes([], {}, oauth))
+            await real_wait_for(entered.wait(), timeout=1)
+            if cancelled:
+                task.cancel()
+            else:
+                lost.set()
+            try:
+                await real_wait_for(task, timeout=1)
+            except asyncio.CancelledError:
+                assert cancelled, "lease loss must not become cancellation"
+            except RuntimeError as error:
+                assert not cancelled and str(error) == "lease lost"
+            else:
+                raise AssertionError("termination failure was swallowed")
+        assert killed.is_set() and reaped.is_set()
+
+asyncio.run(exercise_hermes_kill_reap())
 
 # CBM daemon diagnostics must be read from the task pod's configured private cache.
 with tempfile.TemporaryDirectory() as logs_dir:
