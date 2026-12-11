@@ -33,6 +33,46 @@ class RoundProfileTest(unittest.TestCase):
         self.assertNotIn("private-evidence", json.dumps(report))
         self.assertIsNone(report["liveProfile"])
 
+    def test_flags_cross_tool_source_candidates_without_leaking_queries(self):
+        cbm = "mcp__codebase_memory_mcp__search_code"
+        def step(n, tool, args):
+            return {"source": "agent", "step_id": n, "tool_calls": [
+                {"function_name": tool, "arguments": args, "tool_call_id": str(n)}]}
+        args = {"project": "private-project", "mode": "lines",
+                "pattern": "SecretSymbol|OtherSymbol", "regex": True, "context": 0}
+        steps = [
+            step(1, cbm, args),
+            step(2, cbm, {**args, "context": 4}),
+            step(3, "tool_call", {"calls": [{"name": "search_files", "arguments": {
+                "pattern": r"SecretSymbol\(", "path": "/private/repo"}}]}),
+            step(4, cbm, {**args, "raw_offset": 30}),
+            step(5, "search_files", {"pattern": "SecretSymbol", "offset": 10}),
+            step(6, "search_files", {"pattern": "SecretSymbol", "target": "files"}),
+            step(7, "terminal", {"command": "rg SecretSymbol"}),
+        ]
+        report = profile_trajectory(encode({"steps": steps}))
+        self.assertEqual(report["potentialSourceQueryOverlaps"], 2)
+        self.assertEqual(report["potentialCrossToolSourceOverlaps"], 1)
+        self.assertEqual(report["exactRepeatedCalls"], 0)
+        self.assertNotIn("SecretSymbol", json.dumps(report))
+        self.assertNotIn("/private/repo", json.dumps(report))
+        self.assertNotIn("private-project", json.dumps(report))
+
+    def test_does_not_match_disjoint_explicit_files_or_projects(self):
+        cbm = "mcp__codebase_memory_mcp__search_code"
+        args = {"project": "p", "mode": "lines", "pattern": "ExampleSymbol",
+                "path_filter": r"^src/a\.ts$"}
+        steps = [{"source": "agent", "tool_calls": [
+            {"function_name": n, "arguments": a, "tool_call_id": str(i)}
+        ]} for i, (n, a) in enumerate((
+            (cbm, args),
+            (cbm, {**args, "project": "q"}),
+            ("search_files", {"pattern": "ExampleSymbol", "path": "/repo/src/b.ts"}),
+        ))]
+        report = profile_trajectory(encode({"steps": steps}))
+        self.assertEqual(report["potentialSourceQueryOverlaps"], 0)
+        self.assertEqual(report["potentialCrossToolSourceOverlaps"], 0)
+
     def test_native_round_usage_is_reconciled_without_claiming_physical_attempts(self):
         session = {"id": "session", "input_tokens": 10, "output_tokens": 3,
                    "cache_read_tokens": 20, "cache_write_tokens": 0, "reasoning_tokens": 0,
