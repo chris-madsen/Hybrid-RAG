@@ -727,6 +727,8 @@ try:
             "listing_max_tokens": 400, "eager": sorted(primary_pins),
         }}}, merge_existing=True, strip_defaults=False)
         assert scoped_deferrable_names(raw_defs) == (expected - primary_pins) | baseline
+        assert {t["function"]["name"] for t in get_tool_definitions(selected, quiet_mode=True)} == primary_pins | bridge
+        assert graph_name not in {t["function"]["name"] for t in get_tool_definitions(["terminal", "file"], quiet_mode=True)}
         target, args, err = resolve_underlying_call(
             {"calls": [{"name": graph_name, "arguments": {}}]}, raw_names)
         assert target is None and err and "direct" in err
