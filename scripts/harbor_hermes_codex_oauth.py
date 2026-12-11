@@ -523,6 +523,22 @@ if (not isinstance(task_binding, dict)
         or not re.fullmatch(r"[a-f0-9]{40}", str(task_binding.get("sourceTree", "")))
         or task_binding.get("taskPodUid") != os.environ.get("ACE_HARBOR_TASK_POD_UID")):
     raise RuntimeError("Hermes task workspace source binding changed")
+# The plugin loader may report a failed registration without stopping Hermes.
+# Verify the staged plugin's exact native source seam pins before OAuth recovery
+# or any model call. Never synthesize routing headers or relax the signer.
+phase = "workspace-source"
+try:
+    import importlib.util
+    from agent import conversation_loop
+    routing_spec = importlib.util.spec_from_file_location(
+        "ace_workspace_routing_preflight", routing_binding_path.with_name("__init__.py"))
+    if routing_spec is None or routing_spec.loader is None:
+        raise RuntimeError("Hermes Bifrost workspace source verification failed")
+    routing = importlib.util.module_from_spec(routing_spec)
+    routing_spec.loader.exec_module(routing)
+    routing.verify_source(Path(conversation_loop.__file__).resolve().parents[1], harbor=True)
+except Exception:
+    raise RuntimeError("Hermes Bifrost workspace source verification failed") from None
 phase = "model-profile"
 model = config.get("model")
 compression = config.get("compression", {})
@@ -600,6 +616,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             "Hermes Bifrost workspace binding is unavailable": "workspace-binding",
             "Hermes Bifrost workspace key binding changed": "workspace-key",
             "Hermes task workspace source binding changed": "task-binding",
+            "Hermes Bifrost workspace source verification failed": "workspace-source",
             "Hermes Gateway profile binding changed": "model-profile",
             "Legacy Hermes provider-specific endpoint override is prohibited": "legacy-override",
             "Hermes singleton OAuth route bypasses the pinned profile endpoint": "singleton-route",
@@ -611,7 +628,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             "Hermes vision route binding changed": "vision-config",
             "Hermes native vision route does not match the pin": "vision-route",
         }
-        phases = {"native-import", "profile-read", "workspace-binding", "model-profile",
+        phases = {"native-import", "profile-read", "workspace-binding", "workspace-source", "model-profile",
                   "profile-env", "auth-store", "native-oauth", "native-route",
                   "auxiliary-route", "vision-route"}
         allowed = set(reasons.values()) | {f"unexpected-{phase}" for phase in phases} | {

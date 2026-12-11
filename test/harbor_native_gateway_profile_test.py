@@ -790,6 +790,20 @@ finally:
             else:
                 raise AssertionError(f"Native profile accepted invalid route: {reason}")
 
+        # A failed routing source check must stop before OAuth/LLM, not
+        # fall through the plugin loader to unsigned generation and a 403.
+        routing_plugin = routing / "__init__.py"
+        saved_plugin = routing_plugin.read_bytes()
+        try:
+            routing_plugin.write_text(
+                "def verify_source(*args, **kwargs):\n"
+                "    raise RuntimeError('ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM')\n",
+                encoding="utf-8")
+            await reject("workspace-source", recover_quota=True)
+            assert auth.read_bytes() == original
+        finally:
+            routing_plugin.write_bytes(saved_plugin)
+
         # A persisted provider cooldown is not a route drift or a missing credential.
         # Preserve native quota semantics and never refresh from the read-only guard.
         blocked = json.loads(original)
