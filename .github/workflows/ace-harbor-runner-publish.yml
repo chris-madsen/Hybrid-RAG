@@ -15,6 +15,7 @@ on:
       - scripts/build-harbor-runner-image.sh
       - patches/hermes/0003-native-file-search-no-printf.patch
       - patches/hermes/0004-native-prune-preserve-evidence.patch
+      - patches/hermes/0005-native-auxiliary-usage-lineage.patch
       - scripts/build-harbor-cbm-trpc-task-image.sh
       - scripts/fetch-cbm-trpc-source.sh
       - scripts/fetch-harbor-kubernetes-source.sh
@@ -22,6 +23,7 @@ on:
       - scripts/harbor_*.py
       - test/harbor_native_gateway_profile_test.py
       - test/harbor_native_prune_test.py
+      - test/harbor_native_auxiliary_lineage_test.py
       - scripts/activate_harbor_native_cbm.py
       - integrations/hermes/ace-workspace-routing/**
       - integrations/hermes/harbor_task_terminal/**
