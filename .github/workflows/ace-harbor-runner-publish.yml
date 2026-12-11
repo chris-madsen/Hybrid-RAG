@@ -13,6 +13,7 @@ on:
       - infra/k8s/harbor-sandbox/Dockerfile.cbm-trpc-task
       - benchmarks/cbm-savings/task-image-inputs.json
       - scripts/build-harbor-runner-image.sh
+      - patches/hermes/0003-native-file-search-no-printf.patch
       - scripts/build-harbor-cbm-trpc-task-image.sh
       - scripts/fetch-cbm-trpc-source.sh
       - scripts/fetch-harbor-kubernetes-source.sh
