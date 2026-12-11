@@ -1346,25 +1346,31 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             return
         session_id = session_ids[0]
         path = Path(self.logs_dir) / "hermes-session.jsonl"
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["/opt/hermes/bin/hermes", "sessions", "export", str(path),
-             "--session-id", session_id],
-            capture_output=True, text=True, timeout=30, check=False,
-            env=self._runtime_environment(),
-        )
+        # Export into a private staging directory on the same filesystem.
+        # A failed or cancelled CLI call must never publish a partial session
+        # under the name Harbor reads in populate_context_post_run().
         try:
-            rows = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            exported = json.loads(rows[0]) if len(rows) == 1 else None
-        except (OSError, ValueError):
-            exported = None
-        if result.returncode or not isinstance(exported, dict) or exported.get("id") != session_id:
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
+            with tempfile.TemporaryDirectory(prefix=".hermes-export-", dir=path.parent) as directory:
+                staged = Path(directory) / path.name
+                result = await asyncio.to_thread(
+                    subprocess.run,
+                    ["/opt/hermes/bin/hermes", "sessions", "export", str(staged),
+                     "--session-id", session_id],
+                    capture_output=True, text=True, timeout=30, check=False,
+                    env=self._runtime_environment(),
+                )
+                if result.returncode:
+                    return
+                rows = [line for line in staged.read_text(encoding="utf-8").splitlines() if line.strip()]
+                exported = json.loads(rows[0]) if len(rows) == 1 else None
+                if not isinstance(exported, dict) or exported.get("id") != session_id:
+                    return
+                staged.chmod(0o600)
+                staged.replace(path)
+        except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+            # This diagnostic runs in a finally block; preserve the original
+            # agent error and leave usage unavailable on export failure.
             return
-        path.chmod(0o600)
         self._native_session_id = session_id
         await self._archive_native_usage(path)
         await self._archive_auxiliary_usage(session_id)
