@@ -4,8 +4,8 @@ pkgs.pkgsStatic.stdenv.mkDerivation {
   version = "0.13.0";
   src = pkgs.fetchurl {
     name = "codebase-memory-mcp-source.tar.gz";
-    url = "https://codeload.github.com/chris-madsen/codebase-memory-mcp/tar.gz/ffee2350ad529cfe72290977523fb7cbfa994c42";
-    hash = "sha256-yHjKab/mzivk6arYGB5keY8JCNPqtTHa3w2/ChfUjOA=";
+    url = "https://codeload.github.com/chris-madsen/codebase-memory-mcp/tar.gz/8c7d709d534efbf42a6a310114a8f2f45a96284e";
+    hash = "sha256-DUHSo9CNGPXsqD0b8uSBqNO91zo6VFCRYcF1mYMfOwA=";
   };
   nativeBuildInputs = [ pkgs.gnumake ];
   buildInputs = [ pkgs.pkgsStatic.zlib ];
