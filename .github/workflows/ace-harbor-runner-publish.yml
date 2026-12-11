@@ -14,12 +14,14 @@ on:
       - benchmarks/cbm-savings/task-image-inputs.json
       - scripts/build-harbor-runner-image.sh
       - patches/hermes/0003-native-file-search-no-printf.patch
+      - patches/hermes/0004-native-prune-preserve-evidence.patch
       - scripts/build-harbor-cbm-trpc-task-image.sh
       - scripts/fetch-cbm-trpc-source.sh
       - scripts/fetch-harbor-kubernetes-source.sh
       - scripts/fetch-hermes-runtime-source.sh
       - scripts/harbor_*.py
       - test/harbor_native_gateway_profile_test.py
+      - test/harbor_native_prune_test.py
       - scripts/activate_harbor_native_cbm.py
       - integrations/hermes/ace-workspace-routing/**
       - integrations/hermes/harbor_task_terminal/**

@@ -78,9 +78,21 @@ git -C "$context/hermes" apply --check "$hermes_search_patch"
 git -C "$context/hermes" apply "$hermes_search_patch"
 hermes_file_search_sha256="$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)"
 [[ "$hermes_file_search_sha256" == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d" ]]
+# Repair native pruning on the pinned source; both benchmark arms use this runtime.
+hermes_prune_patch="$root/patches/hermes/0004-native-prune-preserve-evidence.patch"
+hermes_prune_patch_sha256="$(sha256sum "$hermes_prune_patch" | cut -d ' ' -f 1)"
+[[ "$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)" == "065dc9babbcb811a514c32319ed13a6ddaeefbc3964a109f7bb8e4c9260779d1" ]]
+[[ "$(sha256sum "$context/hermes/agent/context_compressor_prune.py" | cut -d ' ' -f 1)" == "4f9870b04158f8a46a7e4f7039d3169b3d9ded1d2060f8f4432d19902c68e40f" ]]
+git -C "$context/hermes" apply --check "$hermes_prune_patch"
+git -C "$context/hermes" apply "$hermes_prune_patch"
+hermes_compressor_sha256="$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)"
+hermes_prune_mixin_sha256="$(sha256sum "$context/hermes/agent/context_compressor_prune.py" | cut -d ' ' -f 1)"
+[[ "$hermes_compressor_sha256" == "28cd8e8088a3717411cd324b59efa1eba2adc4c5b29576fd4d73f02320c79acc" ]]
+[[ "$hermes_prune_mixin_sha256" == "97b2a4509a74f7749fb142500a09465e8a5c2f45ceea8cb9c60fe374134e2bd0" ]]
 mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
 install -m 0444 "$root/scripts/harbor_hermes_codex_oauth.py" "$context/ace/scripts/harbor_hermes_codex_oauth.py"
 install -m 0444 "$root/test/harbor_native_gateway_profile_test.py" "$context/harbor_native_gateway_profile_test.py"
+install -m 0444 "$root/test/harbor_native_prune_test.py" "$context/harbor_native_prune_test.py"
 install -m 0444 "$root/scripts/harbor_openbao_oauth.py" "$context/ace/scripts/harbor_openbao_oauth.py"
 install -m 0444 "$root/scripts/harbor_oauth_lease.py" "$context/ace/scripts/harbor_oauth_lease.py"
 install -m 0555 "$root/scripts/harbor_kubernetes_exec_proxy.py" "$context/ace/scripts/harbor_kubernetes_exec_proxy.py"
@@ -107,6 +119,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
+  --arg hermesPrunePatchSha256 "$hermes_prune_patch_sha256" --arg hermesCompressorSha256 "$hermes_compressor_sha256" --arg hermesPruneMixinSha256 "$hermes_prune_mixin_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -117,6 +130,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
     terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,
     hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
+    hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
 # Retain the pinned Hermes source for its supported editable installation.
@@ -138,6 +152,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg kubernetesExecProxySha256 "$kubernetes_exec_proxy_sha256" \
   --arg activationHelperSha256 "$activation_sha256" \
   --arg hermesSearchFixCommit "1541858a746a8f4f35f4514be93f531639437796" --arg hermesSearchPatchSha256 "$hermes_search_patch_sha256" --arg hermesFileSearchSha256 "$hermes_file_search_sha256" \
+  --arg hermesPrunePatchSha256 "$hermes_prune_patch_sha256" --arg hermesCompressorSha256 "$hermes_compressor_sha256" --arg hermesPruneMixinSha256 "$hermes_prune_mixin_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -148,4 +163,5 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
     terminalTransportSha256:$terminalTransportSha256,terminalPluginSha256:$terminalPluginSha256,terminalPluginManifestSha256:$terminalPluginManifestSha256,
     kubernetesExecProxySha256:$kubernetesExecProxySha256,
     activationHelperSha256:$activationHelperSha256,hermesSearchFixCommit:$hermesSearchFixCommit,hermesSearchPatchSha256:$hermesSearchPatchSha256,hermesFileSearchSha256:$hermesFileSearchSha256,
+    hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"
