@@ -1138,6 +1138,10 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
             if tool_search_mode == "cbm-primary":
+                # Named definition/API discovery is a first-class graph operation.
+                # Deferring it while the native skill requests graph-first lookup
+                # biases the agent toward expensive raw text search.
+                search["eager"].append("mcp__codebase_memory_mcp__search_graph")
                 # Native Tool Search retains every existing function and scope.
                 # Full short catalog fits at this budget; no added discovery round
                 # for known fallback arguments. Do not remove any toolset.

@@ -423,6 +423,8 @@ async def main():
         ))
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
+            "eager": [*selective["tools"]["tool_search"]["eager"],
+                      "mcp__codebase_memory_mcp__search_graph"],
             "defer": ["patch", "process_manage", "read_file", "search_files", "terminal", "write_file"],
             "listing_max_tokens": 400,
         }
@@ -690,16 +692,19 @@ try:
     assert set(desc["errors"]) == pins and not pins.intersection(desc["tools"])
     search = json.loads(dispatch_tool_search({"queries": ["codebase memory"]}, current_tool_defs=raw_defs, config=cfg))
     assert search["total_available"] == 8 and not pins.intersection(search["tools"])
+    graph_name = "mcp__codebase_memory_mcp__search_graph"
+    primary_pins = pins | {graph_name}
     primary_cfg = ToolSearchConfig.from_raw({
         "enabled": "on", "defer": sorted(baseline), "listing": "auto",
-        "listing_max_tokens": 400, "eager": sorted(pins),
+        "listing_max_tokens": 400, "eager": sorted(primary_pins),
     })
     primary = assemble_tool_defs(raw_defs, config=primary_cfg)
-    assert primary.deferred_count == 8 + len(baseline)
-    assert {t["function"]["name"] for t in primary.tool_defs} == pins | bridge
+    assert primary.deferred_count == 7 + len(baseline)
+    assert {t["function"]["name"] for t in primary.tool_defs} == primary_pins | bridge
     catalog = next(t["function"]["description"] for t in primary.tool_defs
                    if t["function"]["name"] == "tool_search")
-    assert all(n in catalog for n in (expected - pins) | baseline)
+    assert all(n in catalog for n in (expected - primary_pins) | baseline)
+    assert graph_name not in catalog
     encoded = lambda defs: len(json.dumps(defs, separators=(",", ":"), ensure_ascii=False).encode())
     assert encoded(primary.tool_defs) < encoded(assembled.tool_defs)
     profile = Path(os.environ["HERMES_HOME"]) / "config.yaml"
@@ -719,9 +724,14 @@ try:
             assert rejected.get("error"), (name, rejected)
         save_config({"tools": {"tool_search": {
             "enabled": "on", "defer": sorted(baseline), "listing": "auto",
-            "listing_max_tokens": 400, "eager": sorted(pins),
+            "listing_max_tokens": 400, "eager": sorted(primary_pins),
         }}}, merge_existing=True, strip_defaults=False)
-        assert scoped_deferrable_names(raw_defs) == (expected - pins) | baseline
+        assert scoped_deferrable_names(raw_defs) == (expected - primary_pins) | baseline
+        assert {t["function"]["name"] for t in get_tool_definitions(selected, quiet_mode=True)} == primary_pins | bridge
+        assert graph_name not in {t["function"]["name"] for t in get_tool_definitions(["terminal", "file"], quiet_mode=True)}
+        target, args, err = resolve_underlying_call(
+            {"calls": [{"name": graph_name, "arguments": {}}]}, raw_names)
+        assert target is None and err and "direct" in err
         for name in baseline:
             target, args, err = resolve_underlying_call(
                 {"calls": [{"name": name, "arguments": {}}]}, raw_names)
