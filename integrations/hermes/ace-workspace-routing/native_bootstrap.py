@@ -20,8 +20,8 @@ import threading
 
 NATIVE_ID = "codebase-memory-mcp"
 # Exact fixed CBM fork, built with the locked Nix toolchain.
-PINNED_SOURCE_COMMIT = "c04e6bdb9b74ff684d86a5615c28043b2b333dc2"
-PINNED_LINUX_AMD64_SHA256 = "c1c82753af0a00591566187698ba6185d1fec6909c96214792dab82fe8677234"
+PINNED_SOURCE_COMMIT = "ffee2350ad529cfe72290977523fb7cbfa994c42"
+PINNED_LINUX_AMD64_SHA256 = "43b59a2c3d7f3277a809179ed72f58842963e4f1e6924404829fcf24c9d06498"
 READ_TOOLS = frozenset({
     "search_graph", "search_code", "trace_path", "get_code_snippet",
     "get_architecture", "query_graph", "get_graph_schema", "get_file_outline",
