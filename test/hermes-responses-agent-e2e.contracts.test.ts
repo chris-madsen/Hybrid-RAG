@@ -846,6 +846,10 @@ for delegation in ({}, {"worktree_isolation": False, "max_children": 2}):
     assert "ace_harbor_task" in result["plugins"]["enabled"]
     assert "ace_harbor_task" not in result["plugins"].get("disabled", [])
     assert result["terminal"] == {"backend": "ace_harbor_task", "cwd": "/workspace"}
+    assert result["agent"]["environment_hint"] == (
+        'Bound task workspace: "/workspace". Use this directory or its descendants for '
+        'repository searches and terminal workdir; do not start repository searches at filesystem root (/).'
+    )
     # No historical ACE threshold or pruning overrides in either arm.
     assert result["compression"] == {
         "codex_responses_native": False,
@@ -866,6 +870,18 @@ configured = json.loads(configure(json.dumps({
     "plugins": {"enabled": ["fixture"], "disabled": ["ace_harbor_task"]},
 }), "high", False, endpoint, "/workspace/trpc"))
 assert configured["terminal"] == {"backend": "ace_harbor_task", "cwd": "/workspace/trpc"}
+assert 'Bound task workspace: "/workspace/trpc".' in configured["agent"]["environment_hint"]
+# Tool Search and unrelated incoming profile hints cannot change task-root identity.
+for mode in ("off", "eager-core-manifest"):
+    alternate = json.loads(configure(json.dumps({
+        "agent": {"environment_hint": "stale host hint", "max_turns": 17},
+    }), "high", False, endpoint, "/workspace/trpc", tool_search_mode=mode))
+    assert alternate["agent"]["environment_hint"] == configured["agent"]["environment_hint"]
+    assert alternate["agent"]["max_turns"] == 17
+    assert alternate["terminal"]["cwd"] == "/workspace/trpc"
+assert module.HermesCodexOAuth()._runtime_environment({
+    "HERMES_ENVIRONMENT_HINT": "unrelated host cwd"
+}).get("HERMES_ENVIRONMENT_HINT") is None
 assert set(configured["plugins"]["enabled"]) == {"ace_harbor_task", "ace-workspace-routing", "fixture"}
 assert configured["plugins"]["disabled"] == []
 assert "ace-workspace-routing" in configured["plugins"]["enabled"]
