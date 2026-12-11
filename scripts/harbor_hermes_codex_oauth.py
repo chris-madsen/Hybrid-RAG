@@ -82,7 +82,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     )
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
-    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm"] = Field(
+    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm", "cbm-primary"] = Field(
         default="off", description="Expose native CBM tools directly; progressive disclosure is an explicit experiment.",
     )
     ace_context_enabled: bool = Field(
@@ -1073,6 +1073,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         context_length: int | None = None,
         compression_threshold_tokens: int | None = None,
         tool_search_mode: str = "off",
+        native_cbm_enabled: bool = False,
     ) -> str:
         config = yaml.safe_load(base_yaml)
         if not isinstance(config, dict):
@@ -1126,14 +1127,22 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if not isinstance(search, dict):
             raise ValueError("Hermes tool search configuration must be a mapping")
         search.pop("eager", None)
-        if tool_search_mode == "off":
+        # CBM-primary is a matched experiment policy: only the CBM arm defers
+        # the redundant native fallback schemas. Baseline remains fully direct.
+        if tool_search_mode == "off" or (tool_search_mode == "cbm-primary" and not native_cbm_enabled):
             search["enabled"] = "off"
-        elif tool_search_mode in ("eager-core-manifest", "selective-cbm"):
+        elif tool_search_mode in ("eager-core-manifest", "selective-cbm", "cbm-primary"):
             search.update(enabled="on", defer=[], listing="auto")
-            if tool_search_mode == "selective-cbm":
+            if tool_search_mode in ("selective-cbm", "cbm-primary"):
                 search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
+            if tool_search_mode == "cbm-primary":
+                # Native Tool Search retains every existing function and scope.
+                # Full short catalog fits at this budget; no added discovery round
+                # for known fallback arguments. Do not remove any toolset.
+                search.update(defer=["patch", "process_manage", "read_file", "search_files",
+                                     "terminal", "write_file"], listing_max_tokens=400)
         else:
             raise ValueError("Unsupported matched benchmark tool search mode")
         # Only explicit benchmark overrides; keep native Hermes compression and its recovery.
@@ -1239,6 +1248,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             context_length=self.options.context_length,
             compression_threshold_tokens=self.options.compression_threshold_tokens,
             tool_search_mode=self.options.tool_search_mode,
+            native_cbm_enabled=cbm_config is not None,
         )
         env = self._runtime_environment({
             **self._agent_gateway_environment(endpoint),
