@@ -1191,6 +1191,9 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         self._last_run_was_resume = self._resume
         if self._requested_version is not None and not await self._requested_runtime_is_installed(environment):
             raise RuntimeError("Pinned Hermes runtime is not installed in the trusted Runner image")
+        session_id = getattr(self, "_native_session_id", None)
+        if self._resume and session_id is None and self._version_was_pinned:
+            raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
         if not self.model_name or not self.model_name.startswith("openai-codex/"):
             raise ValueError("Hermes feedback runs require model_name=openai-codex/<model>")
         model = self.model_name.split("/", 1)[1]
@@ -1242,9 +1245,6 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         await broker.start()
         cli_args = ["--yolo", "chat"]
         if self._resume:
-            session_id = getattr(self, "_native_session_id", None)
-            if session_id is None and self._version_was_pinned:
-                raise RuntimeError("Cannot resume pinned Hermes because the previous run exported no native session ID.")
             cli_args.extend(["--resume", session_id or "latest"])
         if cbm_config is not None:
             cli_args.extend(["--skills", "codebase-memory"])
