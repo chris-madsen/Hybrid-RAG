@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ace-harbor-cbm-medium-v34-20261211-r5-fresh
+  labels:
+    ace-harbor-sandbox: candidate
+    ace.local/benchmark-run: cbm-medium-v34-20261211-r5-fresh
