@@ -76,6 +76,100 @@ def test_native_session_tree_counters_feed_harbor_metrics():
     assert trajectory.final_metrics.total_completion_tokens is None
 
 
+async def test_missing_native_session_id_clears_previous_artifacts():
+    from unittest.mock import patch
+    runner = object.__new__(HermesCodexOAuth)
+    with tempfile.TemporaryDirectory() as directory:
+        runner.logs_dir = directory
+        paths = [Path(directory) / name for name in
+                 ("hermes-session.jsonl", "hermes-main-usage.json", "hermes-auxiliary-usage.json")]
+        for stderr in ("", "session_id: first\nsession_id: second"):
+            for path in paths:
+                path.write_text("stale evidence")
+            runner._native_session_id = "previous"
+            runner._native_usage_scope = {"old": True}
+            runner._last_hermes_stderr = stderr
+            with patch("scripts.harbor_hermes_codex_oauth.subprocess.run") as export:
+                await runner._export_session()
+                export.assert_not_called()
+            assert runner._native_session_id is None and runner._native_usage_scope is None
+            assert not any(path.exists() for path in paths)
+
+        # Early failure in a new attempt must also clear prior evidence, but
+        # keep the native resume handle until the actual new invocation.
+        for path in paths:
+            path.write_text("stale evidence")
+        runner._native_session_id = "previous"
+        runner._last_hermes_stderr = "session_id: previous"
+        with patch.object(runner, "verify_runner_image", side_effect=RuntimeError("preflight")):
+            try:
+                await runner.run("fixture", None, None)
+            except RuntimeError as error:
+                assert str(error) == "preflight"
+            else:
+                raise AssertionError("preflight failure was swallowed")
+        assert runner._last_hermes_stderr == ""
+        assert runner._native_session_id == "previous"
+        assert not any(path.exists() for path in paths)
+
+
+async def test_hermes_kill_reaps_process_after_terminate_timeout():
+    from unittest.mock import AsyncMock, patch
+    runner = object.__new__(HermesCodexOAuth)
+    real_wait_for = asyncio.wait_for
+
+    for cancelled in (False, True):
+        entered = asyncio.Event()
+        killed = asyncio.Event()
+        reaped = asyncio.Event()
+        lost = asyncio.Event()
+
+        class Process:
+            stdout = asyncio.StreamReader()
+            stderr = asyncio.StreamReader()
+            def terminate(self):
+                pass  # Deliberately ignore SIGTERM.
+            def kill(self):
+                killed.set()
+            async def wait(self):
+                entered.set()
+                await killed.wait()
+                reaped.set()
+                return -9
+
+        process = Process()
+        process.stdout.feed_eof()
+        process.stderr.feed_eof()
+
+        def unhealthy():
+            raise RuntimeError("lease lost")
+
+        oauth = SimpleNamespace(lease=SimpleNamespace(lost=lost), assert_healthy=unhealthy)
+
+        async def fast_wait_for(awaitable, timeout):
+            assert timeout == 5
+            return await real_wait_for(awaitable, timeout=0)
+
+        with patch("scripts.harbor_hermes_codex_oauth.asyncio.create_subprocess_exec",
+                   new=AsyncMock(return_value=process)), \
+             patch("scripts.harbor_hermes_codex_oauth.asyncio.wait_for", new=fast_wait_for):
+            task = asyncio.create_task(runner._run_hermes([], {}, oauth))
+            await real_wait_for(entered.wait(), timeout=1)
+            if cancelled:
+                task.cancel()
+            else:
+                lost.set()
+            try:
+                await real_wait_for(task, timeout=1)
+            except asyncio.CancelledError:
+                assert cancelled, "lease loss must not become cancellation"
+            except RuntimeError as error:
+                assert not cancelled and str(error) == "lease lost"
+            else:
+                raise AssertionError("termination failure was swallowed")
+        assert killed.is_set() and reaped.is_set()
+
+
 class _FixtureTaskEnvironment:
     """The pinned Harbor backend binds exec and upload to self._api."""
     _compose_mode = False
@@ -305,6 +399,8 @@ with TemporaryDirectory() as directory:
 async def main():
     test_native_file_search_does_not_report_pruned_directories()
     await test_gateway_pre_send_exit_75_retried_once_only()
+    await test_missing_native_session_id_clears_previous_artifacts()
+    await test_hermes_kill_reaps_process_after_terminate_timeout()
     await test_parallel_task_commands_use_distinct_harbor_clients()
     await test_task_client_released_on_cancellation()
     await test_large_stdin_uses_native_harbor_upload()
