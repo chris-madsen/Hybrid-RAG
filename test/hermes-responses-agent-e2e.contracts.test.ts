@@ -1355,7 +1355,7 @@ for arm in (None, {"enabled": False}, valid_cbm):
     asyncio.run(exercise_run("missing-resume-id", arm, resume=True))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.
-def exercise_exact_export(stderr, rows, expected, scope_ok=False):
+def exercise_exact_export(stderr, rows, expected, scope_ok=False, export_failure=None):
     with tempfile.TemporaryDirectory() as logs_dir:
         runner = module.HermesCodexOAuth()
         runner.logs_dir = Path(logs_dir)
@@ -1383,8 +1383,15 @@ def exercise_exact_export(stderr, rows, expected, scope_ok=False):
                 return types.SimpleNamespace(returncode=1)
             assert argv[:3] == ["/opt/hermes/bin/hermes", "sessions", "export"]
             assert argv[-2] == "--session-id"
-            Path(argv[3]).write_text(rows, encoding="utf-8")
-            return types.SimpleNamespace(returncode=0)
+            staged = Path(argv[3])
+            assert staged.parent.parent == Path(logs_dir)
+            assert not (Path(logs_dir) / "hermes-session.jsonl").exists()
+            staged.write_text(rows, encoding="utf-8")
+            if export_failure == "timeout":
+                raise module.subprocess.TimeoutExpired(argv, 30)
+            if export_failure == "oserror":
+                raise OSError("fixture CLI failure")
+            return types.SimpleNamespace(returncode=1 if export_failure == "exit" else 0)
         # Neither an earlier receipt nor a failed export may supply this run's counters.
         for name in ("hermes-session.jsonl", "hermes-main-usage.json",
                      "hermes-auxiliary-usage.json", "trajectory.json"):
@@ -1402,6 +1409,7 @@ def exercise_exact_export(stderr, rows, expected, scope_ok=False):
         assert (Path(logs_dir) / "hermes-main-usage.json").exists() == scope_ok
         assert not (Path(logs_dir) / "hermes-auxiliary-usage.json").exists()
         assert not (Path(logs_dir) / "trajectory.json").exists()
+        assert not list(Path(logs_dir).glob(".hermes-export-*"))
         if expected is None:
             assert not (Path(logs_dir) / "hermes-session.jsonl").exists()
             session_ids = re.findall(r"^session_id: ([A-Za-z0-9][A-Za-z0-9_-]{0,255})$", stderr, re.MULTILINE)
@@ -1427,6 +1435,10 @@ metered_session = json.dumps({"id": "metered", "messages": [], "input_tokens": 2
                               "output_tokens": 5, "cache_read_tokens": 28, "cache_write_tokens": 2,
                               "reasoning_tokens": 1, "api_call_count": 2})
 exercise_exact_export("session_id: metered\n", metered_session, "metered", scope_ok=True)
+# Even a syntactically complete session written by a failed CLI is not evidence.
+for failure in ("timeout", "oserror", "exit"):
+    exercise_exact_export("session_id: metered\n", metered_session, None, export_failure=failure)
+exercise_exact_export("session_id: metered\n", "[" * 10000 + "]" * 10000, None)
 
 # A SIGTERM timeout must not cancel the sole process waiter. Check both
 # lease loss and ordinary task cancellation without starting a real process.
