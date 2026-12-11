@@ -527,13 +527,13 @@ if (not isinstance(task_binding, dict)
 # Verify the staged plugin's exact native source seam pins before OAuth recovery
 # or any model call. Never synthesize routing headers or relax the signer.
 phase = "workspace-source"
-import importlib.util
-from agent import conversation_loop
-routing_spec = importlib.util.spec_from_file_location(
-    "ace_workspace_routing_preflight", routing_binding_path.with_name("__init__.py"))
-if routing_spec is None or routing_spec.loader is None:
-    raise RuntimeError("Hermes Bifrost workspace source verification failed")
 try:
+    import importlib.util
+    from agent import conversation_loop
+    routing_spec = importlib.util.spec_from_file_location(
+        "ace_workspace_routing_preflight", routing_binding_path.with_name("__init__.py"))
+    if routing_spec is None or routing_spec.loader is None:
+        raise RuntimeError("Hermes Bifrost workspace source verification failed")
     routing = importlib.util.module_from_spec(routing_spec)
     routing_spec.loader.exec_module(routing)
     routing.verify_source(Path(conversation_loop.__file__).resolve().parents[1], harbor=True)
