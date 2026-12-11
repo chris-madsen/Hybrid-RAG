@@ -82,7 +82,8 @@ async def test_missing_native_session_id_clears_previous_artifacts():
     with tempfile.TemporaryDirectory() as directory:
         runner.logs_dir = directory
         paths = [Path(directory) / name for name in
-                 ("hermes-session.jsonl", "hermes-main-usage.json", "hermes-auxiliary-usage.json")]
+                 ("hermes-session.jsonl", "hermes-main-usage.json",
+                  "hermes-auxiliary-usage.json", "trajectory.json")]
         for stderr in ("", "session_id: first\nsession_id: second"):
             for path in paths:
                 path.write_text("stale evidence")
@@ -101,6 +102,7 @@ async def test_missing_native_session_id_clears_previous_artifacts():
             path.write_text("stale evidence")
         runner._native_session_id = "previous"
         runner._last_hermes_stderr = "session_id: previous"
+        runner._prompt_template_path = None
         with patch.object(runner, "verify_runner_image", side_effect=RuntimeError("preflight")):
             try:
                 await runner.run("fixture", None, None)
