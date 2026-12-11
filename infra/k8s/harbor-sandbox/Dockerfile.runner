@@ -65,4 +65,6 @@ RUN --network=none --mount=type=bind,source=harbor_native_gateway_profile_test.p
     /opt/harbor/bin/python /tmp/harbor_native_gateway_profile_test.py
 RUN --network=none --mount=type=bind,source=harbor_native_prune_test.py,target=/tmp/harbor_native_prune_test.py,readonly \
     /opt/hermes/bin/python /tmp/harbor_native_prune_test.py
+RUN --network=none --mount=type=bind,source=harbor_native_auxiliary_lineage_test.py,target=/tmp/harbor_native_auxiliary_lineage_test.py,readonly \
+    /opt/hermes/bin/python /tmp/harbor_native_auxiliary_lineage_test.py
 ENTRYPOINT ["/opt/harbor/bin/harbor"]
