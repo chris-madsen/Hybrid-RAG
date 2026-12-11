@@ -39,6 +39,12 @@ def probe(binary, bootstrap_path):
             "def graph_target():\n    return 17\n\n"
             "def graph_caller():\n    return graph_target()\n"
         )
+        (source / "gap.ts").write_text(
+            "export function fixedTarget() {}\n"
+            "export function dynamicRoot(proc: () => void) {\n"
+            "  fixedTarget();\n  proc();\n}\n"
+            "export function otherRoot(proc: () => void) {\n  proc();\n}\n"
+        )
         os.environ["CBM_ALLOWED_ROOT"] = str(source)
         (home / "config.yaml").write_text(
             'tools:\n  tool_search:\n    enabled: "on"\n    defer: []\n    listing: "auto"\n'
@@ -178,6 +184,23 @@ def probe(binary, bootstrap_path):
                     assert "graph_caller" in json.dumps(bridged), bridged
                 else:
                     assert project in json.dumps(bridged), bridged
+            # Dynamic TypeScript dispatch must not become a fabricated CALLS edge.
+            # The exact missing source site must survive the native deferred bridge.
+            gap_args = {"project": project, "function_name": "dynamicRoot",
+                        "direction": "outbound", "depth": 2, "include_source": True,
+                        "format": "json"}
+            gap_trace = call("trace_path", gap_args)
+            assert gap_trace["recorded_direct_callees"] == 1, gap_trace
+            assert gap_trace["callees_total_relation"] == "unknown", gap_trace
+            gaps = gap_trace["unresolved_outbound_callsites"]
+            assert len(gaps) == 1, gaps
+            assert gaps[0] == {
+                "caller_qn": gap_trace["resolved_qn"], "file": "gap.ts", "line": 4,
+                "leaf": "proc", "reason": "local_callable_unresolved",
+                "verified_source": "  proc();",
+            }, gaps
+            assert call("trace_path", gap_args, via_bridge=False) == gap_trace
+            assert not gap_trace.get("unresolved_outbound_callsites_partial"), gap_trace
             # Verify equality through the real native dispatcher (no prior search/describe).
             trace_args = {"project": project, "function_name": "graph_target", "direction": "both",
                           "depth": 2, "include_source": True, "format": "json"}
@@ -192,7 +215,7 @@ def probe(binary, bootstrap_path):
                 "skillBytes": len(skill_bytes), "ephemeralSkillBytes": len(skill.encode()),
                 "skillInRequestExactlyOnce": True, "directSchemaBytes": size(direct.tool_defs),
                 "deferredSchemaBytes": size(deferred.tool_defs), "nativeTools": len(expected),
-                "nativeDeferredTools": deferred.deferred_count, "knownArgumentBridgeCalls": 8,
+                "nativeDeferredTools": deferred.deferred_count, "knownArgumentBridgeCalls": 9, "dynamicGapSourceVerified": True,
                 "discoveryCalls": 0, "directBridgeResultIdentical": True,
                 "baselineScopeBlocked": True, "providerRequests": 0,
             }, indent=2))
