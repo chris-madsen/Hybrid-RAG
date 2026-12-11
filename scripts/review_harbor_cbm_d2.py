@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
@@ -228,6 +229,241 @@ def adjudicate(bundle, review_path, output):
     return report
 
 
+def _json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _tool_name(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", name):
+        return "unknown"
+    return name
+
+
+def _call_key(name, args):
+    return (name, sha(_json_bytes(args)))
+
+
+def _scope_overlap(name, current, previous):
+    """Flag overlapping requested scopes, not proof of equivalent results."""
+    if name.endswith("__trace_path"):
+        keys = ("project", "function_name", "mode", "include_tests")
+        defaults = {"mode": "calls", "include_tests": False}
+        if any(current.get(k, defaults.get(k)) != previous.get(k, defaults.get(k)) for k in keys):
+            return False
+        if current.get("offset", 0) or previous.get("offset", 0):
+            return False
+        depth, old_depth = current.get("depth"), previous.get("depth")
+        direction, old_direction = current.get("direction"), previous.get("direction")
+        return (type(depth) is int and type(old_depth) is int and depth <= old_depth
+                and direction in ("inbound", "outbound", "both")
+                and old_direction in (direction, "both"))
+    if name == "read_file" or name.endswith("__get_code_snippet"):
+        snippet = name != "read_file"
+        identity = ("project", "qualified_name") if snippet else ("path",)
+        start, length = ("start_line", "max_lines") if snippet else ("offset", "limit")
+        if any(not isinstance(current.get(k), str) or current[k] != previous.get(k) for k in identity):
+            return False
+        a, b = current.get(start), previous.get(start)
+        x, y = current.get(length), previous.get(length)
+        return all(type(n) is int and n > 0 for n in (a, b, x, y)) and max(a, b) < min(a + x, b + y)
+    return False
+
+
+def profile_trajectory(trajectory_raw, session_raw=None, scope_raw=None, profile_raw=None):
+    """Metadata-only diagnostic; never turn a trajectory proxy into provider usage."""
+    trajectory = json.loads(trajectory_raw)
+    steps = [step for step in trajectory["steps"] if step.get("source") == "agent"]
+    rounds, results, exact, wrapper = [], [], set(), set()
+    prior_scopes = defaultdict(list)
+    for i, step in enumerate(steps, 1):
+        observations = {item["source_call_id"]: item["content"]
+                        for item in (step.get("observation") or {}).get("results", [])}
+        calls, count, repeats, retries = [], 0, 0, 0
+        known_bytes = 0
+        unknown = 0
+        for call in step.get("tool_calls") or []:
+            name = _tool_name(call.get("function_name"))
+            args = call.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = None
+            key = _call_key(name, args) if isinstance(args, dict) else None
+            count += 1
+            repeat = key is not None and key in exact
+            retry = key is not None and key in wrapper
+            repeats += repeat
+            retries += retry
+            overlap = (not repeat and isinstance(args, dict)
+                       and any(_scope_overlap(name, args, old) for old in prior_scopes[name]))
+            if isinstance(args, dict):
+                prior_scopes[name].append(args)
+            if key is not None:
+                exact.add(key)
+            content = observations.get(call.get("tool_call_id"))
+            size = len(content.encode("utf-8")) if isinstance(content, str) else None
+            unknown += size is None
+            known_bytes += size or 0
+            # A native Tool Search rejection is not an executed CBM retrieval.
+            # Only classify a wrapper retry when the recorded result proves
+            # this directly-listed-tool rejection, not any arbitrary error.
+            if name == "tool_call" and isinstance(args, dict) and isinstance(content, str):
+                try:
+                    error = json.loads(content).get("error")
+                except (ValueError, AttributeError):
+                    error = None
+                if isinstance(error, str):
+                    for inner in args.get("calls") or []:
+                        if not isinstance(inner, dict):
+                            continue
+                        inner_name = _tool_name(inner.get("name"))
+                        if error == (f"'{inner_name}' is a directly-listed tool, not a deferred one. "
+                                     "Call it directly instead of via tool_call.") and isinstance(inner.get("arguments"), dict):
+                            wrapper.add(_call_key(inner_name, inner["arguments"]))
+            row = {"name": name, "resultBytes": size, "exactRepeat": repeat,
+                   "directRetryAfterRejectedWrapper": retry, "requestedScopeOverlap": overlap}
+            calls.append(row)
+            if size is not None:
+                results.append({"round": i, "name": name, "resultBytes": size})
+        rounds.append({"round": i, "toolCalls": count, "resultsBytes": known_bytes,
+                       "unknownResultCount": unknown, "exactRepeats": repeats,
+                       "directRetriesAfterRejectedWrapper": retries, "tools": calls})
+    metrics = trajectory.get("final_metrics") or {}
+    fields = ("total_prompt_tokens", "total_completion_tokens", "total_cached_tokens")
+    reported = {key: metrics.get(key) if type(metrics.get(key)) is int and metrics[key] >= 0 else None
+                for key in fields}
+    inventory = None
+    scoped = None
+    if session_raw is not None:
+        session = json.loads(session_raw)
+        prompt, tools = session.get("system_prompt"), session.get("tool_names")
+        inventory = {
+            "systemPromptBytes": len(prompt.encode("utf-8")) if isinstance(prompt, str) else None,
+            "serializedInventoryBytes": len(tools.encode("utf-8")) if isinstance(tools, str) else None,
+            "persistedSkillPreloadMarker": ('with the "codebase-memory" skill preloaded' in prompt
+                                             if isinstance(prompt, str) else None),
+            "scope": "persisted session snapshot, not per-request wire payload",
+        }
+        scoped = native_reported_usage(session_raw, reported["total_prompt_tokens"],
+                                       reported["total_completion_tokens"], scope_raw, require_scope=True)
+    live = None
+    if profile_raw is not None:
+        live = _profile_native_rounds(profile_raw, scoped, reported["total_completion_tokens"])
+    return {
+        "schemaVersion": 1, "trajectorySha256": sha(trajectory_raw),
+        "sessionSha256": sha(session_raw) if session_raw is not None else None,
+        "trajectoryReportedUsage": reported, "nativeScopedUsage": scoped,
+        "rounds": rounds, "modelResponseRounds": len(rounds),
+        "toolCalls": sum(r["toolCalls"] for r in rounds),
+        "singleToolRounds": sum(r["toolCalls"] == 1 for r in rounds),
+        "toolResultBytes": sum(r["resultsBytes"] for r in rounds),
+        "unknownToolResults": sum(r["unknownResultCount"] for r in rounds),
+        "exactRepeatedCalls": sum(r["exactRepeats"] for r in rounds),
+        "overlappingRequestedScopes": sum(t["requestedScopeOverlap"] for r in rounds for t in r["tools"]),
+        "directRetriesAfterRejectedWrapper": sum(r["directRetriesAfterRejectedWrapper"] for r in rounds),
+        "historyBytesProxy": sum(r["resultsBytes"] * (len(rounds) - r["round"]) for r in rounds),
+        "historyProxyScope": "hypothetical full retention into later observed rounds; not measured wire bytes or tokens",
+        "largestToolResults": sorted(results, key=lambda x: -x["resultBytes"])[:5],
+        "persistedInventory": inventory, "liveProfile": live,
+    }
+
+
+def _profile_native_rounds(raw, scoped, output_tokens):
+    """Correlate native lifecycle events by hashed logical request identity.
+
+    Retries/physical sends and auxiliary usage have separate scopes. Missing
+    or unmatched events cannot justify complete per-request accounting.
+    """
+    def count(value):
+        return value if type(value) is int and value >= 0 else None
+
+    def digest(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) else None
+
+    def counts(value):
+        kinds = ("tool_output", "tool_call", "reasoning", "system", "developer", "user", "assistant", "other")
+        return ({k: count(v) for k, v in value.items() if k in kinds}
+                if isinstance(value, dict) else None)
+
+    usage_keys = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
+    groups, event_counts = defaultdict(list), Counter()
+    invalid = 0
+    for line in raw.splitlines():
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict) or event.get("schemaVersion") != 1:
+                raise ValueError()
+            kind = event.get("event")
+            if kind not in ("pre", "post", "error", "auxiliary", "tool"):
+                raise ValueError()
+            event_counts[kind] += 1
+            if kind in ("auxiliary", "tool"):
+                continue
+            sid, rid = digest(event.get("sessionSha256")), digest(event.get("requestSha256"))
+            if not sid or not rid:
+                raise ValueError()
+            groups[(sid, rid)].append(event)
+        except (ValueError, TypeError, UnicodeError):
+            invalid += 1
+    rounds, totals = [], Counter()
+    complete = not invalid and bool(groups)
+    for (sid, rid), events in groups.items():
+        pre = [e for e in events if e["event"] == "pre"]
+        post = [e for e in events if e["event"] == "post"]
+        errors = [e for e in events if e["event"] == "error"]
+        # Keep each pre-attempt profile separately. A successful logical
+        # response can cover multiple physical requests; never infer that count.
+        profiles = []
+        for e in pre:
+            schema = e.get("toolSchema")
+            profiles.append({
+                "round": count(e.get("round")), "retry": count(e.get("retry")),
+                "inputBytes": count(e.get("inputBytes")), "instructionsBytes": count(e.get("instructionsBytes")),
+                "instructionsSha256": digest(e.get("instructionsSha256")),
+                "toolSchemaBytes": count(schema.get("bytes")) if isinstance(schema, dict) else None,
+                "toolSchemaSha256": digest(schema.get("sha256")) if isinstance(schema, dict) else None,
+                "inputItemBytesByKind": counts(e.get("inputItemBytesByKind")),
+                "repeatedItemBytesByKind": counts(e.get("repeatedItemBytesByKind")),
+                "cbmSkillPreloadMarker": e.get("cbmSkillPreloadMarker") if type(e.get("cbmSkillPreloadMarker")) is bool else None,
+                "cbmSkillAutoLoadMarker": e.get("cbmSkillAutoLoadMarker") if type(e.get("cbmSkillAutoLoadMarker")) is bool else None,
+                "approxInputTokens": count(e.get("approxInputTokens")),
+            })
+        usage = post[0].get("usage") if len(post) == 1 else None
+        values = {k: count(usage.get(k)) for k in usage_keys} if isinstance(usage, dict) else None
+        valid = bool(pre) and values is not None and all(v is not None for v in values.values())
+        if valid:
+            totals.update(values)
+        else:
+            complete = False
+        rounds.append({"sessionSha256": sid, "requestSha256": rid,
+                       "preAttempts": profiles, "errorEvents": len(errors),
+                       "postEvents": len(post), "normalizedProviderUsage": values if valid else None})
+    if not scoped or scoped.get("status") != "REPORTED":
+        reconciled = None
+    else:
+        expected = {"input_tokens": scoped["uncachedInputTokens"],
+                    "output_tokens": output_tokens,
+                    "cache_read_tokens": scoped["cacheReadTokens"],
+                    "cache_write_tokens": scoped["cacheWriteTokens"],
+                    "reasoning_tokens": scoped["reasoningTokens"]}
+        reconciled = (complete and len(rounds) == scoped["logicalModelCalls"]
+                      and all(type(v) is int and totals[k] == v for k, v in expected.items()))
+    attempts = [p for r in rounds for p in r["preAttempts"]]
+    components = {}
+    for key in ("instructionsBytes", "toolSchemaBytes", "inputBytes"):
+        values = [p[key] for p in attempts if p[key] is not None]
+        components[key] = {"observedBytes": sum(values), "observedAttempts": len(values),
+                           "allAttempts": len(attempts)}
+    return {"scope": "Hermes native pre/post lifecycle events, not physical sends",
+            "componentTotals": components,
+            "profileSha256": sha(raw), "eventCounts": dict(event_counts), "invalidEvents": invalid,
+            "logicalRounds": rounds, "allObservedRoundsHaveUsage": complete,
+            "observedNormalizedUsage": dict(totals), "nativeCounterReconciliation": reconciled,
+            "physicalAttemptCount": None}
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -240,8 +476,21 @@ def main():
     grade.add_argument("--bundle", type=Path, required=True)
     grade.add_argument("--review", type=Path, required=True)
     grade.add_argument("--output", type=Path, required=True)
+    profile = commands.add_parser("profile")
+    profile.add_argument("--trajectory", type=Path, required=True)
+    profile.add_argument("--session", type=Path)
+    profile.add_argument("--usage-scope", type=Path)
+    profile.add_argument("--round-profile", type=Path)
+    profile.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command == "profile":
+        def read(path, limit=64 * 1024 * 1024):
+            return artifact_bytes(path.parent, path, limit) if path is not None else None
+        report = profile_trajectory(read(args.trajectory), read(args.session),
+                                    read(args.usage_scope, 262144), read(args.round_profile, 4 * 1024 * 1024))
+        with args.output.open("xb") as file:
+            file.write(encode(report))
+    elif args.command == "prepare":
         prepare(args.native, args.cbm, args.output)
     else:
         adjudicate(args.bundle, args.review, args.output)

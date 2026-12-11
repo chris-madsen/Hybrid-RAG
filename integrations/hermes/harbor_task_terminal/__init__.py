@@ -1,12 +1,15 @@
 """Hermes terminal provider that delegates commands to Harbor's bound task pod."""
 from __future__ import annotations
 
+from collections import Counter
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import shlex
 import stat
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,160 @@ request_once = _transport_module.request_once
 
 SOCKET_ENV = "ACE_HARBOR_TASK_SOCKET"
 WORKSPACE_ENV = "ACE_HARBOR_TASK_WORKSPACE_ROOT"
+
+
+# Trusted Runner only. No raw messages, arguments, credentials, or error text
+# are written. Component sizes are compact JSON UTF-8 bytes, not wire tokens.
+ROUND_PROFILE_ENV = "ACE_HARBOR_ROUND_PROFILE_PATH"
+_PROFILE_LIMIT = 4 * 1024 * 1024
+_USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens",
+               "cache_write_tokens", "reasoning_tokens", "prompt_tokens",
+               "total_tokens", "request_count")
+
+
+def _compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False).encode("utf-8")
+
+
+def _digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def _id(value):
+    return _digest(value.encode("utf-8")) if isinstance(value, str) and value else None
+
+
+def _count(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _number(value):
+    return value if type(value) in (float, int) and 0 <= value < float("inf") else None
+
+
+def _append_profile(path, record):
+    data = _compact(record) + b"\n"
+    if len(data) > 8192:
+        return
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(descriptor)
+        if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1
+                and info.st_size + len(data) <= _PROFILE_LIMIT):
+            os.write(descriptor, data)
+    finally:
+        os.close(descriptor)
+
+
+def _input_kind(item):
+    if not isinstance(item, dict):
+        return "other"
+    kind, role = item.get("type"), item.get("role")
+    if kind in ("function_call_output", "custom_tool_call_output") or role == "tool":
+        return "tool_output"
+    if kind in ("function_call", "custom_tool_call"):
+        return "tool_call"
+    if kind == "reasoning":
+        return "reasoning"
+    return role if role in ("system", "developer", "user", "assistant") else "other"
+
+
+def _register_round_profile(ctx):
+    raw_path = os.environ.get(ROUND_PROFILE_ENV)
+    if not raw_path:
+        return
+    path = Path(raw_path)
+    if not path.is_absolute():
+        return
+    lock = threading.Lock()
+    prior = {}
+
+    def record(event, values):
+        try:
+            sid = _id(values.get("session_id"))
+            request = _id(values.get("api_request_id"))
+            row = {
+                "schemaVersion": 1, "event": event, "sessionSha256": sid,
+                "requestSha256": request, "turnSha256": _id(values.get("turn_id")),
+                "round": _count(values.get("api_call_count")),
+                "retry": _count(values.get("retry_count")),
+                "startedAt": _number(values.get("started_at")),
+                "endedAt": _number(values.get("ended_at")),
+                "durationSec": _number(values.get("api_duration")),
+            }
+            with lock:
+                if event == "pre":
+                    # Raw native hook input is independent of its truncated request preview.
+                    items = values.get("request_messages")
+                    components, repeated, fingerprints = Counter(), Counter(), Counter()
+                    previous = prior.get(sid, Counter()).copy()
+                    if isinstance(items, list):
+                        for item in items:
+                            encoded = _compact(item)
+                            kind = _input_kind(item)
+                            key = (kind, _digest(encoded))
+                            components[kind] += len(encoded)
+                            fingerprints[key] += 1
+                            if previous[key] > 0:
+                                repeated[kind] += len(encoded)
+                                previous[key] -= 1
+                        if sid and (sid in prior or len(prior) < 128):
+                            prior[sid] = fingerprints
+                    schemas = values.get("request_tool_profile")
+                    schema_profile = None
+                    if (isinstance(schemas, dict) and _count(schemas.get("bytes")) is not None
+                            and _count(schemas.get("count")) is not None
+                            and re.fullmatch(r"[a-f0-9]{64}", str(schemas.get("sha256")))):
+                        schema_profile = {k: schemas[k] for k in ("bytes", "count", "sha256")}
+                    system = values.get("system_prompt")
+                    input_encoded = _compact(items) if isinstance(items, list) else None
+
+                    def marker(text):
+                        # A marker is evidence of native injection syntax, not a proof
+                        # that every byte of the installed skill reached the provider.
+                        return ((isinstance(system, str) and text in system)
+                                or (input_encoded is not None and _compact(text)[1:-1] in input_encoded))
+
+                    row.update({
+                        "inputItems": len(items) if isinstance(items, list) else None,
+                        "inputBytes": len(input_encoded) if input_encoded is not None else None,
+                        "inputItemBytesByKind": dict(components) if isinstance(items, list) else None,
+                        "repeatedItemBytesByKind": dict(repeated) if isinstance(items, list) else None,
+                        "instructionsBytes": len(_compact(system)) if system is not None else None,
+                        "instructionsSha256": _digest(_compact(system)) if system is not None else None,
+                        "cbmSkillPreloadMarker": marker('with the "codebase-memory" skill preloaded'),
+                        "cbmSkillAutoLoadMarker": marker('The "codebase-memory" skill is auto-loaded via config'),
+                        "toolSchema": schema_profile,
+                        "approxInputTokens": _count(values.get("approx_input_tokens")),
+                    })
+                elif event in ("post", "auxiliary"):
+                    usage = values.get("usage")
+                    row["usage"] = ({k: _count(usage.get(k)) for k in _USAGE_KEYS}
+                                    if isinstance(usage, dict) else None)
+                    row["assistantToolCalls"] = _count(values.get("assistant_tool_call_count"))
+                elif event == "error":
+                    row["statusCode"] = _count(values.get("status_code"))
+                    row["retryable"] = values.get("retryable") if type(values.get("retryable")) is bool else None
+                elif event == "tool":
+                    result = values.get("result")
+                    row["toolCallSha256"] = _id(values.get("tool_call_id"))
+                    row["resultBytes"] = (len(result.encode("utf-8")) if isinstance(result, str)
+                                          else len(_compact(result)) if result is not None else None)
+                    row["durationMs"] = _number(values.get("duration_ms"))
+                    # No free-form names, args or result content in the sidecar.
+                _append_profile(path, row)
+        except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+            # Diagnostics must not change provider admission, execution or results.
+            return
+
+    for hook, event in (("pre_api_request", "pre"), ("post_api_request", "post"),
+                        ("api_request_error", "error"), ("post_auxiliary_call", "auxiliary"),
+                        ("post_tool_call", "tool")):
+        def observe(_event=event, **values):
+            record(_event, values)
+        ctx.register_hook(hook, observe)
 
 
 def register(ctx: Any) -> None:
@@ -48,7 +205,8 @@ def register(ctx: Any) -> None:
         def strip_env_keys(self) -> frozenset[str]:
             return frozenset({
                 "OPENAI_API_KEY", "HERMES_AUTH_JSON_PATH", "BAO_ADDR", "BAO_TOKEN",
-                "VAULT_TOKEN", "KUBECONFIG", SOCKET_ENV,
+                "VAULT_TOKEN", "KUBECONFIG", SOCKET_ENV, ROUND_PROFILE_ENV,
+                "HERMES_OBSERVE_REQUEST_COMPONENTS",
             })
 
         @property
@@ -115,3 +273,4 @@ def register(ctx: Any) -> None:
             raise RuntimeError("Harbor task terminal environment is unavailable")
 
     ctx.register_hook("pre_llm_call", ensure_remote_environment)
+    _register_round_profile(ctx)

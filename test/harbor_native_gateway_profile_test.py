@@ -302,7 +302,55 @@ with TemporaryDirectory() as directory:
     subprocess.run(["/opt/hermes/bin/python", "-c", program], check=True, timeout=30)
 
 
+def test_native_request_component_profile():
+    program = r"""
+import hashlib
+import json
+import os
+from types import SimpleNamespace
+from unittest.mock import patch
+from agent import turn_api_request as native
+from agent.api_request_hooks import ApiRequestHooksMixin
+
+class Agent(ApiRequestHooksMixin):
+    session_id = "fixture"
+    platform = "cli"
+    model = "fixture-model"
+    provider = "openai-codex"
+    base_url = "http://fixture.invalid"
+    api_mode = "codex_responses"
+    max_tokens = 4096
+    tools = []
+
+agent = Agent()
+tools = [{"type": "function", "name": "fixture", "description": "x" * 80000}]
+body = {"input": [{"role": "user", "content": "fixture"}], "instructions": "fixture",
+        "tools": tools, "store": False}
+encoded = json.dumps(tools, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+expected = {"bytes": len(encoded), "count": 1, "sha256": hashlib.sha256(encoded).hexdigest()}
+before = json.dumps(body, sort_keys=True)
+with patch.dict(os.environ, {"HERMES_OBSERVE_REQUEST_COMPONENTS": "1"}), \
+     patch("hermes_cli.lifecycle.has_hook", return_value=True), \
+     patch("hermes_cli.lifecycle.invoke_hook") as hook:
+    native._fire_pre_api_request_hook(
+        agent, body, body["input"], [], messages=body["input"],
+        original_user_message="fixture", approx_tokens=10, total_chars=7,
+        retry_count=0, api_call_count=1, api_request_id="fixture-request",
+        api_start_time=0, effective_task_id="fixture-task", turn_id="fixture-turn")
+    hook.assert_called_once()
+    assert hook.call_args.args == ("pre_api_request",)
+    assert hook.call_args.kwargs["request_tool_profile"] == expected
+    # Native sanitized preview cannot contain the full large schema.
+    assert len(json.dumps(hook.call_args.kwargs["request"])) < len(encoded)
+    assert json.dumps(body, sort_keys=True) == before
+with patch.dict(os.environ, {"HERMES_OBSERVE_REQUEST_COMPONENTS": ""}):
+    assert native._request_tool_profile(body) is None
+"""
+    subprocess.run(["/opt/hermes/bin/python", "-c", program], check=True, timeout=30)
+
+
 async def main():
+    test_native_request_component_profile()
     test_native_file_search_does_not_report_pruned_directories()
     await test_gateway_pre_send_exit_75_retried_once_only()
     await test_parallel_task_commands_use_distinct_harbor_clients()
