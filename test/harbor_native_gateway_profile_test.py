@@ -245,7 +245,30 @@ async def test_gateway_pre_send_exit_75_retried_once_only():
         assert oauth_checks == ["healthy"]
 
 
+def test_native_file_search_does_not_report_pruned_directories():
+    # Upstream regression 1541858, executed against the installed Hermes runtime.
+    program = """
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from tools.file_operations import ShellFileOperations
+from tools.environments.local import LocalEnvironment
+
+with TemporaryDirectory() as directory:
+    root = Path(directory) / "repo"
+    (root / ".git" / "objects").mkdir(parents=True)
+    (root / "pkg" / ".cache").mkdir(parents=True)
+    (root / "pkg" / "nodes.yaml").write_text("x")
+    (root / "pkg" / "wanted").mkdir()
+    ops = ShellFileOperations(LocalEnvironment("/"))
+    assert ops._search_directories_with_find("nodes.yaml", str(root), 50)[0] == []
+    assert ops._search_directories_with_find("*callProcedure*", str(root), 50)[0] == []
+    assert ops._search_directories_with_find("wanted", str(root), 50)[0] == [str(root / "pkg" / "wanted")]
+"""
+    subprocess.run(["/opt/hermes/bin/python", "-c", program], check=True, timeout=30)
+
+
 async def main():
+    test_native_file_search_does_not_report_pruned_directories()
     await test_gateway_pre_send_exit_75_retried_once_only()
     await test_parallel_task_commands_use_distinct_harbor_clients()
     await test_task_client_released_on_cancellation()
