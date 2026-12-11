@@ -1227,7 +1227,9 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
     async def installed(environment): return True
     runner._requested_runtime_is_installed = installed
     runner._resume = resume
-    runner._native_session_id = "fixture-native-session"
+    runner._native_session_id = None if failure == "missing-resume-id" else "fixture-native-session"
+    if failure == "missing-resume-id":
+        runner._version_was_pinned = True
     runner.model_name = "openai-codex/test-model"
     runner.options = types.SimpleNamespace(
         ace_context_enabled=False, bifrost_endpoint_sha256=pin,
@@ -1315,8 +1317,8 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
             assert workspace_root == workspace
         async def start(self): events.append("broker-start")
         async def close(self): events.append("broker-close")
-    expected = ["identity", "profile"]
-    if failure != "profile":
+    expected = [] if failure == "missing-resume-id" else ["identity", "profile"]
+    if failure not in ("profile", "missing-resume-id"):
         if arm and arm.get("enabled"): expected.append("activate")
         expected.extend(["broker-start", "oauth-enter", "workspace-routing"])
         if failure == "workspace-routing":
@@ -1335,8 +1337,10 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
     with patch.object(module, "HarborTaskExecBroker", Broker):
         try:
             await runner.run("fixture task", types.SimpleNamespace(task_env_config=types.SimpleNamespace(workdir=workspace)), None)
-        except RuntimeError:
+        except RuntimeError as error:
             assert failure is not None
+            if failure == "missing-resume-id":
+                assert "previous run exported no native session ID" in str(error), error
         else:
             assert failure is None
     assert "stage" not in events and "sync" not in events and "upload-auth" not in events
@@ -1348,6 +1352,7 @@ for arm in (None, {"enabled": False}, valid_cbm):
         asyncio.run(exercise_run(failure, arm, resume=True))
     asyncio.run(exercise_run(None, arm, tool_search_mode="off"))
     asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="off"))
+    asyncio.run(exercise_run("missing-resume-id", arm, resume=True))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.
 def exercise_exact_export(stderr, rows, expected, scope_ok=False):
