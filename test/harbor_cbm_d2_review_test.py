@@ -193,6 +193,34 @@ class D2ReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "runtime settings mismatch"):
             prepare(self.native, self.cbm, self.root / "mixed")
 
+    def test_all_current_driver_modes_prepare_and_adjudicate(self):
+        for mode in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary"):
+            with self.subTest(mode=mode):
+                for trial in (self.native, self.cbm):
+                    path = trial / "result.json"
+                    result = json.loads(path.read_bytes())
+                    result["config"]["agent"]["kwargs"]["tool_search_mode"] = mode
+                    path.write_bytes(encode(result))
+                self.bundle = self.root / ("matched-" + mode)
+                self.out = self.root / ("report-" + mode + ".json")
+                packet = prepare(self.native, self.cbm, self.bundle)
+                self.review["packetSha256"] = sha((self.bundle / "review-packet.json").read_bytes())
+                for item, new in zip(self.review["items"], packet["items"]):
+                    item["id"] = new["id"]
+                report = self.grade()
+                self.assertEqual(report["toolSearchMode"], mode)
+                self.assertFalse(report["independenceVerified"])
+                self.assertFalse(report["fiveXClaimAllowed"])
+
+    def test_unknown_tool_search_mode_rejected(self):
+        for trial in (self.native, self.cbm):
+            path = trial / "result.json"
+            result = json.loads(path.read_bytes())
+            result["config"]["agent"]["kwargs"]["tool_search_mode"] = "unknown"
+            path.write_bytes(encode(result))
+        with self.assertRaisesRegex(ValueError, "TOOL_SEARCH_MODE_INVALID"):
+            prepare(self.native, self.cbm, self.root / "unknown")
+
     def test_different_cohort_environment_rejected(self):
         path = self.cbm / "result.json"
         result = json.loads(path.read_bytes())
