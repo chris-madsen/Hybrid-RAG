@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "aceSourceCommit": "5c799739a4d6b82c34bd00aef299da23edc9fca0",
+  "taskSourceRepository": "https://github.com/trpc/trpc.git",
+  "taskSourceRevision": "05ad118fd697c28a596690cb6b071b6d5cb6dbd5",
+  "taskSourceTree": "ad7627ec2208b0d37965e53c6fba996fe520ef2c",
+  "codebaseMemoryVersion": "0.13.0",
+  "codebaseMemorySourceCommit": "ffee2350ad529cfe72290977523fb7cbfa994c42",
+  "nativeBinarySha256": "43b59a2c3d7f3277a809179ed72f58842963e4f1e6924404829fcf24c9d06498",
+  "pythonImage": "docker.io/library/python@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d",
+  "platform": "linux/amd64",
+  "dockerfileSha256": "f2fd102142c1533fbb629cb195fa2396b0155639c84578c667dd335a2e97fb51",
+  "imageRepository": "ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task",
+  "manifestDigest": "sha256:ad13e81432e2dbf3d8b2db36fc1883ebe5b7055a8378ff876c263fa1f9b73d04"
+}

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(repositoryRoot, path), 'utf8');
 
-test('r4 latest CBM pins are the sole active queue and preserve retained r2/r3', () => {
+test('r5 current-main CBM pins are the sole active queue and preserve retained r2/r3/r4', () => {
   const prior = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261210-r2';
   const direct = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct';
   const before = JSON.parse(read(prior + '/run-manifest.json'));
@@ -28,7 +28,7 @@ test('r4 latest CBM pins are the sole active queue and preserve retained r2/r3',
   assert.ok(!queue.includes(after.runId), 'retained r3 must not execute a second time');
   const latest = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v30-20261211-r4-fresh';
   const r4 = JSON.parse(read(latest + '/run-manifest.json'));
-  assert.ok(queue.includes('  - ' + r4.runId), 'only r4 is queued');
+  assert.ok(!queue.includes(r4.runId), 'retained r4 must not execute a second time');
   assert.equal(queue.match(/^  - /gmu)?.length, 1, 'never run old and fresh cohorts together');
   assert.equal(r4.toolSearchMode, 'off');
   assert.equal(r4.runnerSourceCommit, 'c3c6b8b905d7a0fea58691ddc7e7839ccae50dd6');
@@ -45,6 +45,58 @@ test('r4 latest CBM pins are the sole active queue and preserve retained r2/r3',
   assert.notEqual(r4.outputClaim, before.outputClaim);
   assert.notEqual(r4.outputClaim, after.outputClaim);
   assert.notEqual(r4.taskNamespace, after.taskNamespace);
+  const fresh = 'infra/k8s/harbor-sandbox/runs/cbm-medium-v34-20261211-r5-fresh';
+  const r5 = JSON.parse(read(fresh + '/run-manifest.json'));
+  const runner = JSON.parse(read(fresh + '/runner-inputs.json'));
+  const taskImage = JSON.parse(read(fresh + '/task-image-inputs.json'));
+  assert.ok(queue.includes('  - ' + r5.runId), 'only r5 is queued');
+  assert.equal(r5.toolSearchMode, r4.toolSearchMode);
+  assert.equal(r5.runnerSourceCommit, '5c799739a4d6b82c34bd00aef299da23edc9fca0');
+  assert.equal(r5.runnerPublication, 'https://github.com/chris-madsen/Hybrid-RAG/actions/runs/48766535848');
+  assert.equal(r5.nativeCbmSourceCommit, 'ffee2350ad529cfe72290977523fb7cbfa994c42');
+  assert.equal(r5.nativeCbm.binary_sha256,
+    '43b59a2c3d7f3277a809179ed72f58842963e4f1e6924404829fcf24c9d06498');
+  for (const meta of [runner, taskImage]) {
+    assert.equal(meta.aceSourceCommit, r5.runnerSourceCommit);
+    assert.equal(meta.codebaseMemorySourceCommit, r5.nativeCbmSourceCommit);
+    assert.equal(meta.nativeBinarySha256, r5.nativeCbm.binary_sha256);
+  }
+  assert.equal(r5.runnerImage, 'ghcr.io/chris-madsen/hybrid-rag-harbor-runner@' + runner.manifestDigest);
+  assert.equal(r5.taskImage, taskImage.imageRepository + '@' + taskImage.manifestDigest);
+  assert.notEqual(r5.runnerImage, r4.runnerImage);
+  assert.notEqual(r5.taskImage, r4.taskImage);
+  assert.notEqual(r5.outputClaim, r4.outputClaim);
+  assert.notEqual(r5.taskNamespace, r4.taskNamespace);
+  assert.equal(r5.parentTaskManifestSha256, r4.taskManifestSha256);
+  for (const key of ['preregistrationSha256', 'taskSourceRevision', 'taskSourceTree', 'model', 'reasoningEffort', 'answerSource']) {
+    assert.equal(r5[key], r4[key], key);
+  }
+  for (const name of ['questions.json', 'preregistration.json']) {
+    assert.equal(read(fresh + '/' + name), read(latest + '/' + name), name);
+  }
+  const exactRebind = spawnSync('python3', ['-c', [
+    'import hashlib,json,sys,tarfile',
+    'a,b=sys.argv[1:]; old,new=(json.load(open(p+"/run-manifest.json")) for p in (a,b))',
+    'ta,tb=(tarfile.open(p+"/task.tar") for p in (a,b))',
+    'assert set(ta.getnames())==set(tb.getnames())',
+    'rows=[json.load(open(p+"/order.json")) for p in (a,b)]',
+    'assert len(rows[0])==len(rows[1])==30',
+    'for x,y in zip(*rows):',
+    ' assert {k:v for k,v in x.items() if k!="sha256"}=={k:v for k,v in y.items() if k!="sha256"}',
+    ' p=x["path"]; ar=ta.extractfile(p).read(); br=tb.extractfile(p).read()',
+    ' assert hashlib.sha256(ar).hexdigest()==x["sha256"] and hashlib.sha256(br).hexdigest()==y["sha256"]',
+    ' cfg=json.loads(ar); e=cfg["environment"]["kwargs"]; e["namespace"]=new["taskNamespace"]; e["pod_labels"]["ace-harbor-run"]=new["taskNamespace"]',
+    ' if x["arm"]=="ace_optional": cfg["agents"][0]["kwargs"]["cbm_native"]=new["nativeCbm"]',
+    ' assert cfg==json.loads(br)',
+    'for name in ta.getnames():',
+    ' if not name.startswith("tasks/"): continue',
+    ' x,y=(t.extractfile(name).read() for t in (ta,tb))',
+    ' if name.endswith("/task.toml"): x=x.replace(old["taskImage"].encode(),new["taskImage"].encode())',
+    ' assert x==y,name',
+    'print("EXACT_REBIND_30")',
+  ].join('\n'), join(repositoryRoot, latest), join(repositoryRoot, fresh)], { encoding: 'utf8' });
+  assert.equal(exactRebind.status, 0, exactRebind.stderr);
+  assert.match(exactRebind.stdout, /EXACT_REBIND_30/u);
   const r4Order = JSON.parse(read(latest + '/order.json'));
   assert.equal(r4Order.length, 30);
   const checked = spawnSync('python3', ['-c', [
