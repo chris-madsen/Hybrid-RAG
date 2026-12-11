@@ -163,6 +163,10 @@ def _stdio(ws: Any, mode: str, *, workspace_root: str | None = None) -> int:
     sender.start()
     try:
         while ws.is_open():
+            # A rejected hook/CLI request never reaches the remote read.
+            # Close promptly instead of waiting indefinitely for its output.
+            if input_done.is_set() and input_error:
+                raise RuntimeError("Native CBM task stream failed") from input_error[0]
             ws.update(timeout=0.25)
             # SDK reads default to an unbounded wait when a channel is empty.
             output = ws.read_stdout(timeout=0)
