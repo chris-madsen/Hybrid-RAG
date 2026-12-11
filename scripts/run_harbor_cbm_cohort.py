@@ -272,7 +272,7 @@ def native_final_answer(trajectory_raw, session_raw):
     return raw
 
 
-def native_reported_usage(session_raw, input_tokens, output_tokens):
+def native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw=None):
     """Expose native session counters without double-counting cache or inventing usage."""
     unknown = {"status": "UNKNOWN"}
     try:
@@ -281,6 +281,18 @@ def native_reported_usage(session_raw, input_tokens, output_tokens):
         return unknown
     if not isinstance(session, dict):
         return unknown
+    scope = None
+    if scope_raw is not None:
+        from scripts.harbor_native_usage import validate_native_usage
+        try:
+            scope = json.loads(scope_raw)
+            counters = validate_native_usage(session_raw, scope)
+        except (ValueError, TypeError, KeyError):
+            return unknown
+        # The native tool counter represents the current transcript, not
+        # necessarily every historical execution across compression segments.
+        session = {**counters, "tool_call_count": session.get("tool_call_count")
+                   if len(scope["segments"]) == 1 else None}
     uncached, read, write, output = (
         session.get(key) for key in
         ("input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"))
@@ -296,7 +308,10 @@ def native_reported_usage(session_raw, input_tokens, output_tokens):
             "cacheReadTokens": read, "cacheWriteTokens": write,
             "logicalModelCalls": optional_count("api_call_count"),
             "toolCalls": optional_count("tool_call_count"),
-            "reasoningTokens": optional_count("reasoning_tokens")}
+            "reasoningTokens": optional_count("reasoning_tokens"),
+            **({"scope": scope["scope"], "segmentCount": len(scope["segments"]),
+                "usageScopeSha256": sha(scope_raw),
+                "auxiliaryByTask": scope["auxiliaryByTask"]} if scope is not None else {})}
 
 
 def inspect_trial(row, config, output, source="legacy-verifier-file"):
@@ -322,6 +337,9 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
             "ARTIFACT_INTEGRITY_FAILED")
     session = path.parent / "agent" / "hermes-session.jsonl"
     session_raw = artifact_bytes(output, session)
+    scope_path = session.with_name("hermes-main-usage.json")
+    scope_raw = (artifact_bytes(output, scope_path, 262144)
+                 if scope_path.exists() or scope_path.is_symlink() else None)
     answer_evidence = {}
     if source == NATIVE_ANSWER_SOURCE:
         trajectory_raw = artifact_bytes(output, path.parent / "agent" / "trajectory.json")
@@ -348,7 +366,7 @@ def inspect_trial(row, config, output, source="legacy-verifier-file"):
             "answerSha256": sha(answer_raw), "sessionSha256": sha(session_raw), **answer_evidence,
             "reportedInputTokens": input_tokens,
             "reportedOutputTokens": output_tokens,
-            "nativeReportedUsage": native_reported_usage(session_raw, input_tokens, output_tokens),
+            "nativeReportedUsage": native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw),
             "quality": "UNKNOWN",
             "physicalProviderUsage": "UNKNOWN"}
 

@@ -39,6 +39,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from integrations.hermes.harbor_task_terminal.transport import HarborTaskExecBroker
 from scripts.harbor_oauth_lease import KubernetesLeaseLock
+from scripts.harbor_native_usage import validate_native_usage
 from scripts.harbor_openbao_oauth import OpenBaoClient, OpenBaoError, OpenBaoOAuthStoreSession
 
 # Harbor's pinned Kubernetes task backend runs the task container as UID 0.
@@ -1288,7 +1289,19 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if not isinstance(session, dict):
             return trajectory
         fields = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
-        counters = [session.get(field) for field in fields]
+        if hasattr(self, "_native_usage_scope"):
+            try:
+                totals = validate_native_usage(jsonl_text.encode("utf-8"), self._native_usage_scope)
+            except (ValueError, TypeError, KeyError):
+                # The current Runner must not silently report only the tip.
+                # Preserve the transcript; leave usage unknown if the tree is incomplete.
+                trajectory.final_metrics.total_prompt_tokens = None
+                trajectory.final_metrics.total_completion_tokens = None
+                trajectory.final_metrics.total_cached_tokens = None
+                return trajectory
+            counters = [totals[field] for field in fields]
+        else:
+            counters = [session.get(field) for field in fields]
         if all(type(value) is int and value >= 0 for value in counters):
             # Hermes v0.22.3 exports cumulative uncached input and separate cache
             # buckets, not per-message usage. Harbor prompt totals include cache.
@@ -1298,8 +1311,23 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             trajectory.final_metrics.total_cached_tokens = cached
         return trajectory
 
+    @override
+    def _extract_native_session_id(self, export_output: str) -> str | None:
+        # Harbor uses this identity to difference cumulative metrics on resume.
+        # The actual --resume target remains the unmodified native tip ID below.
+        report = getattr(self, "_native_usage_scope", None)
+        if report is not None:
+            try:
+                validate_native_usage(export_output.encode("utf-8"), report)
+                return report["rootSessionIdSha256"]
+            except (ValueError, TypeError, KeyError):
+                pass
+        return super()._extract_native_session_id(export_output)
+
     async def _export_session(self) -> None:
         self._native_session_id = None
+        self._native_usage_scope = None
+        (Path(self.logs_dir) / "hermes-main-usage.json").unlink(missing_ok=True)
         stderr = getattr(self, "_last_hermes_stderr", "")
         session_ids = sorted(set(re.findall(r"^session_id: ([A-Za-z0-9][A-Za-z0-9_-]{0,255})$",
                                             stderr, re.MULTILINE)))
@@ -1331,7 +1359,27 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             return
         path.chmod(0o600)
         self._native_session_id = session_id
+        await self._archive_native_usage(path)
         await self._archive_auxiliary_usage(session_id)
+
+    async def _archive_native_usage(self, session_path: Path) -> None:
+        target = Path(self.logs_dir) / "hermes-main-usage.json"
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                ["/opt/hermes/bin/python", "-I",
+                 str(Path(__file__).with_name("harbor_native_usage.py")),
+                 str(session_path), str(target)],
+                capture_output=True, text=True, timeout=30, check=False,
+                env=self._runtime_environment(),
+            )
+            if result.returncode:
+                raise ValueError("Native usage tree export failed")
+            report = json.loads(target.read_bytes())
+            validate_native_usage(session_path.read_bytes(), report)
+            self._native_usage_scope = report
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            target.unlink(missing_ok=True)
 
     async def _archive_auxiliary_usage(self, session_id: str) -> None:
         program = """

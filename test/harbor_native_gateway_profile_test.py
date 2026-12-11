@@ -41,6 +41,41 @@ def test_native_session_counters_feed_harbor_metrics():
     assert trajectory.final_metrics.total_cached_tokens == 28
 
 
+def test_native_session_tree_counters_feed_harbor_metrics():
+    import hashlib
+    from scripts.harbor_native_usage import FIELDS, SCOPE
+    runner = object.__new__(HermesCodexOAuth)
+    runner.model_name = "openai-codex/gpt-6-luna"
+    runner._version = "v0.22.4"
+    tip = dict(zip(FIELDS, (23, 5, 28, 2, 1, 2)))
+    root = dict(zip(FIELDS, (100, 10, 20, 0, 3, 4)))
+    child = dict(zip(FIELDS, (60, 6, 8, 1, 2, 3)))
+    session = {"id": "tip", **tip, "messages": [
+        {"role": "user", "content": "fixture"},
+        {"role": "assistant", "content": "answer"},
+    ]}
+    raw = json.dumps(session)
+    digest = lambda value: hashlib.sha256(value.encode()).hexdigest()
+    report = {"schemaVersion": 1, "scope": SCOPE,
+              "sessionSha256": digest(raw), "rootSessionIdSha256": digest("root"),
+              "tipSessionIdSha256": digest("tip"), "auxiliaryByTask": {},
+              "segments": [{"idSha256": digest(key), "kind": kind, **counts}
+                           for key, kind, counts in (("root", "primary", root),
+                                                     ("tip", "primary", tip),
+                                                     ("child", "delegate", child))]}
+    runner._native_usage_scope = report
+    trajectory = runner._convert_hermes_session_to_atif(raw, "fixture")
+    assert trajectory.final_metrics.total_prompt_tokens == 242
+    assert trajectory.final_metrics.total_completion_tokens == 21
+    assert trajectory.final_metrics.total_cached_tokens == 56
+    assert runner._extract_native_session_id(raw) == digest("root")
+    # Never substitute a valid-looking tip total for unavailable tree usage.
+    runner._native_usage_scope = None
+    trajectory = runner._convert_hermes_session_to_atif(raw, "fixture")
+    assert trajectory.final_metrics.total_prompt_tokens is None
+    assert trajectory.final_metrics.total_completion_tokens is None
+
+
 class _FixtureTaskEnvironment:
     """The pinned Harbor backend binds exec and upload to self._api."""
     _compose_mode = False
@@ -279,6 +314,7 @@ async def main():
     runner = object.__new__(HermesCodexOAuth)
     test_remote_workspace_root_uses_task_pod_mount()
     test_native_session_counters_feed_harbor_metrics()
+    test_native_session_tree_counters_feed_harbor_metrics()
     with tempfile.TemporaryDirectory() as directory:
         home = Path(directory) / "hermes"
         routing = home / "plugins/ace-workspace-routing"

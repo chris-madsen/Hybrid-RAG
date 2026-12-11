@@ -233,6 +233,29 @@ class CohortTest(unittest.TestCase):
             "toolCalls": "UNKNOWN", "reasoningTokens": "UNKNOWN",
         })
 
+    def test_scoped_usage_reconciles_every_persisted_segment(self):
+        from scripts.run_harbor_cbm_cohort import native_reported_usage
+        from scripts.harbor_native_usage import FIELDS, SCOPE
+
+        tip = dict(zip(FIELDS, (25, 10, 70, 5, 2, 3)))
+        delegate = dict(zip(FIELDS, (30, 7, 10, 0, 1, 2)))
+        raw = json_bytes({"id": "root", **tip, "tool_call_count": 8})
+        root_hash = sha(b"root")
+        scope = {"schemaVersion": 1, "scope": SCOPE, "sessionSha256": sha(raw),
+                 "rootSessionIdSha256": root_hash, "tipSessionIdSha256": root_hash,
+                 "segments": [{"idSha256": root_hash, "kind": "primary", **tip},
+                              {"idSha256": sha(b"delegate"), "kind": "delegate", **delegate}],
+                 "auxiliaryByTask": {}}
+        scoped_raw = json_bytes(scope)
+        usage = native_reported_usage(raw, 140, 17, scoped_raw)
+        self.assertEqual(usage["status"], "REPORTED")
+        self.assertEqual(usage["logicalModelCalls"], 5)
+        self.assertEqual(usage["uncachedInputTokens"], 55)
+        self.assertEqual(usage["toolCalls"], "UNKNOWN")
+        self.assertEqual(usage["usageScopeSha256"], sha(scoped_raw))
+        self.assertEqual(native_reported_usage(raw, 100, 10, scoped_raw), {"status": "UNKNOWN"})
+        self.assertEqual(native_reported_usage(raw, 140, 17, b"{}"), {"status": "UNKNOWN"})
+
     def test_native_answer_requires_matching_terminal_agent_response(self):
         step = {"source": "agent", "message": "answer"}
         message = {"role": "assistant", "content": "answer"}
