@@ -73,6 +73,20 @@ class RoundProfileTest(unittest.TestCase):
         self.assertEqual(report["potentialSourceQueryOverlaps"], 0)
         self.assertEqual(report["potentialCrossToolSourceOverlaps"], 0)
 
+    def test_regex_wildcard_and_unknown_project_are_not_disjoint(self):
+        cbm = "mcp__codebase_memory_mcp__search_code"
+        args = {"project": "p", "mode": "lines", "pattern": "ExampleSymbol",
+                "path_filter": r"^src/a.b\.ts$"}
+        steps = [{"source": "agent", "tool_calls": [
+            {"function_name": n, "arguments": a, "tool_call_id": str(i)}
+        ]} for i, (n, a) in enumerate((
+            (cbm, args),
+            ("search_files", {"pattern": "ExampleSymbol", "path": "/repo/src/aXb.ts"}),
+            (cbm, {**args, "project": None}),
+        ))]
+        report = profile_trajectory(encode({"steps": steps}))
+        self.assertEqual(report["potentialSourceQueryOverlaps"], 2)
+
     def test_native_round_usage_is_reconciled_without_claiming_physical_attempts(self):
         session = {"id": "session", "input_tokens": 10, "output_tokens": 3,
                    "cache_read_tokens": 20, "cache_write_tokens": 0, "reasoning_tokens": 0,
