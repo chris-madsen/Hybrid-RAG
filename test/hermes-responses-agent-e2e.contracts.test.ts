@@ -520,6 +520,15 @@ grouped = {
 assert activation_module._contains_symbol(grouped, "initTRPC")
 assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
+singleton = {
+    "qn_rule": 'qn = qn_prefix == "" ? name : qn_prefix + "." + name',
+    "cols": ["name", "label", "lines"],
+    "groups": [{"qn_prefix": "", "rows": [["workspace-trpc.packages.server.initTRPC.initTRPC", "Variable", "250-250"]]}],
+}
+assert activation_module._contains_symbol(singleton, "initTRPC")
+assert not activation_module._contains_symbol(singleton, "TRPCError")
+assert not activation_module._contains_symbol({"cols": ["name"], "rows": [["a.initTRPC"]]}, "initTRPC")
+assert not activation_module._contains_symbol({"cols": ["name"], "groups": [{"qn_prefix": "", "rows": [["a.initTRPC"]]}]}, "initTRPC")
 # Harbor loads the existing signed workspace plugin and the exact source-bound task binding.
 adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
 assert "--failure-diagnostic" in adapter_source

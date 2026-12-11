@@ -135,15 +135,32 @@ def _contains_symbol(payload: Any, symbol: str) -> bool:
     if not isinstance(columns, list) or "name" not in columns:
         return False
     name_index = columns.index("name")
-    tables = []
-    rows = payload.get("rows")
-    if isinstance(rows, list):
-        tables.append(rows)
+    def matches(rows: Any, *, full_qn: bool = False) -> bool:
+        if not isinstance(rows, list):
+            return False
+        for row in rows:
+            if not isinstance(row, list) or len(row) <= name_index:
+                continue
+            name = row[name_index]
+            if name == symbol:
+                return True
+            if (full_qn and isinstance(name, str) and "." in name
+                    and name.rsplit(".", 1)[-1] == symbol):
+                return True
+        return False
+
+    if matches(payload.get("rows")):
+        return True
     groups = payload.get("groups")
-    if isinstance(groups, list):
-        tables.extend(group["rows"] for group in groups if isinstance(group, dict) and isinstance(group.get("rows"), list))
-    return any(isinstance(row, list) and len(row) > name_index and row[name_index] == symbol
-               for table in tables for row in table)
+    if not isinstance(groups, list):
+        return False
+    # In native grouped JSON the empty prefix means the row contains the
+    # complete QN, not a short name. Accept its final component only for
+    # that documented shape; do not broaden matches in ordinary rows.
+    qn_rule = payload.get("qn_rule") == 'qn = qn_prefix == "" ? name : qn_prefix + "." + name'
+    return any(isinstance(group, dict) and matches(
+        group.get("rows"), full_qn=qn_rule and group.get("qn_prefix") == "")
+        for group in groups)
 
 
 def _source_snapshot(root: Path, *, require_clean: bool = True) -> str:
