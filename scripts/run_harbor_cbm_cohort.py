@@ -295,7 +295,7 @@ def native_reported_usage(session_raw, input_tokens, output_tokens, scope_raw=No
         try:
             scope = json.loads(scope_raw)
             counters = validate_native_usage(session_raw, scope)
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             return unknown
         # The native tool counter represents the current transcript, not
         # necessarily every historical execution across compression segments.
