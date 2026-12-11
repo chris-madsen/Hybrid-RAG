@@ -746,6 +746,12 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
     '--arg', 'hermesSearchFixCommit', '9'.repeat(40),
     '--arg', 'hermesSearchPatchSha256', 'a'.repeat(64),
     '--arg', 'hermesFileSearchSha256', 'b'.repeat(64),
+    '--arg', 'hermesPrunePatchSha256', 'c'.repeat(64),
+    '--arg', 'hermesCompressorSha256', 'd'.repeat(64),
+    '--arg', 'hermesPruneMixinSha256', 'e'.repeat(64),
+    '--arg', 'hermesAuxPatchSha256', 'f'.repeat(64),
+    '--arg', 'hermesStateUsageSha256', '0'.repeat(64),
+    '--arg', 'nativeUsageHelperSha256', '1'.repeat(64),
     '--arg', 'nativeBootstrapSha256', '8'.repeat(64),
     '--arg', 'workspaceRoutingPluginSha256', 'a'.repeat(64),
     '--arg', 'workspaceRoutingPluginManifestSha256', 'b'.repeat(64),
@@ -753,13 +759,19 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   ];
   const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });
   assert.equal(generated.status, 0, generated.stderr || generated.stdout || 'Runner manifest serialization failed');
-  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string };
+  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string; hermesPrunePatchSha256?: string; hermesCompressorSha256?: string; hermesPruneMixinSha256?: string; hermesAuxPatchSha256?: string; hermesStateUsageSha256?: string; nativeUsageHelperSha256?: string };
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.hermesRevision, 'b'.repeat(40));
   assert.equal(manifest.codebaseMemorySourceCommit, 'c'.repeat(40));
   assert.equal(manifest.hermesSearchFixCommit, '9'.repeat(40));
   assert.equal(manifest.hermesSearchPatchSha256, 'a'.repeat(64));
   assert.equal(manifest.hermesFileSearchSha256, 'b'.repeat(64));
+  assert.equal(manifest.hermesPrunePatchSha256, 'c'.repeat(64));
+  assert.equal(manifest.hermesCompressorSha256, 'd'.repeat(64));
+  assert.equal(manifest.hermesPruneMixinSha256, 'e'.repeat(64));
+  assert.equal(manifest.hermesAuxPatchSha256, 'f'.repeat(64));
+  assert.equal(manifest.hermesStateUsageSha256, '0'.repeat(64));
+  assert.equal(manifest.nativeUsageHelperSha256, '1'.repeat(64));
   assert.equal(manifest.manifestDigest, 'sha256:' + 'e'.repeat(64));
 });
 

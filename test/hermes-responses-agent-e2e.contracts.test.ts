@@ -1338,7 +1338,7 @@ for arm in (None, {"enabled": False}, valid_cbm):
     asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="off"))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.
-def exercise_exact_export(stderr, rows, expected):
+def exercise_exact_export(stderr, rows, expected, scope_ok=False):
     with tempfile.TemporaryDirectory() as logs_dir:
         runner = module.HermesCodexOAuth()
         runner.logs_dir = Path(logs_dir)
@@ -1346,10 +1346,30 @@ def exercise_exact_export(stderr, rows, expected):
         calls = []
         def fake_run(argv, **kwargs):
             calls.append(argv)
+            if argv[:2] == ["/opt/hermes/bin/python", "-I"]:
+                assert Path(argv[2]).name == "harbor_native_usage.py"
+                assert Path(argv[3]) == Path(logs_dir) / "hermes-session.jsonl"
+                assert Path(argv[4]) == Path(logs_dir) / "hermes-main-usage.json"
+                assert Path(argv[3]).read_text() == rows
+                if scope_ok:
+                    session = json.loads(rows)
+                    sid_hash = hashlib.sha256(session["id"].encode()).hexdigest()
+                    counts = {key: session[key] for key in ("input_tokens", "output_tokens",
+                              "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "api_call_count")}
+                    report = {"schemaVersion": 1, "scope": "native-persisted-session-tree",
+                              "sessionSha256": hashlib.sha256(rows.encode()).hexdigest(),
+                              "rootSessionIdSha256": sid_hash, "tipSessionIdSha256": sid_hash,
+                              "segments": [{"idSha256": sid_hash, "kind": "primary", **counts}],
+                              "auxiliaryByTask": {}}
+                    Path(argv[4]).write_text(json.dumps(report), encoding="utf-8")
+                    return types.SimpleNamespace(returncode=0)
+                return types.SimpleNamespace(returncode=1)
             assert argv[:3] == ["/opt/hermes/bin/hermes", "sessions", "export"]
             assert argv[-2] == "--session-id"
             Path(argv[3]).write_text(rows, encoding="utf-8")
             return types.SimpleNamespace(returncode=0)
+        # Neither an earlier receipt nor a failed export may supply this run's counters.
+        (Path(logs_dir) / "hermes-main-usage.json").write_text("stale")
         archived = []
         async def archive(session_id): archived.append(session_id)
         runner._archive_auxiliary_usage = archive
@@ -1359,11 +1379,13 @@ def exercise_exact_export(stderr, rows, expected):
         asyncio.run(run_export())
         assert runner._native_session_id == expected
         assert archived == ([expected] if expected is not None else [])
+        assert (runner._native_usage_scope is not None) == scope_ok
+        assert (Path(logs_dir) / "hermes-main-usage.json").exists() == scope_ok
         if expected is None:
             session_ids = re.findall(r"^session_id: ([A-Za-z0-9][A-Za-z0-9_-]{0,255})$", stderr, re.MULTILINE)
             assert len(calls) == (1 if len(set(session_ids)) == 1 else 0)
         else:
-            assert len(calls) == 1
+            assert len(calls) == 2
             assert calls[0][-1] == expected
             assert (Path(logs_dir) / "hermes-session.jsonl").stat().st_mode & 0o777 == 0o600
 root_session = json.dumps({"id": "root-session", "messages": []})
@@ -1378,6 +1400,11 @@ for stderr, rows, expected in (
     ("session_id: --unsafe\n", tip_session, None),
 ):
     exercise_exact_export(stderr, rows, expected)
+
+metered_session = json.dumps({"id": "metered", "messages": [], "input_tokens": 23,
+                              "output_tokens": 5, "cache_read_tokens": 28, "cache_write_tokens": 2,
+                              "reasoning_tokens": 1, "api_call_count": 2})
+exercise_exact_export("session_id: metered\n", metered_session, "metered", scope_ok=True)
 
 # CBM daemon diagnostics must be read from the task pod's configured private cache.
 with tempfile.TemporaryDirectory() as logs_dir:
