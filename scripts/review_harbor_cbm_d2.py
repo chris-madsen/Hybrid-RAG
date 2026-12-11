@@ -9,9 +9,9 @@ import re
 import secrets
 
 if __package__:
-    from .run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, sha
+    from .run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, native_reported_usage, sha
 else:
-    from run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, sha
+    from run_harbor_cbm_cohort import TOOL_SEARCH_MODE, artifact_bytes, native_final_answer, native_reported_usage, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 FROZEN = ROOT / "benchmarks/cbm-savings"
@@ -87,14 +87,30 @@ def review_input(trial, arm):
         key: value for key, value in kwargs.items() if key != "cbm_native"}}
     usage = result.get("agent_result") or {}
     input_tokens, output_tokens = usage.get("n_input_tokens"), usage.get("n_output_tokens")
+    tip_reported = None
     reported = None
     if type(input_tokens) is int and input_tokens > 0 and type(output_tokens) is int and output_tokens >= 0:
-        reported = {"inputTokens": input_tokens, "outputTokens": output_tokens,
-                    "totalTokens": input_tokens + output_tokens}
+        # The Harbor agent_result may describe only the latest physical
+        # session after Hermes compaction or delegation. Keep it as a clearly
+        # labeled diagnostic, never as an accepted complete-task ratio.
+        tip_reported = {"inputTokens": input_tokens, "outputTokens": output_tokens,
+                        "totalTokens": input_tokens + output_tokens}
+        scope_path = trial / "agent/hermes-main-usage.json"
+        scope_raw = (artifact_bytes(trial, scope_path, 262144)
+                     if scope_path.exists() or scope_path.is_symlink() else None)
+        checked = native_reported_usage(session, input_tokens, output_tokens, scope_raw,
+                                        require_scope=True)
+        if checked["status"] == "REPORTED":
+            reported = {"inputTokens": checked["uncachedInputTokens"] +
+                        checked["cacheReadTokens"] + checked["cacheWriteTokens"],
+                        "outputTokens": output_tokens,
+                        "totalTokens": input_tokens + output_tokens,
+                        "scope": checked["scope"],
+                        "usageScopeSha256": checked["usageScopeSha256"]}
     return (task_path, shared, answer.decode("utf-8"),
             {"arm": arm, "answerSha256": sha(answer), "resultSha256": sha(raw),
              "trajectorySha256": sha(trajectory), "sessionSha256": sha(session),
-             "reportedUsage": reported})
+             "tipReportedUsage": tip_reported, "reportedUsage": reported})
 
 
 def prepare(native_trial, cbm_trial, output):
@@ -178,6 +194,17 @@ def adjudicate(bundle, review_path, output):
     report["toolSearchMode"] = binding.get("toolSearchMode", "off")
     require(report["toolSearchMode"] in ("off", TOOL_SEARCH_MODE), "Unexpected Tool Search mode")
     by_arm = {entry["arm"]: entry for entry in results}
+    tip_n, tip_c = (by_arm["native"].get("tipReportedUsage"),
+                    by_arm["cbm"].get("tipReportedUsage"))
+    report["pairedTipUsage"] = None
+    if tip_n is not None and tip_c is not None:
+        report["pairedTipUsage"] = {
+            "basis": "diagnostic last-session Harbor counters; not full-task usage",
+            "nativeTotalTokens": tip_n["totalTokens"],
+            "cbmTotalTokens": tip_c["totalTokens"],
+            "diagnosticNativeOverCbm": tip_n["totalTokens"] / tip_c["totalTokens"],
+            "acceptedTaskRatio": None,
+        }
     n, c = by_arm["native"].get("reportedUsage"), by_arm["cbm"].get("reportedUsage")
     report["pairedReportedUsage"] = None
     if n is not None and c is not None:
@@ -189,7 +216,9 @@ def adjudicate(bundle, review_path, output):
         both_pass = all(entry["grade"] == "pass" for entry in results)
         ratio = n["totalTokens"] / c["totalTokens"]
         report["pairedReportedUsage"] = {
-            "basis": "Harbor-reported input plus output tokens; not provider cost",
+            "basis": "validated persisted native session lineage; not provider cost",
+            "nativeUsageScopeSha256": n["usageScopeSha256"],
+            "cbmUsageScopeSha256": c["usageScopeSha256"],
             "nativeTotalTokens": n["totalTokens"], "cbmTotalTokens": c["totalTokens"],
             "diagnosticNativeOverCbm": ratio, "bothPass": both_pass,
             "acceptedTaskRatio": ratio if both_pass else None,
