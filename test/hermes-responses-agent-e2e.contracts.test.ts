@@ -520,6 +520,29 @@ grouped = {
 assert activation_module._contains_symbol(grouped, "initTRPC")
 assert not activation_module._contains_symbol(grouped, "TRPCError")
 assert not activation_module._contains_symbol({"query": "initTRPC", "cols": ["name"], "rows": []}, "initTRPC")
+singleton = {
+    "qn_rule": 'qn = qn_prefix == "" ? name : qn_prefix + "." + name',
+    "cols": ["name", "label", "lines"],
+    "groups": [{"qn_prefix": "", "rows": [["workspace-trpc.packages.server.initTRPC.initTRPC", "Variable", "250-250"]]}],
+}
+assert activation_module._contains_symbol(singleton, "initTRPC")
+assert not activation_module._contains_symbol(singleton, "TRPCError")
+assert not activation_module._contains_symbol({"cols": ["name"], "rows": [["a.initTRPC"]]}, "initTRPC")
+assert not activation_module._contains_symbol({"cols": ["name"], "groups": [{"qn_prefix": "", "rows": [["a.initTRPC"]]}]}, "initTRPC")
+# The suffix exception is restricted to the documented empty-prefix group,
+# including when the name column is not first in the native table.
+assert not activation_module._contains_symbol({
+    "qn_rule": singleton["qn_rule"], "cols": ["name"],
+    "groups": [{"qn_prefix": "other", "rows": [["a.initTRPC"]]}],
+}, "initTRPC")
+assert activation_module._contains_symbol({
+    "qn_rule": singleton["qn_rule"], "cols": ["label", "name"],
+    "groups": [{"qn_prefix": "", "rows": [["Variable", "a.initTRPC"]]}],
+}, "initTRPC")
+assert not activation_module._contains_symbol({
+    "qn_rule": singleton["qn_rule"], "cols": ["name"],
+    "groups": [{"qn_prefix": "", "rows": [["a.notinitTRPC"], [], [None]]}],
+}, "initTRPC")
 # Harbor loads the existing signed workspace plugin and the exact source-bound task binding.
 adapter_source = Path("scripts/harbor_hermes_codex_oauth.py").read_text()
 assert "--failure-diagnostic" in adapter_source
