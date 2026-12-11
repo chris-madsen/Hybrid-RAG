@@ -20,3 +20,8 @@ aa8c92664d94ab7482f32bb4356a686a075b73d3:infra/k8s/harbor-sandbox/runs/cbm-mediu
 # scripts/harbor_oauth_lease.py; these are digests, not OAuth credentials.
 49224f47f6fa012e31015b96d16bb9454f2bf0ce:infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct/runner-inputs.json:generic-api-key:15
 49224f47f6fa012e31015b96d16bb9454f2bf0ce:infra/k8s/harbor-sandbox/runs/cbm-medium-v28-20261211-r3-direct/input-configmap.yaml:generic-api-key:490
+
+# Exact introducing-commit fingerprints for the verified published SHA-256 of
+# scripts/harbor_oauth_lease.py in frozen r4 metadata; these are digests, not credentials.
+08c895e20daad26af3f97291c4176f1067bddaa0:infra/k8s/harbor-sandbox/runs/cbm-medium-v30-20261211-r4-fresh/runner-inputs.json:generic-api-key:15
+08c895e20daad26af3f97291c4176f1067bddaa0:infra/k8s/harbor-sandbox/runs/cbm-medium-v30-20261211-r4-fresh/input-configmap.yaml:generic-api-key:490
