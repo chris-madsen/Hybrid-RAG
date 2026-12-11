@@ -270,12 +270,85 @@ def _scope_overlap(name, current, previous):
     return False
 
 
+def _source_query(name, args):
+    """Recognize non-paginated source searches, including a single bridge entry.
+
+    Only metadata is used. Do not equate regex semantics across engines or
+    claim that an overlapping request was redundant or successfully executed.
+    Arbitrary shell commands are deliberately not interpreted.
+    """
+    if not isinstance(args, dict):
+        return None
+    if name == "tool_call":
+        entries = args.get("calls")
+        if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+            return None
+        name, args = entries[0].get("name"), entries[0].get("arguments")
+        if not isinstance(name, str) or name == "tool_call" or not isinstance(args, dict):
+            return None
+    if name.endswith("__search_code") and args.get("mode") == "lines":
+        if args.get("raw_offset", 0) != 0:
+            return None
+        engine = "cbm"
+        project = args.get("project")
+        # Exact anchored paths only; other regex/glob scopes stay uncertain.
+        path_filter = args.get("path_filter")
+        path = None
+        if isinstance(path_filter, str) and path_filter.startswith("^") and path_filter.endswith("$"):
+            # A bare regex dot is a wildcard, not an exact path character.
+            raw_path = path_filter[1:-1]
+            if re.fullmatch(r"(?:[a-zA-Z0-9_/-]|\\\.)+", raw_path):
+                path = raw_path.replace(r"\.", ".")
+        pattern, regex = args.get("pattern"), args.get("regex", True)
+    elif name == "search_files" and args.get("target", "content") == "content":
+        if args.get("offset", 0) != 0:
+            return None
+        engine, project = "native", None
+        path = args.get("path")
+        # A directory is not an exact file scope. Only a simple path with an
+        # extension can be compared against an explicitly anchored CBM path.
+        if not isinstance(path, str) or not re.fullmatch(r"[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+", path):
+            path = None
+        pattern, regex = args.get("pattern"), True
+    else:
+        return None
+    if not isinstance(pattern, str) or not pattern or len(pattern) > 4096 or type(regex) is not bool:
+        return None
+    # Recognize simple symbol alternatives and callsite needles, not arbitrary
+    # regex equivalence. foo|bar vs foo\( is a candidate, not identical intent.
+    parts = pattern.split("|") if regex else [pattern]
+    symbols = set()
+    for part in parts:
+        match = re.fullmatch(r"\^?([a-zA-Z_$][a-zA-Z0-9_$]{2,})(?:\\\()?\$?", part)
+        if match:
+            symbols.add(match.group(1))
+    return engine, project, path, pattern, regex, symbols
+
+
+def _source_query_overlap(current, previous):
+    if current is None or previous is None:
+        return False
+    engine, project, path, pattern, regex, symbols = current
+    old_engine, old_project, old_path, old_pattern, old_regex, old_symbols = previous
+    if engine == old_engine == "cbm" and project and old_project and project != old_project:
+        return False
+    if path and old_path:
+        # Absolute native and relative CBM file paths may refer to the same
+        # file. Different known filenames rule out overlap, not directories.
+        a, b = path.rstrip("/"), old_path.rstrip("/")
+        if not (a == b or a.endswith("/" + b) or b.endswith("/" + a)):
+            return False
+    return ((pattern == old_pattern and regex == old_regex)
+            or bool(symbols & old_symbols))
+
+
 def profile_trajectory(trajectory_raw, session_raw=None, scope_raw=None, profile_raw=None):
     """Metadata-only diagnostic; never turn a trajectory proxy into provider usage."""
     trajectory = json.loads(trajectory_raw)
     steps = [step for step in trajectory["steps"] if step.get("source") == "agent"]
     rounds, results, exact, wrapper = [], [], set(), set()
     prior_scopes = defaultdict(list)
+    prior_source_queries = []
     for i, step in enumerate(steps, 1):
         observations = {item["source_call_id"]: item["content"]
                         for item in (step.get("observation") or {}).get("results", [])}
@@ -298,6 +371,15 @@ def profile_trajectory(trajectory_raw, session_raw=None, scope_raw=None, profile
             retries += retry
             overlap = (not repeat and isinstance(args, dict)
                        and any(_scope_overlap(name, args, old) for old in prior_scopes[name]))
+            source_query = _source_query(name, args)
+            source_overlap = False
+            cross_tool_overlap = False
+            if source_query is not None:
+                for old in prior_source_queries:
+                    if _source_query_overlap(source_query, old):
+                        source_overlap = True
+                        cross_tool_overlap |= source_query[0] != old[0]
+                prior_source_queries.append(source_query)
             if isinstance(args, dict):
                 prior_scopes[name].append(args)
             if key is not None:
@@ -323,7 +405,9 @@ def profile_trajectory(trajectory_raw, session_raw=None, scope_raw=None, profile
                                      "Call it directly instead of via tool_call.") and isinstance(inner.get("arguments"), dict):
                             wrapper.add(_call_key(inner_name, inner["arguments"]))
             row = {"name": name, "resultBytes": size, "exactRepeat": repeat,
-                   "directRetryAfterRejectedWrapper": retry, "requestedScopeOverlap": overlap}
+                   "directRetryAfterRejectedWrapper": retry, "requestedScopeOverlap": overlap,
+                   "potentialSourceQueryOverlap": source_overlap,
+                   "potentialCrossToolSourceOverlap": cross_tool_overlap}
             calls.append(row)
             if size is not None:
                 results.append({"round": i, "name": name, "resultBytes": size})
@@ -362,6 +446,9 @@ def profile_trajectory(trajectory_raw, session_raw=None, scope_raw=None, profile
         "unknownToolResults": sum(r["unknownResultCount"] for r in rounds),
         "exactRepeatedCalls": sum(r["exactRepeats"] for r in rounds),
         "overlappingRequestedScopes": sum(t["requestedScopeOverlap"] for r in rounds for t in r["tools"]),
+        "potentialSourceQueryOverlaps": sum(t["potentialSourceQueryOverlap"] for r in rounds for t in r["tools"]),
+        "potentialCrossToolSourceOverlaps": sum(t["potentialCrossToolSourceOverlap"] for r in rounds for t in r["tools"]),
+        "sourceOverlapScope": "candidate overlap of source search patterns or simple symbol needles; not proof of duplicate results, excludes pagination and arbitrary shell commands",
         "directRetriesAfterRejectedWrapper": sum(r["directRetriesAfterRejectedWrapper"] for r in rounds),
         "historyBytesProxy": sum(r["resultsBytes"] * (len(rounds) - r["round"]) for r in rounds),
         "historyProxyScope": "hypothetical full retention into later observed rounds; not measured wire bytes or tokens",
