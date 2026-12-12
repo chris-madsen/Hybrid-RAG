@@ -208,6 +208,56 @@ class CohortTest(unittest.TestCase):
                 self.assertEqual(sha((trial.parent / "verifier/answer.md").read_bytes()), entry["answerSha256"])
                 self.assertEqual(sha((trial.parent / "agent/hermes-session.jsonl").read_bytes()), entry["sessionSha256"])
 
+    def package_diagnostic(self, pair):
+        from scripts.prepare_harbor_cbm_run import package
+        self.input = self.input.parent / "cbm-medium-diagnostic-fixture"
+        package(self.original_input, self.input,
+                "ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:" + "a" * 64,
+                "b" * 40, "fixture", native_answer=False, diagnostic=pair, **self.publication)
+
+    def test_diagnostic_pair_preserves_order_and_never_emits_cohort_indexes(self):
+        pair = {"taskId": "D4", "repetitionIndex": 1}
+        self.package_diagnostic(pair)
+        order = json.loads((self.input / "order.json").read_bytes())
+        self.assertEqual(len(order), 30)
+        expected = [r["jobName"] for r in order if r["taskId"] == "D4" and r["repetitionIndex"] == 1]
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.invocations, expected)
+        self.assertEqual(len(self.gateway_stops), 2)
+        progress = self.progress()
+        self.assertEqual(progress["diagnosticPair"], pair)
+        self.assertEqual(progress["plannedTrials"], 2)
+        self.assertEqual(progress["status"], "COMPLETE_DIAGNOSTIC_REPORTED_ONLY")
+        self.assertEqual(len(progress["completed"]), 2)
+        self.assertFalse(progress["fiveXClaimAllowed"])
+        self.assertFalse((self.output / "native-results.json").exists())
+        self.assertFalse((self.output / "ace-results.json").exists())
+
+    def test_diagnostic_pair_rejects_malformed_selection_before_execution(self):
+        self.package_diagnostic({"taskId": "D4", "repetitionIndex": 1})
+        path = self.input / "run-manifest.json"
+        run = json.loads(path.read_bytes())
+        run["diagnosticPair"]["repetitionIndex"] = True
+        path.write_bytes(json_bytes(run))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.progress()["reason"], "DIAGNOSTIC_PAIR_INVALID")
+        self.assertEqual(self.invocations, [])
+
+    def test_diagnostic_pair_still_validates_nonselected_jobs(self):
+        self.package_diagnostic({"taskId": "D4", "repetitionIndex": 1})
+        path = self.input / "order.json"
+        order = json.loads(path.read_bytes())
+        unrelated = next(row for row in order if row["taskId"] != "D4")
+        unrelated["sha256"] = "0" * 64
+        path.write_bytes(json_bytes(order))
+        manifest = self.input / "run-manifest.json"
+        run = json.loads(manifest.read_bytes())
+        run["orderSha256"] = sha(path.read_bytes())
+        manifest.write_bytes(json_bytes(run))
+        self.assertEqual(self.launch(), 2)
+        self.assertEqual(self.progress()["reason"], "FROZEN_INPUT_HASH_MISMATCH")
+        self.assertEqual(self.invocations, [])
+
     def test_native_usage_missing_or_inconsistent_remains_unknown(self):
         from scripts.run_harbor_cbm_cohort import native_reported_usage
 

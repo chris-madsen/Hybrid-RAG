@@ -103,6 +103,18 @@ def task_instruction(question, source):
     return question["prompt"] + "\n\n" + question["runInstruction"] + "\n\n" + suffix + "\n"
 
 
+def diagnostic_pair(run):
+    """Optional explicit diagnostic selection; absence means full frozen cohort."""
+    if "diagnosticPair" not in run:
+        return None
+    pair = run["diagnosticPair"]
+    require(isinstance(pair, dict) and set(pair) == {"taskId", "repetitionIndex"}
+            and pair["taskId"] in ("D1", "D2", "D3", "D4", "D5")
+            and type(pair["repetitionIndex"]) is int and 1 <= pair["repetitionIndex"] <= 3,
+            "DIAGNOSTIC_PAIR_INVALID")
+    return pair
+
+
 def prepare(input_dir, work, output):
     """Validate immutable inputs before starting any trial."""
     run = read_json(input_dir / "run-manifest.json")
@@ -110,6 +122,7 @@ def prepare(input_dir, work, output):
             and run.get("model") == "openai-codex/gpt-6-luna"
             and run.get("reasoningEffort") == "medium", "RUN_IDENTITY_INVALID")
     source = answer_source(run)
+    diagnostic_pair(run)
     search_mode = tool_search_mode(run)
     runner = json.loads(verified_bytes(input_dir / "runner-inputs.json", run["runnerInputsSha256"]))
     task_image = json.loads(verified_bytes(input_dir / "task-image-inputs.json", run["taskImageInputsSha256"]))
@@ -439,10 +452,21 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
 
     save()
     try:
-        require(read_json(input_dir / "run-manifest.json").get("status") != "NOT_AUTHORIZED_FOR_LIVE_EXECUTION",
-                "OFFLINE_CANDIDATE")
-        source = answer_source(read_json(input_dir / "run-manifest.json"))
+        run = read_json(input_dir / "run-manifest.json")
+        require(run.get("status") != "NOT_AUTHORIZED_FOR_LIVE_EXECUTION", "OFFLINE_CANDIDATE")
+        source = answer_source(run)
+        pair = diagnostic_pair(run)
+        if pair is not None:
+            progress.update(plannedTrials=2, diagnosticPair=pair)
+            save()
+        # Validate all thirty frozen jobs, exact task bytes, publication identity,
+        # and both-arm parity before selecting the requested diagnostic pair.
         order = prepare(input_dir, work, output)
+        if pair is not None:
+            order = [row for row in order if row["taskId"] == pair["taskId"]
+                     and row["repetitionIndex"] == pair["repetitionIndex"]]
+            require(len(order) == 2 and {row["arm"] for row in order} == {"native", "ace_optional"},
+                    "DIAGNOSTIC_PAIR_INVALID")
         for row in order:
             cfg_path = work / row["path"]
             cfg = read_json(cfg_path)
@@ -459,6 +483,12 @@ def execute(input_dir, work, output, profile=Path("/run/ace/hermes"), harbor="/o
             quiesce_trial_gateway(profile)
             clean_trial_profile(profile)
             save()
+        if pair is not None:
+            # Keep raw trial evidence in progress; never emit full-cohort indexes
+            # that could accidentally be admitted by the confirmatory collector.
+            progress["status"] = "COMPLETE_DIAGNOSTIC_REPORTED_ONLY"
+            save()
+            return 0
         for arm, name in (("native", "native-results.json"), ("ace_optional", "ace-results.json")):
             index = {"schemaVersion": 2 if source == NATIVE_ANSWER_SOURCE else 1,
                      "kind": "harbor-serial-job-results", "arm": arm,
