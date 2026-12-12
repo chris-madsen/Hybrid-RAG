@@ -1206,21 +1206,14 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
             if tool_search_mode == "cbm-primary":
-                # Named definition/API discovery is a first-class graph operation.
-                # Deferring it while the native skill requests graph-first lookup
-                # biases the agent toward expensive raw text search.
-                # Keep the three direct graph entry points. Coverage and text
-                # search remain callable through the scoped native bridge, with
-                # known args supplied directly; no repeated schema discovery.
-                search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
-                    "trace_path", "get_code_snippet", "search_graph",
-                )]
-                # Keep the native read-only working set direct, as in ordinary
-                # Hermes. Deferring it made source/manifest tasks pay for two
-                # discovery rounds before any evidence. No new tool or scope.
-                search["eager"].extend(["terminal", "read_file", "search_files"])
-                search.update(defer=["patch", "process_manage", "write_file"],
-                              listing_max_tokens=400)
+                # Named source retrieval stays direct. Larger graph schemas and
+                # optional skills are available through the scoped native bridge.
+                # The CBM hook supplies concise call signatures for common graph
+                # operations; no discovery round for known arguments.
+                search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
+                                   "terminal", "read_file", "search_files"]
+                search.update(defer=["patch", "process_manage", "write_file", "skill_view", "skills_list"],
+                              listing_max_tokens=200)
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
                 # do not execute inline shell templates. Keep the CBM skill
