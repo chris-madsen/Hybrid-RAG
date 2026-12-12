@@ -1323,11 +1323,15 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
         profile = module.yaml.safe_load(config)
         search = profile["tools"]["tool_search"]
         cbm_enabled = bool(arm and arm.get("enabled"))
-        disabled_search = tool_search_mode == "off" or (tool_search_mode == "cbm-primary" and not cbm_enabled)
+        disabled_search = tool_search_mode == "off" or (tool_search_mode in ("cbm-primary", "graph-primary") and not cbm_enabled)
         assert search["enabled"] == ("off" if disabled_search else "on")
-        if tool_search_mode == "cbm-primary" and cbm_enabled:
-            assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"]
-            assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view"]
+        if tool_search_mode in ("cbm-primary", "graph-primary") and cbm_enabled:
+            if tool_search_mode == "graph-primary":
+                assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"]
+                assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]
+            else:
+                assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"]
+                assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view"]
             assert search["listing_max_tokens"] == 400
             assert profile["skills"]["auto_load"] == ["codebase-memory"]
             assert profile["skills"]["project_discovery"] is False
@@ -1373,7 +1377,7 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
     runner._openbao_session = openbao_session
     async def run_hermes(args, env, oauth):
         cbm_enabled = bool(arm and arm.get("enabled"))
-        lazy = cbm_enabled and tool_search_mode == "cbm-primary"
+        lazy = cbm_enabled and tool_search_mode in ("cbm-primary", "graph-primary")
         expected_toolsets = ("terminal,file,skills,codebase-memory-mcp" if lazy else
                              "terminal,file,codebase-memory-mcp" if cbm_enabled else "terminal,file")
         assert "--toolsets" in args and args[args.index("--toolsets") + 1] == expected_toolsets
@@ -1435,6 +1439,8 @@ for arm in (None, {"enabled": False}, valid_cbm):
     asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="off"))
     asyncio.run(exercise_run(None, arm, tool_search_mode="cbm-primary"))
     asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="cbm-primary"))
+    asyncio.run(exercise_run(None, arm, tool_search_mode="graph-primary"))
+    asyncio.run(exercise_run(None, arm, resume=True, tool_search_mode="graph-primary"))
     asyncio.run(exercise_run("missing-resume-id", arm, resume=True))
 
 # Test the actual trusted-runner export method against Hermes stderr and CLI export.

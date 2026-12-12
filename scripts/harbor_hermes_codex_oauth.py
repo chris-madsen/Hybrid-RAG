@@ -82,7 +82,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     )
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
-    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm", "cbm-primary"] = Field(
+    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"] = Field(
         default="off", description="Expose native CBM tools directly; progressive disclosure is an explicit experiment.",
     )
     ace_context_enabled: bool = Field(
@@ -762,24 +762,10 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         # Prevent unrelated bundled skills from inflating the native catalog.
         # This is Hermes's standard opt-out marker; the installed native CBM
         # skill and essential Hermes skill remain available.
-        lazy_skill = self.options.tool_search_mode == "cbm-primary" and self._native_cbm_config(
+        compact_skill = self.options.tool_search_mode in ("cbm-primary", "graph-primary") and self._native_cbm_config(
             getattr(self.options, "cbm_native", None)) is not None
-        if lazy_skill:
-            marker = home / ".no-bundled-skills"
-            if marker.is_symlink() or (marker.exists() and not marker.is_file()):
-                raise RuntimeError("Invalid trusted skills opt-out marker")
-            if resume:
-                if not marker.is_file():
-                    raise RuntimeError("Cannot resume lazy skill mode with a legacy eager profile")
-                actual = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-                skills = actual.get("skills") if isinstance(actual, dict) else None
-                if (not isinstance(skills, dict) or skills.get("project_discovery") is not False
-                        or skills.get("inline_shell", False) is not False
-                        or skills.get("auto_load", []) != [] or skills.get("external_dirs", []) != []
-                        or skills.get("trusted_project_dirs", []) != [] or skills.get("create_dir", "") != ""):
-                    raise RuntimeError("Trusted lazy skill configuration changed")
-            else:
-                marker.touch(mode=0o600, exist_ok=True)
+        if compact_skill:
+            self._prepare_compact_skill_profile(home, resume=resume)
         source = getattr(self, "skills_dir", None)
         if source and Path(source).is_dir() and not Path(source).is_symlink():
             target = home / "skills"
@@ -793,6 +779,26 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 elif child.is_file():
                     shutil.copyfile(child, dest)
         return home
+
+    @staticmethod
+    def _prepare_compact_skill_profile(home: Path, *, resume: bool) -> None:
+        """Keep only the trusted installed skill; resume must retain its policy."""
+        marker = home / ".no-bundled-skills"
+        if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+            raise RuntimeError("Invalid trusted skills opt-out marker")
+        if resume:
+            if not marker.is_file():
+                raise RuntimeError("Cannot resume compact skill mode with a legacy profile")
+            actual = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+            skills = actual.get("skills") if isinstance(actual, dict) else None
+            if (not isinstance(skills, dict) or skills.get("project_discovery") is not False
+                    or skills.get("inline_shell", False) is not False
+                    or skills.get("auto_load") != ["codebase-memory"]
+                    or skills.get("external_dirs", []) != []
+                    or skills.get("trusted_project_dirs", []) != [] or skills.get("create_dir", "") != ""):
+                raise RuntimeError("Trusted compact skill configuration changed")
+        else:
+            marker.touch(mode=0o600, exist_ok=True)
 
     def _stage_workspace_routing(
         self, endpoint: str, oauth: OpenBaoOAuthStoreSession, task: Mapping[str, Any],
@@ -1143,7 +1149,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
     def _retrieval_tool_args(tool_search_mode: str, native_cbm_enabled: bool) -> list[str]:
         if not native_cbm_enabled:
             return ["--toolsets", "terminal,file"]
-        if tool_search_mode == "cbm-primary":
+        if tool_search_mode in ("cbm-primary", "graph-primary"):
             # Native auto_load is gated on a visible skills tool. The primary
             # profile pins skills_list and loads the original CBM skill once.
             return ["--toolsets", "terminal,file,skills,codebase-memory-mcp"]
@@ -1212,15 +1218,15 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         search.pop("eager", None)
         # CBM-primary is a matched experiment policy: only the CBM arm defers
         # the redundant native fallback schemas. Baseline remains fully direct.
-        if tool_search_mode == "off" or (tool_search_mode == "cbm-primary" and not native_cbm_enabled):
+        if tool_search_mode == "off" or (tool_search_mode in ("cbm-primary", "graph-primary") and not native_cbm_enabled):
             search["enabled"] = "off"
-        elif tool_search_mode in ("eager-core-manifest", "selective-cbm", "cbm-primary"):
+        elif tool_search_mode in ("eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"):
             search.update(enabled="on", defer=[], listing="auto")
-            if tool_search_mode in ("selective-cbm", "cbm-primary"):
+            if tool_search_mode == "selective-cbm":
                 search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
-            if tool_search_mode == "cbm-primary":
+            if tool_search_mode in ("cbm-primary", "graph-primary"):
                 # Named source retrieval stays direct. Larger graph schemas and
                 # optional skills are available through the scoped native bridge.
                 # The CBM hook supplies concise call signatures for common graph
@@ -1232,6 +1238,13 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 # 400 fits the complete compact catalog of this scoped profile.
                 search.update(defer=["patch", "process_manage", "write_file", "skill_view"],
                               listing_max_tokens=400)
+                if tool_search_mode == "graph-primary":
+                    # Generic graph/source discovery is direct; structured metadata
+                    # projections remain direct. Native text search and shell are
+                    # scoped fallbacks through Hermes's existing Tool Search bridge.
+                    search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
+                                       "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"]
+                    search["defer"] += ["terminal", "search_files"]
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
                 # do not execute inline shell templates. Load the installed CBM
