@@ -741,6 +741,27 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             temporary.write_text(config_yaml, encoding="utf-8")
             temporary.chmod(0o600)
             os.replace(temporary, config_path)
+        # Prevent unrelated bundled skills from inflating the native catalog.
+        # This is Hermes's standard opt-out marker; the installed native CBM
+        # skill and essential Hermes skill remain available.
+        lazy_skill = self.options.tool_search_mode == "cbm-primary" and self._native_cbm_config(
+            getattr(self.options, "cbm_native", None)) is not None
+        if lazy_skill:
+            marker = home / ".no-bundled-skills"
+            if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+                raise RuntimeError("Invalid trusted skills opt-out marker")
+            if resume:
+                if not marker.is_file():
+                    raise RuntimeError("Cannot resume lazy skill mode with a legacy eager profile")
+                actual = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+                skills = actual.get("skills") if isinstance(actual, dict) else None
+                if (not isinstance(skills, dict) or skills.get("project_discovery") is not False
+                        or skills.get("inline_shell", False) is not False
+                        or skills.get("auto_load", []) != [] or skills.get("external_dirs", []) != []
+                        or skills.get("trusted_project_dirs", []) != [] or skills.get("create_dir", "") != ""):
+                    raise RuntimeError("Trusted lazy skill configuration changed")
+            else:
+                marker.touch(mode=0o600, exist_ok=True)
         source = getattr(self, "skills_dir", None)
         if source and Path(source).is_dir() and not Path(source).is_symlink():
             target = home / "skills"
@@ -1101,6 +1122,16 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if result.return_code == 0 and result.stdout:
             self._write_private_artifact(Path(self.logs_dir) / "cbm-daemon.log", result.stdout.encode())
     @staticmethod
+    def _retrieval_tool_args(tool_search_mode: str, native_cbm_enabled: bool) -> list[str]:
+        if not native_cbm_enabled:
+            return ["--toolsets", "terminal,file"]
+        if tool_search_mode == "cbm-primary":
+            # Use Hermes's own one-shot skill catalog and skill_view.
+            # Native one-shot policy drops skill_manage; no custom tool.
+            return ["--toolsets", "terminal,file,skills,codebase-memory-mcp"]
+        return ["--toolsets", "terminal,file,codebase-memory-mcp", "--skills", "codebase-memory"]
+
+    @staticmethod
     def _provider_config(
         base_yaml: str, reasoning_effort: str, ace_context_enabled: bool, gateway_endpoint: str,
         workspace_root: str = "/workspace", *,
@@ -1187,6 +1218,18 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 search["eager"].extend(["terminal", "read_file", "search_files"])
                 search.update(defer=["patch", "process_manage", "write_file"],
                               listing_max_tokens=400)
+                # The isolated Runner profile uses only its installed trusted
+                # skills. Do not discover project-local or external skills and
+                # do not execute inline shell templates. Keep the CBM skill
+                # available through native skill_view, not a forced preload.
+                skills = config.get("skills", {})
+                if not isinstance(skills, dict):
+                    raise ValueError("Hermes skills configuration must be a mapping")
+                config["skills"] = {
+                    **skills, "auto_load": [], "project_discovery": False,
+                    "trusted_project_dirs": [], "external_dirs": [], "create_dir": "",
+                    "inline_shell": False,
+                }
         else:
             raise ValueError("Unsupported matched benchmark tool search mode")
         # Only explicit benchmark overrides; keep native Hermes compression and its recovery.
@@ -1324,11 +1367,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         cli_args = ["--yolo", "chat"]
         if self._resume:
             cli_args.extend(["--resume", session_id or "latest"])
-        if cbm_config is not None:
-            cli_args.extend(["--skills", "codebase-memory"])
-        cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex",
-                         "--toolsets", "terminal,file,codebase-memory-mcp" if cbm_config is not None else "terminal,file",
-                         "-q", instruction])
+        cli_args.extend(self._retrieval_tool_args(self.options.tool_search_mode, cbm_config is not None))
+        cli_args.extend(["-Q", "--model", model, "--provider", "openai-codex", "-q", instruction])
         try:
             async with self._openbao_session(task["uid"], task["api"]) as oauth:
                 self._stage_workspace_routing(
