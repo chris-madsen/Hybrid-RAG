@@ -425,7 +425,7 @@ async def main():
             **selective["tools"]["tool_search"],
             "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"],
             "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list"],
-            "listing_max_tokens": 200,
+            "listing_max_tokens": 400,
         }
         assert primary["skills"] == {
             **parsed.get("skills", {}), "auto_load": [], "project_discovery": False,
@@ -737,6 +737,47 @@ try:
     profile = Path(os.environ["HERMES_HOME"]) / "config.yaml"
     profile_before = profile.read_bytes()
     try:
+        # Exercise the actual primary profile with its native installed server
+        # and skills, not the historical selective experiment above. Every
+        # authorized capability must be visible by name AND purpose, with
+        # exact argument schemas recoverable through the native bridge.
+        previous_oneshot = os.environ.get("HERMES_SINGLE_QUERY_SESSION")
+        os.environ["HERMES_SINGLE_QUERY_SESSION"] = "1"
+        try:
+            full_sets = ["terminal", "file", "skills", "codebase-memory-mcp"]
+            complete_defs = get_tool_definitions(full_sets, quiet_mode=True, skip_tool_search_assembly=True)
+            primary_settings = {"enabled": "on", "listing": "auto", "listing_max_tokens": 400,
+                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"],
+                "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list"]}
+            primary_config = ToolSearchConfig.from_raw(primary_settings)
+            complete = assemble_tool_defs(complete_defs, config=primary_config)
+            visible_names = {d["function"]["name"] for d in complete.tool_defs}
+            deferred = expected - visible_names
+            assert len(deferred) == len(expected) - 1
+            assert "mcp__codebase_memory_mcp__get_code_snippet" in visible_names
+            primary_catalog = next(d["function"]["description"] for d in complete.tool_defs
+                                   if d["function"]["name"] == "tool_search")
+            assert all(f"- {name}: " in primary_catalog for name in deferred), primary_catalog
+            assert "mcp__codebase_memory_mcp__compare_graphs" not in primary_catalog
+            assert "mcp__codebase_memory_mcp__index_repository" not in primary_catalog
+            full_schemas = {d["function"]["name"]: d["function"]["parameters"] for d in complete_defs}
+            # Hermes intentionally limits a describe call to ten names.
+            # Keep that existing limit; verify the entire catalog in batches.
+            ordered = sorted(deferred)
+            recovered = {}
+            for i in range(0, len(ordered), 10):
+                described = json.loads(dispatch_tool_describe({"names": ordered[i:i+10]},
+                    current_tool_defs=complete_defs, config=primary_config))
+                assert not described.get("errors") and not described.get("not_found"), described
+                recovered.update(described["tools"])
+            assert set(recovered) == deferred
+            assert all(recovered[name]["parameters"] == full_schemas[name] for name in deferred)
+            assert encoded(complete.tool_defs) < encoded(complete_defs)
+        finally:
+            if previous_oneshot is None:
+                os.environ.pop("HERMES_SINGLE_QUERY_SESSION", None)
+            else:
+                os.environ["HERMES_SINGLE_QUERY_SESSION"] = previous_oneshot
         save_config({"tools": {"tool_search": {"enabled": "on", "defer": [], "listing": "auto", "eager": sorted(pins)}}}, merge_existing=True, strip_defaults=False)
         assert scoped_deferrable_names(raw_defs) == expected-pins
         assert not scoped_deferrable_names(base_defs)
