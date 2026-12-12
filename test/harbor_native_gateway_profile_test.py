@@ -429,7 +429,21 @@ async def main():
             "defer": ["patch", "process_manage", "write_file"],
             "listing_max_tokens": 400,
         }
+        assert primary["skills"] == {
+            **parsed.get("skills", {}), "auto_load": [], "project_discovery": False,
+            "trusted_project_dirs": [], "external_dirs": [], "create_dir": "", "inline_shell": False,
+        }
+        assert runner._retrieval_tool_args("cbm-primary", True) == [
+            "--toolsets", "terminal,file,skills,codebase-memory-mcp"]
+        assert runner._retrieval_tool_args("cbm-primary", False) == [
+            "--toolsets", "terminal,file"]
+        assert runner._retrieval_tool_args("selective-cbm", True) == [
+            "--toolsets", "terminal,file,codebase-memory-mcp", "--skills", "codebase-memory"]
         primary["tools"]["tool_search"] = parsed["tools"]["tool_search"]
+        if "skills" in parsed:
+            primary["skills"] = parsed["skills"]
+        else:
+            primary.pop("skills")
         assert primary == parsed
         selective["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         assert selective == parsed
@@ -596,6 +610,20 @@ from agent.turn_context import build_api_messages
 from agent.transports.codex import ResponsesApiTransport
 from agent.title_generator import _model_title_upgrade_enabled
 from tools.skills_tool import skill_view
+from agent.oneshot_footprint import prune_oneshot_tools
+from model_tools import get_tool_definitions
+previous_oneshot = os.environ.get("HERMES_SINGLE_QUERY_SESSION")
+os.environ["HERMES_SINGLE_QUERY_SESSION"] = "1"
+try:
+    skill_defs = get_tool_definitions(["skills"], quiet_mode=True, skip_tool_search_assembly=True)
+    skill_names = {d["function"]["name"] for d in prune_oneshot_tools(skill_defs)}
+    assert {"skill_view", "skills_list"} <= skill_names
+    assert "skill_manage" not in skill_names
+finally:
+    if previous_oneshot is None:
+        os.environ.pop("HERMES_SINGLE_QUERY_SESSION", None)
+    else:
+        os.environ["HERMES_SINGLE_QUERY_SESSION"] = previous_oneshot
 assert not _model_title_upgrade_enabled()
 native_skill = json.loads(skill_view("codebase-memory", preprocess=False))
 skill_prompt, loaded, missing = build_preloaded_skills_prompt(["codebase-memory"], task_id="ace-wire-probe")
