@@ -504,6 +504,55 @@ async def main():
         assert graph["skills"] == primary["skills"]
         assert runner._retrieval_tool_args("graph-primary", True) == runner._retrieval_tool_args("cbm-primary", True)
         assert runner._retrieval_tool_args("graph-primary", False) == runner._retrieval_tool_args("cbm-primary", False)
+        bounded_control = yaml.safe_load(runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="bounded-primary", native_cbm_enabled=False,
+        ))
+        assert bounded_control == parsed
+        bounded_yaml = runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="bounded-primary", native_cbm_enabled=True,
+        )
+        bounded = yaml.safe_load(bounded_yaml)
+        bounded_settings = {**graph_settings,
+            "eager": ["mcp__codebase_memory_mcp__search_graph", "read_file", "terminal", "skills_list"],
+            "defer": ["patch", "process_manage", "write_file", "skill_view", "search_files"]}
+        assert bounded["tools"]["tool_search"] == bounded_settings
+        assert bounded["skills"] == {**primary["skills"], "auto_load": ["ace-cbm-routing"]}
+        assert runner._retrieval_tool_args("bounded-primary", True) == runner._retrieval_tool_args("graph-primary", True)
+        assert runner._retrieval_tool_args("bounded-primary", False) == runner._retrieval_tool_args("graph-primary", False)
+        with tempfile.TemporaryDirectory() as resume_directory:
+            home = Path(resume_directory)
+            (home / "config.yaml").write_text(bounded_yaml, encoding="utf-8")
+            runner._prepare_compact_skill_profile(home, resume=False, bounded=True)
+            runner._prepare_routing_skill(home, resume=False)
+            skill = home / "skills/ace-cbm-routing/SKILL.md"
+            assert skill.read_text() == runner._ROUTING_SKILL
+            runner._prepare_compact_skill_profile(home, resume=True, bounded=True)
+            runner._prepare_routing_skill(home, resume=True)
+            skill.write_text("changed")
+            try:
+                runner._prepare_routing_skill(home, resume=True)
+            except RuntimeError as error:
+                assert "Trusted routing skill changed" in str(error)
+            else:
+                raise AssertionError("Accepted modified routing skill")
+            skill.unlink()
+            try:
+                runner._prepare_routing_skill(home, resume=True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Accepted missing routing skill")
+            (home / "config.yaml").write_text(graph_yaml)
+            try:
+                runner._prepare_compact_skill_profile(home, resume=True, bounded=True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Accepted wrong autoload on resume")
         # Exercise the actual resume guard, not a mock of profile preparation.
         with tempfile.TemporaryDirectory() as resume_directory:
             resume_home = Path(resume_directory)
@@ -682,6 +731,7 @@ os.execv(binary, [binary])
         cache, runtime = Path(directory) / "cbm-cache", Path(directory) / "cbm-run"
         cache.mkdir(mode=0o700)
         runtime.mkdir(mode=0o700)
+        runner._prepare_routing_skill(home, resume=False)
         subprocess.run(runner._native_runtime_program("""
 import importlib.util, os
 from pathlib import Path
@@ -951,6 +1001,29 @@ try:
             if {"terminal", "read_file", "search_files"} <= graph_names:
                 assert encoded(graph.tool_defs) < actual_size
             print("PASS: graph-primary native schema priority, deferred fallbacks, unchanged scope", encoded(graph.tool_defs))
+            bounded_settings = {**graph_settings,
+                "eager": [*[n for n in graph_settings["eager"] if not n.endswith("__get_code_snippet")], "terminal"],
+                "defer": [n for n in graph_settings["defer"] if n != "terminal"]}
+            bounded_config = ToolSearchConfig.from_raw(bounded_settings)
+            bounded = assemble_tool_defs(complete_defs, config=bounded_config)
+            bounded_visible = {d["function"]["name"] for d in bounded.tool_defs}
+            assert bounded_visible == (graph_visible - {"mcp__codebase_memory_mcp__get_code_snippet"}) | ({"terminal"} & graph_names)
+            save_config({"tools": {"tool_search": bounded_settings},
+                         "skills": {"auto_load": ["ace-cbm-routing"]}}, merge_existing=True, strip_defaults=False)
+            bounded_agent = SimpleNamespace(valid_tool_names=bounded_visible, skip_context_files=False,
+                                           session_id="ace-bounded-auto-load-wire")
+            bounded_parts = _auto_load_parts(bounded_agent)
+            bounded_skill = json.loads(skill_view("ace-cbm-routing", preprocess=False))
+            assert len(bounded_parts) == 1
+            assert bounded_parts[0].count(bounded_skill["content"].strip()) == 1
+            assert native_skill["content"].strip() not in bounded_parts[0]
+            assert len(bounded_parts[0].encode()) < len(auto_parts[0].encode())
+            assert json.loads(skill_view("codebase-memory", preprocess=False))["content"] == native_skill["content"]
+            assert {d["function"]["name"] for d in get_tool_definitions(full_sets, quiet_mode=True)} == bounded_visible
+            bounded_catalog = next(d["function"]["description"] for d in bounded.tool_defs if d["function"]["name"] == "tool_search")
+            assert all(f"- {name}: " in bounded_catalog for name in expected-bounded_visible)
+            print("PASS: bounded native skill loaded once; full native skill on demand", len(bounded_parts[0].encode()))
+
 
         finally:
             if previous_oneshot is None:
