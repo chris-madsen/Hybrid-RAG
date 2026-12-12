@@ -15,8 +15,11 @@ python_version="$(jq -er .pythonVersion "$root/infra/k8s/harbor-sandbox/runner-i
 uv_image="$(jq -er .uvImage "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 revision="$(jq -er .harborRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
 hermes_revision="$(jq -er .hermesRevision "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
-readonly python_image python_version uv_image revision hermes_revision
-readonly tag=ghcr.io/chris-madsen/hybrid-rag-harbor-runner:33e3a17-hermes-4d04303
+hermes_repository="$(jq -er .hermesRepository "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+hermes_tree="$(jq -er .hermesTree "$root/infra/k8s/harbor-sandbox/runner-image-inputs.json")"
+readonly python_image python_version uv_image revision hermes_revision hermes_repository hermes_tree
+[[ "$hermes_repository" == "https://github.com/chris-madsen/hermes-agent.git" && "$hermes_tree" =~ ^[a-f0-9]{40}$ ]]
+readonly tag="ghcr.io/chris-madsen/hybrid-rag-harbor-runner:${revision:0:7}-hermes-${hermes_revision:0:7}"
 [[ "$revision" =~ ^[a-f0-9]{40}$ && "$hermes_revision" =~ ^[a-f0-9]{40}$ ]]
 [[ "$python_image" =~ ^docker\.io/library/python@sha256:[a-f0-9]{64}$ ]]
 [[ "$uv_image" =~ ^ghcr\.io/astral-sh/uv@sha256:[a-f0-9]{64}$ ]]
@@ -34,6 +37,8 @@ esac
 [[ "$(git -C "$harbor_source" rev-parse HEAD)" == "$revision" ]]
 git -C "$harbor_source" diff --quiet HEAD --
 [[ "$(git -C "$hermes_source" rev-parse HEAD)" == "$hermes_revision" ]]
+[[ "$(git -C "$hermes_source" rev-parse HEAD^{tree})" == "$hermes_tree" ]]
+[[ "$(git -C "$hermes_source" remote get-url origin)" == "$hermes_repository" ]]
 [[ "$(tr -d '[:space:]' < "$hermes_source/.python-version")" == "$python_version" ]] \
   || { printf '%s\n' 'Pinned Python image does not satisfy the pinned Hermes source version.' >&2; exit 2; }
 git -C "$hermes_source" diff --quiet HEAD --
@@ -71,60 +76,34 @@ trap 'rm -rf -- "$context"' EXIT
 git -C "$harbor_source" archive "$revision" pyproject.toml uv.lock README.md LICENSE src packages | tar -xf - -C "$context"
 mkdir -- "$context/hermes"
 git -C "$hermes_source" archive "$hermes_revision" | tar -xf - -C "$context/hermes"
-# Backport the exact upstream native search bug fix to the exported source only.
+# Fork already contains all reviewed native changes. Never patch the exported runtime.
+# Historical patch receipts are retained for comparison with archived Runner manifests.
 hermes_search_patch="$root/patches/hermes/0003-native-file-search-no-printf.patch"
 hermes_search_patch_sha256="$(sha256sum "$hermes_search_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)" == "36ee02f17ba1bc8089f1688a99230395ce934e81bbbabadf3d811001c3fed78a" ]]
-git -C "$context/hermes" apply --check "$hermes_search_patch"
-git -C "$context/hermes" apply "$hermes_search_patch"
-hermes_file_search_sha256="$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)"
-[[ "$hermes_file_search_sha256" == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d" ]]
-# Repair native pruning on the pinned source; both benchmark arms use this runtime.
 hermes_prune_patch="$root/patches/hermes/0004-native-prune-preserve-evidence.patch"
 hermes_prune_patch_sha256="$(sha256sum "$hermes_prune_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)" == "065dc9babbcb811a514c32319ed13a6ddaeefbc3964a109f7bb8e4c9260779d1" ]]
-[[ "$(sha256sum "$context/hermes/agent/context_compressor_prune.py" | cut -d ' ' -f 1)" == "4f9870b04158f8a46a7e4f7039d3169b3d9ded1d2060f8f4432d19902c68e40f" ]]
-git -C "$context/hermes" apply --check "$hermes_prune_patch"
-git -C "$context/hermes" apply "$hermes_prune_patch"
-hermes_compressor_sha256="$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)"
-hermes_prune_mixin_sha256="$(sha256sum "$context/hermes/agent/context_compressor_prune.py" | cut -d ' ' -f 1)"
-[[ "$hermes_compressor_sha256" == "28cd8e8088a3717411cd324b59efa1eba2adc4c5b29576fd4d73f02320c79acc" ]]
-[[ "$hermes_prune_mixin_sha256" == "97b2a4509a74f7749fb142500a09465e8a5c2f45ceea8cb9c60fe374134e2bd0" ]]
-# Backport upstream #129197: only verified compression ancestors own auxiliary spend.
 hermes_aux_patch="$root/patches/hermes/0005-native-auxiliary-usage-lineage.patch"
 hermes_aux_patch_sha256="$(sha256sum "$hermes_aux_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/hermes_state_usage.py" | cut -d ' ' -f 1)" == "559ec5de3d1713318e0f9aa9f7a7023d0d101fb2d83af4aa3f6eeaca11e15527" ]]
-git -C "$context/hermes" apply --check "$hermes_aux_patch"
-git -C "$context/hermes" apply "$hermes_aux_patch"
-hermes_state_usage_sha256="$(sha256sum "$context/hermes/hermes_state_usage.py" | cut -d ' ' -f 1)"
-[[ "$hermes_state_usage_sha256" == "a6dc5b11347a8796c375bb8c0eb96cd511e59d11498f4a22060950c5c8189a1f" ]]
-# Backport upstream Hermes #114578 to the exact pinned revision.
 hermes_tool_search_patch="$root/patches/hermes/0006-native-tool-search-selective-eager.patch"
 hermes_tool_search_patch_sha256="$(sha256sum "$hermes_tool_search_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)" == "67b73b46a1a4e7d8aae04f2a171f044c737c7346aa813818a8850166d1a4478c" ]]
-git -C "$context/hermes" apply --check "$hermes_tool_search_patch"
-git -C "$context/hermes" apply "$hermes_tool_search_patch"
-hermes_tool_search_sha256="$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)"
-[[ "$hermes_tool_search_sha256" == "4ce015229371d2f184605f12ef46ffc06853fe45d7ac7c581f8db27de3c1a27d" ]]
-# Recover mistaken exact eager MCP bridge calls through native dispatch.
 hermes_bridge_recovery_patch="$root/patches/hermes/0008-native-eager-mcp-bridge-recovery.patch"
 hermes_bridge_recovery_patch_sha256="$(sha256sum "$hermes_bridge_recovery_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/model_tools.py" | cut -d ' ' -f 1)" == "da5b7db1b05de615658e56c4172426ed82099a093c5b586e48e65ef930b778c8" ]]
-[[ "$(sha256sum "$context/hermes/agent/tool_executor.py" | cut -d ' ' -f 1)" == "1b1b67d4b88f73c51dc147d0e0383b36c561d921d278d801326de5ba24b29702" ]]
-git -C "$context/hermes" apply --check "$hermes_bridge_recovery_patch"
-git -C "$context/hermes" apply "$hermes_bridge_recovery_patch"
-hermes_tool_search_sha256="$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)"
-hermes_model_tools_sha256="$(sha256sum "$context/hermes/model_tools.py" | cut -d ' ' -f 1)"
-hermes_tool_executor_sha256="$(sha256sum "$context/hermes/agent/tool_executor.py" | cut -d ' ' -f 1)"
-[[ "$hermes_tool_search_sha256" == "ad680f89a8b65d34425ca54b370b61187cc4f68cd3cc07909da245193459e8cf" ]]
-[[ "$hermes_model_tools_sha256" == "b6eb99d62d50f63d537eb36999bec81b12240e433f704d5526e9bd2df820beef" ]]
-[[ "$hermes_tool_executor_sha256" == "b7536dfcab3f705839c1965e286308a9a8d09ab605f7334323a2a38fbb4ad8b0" ]]
-# Observe component sizes on the native pre-request hook before its payload cap.
 hermes_request_profile_patch="$root/patches/hermes/0007-native-request-component-observation.patch"
 hermes_request_profile_patch_sha256="$(sha256sum "$hermes_request_profile_patch" | cut -d ' ' -f 1)"
-[[ "$(sha256sum "$context/hermes/agent/turn_api_request.py" | cut -d ' ' -f 1)" == "fae43abf285e6f2b82d1820b7bd62ee10214676a48d6af552b8d62530e59dd15" ]]
-git -C "$context/hermes" apply --check "$hermes_request_profile_patch"
-git -C "$context/hermes" apply "$hermes_request_profile_patch"
+hermes_file_search_sha256="$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)"
+[[ "$hermes_file_search_sha256" == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d" ]]
+hermes_compressor_sha256="$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)"
+[[ "$hermes_compressor_sha256" == "28cd8e8088a3717411cd324b59efa1eba2adc4c5b29576fd4d73f02320c79acc" ]]
+hermes_prune_mixin_sha256="$(sha256sum "$context/hermes/agent/context_compressor_prune.py" | cut -d ' ' -f 1)"
+[[ "$hermes_prune_mixin_sha256" == "97b2a4509a74f7749fb142500a09465e8a5c2f45ceea8cb9c60fe374134e2bd0" ]]
+hermes_state_usage_sha256="$(sha256sum "$context/hermes/hermes_state_usage.py" | cut -d ' ' -f 1)"
+[[ "$hermes_state_usage_sha256" == "a6dc5b11347a8796c375bb8c0eb96cd511e59d11498f4a22060950c5c8189a1f" ]]
+hermes_tool_search_sha256="$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)"
+[[ "$hermes_tool_search_sha256" == "de5f701c513190443c6ca176918acd6b233e89970d62324562b89f01a219a9ba" ]]
+hermes_model_tools_sha256="$(sha256sum "$context/hermes/model_tools.py" | cut -d ' ' -f 1)"
+[[ "$hermes_model_tools_sha256" == "b6eb99d62d50f63d537eb36999bec81b12240e433f704d5526e9bd2df820beef" ]]
+hermes_tool_executor_sha256="$(sha256sum "$context/hermes/agent/tool_executor.py" | cut -d ' ' -f 1)"
+[[ "$hermes_tool_executor_sha256" == "b7536dfcab3f705839c1965e286308a9a8d09ab605f7334323a2a38fbb4ad8b0" ]]
 hermes_request_profile_sha256="$(sha256sum "$context/hermes/agent/turn_api_request.py" | cut -d ' ' -f 1)"
 [[ "$hermes_request_profile_sha256" == "e499872e56ce0cd148be96b9df321fe35023fa5485541f6fb375e4027f9d866f" ]]
 mkdir -p "$context/ace/scripts" "$context/ace/integrations/hermes/ace-workspace-routing" "$context/ace/integrations/hermes/harbor_task_terminal" "$context/ace/runtime/native"
@@ -152,7 +131,7 @@ install -m 0444 "$root/integrations/hermes/harbor_task_terminal/plugin.yaml" \
   "$context/ace/integrations/hermes/harbor_task_terminal/plugin.yaml"
 cp -a "$root/integrations/hermes/harbor_task_terminal/upstream_dispatch" "$context/ace/integrations/hermes/harbor_task_terminal/"
 install -m 0555 "$native_binary" "$context/ace/runtime/native/codebase-memory-mcp"
-jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg hermesRevision "$hermes_revision" \
+jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg hermesRevision "$hermes_revision" --arg hermesRepository "$hermes_repository" --arg hermesTree "$hermes_tree" \
   --arg codebaseMemoryVersion '0.13.0' --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg nativeUsageHelperSha256 "$native_usage_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
@@ -168,7 +147,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
-  '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,
+  '{schemaVersion:2,aceSourceCommit:$aceSourceCommit,harborRevision:$harborRevision,hermesRevision:$hermesRevision,hermesRepository:$hermesRepository,hermesTree:$hermesTree,
     codebaseMemoryVersion:$codebaseMemoryVersion,codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,
     agentAdapterSha256:$agentAdapterSha256,nativeUsageHelperSha256:$nativeUsageHelperSha256,openBaoClientSha256:$openBaoClientSha256,
     oauthLeaseSha256:$oauthLeaseSha256,terminalTransportSha256:$terminalTransportSha256,
@@ -193,7 +172,7 @@ buildctl --addr "$BUILDKIT_HOST" build --frontend dockerfile.v0 \
   --output "type=oci,name=$tag,dest=$output/runner.oci.tar" --metadata-file "$output/build-metadata.json"
 digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$output/build-metadata.json")"
 printf '%s@%s\n' "${tag%:*}" "$digest" > "$output/image.txt"
-jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg python "$python_image" --arg pythonVersion "$python_version" --arg uv "$uv_image" --arg digest "$digest" \
+jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg hermesRepository "$hermes_repository" --arg hermesTree "$hermes_tree" --arg python "$python_image" --arg pythonVersion "$python_version" --arg uv "$uv_image" --arg digest "$digest" \
   --arg aceSourceCommit "$ace_commit" --arg codebaseMemorySourceCommit "$cbm_source_commit" --arg nativeBinarySha256 "$native_binary_sha256" \
   --arg agentAdapterSha256 "$adapter_sha256" --arg nativeUsageHelperSha256 "$native_usage_sha256" --arg openBaoClientSha256 "$openbao_client_sha256" \
   --arg oauthLeaseSha256 "$oauth_lease_sha256" --arg terminalTransportSha256 "$terminal_transport_sha256" \
@@ -209,7 +188,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg p
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
-  '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
+  '{schemaVersion:2,harborRevision:$revision,hermesRevision:$hermesRevision,hermesRepository:$hermesRepository,hermesTree:$hermesTree,pythonVersion:$pythonVersion,pythonImage:$python,uvImage:$uv,manifestDigest:$digest,
     aceSourceCommit:$aceSourceCommit,codebaseMemoryVersion:"0.13.0",
     codebaseMemorySourceCommit:$codebaseMemorySourceCommit,nativeBinarySha256:$nativeBinarySha256,agentAdapterSha256:$agentAdapterSha256,nativeUsageHelperSha256:$nativeUsageHelperSha256,
     openBaoClientSha256:$openBaoClientSha256,oauthLeaseSha256:$oauthLeaseSha256,

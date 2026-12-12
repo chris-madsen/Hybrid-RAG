@@ -943,7 +943,7 @@ else:
 async def exercise_pinned_install():
     runner = module.HermesCodexOAuth(version="v0.22.4")
     runner.verify_runner_image = lambda: None
-    expected = "4d04303818b61bf3aa09278af48356315515965b"
+    expected = "896099f914d44e877f334aa4c190f237c4693ffe"
     info = {"base_version": "unknown", "distance": None, "commit": expected, "dirty": False}
     def fake_run(*args, **kwargs):
         return types.SimpleNamespace(stdout=json.dumps(info), returncode=0)

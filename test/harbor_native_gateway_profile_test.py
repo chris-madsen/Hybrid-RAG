@@ -424,8 +424,8 @@ async def main():
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
             "eager": [*selective["tools"]["tool_search"]["eager"],
-                      "mcp__codebase_memory_mcp__search_graph"],
-            "defer": ["patch", "process_manage", "read_file", "search_files", "terminal", "write_file"],
+                      "mcp__codebase_memory_mcp__search_graph", "terminal", "read_file", "search_files"],
+            "defer": ["patch", "process_manage", "write_file"],
             "listing_max_tokens": 400,
         }
         primary["tools"]["tool_search"] = parsed["tools"]["tool_search"]
