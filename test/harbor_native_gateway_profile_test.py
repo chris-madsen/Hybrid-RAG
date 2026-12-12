@@ -349,8 +349,54 @@ with patch.dict(os.environ, {"HERMES_OBSERVE_REQUEST_COMPONENTS": ""}):
     subprocess.run(["/opt/hermes/bin/python", "-c", program], check=True, timeout=30)
 
 
+def test_long_native_managed_profile():
+    """Use actual native IPC and MCP discovery, no provider or remote transport."""
+    program = r"""
+import importlib.util, os, shutil, subprocess, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('bootstrap', '/opt/ace/integrations/hermes/ace-workspace-routing/native_bootstrap.py')
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+binary = Path('/opt/ace/runtime/native/codebase-memory-mcp')
+with tempfile.TemporaryDirectory(prefix='ace-long-profile-') as temporary:
+    root = Path(temporary)
+    home = root / 'home'
+    profile = home / '.hermes/profiles' / ('guarded-' + 'x' * 100)
+    home.mkdir(mode=0o700)
+    profile.mkdir(parents=True, mode=0o700)
+    repo = root / 'repo'
+    repo.mkdir()
+    subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+    (repo / 'fixture.py').write_text('def guarded_fixture():\n    return 42\n')
+    os.environ.update(HOME=str(home), HERMES_HOME=str(profile), XDG_CACHE_HOME=str(home / 'cache'))
+    os.chdir(repo)
+    assert not bootstrap._native_runtime_path_fits(profile / 'ace-managed-cbm/runtime')
+    assert bootstrap.activate_managed_profile(binary, profile, repo) == bootstrap.READ_TOOLS
+    storage = bootstrap.managed_storage(profile, repo)
+    bootstrap.verify_native_profile_binding(binary, repo, storage)
+    runtime = Path(storage['CBM_RUNTIME_DIR'])
+    assert bootstrap._native_runtime_path_fits(runtime)
+    assert not runtime.is_relative_to(profile)
+    assert Path(storage['CBM_CACHE_DIR']).is_relative_to(profile)
+    from tools.mcp_tool_discovery import discover_mcp_tools
+    from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+    try:
+        expected = {'mcp__codebase_memory_mcp__' + name for name in bootstrap.READ_TOOLS}
+        assert set(discover_mcp_tools(allowed_mcp_names=['codebase-memory-mcp'])) == expected
+    finally:
+        shutdown_mcp_servers(names={'codebase-memory-mcp'})
+        # Only the unique disposable fixture's native daemon is stopped.
+        subprocess.run([str(binary), 'daemon', 'stop'], env={**os.environ, **storage},
+                       check=True, timeout=30, capture_output=True)
+        shutil.rmtree(runtime)
+    print('PASS: long managed profile, original CBM daemon, all 12 scoped tools')
+"""
+    subprocess.run(["/opt/hermes/bin/python", "-I", "-c", program], check=True, timeout=90)
+
+
 async def main():
     test_native_request_component_profile()
+    test_long_native_managed_profile()
     test_native_file_search_does_not_report_pruned_directories()
     await test_gateway_pre_send_exit_75_retried_once_only()
     await test_parallel_task_commands_use_distinct_harbor_clients()
@@ -733,7 +779,12 @@ try:
     assert all(n in catalog for n in (expected - primary_pins) | baseline)
     assert graph_name not in catalog
     encoded = lambda defs: len(json.dumps(defs, separators=(",", ":"), ensure_ascii=False).encode())
-    assert encoded(primary.tool_defs) < encoded(assembled.tool_defs)
+    # This historical five-eager variant is not the active cbm-primary
+    # profile. Remote backends can have smaller fallback schemas, so do not
+    # require the historical variant to beat the different selective variant.
+    assert encoded(primary.tool_defs) < encoded(raw_defs)
+    print("Historical catalog bytes (selective, five-eager, direct):",
+          encoded(assembled.tool_defs), encoded(primary.tool_defs), encoded(raw_defs))
     profile = Path(os.environ["HERMES_HOME"]) / "config.yaml"
     profile_before = profile.read_bytes()
     try:
@@ -772,7 +823,13 @@ try:
                 recovered.update(described["tools"])
             assert set(recovered) == deferred
             assert all(recovered[name]["parameters"] == full_schemas[name] for name in deferred)
-            assert encoded(complete.tool_defs) < encoded(complete_defs)
+            selective_complete = assemble_tool_defs(complete_defs, config=cfg)
+            actual_size = encoded(complete.tool_defs)
+            selective_size = encoded(selective_complete.tool_defs)
+            direct_size = encoded(complete_defs)
+            print("Active cbm-primary catalog bytes (primary, selective, direct):",
+                  actual_size, selective_size, direct_size)
+            assert actual_size < min(selective_size, direct_size), (actual_size, selective_size, direct_size)
         finally:
             if previous_oneshot is None:
                 os.environ.pop("HERMES_SINGLE_QUERY_SESSION", None)

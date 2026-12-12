@@ -755,6 +755,45 @@ class WorktreeRouting(unittest.TestCase):
                     native.managed_storage(default, checkouts[0], create=True)
 
 
+    def test_long_managed_cbm_runtime_is_short_bound_and_fail_closed(self):
+        native = routing.load_native_bootstrap()
+        with tempfile.TemporaryDirectory(prefix="r", dir="/tmp") as temporary:
+            base = Path(temporary).resolve()
+            default = base / ".hermes"
+            profiles = default / "profiles"
+            profiles.mkdir(parents=True, mode=0o700)
+            left = profiles / ("left-" + "x" * 95)
+            right = profiles / ("right-" + "y" * 95)
+            left.mkdir(mode=0o700)
+            right.mkdir(mode=0o700)
+            checkout = base / "repo"
+            checkout.mkdir()
+            active = [left]
+            constants = SimpleNamespace(get_hermes_home=lambda: active[0],
+                                        get_default_hermes_root=lambda **kwargs: default)
+            with patch.dict(sys.modules, {"hermes_constants": constants}), \
+                    patch.object(native, "_short_runtime_base", return_value=base):
+                self.assertFalse(native._native_runtime_path_fits(left / "ace-managed-cbm/runtime"))
+                first = native.managed_storage(left, checkout, create=True)
+                runtime = Path(first["CBM_RUNTIME_DIR"])
+                self.assertTrue(native._native_runtime_path_fits(runtime))
+                self.assertEqual(runtime.parent, base)
+                self.assertTrue(Path(first["CBM_CACHE_DIR"]).is_relative_to(left))
+                self.assertEqual(native.managed_storage(left, checkout), first)
+                active[0] = right
+                second = native.managed_storage(right, checkout, create=True)
+                self.assertNotEqual(first["CBM_RUNTIME_DIR"], second["CBM_RUNTIME_DIR"])
+                active[0] = left
+                runtime.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, "owner-private"):
+                    native.managed_storage(left, checkout)
+                runtime.chmod(0o700)
+                runtime.rmdir()
+                runtime.symlink_to(second["CBM_RUNTIME_DIR"], target_is_directory=True)
+                with self.assertRaisesRegex(RuntimeError, "canonical private"):
+                    native.managed_storage(left, checkout, create=True)
+
+
     def test_managed_board_rejects_wrong_source_board_and_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary).resolve()

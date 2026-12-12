@@ -303,6 +303,38 @@ def approve_original_hook(binary):
         raise RuntimeError("Original native hook consent did not persist")
 
 
+def _native_runtime_path_fits(parent):
+    # Linux sockaddr_un.sun_path is 108 bytes including NUL. CBM 0.13
+    # appends its owner directory and a 16-hex-character rendezvous key.
+    socket_path = Path(parent) / f"cbm-daemon-{os.geteuid()}" / ("cbm-" + "0" * 16 + ".sock")
+    return len(os.fsencode(socket_path)) < 108
+
+
+def _short_runtime_base():
+    # Use the same OS rendezvous parent as native CBM on Linux. A root-owned
+    # sticky directory prevents other users from replacing an owned entry.
+    base = Path("/tmp")
+    info = base.lstat()
+    if (base.resolve(strict=True) != base or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0 or not info.st_mode & stat.S_ISVTX):
+        raise RuntimeError("Native short runtime requires a root-owned sticky /tmp")
+    return base
+
+
+def _managed_runtime_path(profile, checkout, default):
+    if _native_runtime_path_fits(default):
+        return default
+    # Never alias different profile/checkouts to the same daemon. Keep the
+    # graph/cache in the original profile; only the native IPC parent moves.
+    identity = hashlib.sha256(os.fsencode(profile) + b"\0" + os.fsencode(checkout)).hexdigest()[:32]
+    path = _short_runtime_base() / f"ace-cbm-{os.getuid()}-{identity}"
+    if not _native_runtime_path_fits(path):
+        raise RuntimeError("Native short runtime path exceeds Unix socket limit")
+    if any(path.is_relative_to(item) or item.is_relative_to(path) for item in (profile, checkout)):
+        raise RuntimeError("Native short runtime overlaps source or profile")
+    return path
+
+
 def managed_storage(profile, checkout, *, create=False):
     """Dedicated existing profile; native CBM owns the cache and daemon.
 
@@ -317,13 +349,14 @@ def managed_storage(profile, checkout, *, create=False):
     if profile.is_relative_to(checkout) or checkout.is_relative_to(profile):
         raise RuntimeError("Managed CBM profile must be outside the checkout")
     state = profile / "ace-managed-cbm"
-    for path in (state, state / "cache", state / "runtime"):
+    runtime = _managed_runtime_path(profile, checkout, state / "runtime")
+    for path in (state, state / "cache", runtime):
         if create:
             path.mkdir(mode=0o700, exist_ok=True)
         _private_directory(path)
     return {"CBM_ALLOWED_ROOT": str(checkout),
             "CBM_CACHE_DIR": str(state / "cache"),
-            "CBM_RUNTIME_DIR": str(state / "runtime")}
+            "CBM_RUNTIME_DIR": str(runtime)}
 
 
 def activate_managed_profile(binary, profile, checkout):
