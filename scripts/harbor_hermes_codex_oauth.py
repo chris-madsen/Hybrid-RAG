@@ -1227,8 +1227,11 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 # operations; no discovery round for known arguments.
                 search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
                                    "terminal", "read_file", "search_files"]
+                # Use the native tier-1 manifest, not just names. At 200 the
+                # descriptions of all 11 deferred CBM tools disappeared;
+                # 400 fits the complete compact catalog of this scoped profile.
                 search.update(defer=["patch", "process_manage", "write_file", "skill_view", "skills_list"],
-                              listing_max_tokens=200)
+                              listing_max_tokens=400)
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
                 # do not execute inline shell templates. Keep the CBM skill
