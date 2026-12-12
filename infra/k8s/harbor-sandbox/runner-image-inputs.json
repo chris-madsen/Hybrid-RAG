@@ -1,9 +1,9 @@
 {
   "harborRevision": "33e3a17b639bdb9b34a07f6418a9fe3d68fe7887",
-  "hermesRevision": "ef656067b6af057382c3f87e11d0b6deb37b9d12",
+  "hermesRevision": "3c8da18238f4356b33d75b814609bf6be9435c7b",
   "pythonImage": "docker.io/library/python@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d",
   "uvImage": "ghcr.io/astral-sh/uv@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d",
   "pythonVersion": "3.14",
   "hermesRepository": "https://github.com/chris-madsen/hermes-agent.git",
-  "hermesTree": "353034c95704e50d07a9f43369b6c4831652cf8b"
+  "hermesTree": "ff4c2bcf7b987704faac9abcc3b4c05164a357d4"
 }
