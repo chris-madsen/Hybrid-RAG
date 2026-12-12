@@ -74,6 +74,11 @@ def remote_command(mode: str, environment: dict[str, str], tool: str | None = No
     if mode == "mcp":
         executable, arguments = _REMOTE_BINARY, []
     elif mode == "hook":
+        # The native two-second default is intended for local hooks. Remote
+        # task pods may contend for CPU or start the daemon cold. Leave ample
+        # margin below Hermes' existing 60-second shell-hook timeout; keep
+        # this fixed and scoped to the trusted hook, not task-controlled env.
+        remote_env["CBM_HOOK_DEADLINE_MS"] = "15000"
         executable, arguments = _REMOTE_BINARY, ["hook-augment", "--dialect", "hermes"]
     else:
         executable, arguments = _REMOTE_BINARY, ["cli", "--quiet", tool or ""]

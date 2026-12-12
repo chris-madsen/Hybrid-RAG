@@ -54,6 +54,12 @@ class HarborKubernetesExecProxyTests(unittest.TestCase):
         shell = remote_command("hook", self.environment)[-1]
         self.assertIn("codebase-memory-mcp hook-augment --dialect hermes", shell)
         self.assertIn("read -r ACE_CBM_REQUEST", shell)
+        self.assertIn("CBM_HOOK_DEADLINE_MS=15000", shell)
+        # Task environment cannot extend the trusted bound.
+        hostile = {**self.environment, "CBM_HOOK_DEADLINE_MS": "600000"}
+        self.assertIn("CBM_HOOK_DEADLINE_MS=15000", remote_command("hook", hostile)[-1])
+        for mode, tool in (("mcp", None), ("cli", "index_status")):
+            self.assertNotIn("CBM_HOOK_DEADLINE_MS", remote_command(mode, hostile, tool)[-1])
 
     def test_invalid_mode_identity_and_workspace_escape_are_rejected(self):
         for mutation in [
