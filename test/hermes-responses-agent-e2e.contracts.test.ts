@@ -310,7 +310,7 @@ activation_spec = importlib.util.spec_from_file_location(
 activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
 native_bootstrap = activation_module._load_native_bootstrap()
-assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "2b15c93e32bd8932016478e50f557a326133fb8b80fc3eb41bd1f1db91e7a3bc"
+assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "205dbc2f75f2b640e3cae1d7cf54b3056e07c5cd61e22ac9bc75c4b9d4b53962"
 remote_root_fixture = "/__ace_remote_task__/trpc"
 assert not Path(remote_root_fixture).exists()
 assert native_bootstrap.canonical_workspace_root(remote_root_fixture, remote_workspace=True) == Path(remote_root_fixture)
