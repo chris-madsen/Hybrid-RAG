@@ -28,6 +28,7 @@ on:
       - 'integrations/hermes/ace-sdlc-guard/**'
       - 'infra/k8s/harbor-sandbox/runner-image-inputs.json'
       - 'test/hermes_worktree_routing_test.py'
+      - 'test/hermes_worktree_plugin_probe.py'
       - 'test/hermes_sdlc_guard_native_probe.py'
       - 'test/hermes_sdlc_native_trial.py'
       - 'integrations/hermes/ace-workspace-routing/**'
@@ -121,7 +122,7 @@ jobs:
       - name: Qualify native guard and protected SDLC with no model egress
         run: |
           set -eu
-          for probe in hermes_sdlc_guard_native_probe.py hermes_sdlc_native_trial.py hermes_sdlc_runtime_test.py; do
+          for probe in hermes_sdlc_guard_native_probe.py hermes_sdlc_native_trial.py hermes_sdlc_runtime_test.py hermes_worktree_plugin_probe.py; do
             sudo unshare --net -- runuser -u "$(id -un)" -- env \
               PATH="$PWD/.cache/hermes-fork/.venv/bin:$PATH" \
               "$PWD/.cache/hermes-fork/.venv/bin/python" -B "$PWD/test/$probe" "$PWD/.cache/hermes-fork"
