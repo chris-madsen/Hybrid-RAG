@@ -367,7 +367,7 @@ with tempfile.TemporaryDirectory(prefix='ace-long-profile-') as temporary:
     repo = root / 'repo'
     repo.mkdir()
     # The trusted Runner intentionally has no Git executable. Native IPC and
-    # scoped MCP discovery do not require a Git checkout or task-pod access.
+    # scoped MCP discovery work with a plain source directory, without task-pod access.
     (repo / 'fixture.py').write_text('def guarded_fixture():\n    return 42\n')
     os.environ.update(HOME=str(home), HERMES_HOME=str(profile), XDG_CACHE_HOME=str(home / 'cache'))
     os.chdir(repo)
