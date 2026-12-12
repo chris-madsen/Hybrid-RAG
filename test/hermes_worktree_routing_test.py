@@ -26,11 +26,12 @@ class WorktreeRouting(unittest.TestCase):
             return hashlib.sha1(f"blob {len(data)}\0".encode() + data,
                                 usedforsecurity=False).hexdigest()
 
-        names = ("model_tools.py", "agent/tool_executor.py")
+        names = ("model_tools.py", "agent/tool_executor.py", "toolsets.py")
         self.assertEqual(set(routing.HARBOR_BRIDGE_RECOVERY_BLOBS), set(names))
         self.assertEqual(routing.HARBOR_BRIDGE_RECOVERY_BLOBS, {
-            names[0]: "5d4429abc7c490d4387e82258c220dcb8f71e30e",
+            names[0]: "ab8360d1dafae8f27aca6ba014649c2975eff2f0",
             names[1]: "a102d00f617a30caffadc11df4a7e23c7de88703",
+            names[2]: "9586bc5ff5f6892031bb13ccd187dd609a8029ee",
         })
         stock = {name: ("stock " + name).encode() for name in names}
         patched = {name: ("approved " + name).encode() for name in names}

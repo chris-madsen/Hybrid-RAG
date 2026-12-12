@@ -207,9 +207,9 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "896099f914d44e877f334aa4c190f237c4693ffe"
+                     and manifest.get("hermesRevision") == "ef656067b6af057382c3f87e11d0b6deb37b9d12"
                      and manifest.get("hermesRepository") == "https://github.com/chris-madsen/hermes-agent.git"
-                     and manifest.get("hermesTree") == "b58b74382fbf4838d21be8b99b075126f2a993a4"
+                     and manifest.get("hermesTree") == "353034c95704e50d07a9f43369b6c4831652cf8b"
                      and manifest.get("codebaseMemoryVersion") == "0.13.0"
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
@@ -219,9 +219,12 @@ class HermesCodexOAuth(Hermes):
                      and hashlib.sha256(Path("/src/hermes/tools/tool_search.py").read_bytes()).hexdigest()
                          == manifest.get("hermesToolSearchSha256")
                      and manifest.get("hermesEagerBridgeRecoveryPatchSha256") == "80493d488a487c7b970c665e3042abe479b222ad2d1ee3a32905c713634babca"
-                     and manifest.get("hermesModelToolsSha256") == "b6eb99d62d50f63d537eb36999bec81b12240e433f704d5526e9bd2df820beef"
+                     and manifest.get("hermesModelToolsSha256") == "79430be12a8ed8c651058a4e94a4031904de7671c14d7e5a66aee46d08db543f"
                      and hashlib.sha256(Path("/src/hermes/model_tools.py").read_bytes()).hexdigest()
                          == manifest.get("hermesModelToolsSha256")
+                     and manifest.get("hermesToolsetsSha256") == "00b9f105d11aa66c05cc808e80f2a753d7a4b615cca6c2edab287d39de70a859"
+                     and hashlib.sha256(Path("/src/hermes/toolsets.py").read_bytes()).hexdigest()
+                         == manifest.get("hermesToolsetsSha256")
                      and manifest.get("hermesToolExecutorSha256") == "b7536dfcab3f705839c1965e286308a9a8d09ab605f7334323a2a38fbb4ad8b0"
                      and hashlib.sha256(Path("/src/hermes/agent/tool_executor.py").read_bytes()).hexdigest()
                          == manifest.get("hermesToolExecutorSha256")
@@ -284,7 +287,7 @@ class HermesCodexOAuth(Hermes):
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
         if requested == "0.22.4":
-            return commit == "896099f914d44e877f334aa4c190f237c4693ffe"
+            return commit == "ef656067b6af057382c3f87e11d0b6deb37b9d12"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:
