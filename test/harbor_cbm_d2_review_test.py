@@ -194,7 +194,7 @@ class D2ReviewTest(unittest.TestCase):
             prepare(self.native, self.cbm, self.root / "mixed")
 
     def test_all_current_driver_modes_prepare_and_adjudicate(self):
-        for mode in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary"):
+        for mode in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"):
             with self.subTest(mode=mode):
                 for trial in (self.native, self.cbm):
                     path = trial / "result.json"

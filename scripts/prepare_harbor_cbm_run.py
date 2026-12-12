@@ -34,7 +34,7 @@ def digest(data):
 
 def package(candidate, output, runner_image, runner_source, publication, *,
             runner_inputs, task_inputs, native_answer=True, tool_search_mode="off", diagnostic=None):
-    if tool_search_mode not in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary"):
+    if tool_search_mode not in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"):
         raise ValueError("Unsupported matched benchmark tool search mode")
     run_id = output.name
     if not re.fullmatch(r"cbm-medium-[a-z0-9-]{1,34}", run_id):
@@ -244,7 +244,7 @@ def main():
     parser.add_argument("--task-inputs", required=True, type=Path)
     parser.add_argument("--native-answer", action=argparse.BooleanOptionalAction, default=True,
                         help="Use native ATIF answers by default; disable only for an explicit control")
-    parser.add_argument("--tool-search-mode", choices=["eager-core-manifest", "selective-cbm", "cbm-primary", "off"],
+    parser.add_argument("--tool-search-mode", choices=["eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary", "off"],
                         default="off", help="Freeze the matched native Tool Search mode (direct tools by default)")
     parser.add_argument("--diagnostic-task", choices=["D1", "D2", "D3", "D4", "D5"],
                         help="Execute only one preregistered pair; not full-cohort evidence")

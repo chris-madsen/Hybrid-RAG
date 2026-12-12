@@ -484,6 +484,56 @@ async def main():
             "--toolsets", "terminal,file"]
         assert runner._retrieval_tool_args("selective-cbm", True) == [
             "--toolsets", "terminal,file,codebase-memory-mcp", "--skills", "codebase-memory"]
+        graph_control = yaml.safe_load(runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="graph-primary", native_cbm_enabled=False,
+        ))
+        assert graph_control == parsed
+        graph_yaml = runner._provider_config(
+            runner._build_config_yaml("gpt-6-luna", None), "medium", False, endpoint, remote_root,
+            context_length=500_000, compression_threshold_tokens=400_000,
+            tool_search_mode="graph-primary", native_cbm_enabled=True,
+        )
+        graph = yaml.safe_load(graph_yaml)
+        graph_settings = {**primary["tools"]["tool_search"],
+            "eager": ["mcp__codebase_memory_mcp__get_code_snippet",
+                      "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"],
+            "defer": ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]}
+        assert graph["tools"]["tool_search"] == graph_settings
+        assert graph["skills"] == primary["skills"]
+        assert runner._retrieval_tool_args("graph-primary", True) == runner._retrieval_tool_args("cbm-primary", True)
+        assert runner._retrieval_tool_args("graph-primary", False) == runner._retrieval_tool_args("cbm-primary", False)
+        # Exercise the actual resume guard, not a mock of profile preparation.
+        with tempfile.TemporaryDirectory() as resume_directory:
+            resume_home = Path(resume_directory)
+            resume_config = resume_home / "config.yaml"
+            for mode_yaml in (yaml.safe_dump(primary), graph_yaml):
+                resume_config.write_text(mode_yaml, encoding="utf-8")
+                runner._prepare_compact_skill_profile(resume_home, resume=False)
+                runner._prepare_compact_skill_profile(resume_home, resume=True)
+                for field, value in (("auto_load", []), ("auto_load", ["codebase-memory", "foreign"]),
+                                     ("project_discovery", True), ("inline_shell", True),
+                                     ("external_dirs", ["/foreign"]), ("trusted_project_dirs", ["/foreign"]),
+                                     ("create_dir", "/foreign")):
+                    invalid = yaml.safe_load(mode_yaml)
+                    invalid["skills"][field] = value
+                    resume_config.write_text(yaml.safe_dump(invalid), encoding="utf-8")
+                    try:
+                        runner._prepare_compact_skill_profile(resume_home, resume=True)
+                    except RuntimeError as error:
+                        assert "Trusted compact skill configuration changed" in str(error)
+                    else:
+                        raise AssertionError(f"Accepted changed compact skill profile: {field}")
+                (resume_home / ".no-bundled-skills").unlink()
+                try:
+                    runner._prepare_compact_skill_profile(resume_home, resume=True)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("Accepted missing compact skill marker")
+        graph["tools"]["tool_search"] = primary["tools"]["tool_search"]
+        assert graph == primary
         primary["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         if "skills" in parsed:
             primary["skills"] = parsed["skills"]
@@ -863,6 +913,45 @@ try:
             print("Active cbm-primary catalog bytes (primary, selective, direct):",
                   actual_size, selective_size, direct_size)
             assert actual_size < min(selective_size, direct_size), (actual_size, selective_size, direct_size)
+            graph_settings = {**primary_settings,
+                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph",
+                          "read_file", "skills_list"],
+                "defer": ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]}
+            graph_config = ToolSearchConfig.from_raw(graph_settings)
+            graph = assemble_tool_defs(complete_defs, config=graph_config)
+            graph_visible = {d["function"]["name"] for d in graph.tool_defs}
+            assert {"mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph", "skills_list"} <= graph_visible
+            assert not {"terminal", "search_files", "process_manage"} & graph_visible
+            graph_catalog = next(d["function"]["description"] for d in graph.tool_defs if d["function"]["name"] == "tool_search")
+            graph_deferred = {d["function"]["name"] for d in complete_defs} - graph_visible
+            assert all(f"- {n}: " in graph_catalog for n in expected - graph_visible), graph_catalog
+            save_config({"tools": {"tool_search": graph_settings}}, merge_existing=True, strip_defaults=False)
+            assert {d["function"]["name"] for d in get_tool_definitions(full_sets, quiet_mode=True)} == graph_visible
+            graph_agent = SimpleNamespace(valid_tool_names=graph_visible, skip_context_files=False,
+                                          session_id="ace-graph-auto-load-wire")
+            assert _auto_load_parts(graph_agent) == auto_parts
+            assert scoped_deferrable_names(complete_defs) == graph_deferred
+            graph_names = {d["function"]["name"] for d in complete_defs}
+            for name in graph_deferred:
+                target, args, err = resolve_underlying_call({"calls": [{"name": name, "arguments": {}}]}, graph_names)
+                assert target == name and err is None, (name, err)
+            assert not expected.intersection(scoped_bridge_names(base_defs))
+            from model_tools import handle_function_call
+            for name in expected:
+                denied = json.loads(handle_function_call("tool_call", {"calls": [{"name": name, "arguments": {}}]},
+                    enabled_toolsets=["terminal", "file"], task_id="fixture-graph-primary",
+                    session_id="fixture-graph-primary", turn_id="fixture-graph-primary", tool_call_id="denied-" + name))
+                assert denied.get("error"), (name, denied)
+            for forbidden in ("mcp__codebase_memory_mcp__compare_graphs", "mcp__codebase_memory_mcp__index_repository"):
+                assert forbidden not in graph_catalog
+                assert resolve_underlying_call({"calls": [{"name": forbidden, "arguments": {}}]}, graph_names)[0] is None
+            # With actual native file and terminal schemas the graph-first policy
+            # reduces permanent wire context; the reduced offline remote fixture
+            # may omit those tools, so compare only when those schemas exist.
+            if {"terminal", "read_file", "search_files"} <= graph_names:
+                assert encoded(graph.tool_defs) < actual_size
+            print("PASS: graph-primary native schema priority, deferred fallbacks, unchanged scope", encoded(graph.tool_defs))
+
         finally:
             if previous_oneshot is None:
                 os.environ.pop("HERMES_SINGLE_QUERY_SESSION", None)
