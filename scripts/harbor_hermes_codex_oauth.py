@@ -207,9 +207,9 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "ef656067b6af057382c3f87e11d0b6deb37b9d12"
+                     and manifest.get("hermesRevision") == "3c8da18238f4356b33d75b814609bf6be9435c7b"
                      and manifest.get("hermesRepository") == "https://github.com/chris-madsen/hermes-agent.git"
-                     and manifest.get("hermesTree") == "353034c95704e50d07a9f43369b6c4831652cf8b"
+                     and manifest.get("hermesTree") == "ff4c2bcf7b987704faac9abcc3b4c05164a357d4"
                      and manifest.get("codebaseMemoryVersion") == "0.13.0"
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
@@ -240,6 +240,20 @@ class HermesCodexOAuth(Hermes):
                      and manifest.get("hermesRequestProfileSha256") == "e499872e56ce0cd148be96b9df321fe35023fa5485541f6fb375e4027f9d866f"
                      and hashlib.sha256(Path("/src/hermes/agent/turn_api_request.py").read_bytes()).hexdigest()
                          == manifest.get("hermesRequestProfileSha256"))
+            # Bind the structured-read and replay implementation to the reviewed fork.
+            structured_read_pins = {
+                "agent/turn_context.py": "e3a252be2f3e4203b47a3720ce60cb321dc5272230bdab37fa12617bd4171924",
+                "agent/file_result_replay.py": "1452a2b58100159badf8f7138315bf1bbadae7ce9cd34a722c34e9888ef41fee",
+                "tools/file_operations.py": "0d9bd458b558b7e88c5905217e1ddbe53d0674f5ed56cba574a20b26f52830b4",
+                "tools/file_tools.py": "170e3cdc83996085aa8a2d706e4b27b46b2a0a67f3d79ecaafad37ab3b93a82d",
+                "tools/file_structured_read.py": "7c247c514ac3f5d51fa99333d003253d665c20c4800221cd2eecc7c4157a6f03",
+            }
+            valid = valid and all(
+                (Path("/src/hermes") / name).is_file()
+                and not (Path("/src/hermes") / name).is_symlink()
+                and hashlib.sha256((Path("/src/hermes") / name).read_bytes()).hexdigest() == digest
+                for name, digest in structured_read_pins.items()
+            )
             dispatch = ace_root / "integrations/hermes/harbor_task_terminal/upstream_dispatch"
             dispatch_pins = {'__init__.py': 'c5a228b32ddc20da33d8822267cc923d69a8e0e5e8f8a0e406b1ac7e3dad6b75', 'provider.py': 'f69ff8ae83fcca72983c9d4120021c0853dac1b0adf0da9cbbe7bc83aecf4e86', 'dispatch_env.py': 'b8c108a2f4102fb3450e6fe4ac44f4b43431cb8f09600c47290333fd9a8130c8', 'plugin.yaml': '248e56d2b1c3e551893e74b14c039791baeacd377bb0c7cd4355211f9ef58bcb', 'LICENSE': '5f79d321c17de8ef6e5f34967dc5b484afebeeefd87180890d9741941f6b815f'}
             valid = valid and all(
@@ -287,7 +301,7 @@ class HermesCodexOAuth(Hermes):
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
         if requested == "0.22.4":
-            return commit == "ef656067b6af057382c3f87e11d0b6deb37b9d12"
+            return commit == "3c8da18238f4356b33d75b814609bf6be9435c7b"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:
