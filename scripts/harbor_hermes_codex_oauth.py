@@ -1175,7 +1175,12 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 # Named definition/API discovery is a first-class graph operation.
                 # Deferring it while the native skill requests graph-first lookup
                 # biases the agent toward expensive raw text search.
-                search["eager"].append("mcp__codebase_memory_mcp__search_graph")
+                # Keep the three direct graph entry points. Coverage and text
+                # search remain callable through the scoped native bridge, with
+                # known args supplied directly; no repeated schema discovery.
+                search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
+                    "trace_path", "get_code_snippet", "search_graph",
+                )]
                 # Keep the native read-only working set direct, as in ordinary
                 # Hermes. Deferring it made source/manifest tasks pay for two
                 # discovery rounds before any evidence. No new tool or scope.
