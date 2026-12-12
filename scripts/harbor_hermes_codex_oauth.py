@@ -768,7 +768,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         compact_skill = self.options.tool_search_mode in ("cbm-primary", "graph-primary") and self._native_cbm_config(
             getattr(self.options, "cbm_native", None)) is not None
         if compact_skill:
-            self._prepare_compact_skill_profile(home, resume=resume)
+            self._prepare_compact_skill_profile(
+                home, resume=resume, auto_load=self.options.tool_search_mode == "graph-primary")
         source = getattr(self, "skills_dir", None)
         if source and Path(source).is_dir() and not Path(source).is_symlink():
             target = home / "skills"
@@ -784,7 +785,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         return home
 
     @staticmethod
-    def _prepare_compact_skill_profile(home: Path, *, resume: bool) -> None:
+    def _prepare_compact_skill_profile(home: Path, *, resume: bool, auto_load: bool = True) -> None:
         """Keep only the trusted installed skill; resume must retain its policy."""
         marker = home / ".no-bundled-skills"
         if marker.is_symlink() or (marker.exists() and not marker.is_file()):
@@ -796,7 +797,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             skills = actual.get("skills") if isinstance(actual, dict) else None
             if (not isinstance(skills, dict) or skills.get("project_discovery") is not False
                     or skills.get("inline_shell", False) is not False
-                    or skills.get("auto_load") != ["codebase-memory"]
+                    or skills.get("auto_load") != (["codebase-memory"] if auto_load else [])
                     or skills.get("external_dirs", []) != []
                     or skills.get("trusted_project_dirs", []) != [] or skills.get("create_dir", "") != ""):
                 raise RuntimeError("Trusted compact skill configuration changed")
@@ -1153,8 +1154,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if not native_cbm_enabled:
             return ["--toolsets", "terminal,file"]
         if tool_search_mode in ("cbm-primary", "graph-primary"):
-            # Native auto_load is gated on a visible skills tool. The primary
-            # profile pins skills_list and loads the original CBM skill once.
+            # The installed native hook supplies compact guidance. Keep the
+            # full skill available on demand; graph-primary retains preload.
             return ["--toolsets", "terminal,file,skills,codebase-memory-mcp"]
         return ["--toolsets", "terminal,file,codebase-memory-mcp", "--skills", "codebase-memory"]
 
@@ -1230,24 +1231,28 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
             if tool_search_mode in ("cbm-primary", "graph-primary"):
-                # Named source retrieval stays direct. Larger graph schemas and
-                # optional skills are available through the scoped native bridge.
-                # The CBM hook supplies concise call signatures for common graph
-                # operations; no discovery round for known arguments.
+                # Restore direct structural discovery, calls and named bodies:
+                # deferring the first two caused search/describe rounds and
+                # redundant native text searches. The native hook provides the
+                # short routing guidance; the full skill is on demand.
                 search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
-                                   "terminal", "read_file", "search_files", "skills_list"]
+                                   "mcp__codebase_memory_mcp__search_graph",
+                                   "mcp__codebase_memory_mcp__trace_path",
+                                   "terminal", "read_file"]
                 # Use the native tier-1 manifest, not just names. At 200 the
                 # descriptions of all 11 deferred CBM tools disappeared;
                 # 400 fits the complete compact catalog of this scoped profile.
-                search.update(defer=["patch", "process_manage", "write_file", "skill_view"],
-                              listing_max_tokens=400)
+                search.update(defer=["patch", "process_manage", "write_file", "skill_view",
+                                     "skills_list", "search_files"],
+                              listing_max_tokens=600)
                 if tool_search_mode == "graph-primary":
                     # Generic graph/source discovery is direct; structured metadata
                     # projections remain direct. Native text search and shell are
                     # scoped fallbacks through Hermes's existing Tool Search bridge.
                     search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
                                        "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"]
-                    search["defer"] += ["terminal", "search_files"]
+                    search.update(defer=["patch", "process_manage", "write_file", "skill_view",
+                                         "terminal", "search_files"], listing_max_tokens=400)
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
                 # do not execute inline shell templates. Load the installed CBM
@@ -1256,7 +1261,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 if not isinstance(skills, dict):
                     raise ValueError("Hermes skills configuration must be a mapping")
                 config["skills"] = {
-                    **skills, "auto_load": ["codebase-memory"], "project_discovery": False,
+                    **skills, "auto_load": (["codebase-memory"] if tool_search_mode == "graph-primary" else []),
+                    "project_discovery": False,
                     "trusted_project_dirs": [], "external_dirs": [], "create_dir": "",
                     "inline_shell": False,
                 }

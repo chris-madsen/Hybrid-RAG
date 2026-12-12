@@ -1330,10 +1330,10 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
                 assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"]
                 assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]
             else:
-                assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"]
-                assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view"]
-            assert search["listing_max_tokens"] == 400
-            assert profile["skills"]["auto_load"] == ["codebase-memory"]
+                assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph", "mcp__codebase_memory_mcp__trace_path", "terminal", "read_file"]
+                assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view", "skills_list", "search_files"]
+            assert search["listing_max_tokens"] == (400 if tool_search_mode == "graph-primary" else 600)
+            assert profile["skills"]["auto_load"] == (["codebase-memory"] if tool_search_mode == "graph-primary" else [])
             assert profile["skills"]["project_discovery"] is False
             assert profile["skills"]["external_dirs"] == []
             assert profile["skills"]["inline_shell"] is False
