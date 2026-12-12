@@ -33,7 +33,7 @@ def digest(data):
 
 
 def package(candidate, output, runner_image, runner_source, publication, *,
-            runner_inputs, task_inputs, native_answer=True, tool_search_mode="off"):
+            runner_inputs, task_inputs, native_answer=True, tool_search_mode="off", diagnostic=None):
     if tool_search_mode not in ("off", "eager-core-manifest", "selective-cbm", "cbm-primary"):
         raise ValueError("Unsupported matched benchmark tool search mode")
     run_id = output.name
@@ -48,9 +48,12 @@ def package(candidate, output, runner_image, runner_source, publication, *,
     if "toolSearchMode" in original:
         raise ValueError("Use the original candidate, not an already modified tool search run")
     if __package__:
-        from .run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication
+        from .run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication, diagnostic_pair
     else:
-        from run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication
+        from run_harbor_cbm_cohort import NATIVE_ANSWER_SOURCE, NATIVE_VERIFIER, task_instruction, validate_publication, diagnostic_pair
+    pair = diagnostic_pair({"diagnosticPair": diagnostic}) if diagnostic is not None else None
+    if "diagnosticPair" in original:
+        raise ValueError("Use the original full frozen candidate")
     runner_raw = runner_inputs.read_bytes()
     task_image_raw = task_inputs.read_bytes()
     runner_metadata, task_metadata = json.loads(runner_raw), json.loads(task_image_raw)
@@ -156,6 +159,10 @@ def package(candidate, output, runner_image, runner_source, publication, *,
                taskNamespace=namespace, outputClaim=claim, taskArchiveSha256=digest(archive.getvalue()),
                orderSha256=digest(encode(rows)), driverSha256=digest(DRIVER.read_bytes()),
                purposeLimit="15 paired D1-D5 medium comparisons (30 sessions); reported usage and retained answers, independent grading separate")
+    if pair is not None:
+        run["diagnosticPair"] = pair
+        run["purposeLimit"] = (f"Diagnostic pair {pair['taskId']} repetition {pair['repetitionIndex']} only; "
+                               "two sessions, not confirmatory cohort evidence")
     run["toolSearchMode"] = tool_search_mode
     run["purposeLimit"] += f"; matched native Tool Search mode: {tool_search_mode}"
     run.update(publication_identity, runnerInputsSha256=digest(runner_raw),
@@ -214,13 +221,16 @@ def package(candidate, output, runner_image, runner_source, publication, *,
         header += "  " + name + ": |\n" + "".join(("    " + line if line else "") + "\n" for line in text.splitlines())
     header += "binaryData:\n  task.tar: " + base64.b64encode(archive.getvalue()).decode() + "\n"
     (output / "input-configmap.yaml").write_text(header)
+    scope = (f"diagnostic {pair['taskId']} repetition {pair['repetitionIndex']} (2 jobs)"
+             if pair else "full cohort (30 jobs)")
     (output / "README.md").write_text(
         "# Medium CBM D1-D5 cohort\n\n"
-        "Run through the existing trusted Harbor Helm Runner. One serial driver executes "
-        "the frozen 30 jobs and retains answers and usage on the named output PVC. "
+        "Run through the existing trusted Harbor Helm Runner. The serial driver validates "
+        f"all frozen inputs, then executes the {scope} and retains answers and usage on the named output PVC. "
+        "Diagnostic runs do not emit full-cohort indexes. "
         "This directory is not an active queue entry. No results are claimed.\n"
     )
-    print(f"Prepared {output}: 15 task directories, 30 Harbor jobs, queue unchanged.")
+    print(f"Prepared {output}: 15 frozen task directories, {scope}, queue unchanged.")
 
 
 def main():
@@ -236,10 +246,17 @@ def main():
                         help="Use native ATIF answers by default; disable only for an explicit control")
     parser.add_argument("--tool-search-mode", choices=["eager-core-manifest", "selective-cbm", "cbm-primary", "off"],
                         default="off", help="Freeze the matched native Tool Search mode (direct tools by default)")
+    parser.add_argument("--diagnostic-task", choices=["D1", "D2", "D3", "D4", "D5"],
+                        help="Execute only one preregistered pair; not full-cohort evidence")
+    parser.add_argument("--diagnostic-repetition", type=int, choices=[1, 2, 3])
     args = parser.parse_args()
+    if (args.diagnostic_task is None) != (args.diagnostic_repetition is None):
+        parser.error("Both diagnostic task and repetition are required")
+    pair = ({"taskId": args.diagnostic_task, "repetitionIndex": args.diagnostic_repetition}
+            if args.diagnostic_task is not None else None)
     package(args.candidate, args.output, args.runner_image, args.runner_source, args.runner_publication,
             runner_inputs=args.runner_inputs, task_inputs=args.task_inputs,
-            native_answer=args.native_answer, tool_search_mode=args.tool_search_mode)
+            native_answer=args.native_answer, tool_search_mode=args.tool_search_mode, diagnostic=pair)
 
 
 if __name__ == "__main__":
