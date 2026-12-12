@@ -207,9 +207,9 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "3c8da18238f4356b33d75b814609bf6be9435c7b"
+                     and manifest.get("hermesRevision") == "198254d3738e89e5c5213da888f9965bb15b8d7e"
                      and manifest.get("hermesRepository") == "https://github.com/chris-madsen/hermes-agent.git"
-                     and manifest.get("hermesTree") == "ff4c2bcf7b987704faac9abcc3b4c05164a357d4"
+                     and manifest.get("hermesTree") == "b8de0df7e0be5d29330ec11ec7f047eac763bce7"
                      and manifest.get("codebaseMemoryVersion") == "0.13.0"
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
@@ -245,8 +245,9 @@ class HermesCodexOAuth(Hermes):
                 "agent/turn_context.py": "e3a252be2f3e4203b47a3720ce60cb321dc5272230bdab37fa12617bd4171924",
                 "agent/file_result_replay.py": "1452a2b58100159badf8f7138315bf1bbadae7ce9cd34a722c34e9888ef41fee",
                 "tools/file_operations.py": "0d9bd458b558b7e88c5905217e1ddbe53d0674f5ed56cba574a20b26f52830b4",
-                "tools/file_tools.py": "170e3cdc83996085aa8a2d706e4b27b46b2a0a67f3d79ecaafad37ab3b93a82d",
-                "tools/file_structured_read.py": "7c247c514ac3f5d51fa99333d003253d665c20c4800221cd2eecc7c4157a6f03",
+                "tools/file_tools.py": "3627d3e80ea9daf555cfef633b9bf0673dd62e2e375ab7c088a94396baa85333",
+                "tools/file_structured_read.py": "7d817f767a35fe86bbc64ad4ad7853f7903bebc94f16194a2db499c67046e96d",
+                "tools/terminal_tool.py": "f71ca8d77a3b0c73a77d777c27ccecaaba57dc9a00ce7345ff4ee5eb333a5931",
             }
             valid = valid and all(
                 (Path("/src/hermes") / name).is_file()
@@ -301,7 +302,7 @@ class HermesCodexOAuth(Hermes):
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
         if requested == "0.22.4":
-            return commit == "3c8da18238f4356b33d75b814609bf6be9435c7b"
+            return commit == "198254d3738e89e5c5213da888f9965bb15b8d7e"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:

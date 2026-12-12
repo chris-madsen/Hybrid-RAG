@@ -26,7 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "3c8da18238f4356b33d75b814609bf6be9435c7b"
+HARBOR_PINNED_COMMIT = "198254d3738e89e5c5213da888f9965bb15b8d7e"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -74,8 +74,9 @@ HARBOR_STRUCTURED_READ_BLOBS = {
     "agent/turn_context.py": "d84a2cf1eec0294b2b89ed65840131029696566f",
     "agent/file_result_replay.py": "90bb63f83911d27a4ecd0fb0054bd0f0b2b76d76",
     "tools/file_operations.py": "77dcaa7e1fa9fb070fd33c0bc9bdb9a401f4e721",
-    "tools/file_tools.py": "04e1340499e7d6d1fcaf10bfe21f2a5e9ceec54a",
-    "tools/file_structured_read.py": "48822b98d96cc1f03121299e39f4ebb6378c6715"
+    "tools/file_tools.py": "05798c3894fe0a76d9570dd23de6e3d6ecca4aee",
+    "tools/file_structured_read.py": "6a6d122d118f2f8938d3717e0350c4f8e26acbb7",
+    "tools/terminal_tool.py": "bd96161206e523021b7e5d45fba08800caed425d"
 }
 # Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
