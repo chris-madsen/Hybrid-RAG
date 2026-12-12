@@ -26,7 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "198254d3738e89e5c5213da888f9965bb15b8d7e"
+HARBOR_PINNED_COMMIT = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -72,7 +72,7 @@ HARBOR_BRIDGE_RECOVERY_BLOBS = {
 # Only the separately pinned Harbor fork accepts these bytes.
 HARBOR_STRUCTURED_READ_BLOBS = {
     "agent/turn_context.py": "d84a2cf1eec0294b2b89ed65840131029696566f",
-    "agent/file_result_replay.py": "90bb63f83911d27a4ecd0fb0054bd0f0b2b76d76",
+    "agent/file_result_replay.py": "f4368a57979452ade2ebe21e047e295d09c9f6da",
     "tools/file_operations.py": "77dcaa7e1fa9fb070fd33c0bc9bdb9a401f4e721",
     "tools/file_tools.py": "05798c3894fe0a76d9570dd23de6e3d6ecca4aee",
     "tools/file_structured_read.py": "6a6d122d118f2f8938d3717e0350c4f8e26acbb7",
