@@ -26,7 +26,8 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
+HARBOR_PINNED_COMMIT = "9527545eb284651cfa73297a1893a90a905c0d7c"
+LEGACY_FORK_COMMIT = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -89,6 +90,12 @@ FORK_RUNTIME_BLOBS = {
     "agent/turn_api_request.py": "203f3e5098b5f5e6760fc0a09f33c229c585815a",
     "agent/oneshot_footprint.py": "e19fb3e3e32e4b2cb9f98e972849f808d64ba281",
 }
+# The native refresh seam is opt-in and exact; retain the preceding fork
+# only for existing host profiles/rollback, not a new trusted Runner.
+HARBOR_SHARED_OAUTH_BLOBS = {
+    "hermes_cli/auth_codex.py": "546cd56b1c142ae9a2f961d114930d2ffc2df3ab",
+    "hermes_cli/harbor_oauth_refresh.py": "cdf861add9989a78498b073a229351f1a94be977",
+}
 # Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
 # hunks. Updating the guard or its native patch requires refreshing these pins.
@@ -142,13 +149,15 @@ def verify_source(root, *, require_guard=False, harbor=False):
     if harbor:
         if commit != HARBOR_PINNED_COMMIT or guarded:
             raise RuntimeError(error)
-    elif commit not in (PINNED_COMMIT, HARBOR_PINNED_COMMIT):
+    elif commit not in (PINNED_COMMIT, LEGACY_FORK_COMMIT, HARBOR_PINNED_COMMIT):
         raise RuntimeError(error)
     pins = dict(PINNED_BLOBS)
-    if commit == HARBOR_PINNED_COMMIT:
+    if commit in (LEGACY_FORK_COMMIT, HARBOR_PINNED_COMMIT):
         pins.update(HARBOR_BRIDGE_RECOVERY_BLOBS)
         pins.update(HARBOR_STRUCTURED_READ_BLOBS)
         pins.update(FORK_RUNTIME_BLOBS)
+    if commit == HARBOR_PINNED_COMMIT:
+        pins.update(HARBOR_SHARED_OAUTH_BLOBS)
     if guarded:
         pins.update(GUARDED_BLOBS)
     else:

@@ -943,7 +943,7 @@ else:
 async def exercise_pinned_install():
     runner = module.HermesCodexOAuth(version="v0.22.4")
     runner.verify_runner_image = lambda: None
-    expected = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
+    expected = "9527545eb284651cfa73297a1893a90a905c0d7c"
     info = {"base_version": "unknown", "distance": None, "commit": expected, "dirty": False}
     def fake_run(*args, **kwargs):
         return types.SimpleNamespace(stdout=json.dumps(info), returncode=0)
@@ -1370,12 +1370,17 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
         async def __aexit__(self, *_):
             events.append("oauth-exit")
         def assert_healthy(self): events.append("oauth-healthy")
+        async def enable_parallel(self):
+            events.append("oauth-release-before-run")
+            return "fixture-shared-pool"
+
     def openbao_session(uid, api):
         assert uid == "01234567-89ab-cdef-0123-456789abcdef"
         assert api is task_api, "OAuth Lease must use the Harbor task environment authenticated client"
         return OAuth()
     runner._openbao_session = openbao_session
     async def run_hermes(args, env, oauth):
+        assert env["ACE_HARBOR_SHARED_OAUTH_ID"] == "fixture-shared-pool"
         cbm_enabled = bool(arm and arm.get("enabled"))
         lazy = cbm_enabled and tool_search_mode in ("cbm-primary", "graph-primary")
         expected_toolsets = ("terminal,file,skills,codebase-memory-mcp" if lazy else
@@ -1413,7 +1418,7 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
             if failure == "route":
                 expected.extend(["oauth-exit", "broker-close", "routing-cleanup"])
             else:
-                expected.extend(["oauth-healthy", "run"])
+                expected.extend(["oauth-healthy", "oauth-release-before-run", "run"])
                 if failure is None:
                     expected.extend(["logs", "oauth-healthy"])
                 expected.append("export")

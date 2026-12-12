@@ -90,6 +90,8 @@ hermes_bridge_recovery_patch="$root/patches/hermes/0008-native-eager-mcp-bridge-
 hermes_bridge_recovery_patch_sha256="$(sha256sum "$hermes_bridge_recovery_patch" | cut -d ' ' -f 1)"
 hermes_request_profile_patch="$root/patches/hermes/0007-native-request-component-observation.patch"
 hermes_request_profile_patch_sha256="$(sha256sum "$hermes_request_profile_patch" | cut -d ' ' -f 1)"
+[[ "$(sha256sum "$context/hermes/hermes_cli/auth_codex.py" | cut -d ' ' -f 1)" == "09b939694a8eec8a986e09cc2747eb0342d5eb2ca66d3fe02bc740c7570f8cd9" ]]
+[[ "$(sha256sum "$context/hermes/hermes_cli/harbor_oauth_refresh.py" | cut -d ' ' -f 1)" == "c38d6d66cd177f4056e3b68cd8789f1617cbcc7950322473c3795306d4638525" ]]
 hermes_file_search_sha256="$(sha256sum "$context/hermes/tools/file_operations_search.py" | cut -d ' ' -f 1)"
 [[ "$hermes_file_search_sha256" == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d" ]]
 hermes_compressor_sha256="$(sha256sum "$context/hermes/agent/context_compressor.py" | cut -d ' ' -f 1)"
