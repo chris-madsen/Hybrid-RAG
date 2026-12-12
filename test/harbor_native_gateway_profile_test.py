@@ -366,7 +366,8 @@ with tempfile.TemporaryDirectory(prefix='ace-long-profile-') as temporary:
     profile.mkdir(parents=True, mode=0o700)
     repo = root / 'repo'
     repo.mkdir()
-    subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+    # The trusted Runner intentionally has no Git executable. Native IPC and
+    # scoped MCP discovery do not require a Git checkout or task-pod access.
     (repo / 'fixture.py').write_text('def guarded_fixture():\n    return 42\n')
     os.environ.update(HOME=str(home), HERMES_HOME=str(profile), XDG_CACHE_HOME=str(home / 'cache'))
     os.chdir(repo)
