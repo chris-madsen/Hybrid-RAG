@@ -207,9 +207,9 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "198254d3738e89e5c5213da888f9965bb15b8d7e"
+                     and manifest.get("hermesRevision") == "7d251d3189d89f1cde193e0409bdc091fdbf876d"
                      and manifest.get("hermesRepository") == "https://github.com/chris-madsen/hermes-agent.git"
-                     and manifest.get("hermesTree") == "b8de0df7e0be5d29330ec11ec7f047eac763bce7"
+                     and manifest.get("hermesTree") == "3f79c15f7903e754167fe327f521ff63178c2620"
                      and manifest.get("codebaseMemoryVersion") == "0.13.0"
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
@@ -243,7 +243,7 @@ class HermesCodexOAuth(Hermes):
             # Bind the structured-read and replay implementation to the reviewed fork.
             structured_read_pins = {
                 "agent/turn_context.py": "e3a252be2f3e4203b47a3720ce60cb321dc5272230bdab37fa12617bd4171924",
-                "agent/file_result_replay.py": "1452a2b58100159badf8f7138315bf1bbadae7ce9cd34a722c34e9888ef41fee",
+                "agent/file_result_replay.py": "880d3211f3493dd4019aea0d69876d6132cd2234fb9ebfa18ef23e2868e39898",
                 "tools/file_operations.py": "0d9bd458b558b7e88c5905217e1ddbe53d0674f5ed56cba574a20b26f52830b4",
                 "tools/file_tools.py": "3627d3e80ea9daf555cfef633b9bf0673dd62e2e375ab7c088a94396baa85333",
                 "tools/file_structured_read.py": "7d817f767a35fe86bbc64ad4ad7853f7903bebc94f16194a2db499c67046e96d",
@@ -302,7 +302,7 @@ class HermesCodexOAuth(Hermes):
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
         if requested == "0.22.4":
-            return commit == "198254d3738e89e5c5213da888f9965bb15b8d7e"
+            return commit == "7d251d3189d89f1cde193e0409bdc091fdbf876d"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:

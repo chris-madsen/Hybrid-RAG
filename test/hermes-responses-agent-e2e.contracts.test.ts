@@ -310,7 +310,7 @@ activation_spec = importlib.util.spec_from_file_location(
 activation_module = importlib.util.module_from_spec(activation_spec)
 activation_spec.loader.exec_module(activation_module)
 native_bootstrap = activation_module._load_native_bootstrap()
-assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "2b15c93e32bd8932016478e50f557a326133fb8b80fc3eb41bd1f1db91e7a3bc"
+assert native_bootstrap.PINNED_LINUX_AMD64_SHA256 == "205dbc2f75f2b640e3cae1d7cf54b3056e07c5cd61e22ac9bc75c4b9d4b53962"
 remote_root_fixture = "/__ace_remote_task__/trpc"
 assert not Path(remote_root_fixture).exists()
 assert native_bootstrap.canonical_workspace_root(remote_root_fixture, remote_workspace=True) == Path(remote_root_fixture)
@@ -943,14 +943,14 @@ else:
 async def exercise_pinned_install():
     runner = module.HermesCodexOAuth(version="v0.22.4")
     runner.verify_runner_image = lambda: None
-    expected = "198254d3738e89e5c5213da888f9965bb15b8d7e"
+    expected = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
     info = {"base_version": "unknown", "distance": None, "commit": expected, "dirty": False}
     def fake_run(*args, **kwargs):
         return types.SimpleNamespace(stdout=json.dumps(info), returncode=0)
     with patch.object(module.subprocess, "run", side_effect=fake_run):
         assert await runner._requested_runtime_is_installed(None)
         await runner.install(None)
-        info["commit"] = "3c8da18238f4356b33d75b814609bf6be9435c7b"
+        info["commit"] = "198254d3738e89e5c5213da888f9965bb15b8d7e"
         assert not await runner._requested_runtime_is_installed(None)
         info["commit"] = "a" * 40
         assert not await runner._requested_runtime_is_installed(None)
