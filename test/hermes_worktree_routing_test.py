@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ spec.loader.exec_module(routing)
 
 
 class WorktreeRouting(unittest.TestCase):
-    def test_harbor_bridge_recovery_seams_are_exact_and_host_isolated(self):
+    def test_fork_and_guard_execution_seams_are_exact(self):
         import hashlib
 
         def blob(data):
@@ -41,13 +42,16 @@ class WorktreeRouting(unittest.TestCase):
             "tools/file_structured_read.py": "6a6d122d118f2f8938d3717e0350c4f8e26acbb7",
             "tools/terminal_tool.py": "bd96161206e523021b7e5d45fba08800caed425d"
         })
-        names = names + tuple(routing.HARBOR_STRUCTURED_READ_BLOBS)
+        bridge_names = names
+        names = names + tuple(routing.HARBOR_STRUCTURED_READ_BLOBS) + tuple(routing.FORK_RUNTIME_BLOBS)
         stock = {name: ("stock " + name).encode() for name in names}
         patched = {name: ("approved " + name).encode() for name in names}
+        guard_name = "hermes_cli/ace_sdlc_guard.py"
+        guard_files = {guard_name: b"approved guard", "gateway/session_kanban.py": b"approved gateway guard"}
         connect = "hermes_cli/kanban_db_connect.py"
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for name in (*names, connect):
+            for name in (*names, connect, *guard_files):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / connect).write_bytes(b"fixture connect")
             # Substitute synthetic content pins for this unit test only. The
@@ -68,27 +72,49 @@ class WorktreeRouting(unittest.TestCase):
                 return real_sha1(data, **kwargs)
 
             with patch.object(routing, "PINNED_BLOBS", stock_pins), \
-                 patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", {k: patched_pins[k] for k in names[:3]}), \
-                 patch.object(routing, "HARBOR_STRUCTURED_READ_BLOBS", {k: patched_pins[k] for k in names[3:]}), \
+                 patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", {k: patched_pins[k] for k in bridge_names}), \
+                 patch.object(routing, "HARBOR_STRUCTURED_READ_BLOBS", {k: patched_pins[k] for k in routing.HARBOR_STRUCTURED_READ_BLOBS}), \
+                 patch.object(routing, "FORK_RUNTIME_BLOBS", {k: patched_pins[k] for k in routing.FORK_RUNTIME_BLOBS}), \
+                 patch.object(routing, "GUARDED_BLOBS", {k: blob(v) for k, v in guard_files.items()}), \
                  patch.object(routing.hashlib, "sha1", side_effect=fixture_sha1):
                 write_pair(patched, routing.HARBOR_PINNED_COMMIT)
                 self.assertEqual(routing.verify_source(root, harbor=True), root)
-                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
-                    routing.verify_source(root)
+                self.assertEqual(routing.verify_source(root), root)
+                with self.assertRaisesRegex(RuntimeError, "KANBAN_GUARD_REQUIRED"):
+                    routing.verify_source(root, require_guard=True)
                 (root / names[0]).write_bytes(stock[names[0]])
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
                     routing.verify_source(root, harbor=True)
                 write_pair(patched, routing.PINNED_COMMIT)
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
                     routing.verify_source(root, harbor=True)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                    routing.verify_source(root)
                 write_pair(stock, routing.PINNED_COMMIT)
                 self.assertEqual(routing.verify_source(root), root)
-                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
                     routing.verify_source(root, harbor=True)
                 write_pair(patched, routing.HARBOR_PINNED_COMMIT)
-                (root / names[-1]).write_bytes(b"tampered")
-                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                for name, data in guard_files.items():
+                    (root / name).write_bytes(data)
+                self.assertEqual(routing.verify_source(root, require_guard=True), root)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
                     routing.verify_source(root, harbor=True)
+                for name in (names[-1], guard_name):
+                    original = (root / name).read_bytes()
+                    (root / name).write_bytes(b"tampered")
+                    with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
+                        routing.verify_source(root, require_guard=True)
+                    (root / name).write_bytes(original)
+                # Guard cannot legitimize an unknown commit or dirty package stamp.
+                stamp.write_text(json.dumps({"commit": "a" * 40, "dirty": False}))
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
+                    routing.verify_source(root, require_guard=True)
+                stamp.write_text(json.dumps({"commit": routing.HARBOR_PINNED_COMMIT, "dirty": True}))
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
+                    routing.verify_source(root, require_guard=True)
+                write_pair(stock, routing.PINNED_COMMIT)
+                self.assertEqual(routing.verify_source(root, require_guard=True), root)
 
     def test_pnpm_shared_defaults_and_profile_guidance(self):
         spec = importlib.util.spec_from_file_location(
@@ -336,6 +362,7 @@ class WorktreeRouting(unittest.TestCase):
             plugin.mkdir(parents=True)
             for name in ("__init__.py", "transport.py", "plugin.yaml"):
                 (plugin / name).write_bytes((source / name).read_bytes())
+            shutil.copytree(source / "upstream_dispatch", plugin / "upstream_dispatch")
             binding = {
                 "hostRoot": "/workspace",
                 "remoteRoot": "/workspace/trpc",
@@ -362,8 +389,10 @@ class WorktreeRouting(unittest.TestCase):
                 spec = importlib.util.spec_from_file_location("harbor_task_terminal_fixture", plugin / "__init__.py")
                 provider_module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(provider_module)
-                context = SimpleNamespace(register_terminal_environment_provider=lambda value: setattr(
-                    context, "provider", value))
+                context = SimpleNamespace(
+                    register_terminal_environment_provider=lambda value: setattr(context, "provider", value),
+                    register_hook=lambda *args: None)
+                modules[spec.name] = provider_module
                 with patch.dict("sys.modules", modules):
                     provider_module.register(context)
                 provider = context.provider
