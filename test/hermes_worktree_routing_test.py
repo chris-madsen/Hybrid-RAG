@@ -33,6 +33,14 @@ class WorktreeRouting(unittest.TestCase):
             names[1]: "a102d00f617a30caffadc11df4a7e23c7de88703",
             names[2]: "9586bc5ff5f6892031bb13ccd187dd609a8029ee",
         })
+        self.assertEqual(routing.HARBOR_STRUCTURED_READ_BLOBS, {
+            "agent/turn_context.py": "d84a2cf1eec0294b2b89ed65840131029696566f",
+            "agent/file_result_replay.py": "90bb63f83911d27a4ecd0fb0054bd0f0b2b76d76",
+            "tools/file_operations.py": "77dcaa7e1fa9fb070fd33c0bc9bdb9a401f4e721",
+            "tools/file_tools.py": "04e1340499e7d6d1fcaf10bfe21f2a5e9ceec54a",
+            "tools/file_structured_read.py": "48822b98d96cc1f03121299e39f4ebb6378c6715"
+        })
+        names = names + tuple(routing.HARBOR_STRUCTURED_READ_BLOBS)
         stock = {name: ("stock " + name).encode() for name in names}
         patched = {name: ("approved " + name).encode() for name in names}
         connect = "hermes_cli/kanban_db_connect.py"
@@ -59,7 +67,8 @@ class WorktreeRouting(unittest.TestCase):
                 return real_sha1(data, **kwargs)
 
             with patch.object(routing, "PINNED_BLOBS", stock_pins), \
-                 patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", patched_pins), \
+                 patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", {k: patched_pins[k] for k in names[:3]}), \
+                 patch.object(routing, "HARBOR_STRUCTURED_READ_BLOBS", {k: patched_pins[k] for k in names[3:]}), \
                  patch.object(routing.hashlib, "sha1", side_effect=fixture_sha1):
                 write_pair(patched, routing.HARBOR_PINNED_COMMIT)
                 self.assertEqual(routing.verify_source(root, harbor=True), root)
@@ -76,7 +85,7 @@ class WorktreeRouting(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
                     routing.verify_source(root, harbor=True)
                 write_pair(patched, routing.HARBOR_PINNED_COMMIT)
-                (root / names[1]).write_bytes(b"tampered")
+                (root / names[-1]).write_bytes(b"tampered")
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
                     routing.verify_source(root, harbor=True)
 

@@ -26,7 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "ef656067b6af057382c3f87e11d0b6deb37b9d12"
+HARBOR_PINNED_COMMIT = "3c8da18238f4356b33d75b814609bf6be9435c7b"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -67,6 +67,15 @@ HARBOR_BRIDGE_RECOVERY_BLOBS = {
     "model_tools.py": "ab8360d1dafae8f27aca6ba014649c2975eff2f0",
     "toolsets.py": "9586bc5ff5f6892031bb13ccd187dd609a8029ee",
     "agent/tool_executor.py": "a102d00f617a30caffadc11df4a7e23c7de88703",
+}
+# Native structured read and wire-only duplicate evidence seams (Hermes #2).
+# Only the separately pinned Harbor fork accepts these bytes.
+HARBOR_STRUCTURED_READ_BLOBS = {
+    "agent/turn_context.py": "d84a2cf1eec0294b2b89ed65840131029696566f",
+    "agent/file_result_replay.py": "90bb63f83911d27a4ecd0fb0054bd0f0b2b76d76",
+    "tools/file_operations.py": "77dcaa7e1fa9fb070fd33c0bc9bdb9a401f4e721",
+    "tools/file_tools.py": "04e1340499e7d6d1fcaf10bfe21f2a5e9ceec54a",
+    "tools/file_structured_read.py": "48822b98d96cc1f03121299e39f4ebb6378c6715"
 }
 # Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
@@ -113,6 +122,7 @@ def verify_source(root, *, require_guard=False, harbor=False):
         pins["hermes_cli/kanban_db_connect.py"] = "27fcf568db9c4a67a349dd53f17748b55897cf6c"
         if harbor:
             pins.update(HARBOR_BRIDGE_RECOVERY_BLOBS)
+            pins.update(HARBOR_STRUCTURED_READ_BLOBS)
     for name, expected in pins.items():
         path = root / name
         if path.is_symlink():
