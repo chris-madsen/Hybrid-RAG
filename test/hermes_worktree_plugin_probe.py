@@ -413,7 +413,7 @@ try:
     try:
         conversation_loop.run_conversation(root_agent, "wrong backend", task_id=task)
     except RuntimeError as exc:
-        assert str(exc) == "ACE_HERMES_K3S_TASK_SHELL_UNAVAILABLE"
+        assert str(exc) == "ACE_HERMES_HARBOR_TASK_SHELL_UNAVAILABLE"
     else:
         raise AssertionError("an unsupported effective terminal backend was admitted")
 finally:
