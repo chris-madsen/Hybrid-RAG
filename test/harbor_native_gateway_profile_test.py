@@ -828,7 +828,7 @@ try:
             assert _auto_load_parts(auto_agent) == auto_parts
             assert not _auto_load_parts(SimpleNamespace(valid_tool_names=baseline, skip_context_files=False))
             agent.ephemeral_system_prompt = None
-            auto_base = base + "\n\n".join(["", *auto_parts])
+            auto_base = base + (chr(10) * 2).join(["", *auto_parts])
             auto_messages, effective = build_api_messages(
                 agent, history, current_turn_user_idx=0, ext_prefetch_cache="",
                 plugin_user_context="", moa_config=None, active_system_prompt=auto_base)
