@@ -61,15 +61,15 @@ PINNED_BLOBS = {
 }
 # The pinned Hermes fork contains the reviewed native eager MCP recovery
 # change (0008). These are exact Git blob IDs
-# for its two modified, already guarded execution seams; no other runtime
-# or guarded host installation may use this variant.
+# for its modified execution seams. The exact same fork is supported for
+# guarded and unguarded host installs.
 HARBOR_BRIDGE_RECOVERY_BLOBS = {
     "model_tools.py": "ab8360d1dafae8f27aca6ba014649c2975eff2f0",
     "toolsets.py": "9586bc5ff5f6892031bb13ccd187dd609a8029ee",
     "agent/tool_executor.py": "a102d00f617a30caffadc11df4a7e23c7de88703",
 }
 # Native structured read and wire-only duplicate evidence seams (Hermes #2).
-# Only the separately pinned Harbor fork accepts these bytes.
+# Only the exact pinned fork accepts these bytes.
 HARBOR_STRUCTURED_READ_BLOBS = {
     "agent/turn_context.py": "d84a2cf1eec0294b2b89ed65840131029696566f",
     "agent/file_result_replay.py": "f4368a57979452ade2ebe21e047e295d09c9f6da",
@@ -77,6 +77,17 @@ HARBOR_STRUCTURED_READ_BLOBS = {
     "tools/file_tools.py": "05798c3894fe0a76d9570dd23de6e3d6ecca4aee",
     "tools/file_structured_read.py": "6a6d122d118f2f8938d3717e0350c4f8e26acbb7",
     "tools/terminal_tool.py": "bd96161206e523021b7e5d45fba08800caed425d"
+}
+# Other reviewed fork execution files, already checked by the Runner build.
+# Host installs must also reject local modifications to these optimizations.
+FORK_RUNTIME_BLOBS = {
+    "tools/file_operations_search.py": "1c7e4e2be565998e7761e4b3246078e84d717b6e",
+    "agent/context_compressor.py": "15fe628002feea453fcac43a36fa6321263c9793",
+    "agent/context_compressor_prune.py": "adee7d7e8bb9f9f04d627c57148ccb540ca2769b",
+    "hermes_state_usage.py": "50772b0af261dd0d4c6adbfa8d1aeea612b22787",
+    "tools/tool_search.py": "6833212709960bf7ba8debeb51e8ab828b97d228",
+    "agent/turn_api_request.py": "203f3e5098b5f5e6760fc0a09f33c229c585815a",
+    "agent/oneshot_footprint.py": "e19fb3e3e32e4b2cb9f98e972849f808d64ba281",
 }
 # Exact guarded native integration.
 # Each patched blob is derived from the verified upstream bytes and exact patch
@@ -116,14 +127,32 @@ def verify_source(root, *, require_guard=False, harbor=False):
     guarded = guard.exists() or guard.is_symlink()
     if require_guard and not guarded:
         raise RuntimeError("ACE_HERMES_KANBAN_GUARD_REQUIRED")
+    # Resolve exact provenance first: a fork stamp must never admit a mixture
+    # of upstream and fork blobs. The legacy pin remains an explicit rollback
+    # path for existing guarded profiles, not the default for new installs.
+    if (root / ".git").exists():
+        commit = git(root, "rev-parse", "HEAD").strip()
+        error = "ACE_HERMES_UNSUPPORTED_SOURCE_COMMIT"
+    else:
+        stamp = json.loads((root / "install-stamp.json").read_text())
+        if stamp.get("dirty") is not False:
+            raise RuntimeError("ACE_HERMES_UNSUPPORTED_INSTALL_STAMP")
+        commit = stamp.get("commit")
+        error = "ACE_HERMES_UNSUPPORTED_INSTALL_STAMP"
+    if harbor:
+        if commit != HARBOR_PINNED_COMMIT or guarded:
+            raise RuntimeError(error)
+    elif commit not in (PINNED_COMMIT, HARBOR_PINNED_COMMIT):
+        raise RuntimeError(error)
     pins = dict(PINNED_BLOBS)
+    if commit == HARBOR_PINNED_COMMIT:
+        pins.update(HARBOR_BRIDGE_RECOVERY_BLOBS)
+        pins.update(HARBOR_STRUCTURED_READ_BLOBS)
+        pins.update(FORK_RUNTIME_BLOBS)
     if guarded:
         pins.update(GUARDED_BLOBS)
     else:
         pins["hermes_cli/kanban_db_connect.py"] = "27fcf568db9c4a67a349dd53f17748b55897cf6c"
-        if harbor:
-            pins.update(HARBOR_BRIDGE_RECOVERY_BLOBS)
-            pins.update(HARBOR_STRUCTURED_READ_BLOBS)
     for name, expected in pins.items():
         path = root / name
         if path.is_symlink():
@@ -132,16 +161,6 @@ def verify_source(root, *, require_guard=False, harbor=False):
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         if digest != expected:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
-    # The Harbor build uses the exact reviewed fork commit. Host installs
-    # retain their original, separately guarded source pins.
-    allowed_commits = {HARBOR_PINNED_COMMIT} if harbor and not guarded else {PINNED_COMMIT}
-    if (root / ".git").exists():
-        if git(root, "rev-parse", "HEAD").strip() not in allowed_commits:
-            raise RuntimeError("ACE_HERMES_UNSUPPORTED_SOURCE_COMMIT")
-    else:
-        stamp = json.loads((root / "install-stamp.json").read_text())
-        if stamp.get("commit") not in allowed_commits or stamp.get("dirty") is not False:
-            raise RuntimeError("ACE_HERMES_UNSUPPORTED_INSTALL_STAMP")
     return root
 
 

@@ -110,7 +110,7 @@ def main():
     if source is None:
         executable = shutil.which("hermes")
         if not executable:
-            raise RuntimeError("Install Hermes v0.22.3 before enabling ACE worktrees")
+            raise RuntimeError("Install the pinned ACE Hermes fork before enabling ACE worktrees")
         version = subprocess.check_output([executable, "--version"], text=True, timeout=30)
         match = re.search(r"^Install directory: (.+)$", version, re.MULTILINE)
         if match is None:

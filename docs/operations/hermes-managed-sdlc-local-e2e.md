@@ -4,7 +4,7 @@ The owner directed merging the offline integration before the local agent perfor
 
 ## Exact source and offline preflight
 
-Use a clean checkout of merged main and a disposable Hermes checkout at upstream commit `5b147ab036d6d19131bff8d20701b5001eab844a` (v0.22.3). Record actual HEAD, source tree, native version, CBM v0.12.1, profile identity, effective configuration and protected path/permission evidence. Do not change the user's dirty worktree or existing running profiles. Reproduce the pinned dependency setup in [the native CI workflow](../../.github/workflows/ace-hermes-task-runtime.yml).
+Use a clean checkout of merged main and a disposable checkout of [the ACE Hermes fork](https://github.com/chris-madsen/hermes-agent) at the exact `hermesRevision` in `infra/k8s/harbor-sandbox/runner-image-inputs.json` (the same base as Harbor). Record actual HEAD, source tree, native version, the pinned native CBM, profile identity, effective configuration and protected path/permission evidence. Do not change the user's dirty worktree or existing running profiles. Reproduce the pinned dependency setup in [the native CI workflow](../../.github/workflows/ace-hermes-task-runtime.yml).
 
 ```bash
 git status --short
@@ -19,19 +19,20 @@ for phase in SD01 SD02 SD03 SD04 SD05 SD06 SD07 SD08 SD09; do
 done
 ```
 
-With HERMES_SRC pointing at the clean pinned upstream checkout and its installed virtual environment, create a separate disposable worktree and run the actual guard/native tests without network egress:
+With HERMES_SRC pointing at the clean pinned fork checkout and its installed virtual environment, create a separate disposable worktree and run the actual guard/native tests without network egress:
 
 ```bash
-test "$(git -C "$HERMES_SRC" rev-parse HEAD)" = 5b147ab036d6d19131bff8d20701b5001eab844a
+revision="$(python -c 'import json; print(json.load(open("infra/k8s/harbor-sandbox/runner-image-inputs.json"))["hermesRevision"])')"
+test "$(git -C "$HERMES_SRC" rev-parse HEAD)" = "$revision"
 trial="$(mktemp -d)"
-git -C "$HERMES_SRC" worktree add --detach "$trial/hermes" 5b147ab036d6d19131bff8d20701b5001eab844a
+git -C "$HERMES_SRC" worktree add --detach "$trial/hermes" "$revision"
 python integrations/hermes/ace-sdlc-guard/install.py --source "$trial/hermes" --check
 python integrations/hermes/ace-sdlc-guard/install.py --source "$trial/hermes"
 sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$HERMES_SRC/.venv/bin:$PATH" \
   "$HERMES_SRC/.venv/bin/python" -B "$PWD/test/hermes_sdlc_native_trial.py" "$trial/hermes"
 ```
 
-Inspect the disposable worktree before cleanup. Use the actual workflow commands for the separate guard, graph, pure-policy, namespace/source-view and route-probe tests. Do not use blanket cleanup or reset. If local environment lacks namespace support, report BLOCKED rather than substituting a mocked isolation result.
+The Guard remains the canonical ACE-owned patch and is installed only into the explicit host worktree; the ordinary Harbor Runner does not gain access to managed board state. The previous upstream pin remains available for rollback, not as the recommended runtime. Inspect the disposable worktree before cleanup. Use the actual workflow commands for the separate guard, graph, pure-policy, namespace/source-view and route-probe tests. Do not use blanket cleanup or reset. If local environment lacks namespace support, report BLOCKED rather than substituting a mocked isolation result.
 
 ## Local agent qualification matrix
 

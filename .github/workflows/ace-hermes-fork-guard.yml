@@ -1,0 +1,66 @@
+name: Hermes fork guard qualification
+
+on:
+  pull_request:
+    paths:
+      - 'infra/k8s/harbor-sandbox/runner-image-inputs.json'
+      - 'integrations/hermes/ace-sdlc-guard/**'
+      - 'integrations/hermes/ace-workspace-routing/**'
+      - 'integrations/hermes/ace-sdlc-kanban/**'
+      - 'integrations/hermes/ace_sdlc_*.py'
+      - 'scripts/install-hermes-worktree-routing.py'
+      - 'test/hermes_sdlc_*.py'
+      - 'test/hermes_worktree_*.py'
+      - '.agents/skills/**'
+      - '.github/workflows/ace-hermes-fork-guard.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fork-guard:
+    name: Exact Hermes fork protected native SDLC
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.2'
+      - name: Fetch exact reviewed Hermes fork
+        run: |
+          set -eu
+          revision="$(python -c 'import json; print(json.load(open("infra/k8s/harbor-sandbox/runner-image-inputs.json"))["hermesRevision"])')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          mkdir -p .cache/hermes-fork
+          git -C .cache/hermes-fork init -q
+          git -C .cache/hermes-fork fetch --depth=1 https://github.com/chris-madsen/hermes-agent.git "$revision"
+          git -C .cache/hermes-fork checkout --detach FETCH_HEAD
+          test "$(git -C .cache/hermes-fork rev-parse HEAD)" = "$revision"
+      - name: Install exact fork dependencies
+        working-directory: .cache/hermes-fork
+        run: | # zizmor: ignore[adhoc-packages] Hermes PM pins uv 0.12.3; its lock owns dependency resolution
+          python -m pip install --disable-pip-version-check uv==0.12.3
+          uv sync --locked --no-dev --extra mcp --python "$(command -v python)"
+      - name: Verify clean fork and install existing guard
+        run: |
+          python -B test/hermes_worktree_routing_test.py
+          python -W error::ResourceWarning -B test/hermes_sdlc_guard_test.py
+          python scripts/install-hermes-worktree-routing.py --source .cache/hermes-fork --verify-source
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-fork --check
+          python integrations/hermes/ace-sdlc-guard/install.py --source .cache/hermes-fork
+          python scripts/install-hermes-worktree-routing.py --source .cache/hermes-fork --verify-source
+      - name: Qualify native guard and protected SDLC with no model egress
+        run: |
+          set -eu
+          for probe in hermes_sdlc_guard_native_probe.py hermes_sdlc_native_trial.py hermes_sdlc_runtime_test.py hermes_worktree_plugin_probe.py; do
+            sudo unshare --net -- runuser -u "$(id -un)" -- env \
+              PATH="$PWD/.cache/hermes-fork/.venv/bin:$PATH" \
+              "$PWD/.cache/hermes-fork/.venv/bin/python" -B "$PWD/test/$probe" "$PWD/.cache/hermes-fork"
+          done
