@@ -26,7 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "4d04303818b61bf3aa09278af48356315515965b"
+HARBOR_PINNED_COMMIT = "896099f914d44e877f334aa4c190f237c4693ffe"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -59,8 +59,8 @@ PINNED_BLOBS = {
     "agent/tool_executor.py": "cb58137a2aced3a76da570c0eb9f3a0aab625bf7",
     "tools/thread_context.py": "293a4e916756310b02afa3bb20e209ac7492fd35",
 }
-# The Harbor runner applies the reviewed native eager MCP recovery patch
-# (0008) after the pinned upstream checkout. These are exact Git blob IDs
+# The pinned Hermes fork contains the reviewed native eager MCP recovery
+# change (0008). These are exact Git blob IDs
 # for its two modified, already guarded execution seams; no other runtime
 # or guarded host installation may use this variant.
 HARBOR_BRIDGE_RECOVERY_BLOBS = {
@@ -120,8 +120,8 @@ def verify_source(root, *, require_guard=False, harbor=False):
         digest = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
         if digest != expected:
             raise RuntimeError("ACE_HERMES_UNSUPPORTED_EXECUTION_SEAM")
-    # The Harbor build uses the exact v0.22.4 checkout plus the reviewed
-    # native bridge patch. Host installs retain their original source pins.
+    # The Harbor build uses the exact reviewed fork commit. Host installs
+    # retain their original, separately guarded source pins.
     allowed_commits = {HARBOR_PINNED_COMMIT} if harbor and not guarded else {PINNED_COMMIT}
     if (root / ".git").exists():
         if git(root, "rev-parse", "HEAD").strip() not in allowed_commits:

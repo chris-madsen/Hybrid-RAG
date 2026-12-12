@@ -27,7 +27,7 @@ ARG HARBOR_REVISION
 ARG HERMES_REVISION
 LABEL org.opencontainers.image.source="https://github.com/tenstorrent/harbor" \
       org.opencontainers.image.revision="${HARBOR_REVISION}" \
-      io.ace.hermes.source="https://github.com/NousResearch/hermes-agent" \
+      io.ace.hermes.source="https://github.com/chris-madsen/hermes-agent" \
       io.ace.hermes.revision="${HERMES_REVISION}"
 COPY --from=build /opt/harbor /opt/harbor
 COPY --from=build /opt/hermes /opt/hermes

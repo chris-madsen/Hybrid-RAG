@@ -716,6 +716,27 @@ test('Runner publication is main-only, digest-preserving and attested', () => {
   assert.ok(workflow.includes('steps.publish.outputs.digest'));
 });
 
+test('Runner fetches the exact reviewed Hermes fork tree without build-time patches', () => {
+  const inputs = JSON.parse(read('infra/k8s/harbor-sandbox/runner-image-inputs.json'));
+  assert.equal(inputs.hermesRepository, 'https://github.com/chris-madsen/hermes-agent.git');
+  assert.match(inputs.hermesRevision, /^[a-f0-9]{40}$/u);
+  assert.match(inputs.hermesTree, /^[a-f0-9]{40}$/u);
+  const fetcher = read('scripts/fetch-hermes-runtime-source.sh');
+  const builder = read('scripts/build-harbor-runner-image.sh');
+  assert.ok(fetcher.includes('runner-image-inputs.json'));
+  assert.ok(fetcher.includes('rev-parse HEAD^{tree}'));
+  assert.ok(builder.includes('rev-parse HEAD^{tree}'));
+  assert.ok(builder.includes('remote get-url origin'));
+  assert.ok(builder.includes('hermesRepository:$hermesRepository'));
+  assert.ok(builder.includes('hermesTree:$hermesTree'));
+  assert.doesNotMatch(builder, /\bgit[^\n]*\bapply\b/u);
+  assert.ok(read('infra/k8s/harbor-sandbox/Dockerfile.runner').includes('io.ace.hermes.source="https://github.com/chris-madsen/hermes-agent"'));
+  const adapter = read('scripts/harbor_hermes_codex_oauth.py');
+  assert.ok(adapter.includes(inputs.hermesRevision));
+  assert.ok(adapter.includes(inputs.hermesTree));
+  assert.ok(read('integrations/hermes/ace-workspace-routing/__init__.py').includes(inputs.hermesRevision));
+});
+
 test('each GitOps run mounts the run-specific task input ConfigMap', () => {
   const template = read('infra/k8s/harbor-sandbox/runs/run-helmrelease.yaml.example');
   assert.ok(template.includes('name: ace-harbor-input-${RUN_ID}'));

@@ -728,6 +728,8 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   const args = [
     '-n', '--arg', 'revision', 'a'.repeat(40),
     '--arg', 'hermesRevision', 'b'.repeat(40),
+    '--arg', 'hermesRepository', 'https://github.com/chris-madsen/hermes-agent.git',
+    '--arg', 'hermesTree', 'a'.repeat(40),
     '--arg', 'python', 'docker.io/library/python@sha256:' + 'c'.repeat(64),
     '--arg', 'pythonVersion', '3.14',
     '--arg', 'uv', 'ghcr.io/astral-sh/uv@sha256:' + 'd'.repeat(64),
@@ -766,9 +768,11 @@ test('Harbor Runner build inputs serialize the versioned OCI manifest consumed b
   ];
   const generated = spawnSync('jq', args, { cwd: repositoryRoot, encoding: 'utf8' });
   assert.equal(generated.status, 0, generated.stderr || generated.stdout || 'Runner manifest serialization failed');
-  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string; hermesPrunePatchSha256?: string; hermesCompressorSha256?: string; hermesPruneMixinSha256?: string; hermesAuxPatchSha256?: string; hermesStateUsageSha256?: string; hermesToolSearchPatchSha256?: string; hermesToolSearchSha256?: string; hermesEagerBridgeRecoveryPatchSha256?: string; hermesModelToolsSha256?: string; hermesToolExecutorSha256?: string; hermesRequestProfilePatchSha256?: string; hermesRequestProfileSha256?: string; nativeUsageHelperSha256?: string };
+  const manifest = JSON.parse(generated.stdout) as { schemaVersion?: number; manifestDigest?: string; hermesRevision?: string; hermesRepository?: string; hermesTree?: string; codebaseMemorySourceCommit?: string; hermesSearchFixCommit?: string; hermesSearchPatchSha256?: string; hermesFileSearchSha256?: string; hermesPrunePatchSha256?: string; hermesCompressorSha256?: string; hermesPruneMixinSha256?: string; hermesAuxPatchSha256?: string; hermesStateUsageSha256?: string; hermesToolSearchPatchSha256?: string; hermesToolSearchSha256?: string; hermesEagerBridgeRecoveryPatchSha256?: string; hermesModelToolsSha256?: string; hermesToolExecutorSha256?: string; hermesRequestProfilePatchSha256?: string; hermesRequestProfileSha256?: string; nativeUsageHelperSha256?: string };
   assert.equal(manifest.schemaVersion, 2);
   assert.equal(manifest.hermesRevision, 'b'.repeat(40));
+  assert.equal(manifest.hermesRepository, 'https://github.com/chris-madsen/hermes-agent.git');
+  assert.equal(manifest.hermesTree, 'a'.repeat(40));
   assert.equal(manifest.codebaseMemorySourceCommit, 'c'.repeat(40));
   assert.equal(manifest.hermesSearchFixCommit, '9'.repeat(40));
   assert.equal(manifest.hermesSearchPatchSha256, 'a'.repeat(64));
