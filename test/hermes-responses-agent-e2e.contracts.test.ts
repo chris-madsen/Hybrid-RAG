@@ -1324,6 +1324,9 @@ async def exercise_run(failure, arm=None, resume=False, tool_search_mode="eager-
         disabled_search = tool_search_mode == "off" or (tool_search_mode == "cbm-primary" and not cbm_enabled)
         assert search["enabled"] == ("off" if disabled_search else "on")
         if tool_search_mode == "cbm-primary" and cbm_enabled:
+            assert search["eager"] == ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"]
+            assert search["defer"] == ["patch", "process_manage", "write_file", "skill_view", "skills_list"]
+            assert search["listing_max_tokens"] == 200
             assert profile["skills"]["auto_load"] == []
             assert profile["skills"]["project_discovery"] is False
             assert profile["skills"]["external_dirs"] == []

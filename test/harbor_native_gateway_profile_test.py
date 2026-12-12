@@ -423,11 +423,9 @@ async def main():
         ))
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
-            "eager": ["mcp__codebase_memory_mcp__trace_path",
-                      "mcp__codebase_memory_mcp__get_code_snippet",
-                      "mcp__codebase_memory_mcp__search_graph", "terminal", "read_file", "search_files"],
-            "defer": ["patch", "process_manage", "write_file"],
-            "listing_max_tokens": 400,
+            "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"],
+            "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list"],
+            "listing_max_tokens": 200,
         }
         assert primary["skills"] == {
             **parsed.get("skills", {}), "auto_load": [], "project_discovery": False,
