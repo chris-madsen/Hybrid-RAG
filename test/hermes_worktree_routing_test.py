@@ -448,6 +448,23 @@ class WorktreeRouting(unittest.TestCase):
                     routing.configured_auxiliary_endpoint(endpoint, endpoint, wrong, resolve)
 
 
+    def test_shared_native_skill_autoload_keeps_user_skills_and_tool_policy(self):
+        native = routing.load_native_bootstrap()
+        original = {"skills": {"auto_load": ["existing-skill"], "inline_shell": False},
+                    "tools": {"tool_search": {"enabled": "on", "listing_max_tokens": 800,
+                                "eager": ["terminal"], "defer": ["skill_view", "skills_list", "patch"]}}}
+        patch = native.shared_skill_autoload_patch(original)
+        self.assertEqual(patch, {"skills": {"auto_load": ["existing-skill", "codebase-memory"]},
+                                 "tools": {"tool_search": {"eager": ["terminal", "skills_list"],
+                                                          "defer": ["skill_view", "patch"]}}})
+        self.assertEqual(original["skills"]["auto_load"], ["existing-skill"])
+        self.assertEqual(native.shared_skill_autoload_patch({"skills": patch["skills"],
+            "tools": {"tool_search": {"enabled": "on", **patch["tools"]["tool_search"]}}}), patch)
+        self.assertEqual(native.shared_skill_autoload_patch({"tools": {"tool_search": {"enabled": "off"}}}),
+                         {"skills": {"auto_load": ["codebase-memory"]}})
+        with self.assertRaises(RuntimeError):
+            native.shared_skill_autoload_patch({"skills": {"auto_load": "invalid"}})
+
     def test_native_graph_refresh_only_after_completed_effect(self):
         native = routing.load_native_bootstrap()
         project = "fixture"
