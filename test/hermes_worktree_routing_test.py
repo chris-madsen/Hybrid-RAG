@@ -42,8 +42,12 @@ class WorktreeRouting(unittest.TestCase):
             "tools/file_structured_read.py": "6a6d122d118f2f8938d3717e0350c4f8e26acbb7",
             "tools/terminal_tool.py": "bd96161206e523021b7e5d45fba08800caed425d"
         })
+        self.assertEqual(routing.HARBOR_SHARED_OAUTH_BLOBS, {
+            "hermes_cli/auth_codex.py": "546cd56b1c142ae9a2f961d114930d2ffc2df3ab",
+            "hermes_cli/harbor_oauth_refresh.py": "cdf861add9989a78498b073a229351f1a94be977",
+        })
         bridge_names = names
-        names = names + tuple(routing.HARBOR_STRUCTURED_READ_BLOBS) + tuple(routing.FORK_RUNTIME_BLOBS)
+        names = names + tuple(routing.HARBOR_STRUCTURED_READ_BLOBS) + tuple(routing.FORK_RUNTIME_BLOBS) + tuple(routing.HARBOR_SHARED_OAUTH_BLOBS)
         stock = {name: ("stock " + name).encode() for name in names}
         patched = {name: ("approved " + name).encode() for name in names}
         guard_name = "hermes_cli/ace_sdlc_guard.py"
@@ -75,6 +79,7 @@ class WorktreeRouting(unittest.TestCase):
                  patch.object(routing, "HARBOR_BRIDGE_RECOVERY_BLOBS", {k: patched_pins[k] for k in bridge_names}), \
                  patch.object(routing, "HARBOR_STRUCTURED_READ_BLOBS", {k: patched_pins[k] for k in routing.HARBOR_STRUCTURED_READ_BLOBS}), \
                  patch.object(routing, "FORK_RUNTIME_BLOBS", {k: patched_pins[k] for k in routing.FORK_RUNTIME_BLOBS}), \
+                 patch.object(routing, "HARBOR_SHARED_OAUTH_BLOBS", {k: patched_pins[k] for k in routing.HARBOR_SHARED_OAUTH_BLOBS}), \
                  patch.object(routing, "GUARDED_BLOBS", {k: blob(v) for k, v in guard_files.items()}), \
                  patch.object(routing.hashlib, "sha1", side_effect=fixture_sha1):
                 write_pair(patched, routing.HARBOR_PINNED_COMMIT)
@@ -91,6 +96,12 @@ class WorktreeRouting(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_EXECUTION_SEAM"):
                     routing.verify_source(root)
                 write_pair(stock, routing.PINNED_COMMIT)
+                self.assertEqual(routing.verify_source(root), root)
+                with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
+                    routing.verify_source(root, harbor=True)
+                write_pair(patched, routing.LEGACY_FORK_COMMIT)
+                for name in routing.HARBOR_SHARED_OAUTH_BLOBS:
+                    (root / name).write_bytes(stock[name])
                 self.assertEqual(routing.verify_source(root), root)
                 with self.assertRaisesRegex(RuntimeError, "UNSUPPORTED_INSTALL_STAMP"):
                     routing.verify_source(root, harbor=True)

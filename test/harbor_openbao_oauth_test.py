@@ -215,5 +215,129 @@ class OpenBaoOAuthStoreSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.revoked, ["fixture-openbao-token"])
             self.assertFalse(auth_path.exists())
 
+class ParallelOAuthTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from harbor_oauth_lease_test import FakeLeaseApi
+        self.api = FakeLeaseApi()
+        self.row = {"id": "test-subscription", "auth_type": "oauth",
+                    "access_token": "fixture-a", "refresh_token": "fixture-r"}
+        self.raw = json.dumps({"credential_pool": {"openai-codex": [self.row]}}).encode()
+        self.client = FakeOAuthClient(self.raw)
+        self.client.version = 7
+        def read(token):
+            try:
+                validate_auth_store(self.client.raw)
+            except ValueError:
+                raise OpenBaoError("Uncertain refresh is fenced") from None
+            return self.client.raw, self.client.version
+        def write(token, version, raw):
+            if version != self.client.version:
+                raise OpenBaoError("CAS conflict")
+            self.client.writes.append((token, version, raw))
+            self.client.raw = raw
+            self.client.version += 1
+            return self.client.version
+        self.client.read_auth_store = read
+        self.client.write_auth_store = write
+        def pending(token, version, raw):
+            return write(token, version, json.dumps({"ace_harbor_pending_refresh": {
+                "previous_auth_json": raw.decode()}}).encode())
+        self.client.write_pending_refresh = pending
+        self.rotations = 0
+
+    def lock(self):
+        from scripts.harbor_oauth_lease import KubernetesLeaseLock
+        return KubernetesLeaseLock(self.api, "ace-harbor-trusted", acquire_timeout_seconds=4,
+                                  sleep=lambda _: asyncio.sleep(0.005), heartbeat_seconds=15)
+
+    def request(self, **overrides):
+        return {**{k: self.row[k] for k in ("id", "access_token", "refresh_token")},
+                "timeout_seconds": 20, **overrides}
+
+    def native(self, request):
+        row, observed = request["row"], request["observed"]
+        if row["refresh_token"] != observed["refresh_token"]:
+            return {k: row[k] for k in ("access_token", "refresh_token")}
+        self.rotations += 1
+        import time
+        time.sleep(0.03)
+        return {"access_token": "fixture-b", "refresh_token": "fixture-s", "last_refresh": "now"}
+
+    async def test_parallel_sessions_overlap_and_one_refresh_is_committed(self):
+        from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession, rotate_shared_codex
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)
+            one = OpenBaoOAuthStoreSession(self.client, self.lock(), p / "one/auth.json")
+            two = OpenBaoOAuthStoreSession(self.client, self.lock(), p / "two/auth.json")
+            async with one:
+                self.assertEqual(await one.enable_parallel(), self.row["id"])
+                async with two:
+                    self.assertEqual(await two.enable_parallel(), self.row["id"])
+                    # Both session contexts remain active without holding the lease.
+                    one.assert_healthy()
+                    two.assert_healthy()
+                    self.assertEqual(self.api.value["spec"]["holderIdentity"], "")
+                    results = await asyncio.gather(*(
+                        rotate_shared_codex(self.client, self.lock(), self.request(), native_operation=self.native)
+                        for _ in range(2)))
+                    self.assertEqual(self.rotations, 1)
+                    self.assertEqual({r["refresh_token"] for r in results}, {"fixture-s"})
+                    self.assertEqual(len(self.client.writes), 2)
+                    self.assertEqual(self.api.value["spec"]["holderIdentity"], "")
+                one.assert_healthy()
+            # Both sessions exited using old local snapshots; neither reverted the chain.
+            self.assertEqual(len(self.client.writes), 2)
+            self.assertEqual(json.loads(self.client.raw)["credential_pool"]["openai-codex"][0]["refresh_token"], "fixture-s")
+            self.assertFalse(one.auth_path.exists())
+            self.assertFalse(two.auth_path.exists())
+
+    async def test_stale_identity_rejected_before_provider_operation(self):
+        from scripts.harbor_openbao_oauth import rotate_shared_codex
+        with self.assertRaises(OpenBaoError):
+            await rotate_shared_codex(self.client, self.lock(), self.request(id="wrong"), native_operation=self.native)
+        self.assertEqual(self.rotations, 0)
+        self.assertEqual(self.client.writes, [])
+        self.assertEqual(self.api.value["spec"]["holderIdentity"], "")
+
+    async def test_cas_failure_never_returns_rotated_pair(self):
+        from scripts.harbor_openbao_oauth import rotate_shared_codex
+        def conflict(*_):
+            raise OpenBaoError("CAS conflict")
+        self.client.write_auth_store = conflict
+        with self.assertRaises(OpenBaoError):
+            await rotate_shared_codex(self.client, self.lock(), self.request(), native_operation=self.native)
+        self.assertEqual(self.rotations, 1)
+        self.assertEqual(self.api.value["spec"]["holderIdentity"], "")
+        # An uncertain final CAS leaves a durable unusable active record.
+        # Neither a waiting refresh nor a new serial session may replay it.
+        with self.assertRaises(OpenBaoError):
+            await rotate_shared_codex(self.client, self.lock(), self.request(), native_operation=self.native)
+        self.assertEqual(self.rotations, 1)
+
+    async def test_provider_rate_limit_restores_original_without_retry(self):
+        from scripts.harbor_openbao_oauth import rotate_shared_codex
+        failure = {"error": True, "code": "codex_rate_limited", "retry_after": 15}
+        calls = []
+        def native(request):
+            calls.append(request["operation"])
+            return failure
+        result = await rotate_shared_codex(self.client, self.lock(), self.request(), native_operation=native)
+        self.assertEqual(result, failure)
+        self.assertEqual(calls, ["refresh"])
+        self.assertEqual(len(self.client.writes), 2)
+        self.assertEqual(self.client.raw, self.raw)
+
+    async def test_multi_row_store_preserves_serial_mode(self):
+        from scripts.harbor_openbao_oauth import OpenBaoOAuthStoreSession
+        store = json.loads(self.raw)
+        store["credential_pool"]["openai-codex"].append({**self.row, "id": "other"})
+        self.client.raw = json.dumps(store).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            async with OpenBaoOAuthStoreSession(self.client, self.lock(), Path(directory) / "auth.json") as session:
+                self.assertIsNone(await session.enable_parallel())
+                self.assertEqual(self.api.value["spec"]["holderIdentity"], session.lease.identity)
+            self.assertEqual(self.client.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

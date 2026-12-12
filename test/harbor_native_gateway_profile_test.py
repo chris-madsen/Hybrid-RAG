@@ -1147,6 +1147,27 @@ auth_codex._probe_codex_pool_entry_quota_restored = fixture_probe
         config.write_text(approved.replace(endpoint, "https://chatgpt.com/backend-api/codex"), encoding="utf-8")
         await reject("model-profile")
         assert auth.read_bytes() == original, "negative verifier mutated fixture credentials"
+    # Exercise the actual native helper program, with no network or credentials.
+    from scripts.harbor_openbao_oauth import native_auth_operation
+    import base64
+    def jwt(account, subject, generation):
+        payload = {"sub": subject, "https://api.openai.com/auth": {"chatgpt_account_id": account},
+                   "generation": generation}
+        return "e30." + base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=") + ".fixture"
+    old = {"id": "fixture-pool", "auth_type": "oauth", "access_token": jwt("account", "user", 1),
+           "refresh_token": "fixture-old"}
+    new = {**old, "access_token": jwt("account", "user", 2), "refresh_token": "fixture-new"}
+    observed = {**old, "timeout_seconds": 20}
+    adopted = native_auth_operation({"operation": "refresh", "row": new, "observed": observed})
+    assert adopted["refresh_token"] == "fixture-new"
+    foreign = {**observed, "access_token": jwt("other-account", "user", 1)}
+    denied = native_auth_operation({"operation": "refresh", "row": new, "observed": foreign})
+    assert denied["error"] and denied["code"] == "harbor_principal_changed"
+    merged = native_auth_operation({"operation": "merge", "row": new,
+                                    "local": {**old, "last_status": "dead", "last_status_at": time.time()}})
+    assert merged["refresh_token"] == "fixture-new"
+    assert merged.get("last_status") != "dead"
+    print("PASS: native shared Codex peer adoption, principal refusal and generation-safe merge")
     print("PASS: pinned Hermes and original CBM profile; read-only OAuth cooldown, unavailable and route drift fail closed")
 
 

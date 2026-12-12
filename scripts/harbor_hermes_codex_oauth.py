@@ -171,6 +171,7 @@ class HermesCodexOAuth(Hermes):
         env = os.environ.copy()
         for name in ("BAO_TOKEN", "VAULT_TOKEN", "ACE_HARBOR_OPENBAO_TOKEN",
                      "HERMES_AUTH_JSON_PATH", "OPENAI_API_KEY", "HERMES_CODEX_BASE_URL",
+                     "ACE_HARBOR_SHARED_OAUTH_ID",
                      "ACE_HARBOR_ROUND_PROFILE_PATH", "HERMES_OBSERVE_REQUEST_COMPONENTS"):
             env.pop(name, None)
         env.update({
@@ -207,9 +208,9 @@ class HermesCodexOAuth(Hermes):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             valid = (manifest.get("schemaVersion") == 2
-                     and manifest.get("hermesRevision") == "7d251d3189d89f1cde193e0409bdc091fdbf876d"
+                     and manifest.get("hermesRevision") == "9527545eb284651cfa73297a1893a90a905c0d7c"
                      and manifest.get("hermesRepository") == "https://github.com/chris-madsen/hermes-agent.git"
-                     and manifest.get("hermesTree") == "3f79c15f7903e754167fe327f521ff63178c2620"
+                     and manifest.get("hermesTree") == "7ed95bd203e9610e4d58ae1654364fb09ff0196e"
                      and manifest.get("codebaseMemoryVersion") == "0.13.0"
                      and manifest.get("hermesSearchFixCommit") == "1541858a746a8f4f35f4514be93f531639437796"
                      and manifest.get("hermesFileSearchSha256") == "beb0d54a0fe98a63f14659ad15f3e36fa894c0f49905b4c852e4973c3e4e136d"
@@ -242,6 +243,8 @@ class HermesCodexOAuth(Hermes):
                          == manifest.get("hermesRequestProfileSha256"))
             # Bind the structured-read and replay implementation to the reviewed fork.
             structured_read_pins = {
+                "hermes_cli/auth_codex.py": "09b939694a8eec8a986e09cc2747eb0342d5eb2ca66d3fe02bc740c7570f8cd9",
+                "hermes_cli/harbor_oauth_refresh.py": "c38d6d66cd177f4056e3b68cd8789f1617cbcc7950322473c3795306d4638525",
                 "agent/turn_context.py": "e3a252be2f3e4203b47a3720ce60cb321dc5272230bdab37fa12617bd4171924",
                 "agent/file_result_replay.py": "880d3211f3493dd4019aea0d69876d6132cd2234fb9ebfa18ef23e2868e39898",
                 "tools/file_operations.py": "0d9bd458b558b7e88c5905217e1ddbe53d0674f5ed56cba574a20b26f52830b4",
@@ -302,7 +305,7 @@ class HermesCodexOAuth(Hermes):
         if requested == "0.22.3":
             return commit == "5b147ab036d6d19131bff8d20701b5001eab844a"
         if requested == "0.22.4":
-            return commit == "7d251d3189d89f1cde193e0409bdc091fdbf876d"
+            return commit == "9527545eb284651cfa73297a1893a90a905c0d7c"
         return info.get("base_version") == requested and info.get("distance") == 0
 
     async def install(self, environment: BaseEnvironment) -> None:
@@ -1406,8 +1409,14 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 oauth.assert_healthy()
                 await self._verify_native_gateway_profile(env, recover_quota=True)
                 oauth.assert_healthy()
+                # Release the cluster-wide lock before native model execution.
+                # Only a qualified single-row store uses the shared native
+                # refresh transaction; unqualified stores keep the serial path.
+                shared_identity = await oauth.enable_parallel()
                 try:
                     profile_env = dict(env)
+                    if shared_identity is not None:
+                        profile_env["ACE_HARBOR_SHARED_OAUTH_ID"] = shared_identity
                     profile_path = Path(self.logs_dir).resolve() / "hermes-round-profile.jsonl"
                     try:
                         # A new invocation owns a new sidecar; never follow an existing file.
