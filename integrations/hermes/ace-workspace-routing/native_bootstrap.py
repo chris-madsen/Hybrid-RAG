@@ -273,6 +273,54 @@ def configure_native_profile(binary, profile, root, cache=None, runtime=None, *,
             raise RuntimeError("Native shared storage was not retained in the Hermes profile")
     return tools
 
+def shared_skill_autoload_patch(config):
+    """Use native Hermes auto_load on an explicitly activated ordinary profile.
+
+    Keep an existing user's skills and tool-search policy; never apply this to
+    governed worker profiles (the free-form SDLC role forbids auto-load).
+    """
+    skills = config.get("skills", {})
+    tools = config.get("tools", {})
+    if not isinstance(skills, dict) or not isinstance(tools, dict):
+        raise RuntimeError("Invalid native skills/tools configuration")
+    auto = skills.get("auto_load", [])
+    if not isinstance(auto, list) or not all(isinstance(name, str) for name in auto):
+        raise RuntimeError("Invalid native skills.auto_load configuration")
+    patch = {"skills": {"auto_load": list(dict.fromkeys([*auto, "codebase-memory"]))}}
+    search = tools.get("tool_search", {})
+    if not isinstance(search, dict):
+        raise RuntimeError("Invalid native tool-search configuration")
+    if search.get("enabled") in ("on", "auto", True):
+        eager, defer = search.get("eager", []), search.get("defer", [])
+        if (not isinstance(eager, list) or not isinstance(defer, list)
+                or not all(isinstance(name, str) for name in [*eager, *defer])):
+            raise RuntimeError("Invalid native tool-search lists")
+        # Hermes _auto_load_parts requires a visible skills tool, not just a
+        # deferred bridge entry. skills_list is the smallest native surface.
+        patch["tools"] = {"tool_search": {
+            "eager": list(dict.fromkeys([*eager, "skills_list"])),
+            "defer": [name for name in defer if name != "skills_list"],
+        }}
+    return patch
+
+
+def configure_shared_skill_autoload(profile):
+    from hermes_cli.config import load_config_readonly, save_config
+    profile = verify_profile(profile)
+    if not (profile / "skills" / "codebase-memory" / "SKILL.md").is_file():
+        raise RuntimeError("Original native CBM skill is missing")
+    patch = shared_skill_autoload_patch(load_config_readonly())
+    save_config(patch, merge_existing=True, strip_defaults=False)
+    effective = load_config_readonly()
+    if effective.get("skills", {}).get("auto_load") != patch["skills"]["auto_load"]:
+        raise RuntimeError("Native CBM skill auto-load was not retained")
+    if "tools" in patch:
+        expected = patch["tools"]["tool_search"]
+        actual = effective.get("tools", {}).get("tool_search", {})
+        if any(actual.get(key) != value for key, value in expected.items()):
+            raise RuntimeError("Native CBM skill visibility was not retained")
+
+
 def activate_shared_profile(binary, profile, root):
     """Explicit installation; preserve native installer and one account cache."""
     install_original(binary, profile, root)
@@ -281,6 +329,7 @@ def activate_shared_profile(binary, profile, root):
         shared_worktrees=True,
     )
     approve_original_hook(binary)
+    configure_shared_skill_autoload(profile)
     return tools
 
 

@@ -124,3 +124,7 @@ or real independent review. Those remain explicit local E2E observations.
 ### Independent planning mounts
 
 Install each dedicated A, B and C profile with `--planning-role A`, `--planning-role B` or `--planning-role C` in addition to its own `--managed-worktree`, `--native-cbm` and `--terminal-backend docker`. Use distinct private repository roots and fresh profiles without extra host volumes. Planning profiles deliberately skip the shared host pnpm store/cache; the isolated gate image supplies its own toolchain. The routing hook rechecks the exact private repository mounts during planning turns. Physical isolation, including the actual container network and profile state, is still part of the local acceptance run.
+
+### Native CBM skill in ordinary shared profiles
+
+An explicit ordinary shared-profile CBM activation retains other auto-loaded skills and adds the upstream-installed `codebase-memory` skill using Hermes `skills.auto_load`. When native Tool Search is enabled, `skills_list` remains eager so the existing Hermes prompt builder can render auto-loaded skills; hiding all skills tools prevents native auto-load. The isolated Harbor cbm-primary profile uses the same native mechanism with only its installed CBM skill, no external or project-local skills and no inline shell. Governed managed profiles retain their existing task-specific skill rules, including the free-form role's prohibition on auto-load.

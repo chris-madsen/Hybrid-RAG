@@ -1144,8 +1144,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         if not native_cbm_enabled:
             return ["--toolsets", "terminal,file"]
         if tool_search_mode == "cbm-primary":
-            # Use Hermes's own one-shot skill catalog and skill_view.
-            # Native one-shot policy drops skill_manage; no custom tool.
+            # Native auto_load is gated on a visible skills tool. The primary
+            # profile pins skills_list and loads the original CBM skill once.
             return ["--toolsets", "terminal,file,skills,codebase-memory-mcp"]
         return ["--toolsets", "terminal,file,codebase-memory-mcp", "--skills", "codebase-memory"]
 
@@ -1226,21 +1226,21 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 # The CBM hook supplies concise call signatures for common graph
                 # operations; no discovery round for known arguments.
                 search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
-                                   "terminal", "read_file", "search_files"]
+                                   "terminal", "read_file", "search_files", "skills_list"]
                 # Use the native tier-1 manifest, not just names. At 200 the
                 # descriptions of all 11 deferred CBM tools disappeared;
                 # 400 fits the complete compact catalog of this scoped profile.
-                search.update(defer=["patch", "process_manage", "write_file", "skill_view", "skills_list"],
+                search.update(defer=["patch", "process_manage", "write_file", "skill_view"],
                               listing_max_tokens=400)
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
-                # do not execute inline shell templates. Keep the CBM skill
-                # available through native skill_view, not a forced preload.
+                # do not execute inline shell templates. Load the installed CBM
+                # skill via native skills.auto_load; keep a skills tool visible.
                 skills = config.get("skills", {})
                 if not isinstance(skills, dict):
                     raise ValueError("Hermes skills configuration must be a mapping")
                 config["skills"] = {
-                    **skills, "auto_load": [], "project_discovery": False,
+                    **skills, "auto_load": ["codebase-memory"], "project_discovery": False,
                     "trusted_project_dirs": [], "external_dirs": [], "create_dir": "",
                     "inline_shell": False,
                 }

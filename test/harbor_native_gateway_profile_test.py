@@ -470,12 +470,12 @@ async def main():
         ))
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
-            "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"],
-            "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list"],
+            "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"],
+            "defer": ["patch", "process_manage", "write_file", "skill_view"],
             "listing_max_tokens": 400,
         }
         assert primary["skills"] == {
-            **parsed.get("skills", {}), "auto_load": [], "project_discovery": False,
+            **parsed.get("skills", {}), "auto_load": ["codebase-memory"], "project_discovery": False,
             "trusted_project_dirs": [], "external_dirs": [], "create_dir": "", "inline_shell": False,
         }
         assert runner._retrieval_tool_args("cbm-primary", True) == [
@@ -799,14 +799,46 @@ try:
             full_sets = ["terminal", "file", "skills", "codebase-memory-mcp"]
             complete_defs = get_tool_definitions(full_sets, quiet_mode=True, skip_tool_search_assembly=True)
             primary_settings = {"enabled": "on", "listing": "auto", "listing_max_tokens": 400,
-                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files"],
-                "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list"]}
+                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"],
+                "defer": ["patch", "process_manage", "write_file", "skill_view"]}
             primary_config = ToolSearchConfig.from_raw(primary_settings)
             complete = assemble_tool_defs(complete_defs, config=primary_config)
             visible_names = {d["function"]["name"] for d in complete.tool_defs}
             deferred = expected - visible_names
             assert len(deferred) == len(expected) - 1
             assert "mcp__codebase_memory_mcp__get_code_snippet" in visible_names
+            assert "skills_list" in visible_names
+            # Test the actual native auto-load gate with the assembled visible
+            # names, not an artificial explicit --skills preload. The old
+            # primary profile hid both skills tools and sent no skill at all.
+            from agent.system_prompt import _auto_load_parts
+            from types import SimpleNamespace
+            save_config({"tools": {"tool_search": primary_settings},
+                         "skills": {"auto_load": ["codebase-memory"],
+                                    "project_discovery": False, "trusted_project_dirs": [],
+                                    "external_dirs": [], "inline_shell": False}},
+                        merge_existing=True, strip_defaults=False)
+            actual_visible = {d["function"]["name"] for d in get_tool_definitions(full_sets, quiet_mode=True)}
+            assert actual_visible == visible_names
+            auto_agent = SimpleNamespace(valid_tool_names=actual_visible, skip_context_files=False,
+                                         session_id="ace-native-auto-load-wire")
+            auto_parts = _auto_load_parts(auto_agent)
+            assert len(auto_parts) == 1 and native_skill["content"].strip() in auto_parts[0]
+            assert auto_agent._auto_load_skills_result[1:] == (["codebase-memory"], [])
+            assert _auto_load_parts(auto_agent) == auto_parts
+            assert not _auto_load_parts(SimpleNamespace(valid_tool_names=baseline, skip_context_files=False))
+            agent.ephemeral_system_prompt = None
+            auto_base = base + "\n\n".join(["", *auto_parts])
+            auto_messages, effective = build_api_messages(
+                agent, history, current_turn_user_idx=0, ext_prefetch_cache="",
+                plugin_user_context="", moa_config=None, active_system_prompt=auto_base)
+            auto_wire = ResponsesApiTransport().build_kwargs(
+                "gpt-6-luna", auto_messages, tools=complete.tool_defs, provider="openai-codex",
+                base_url="http://bifrost.invalid/chatgpt_passthrough/backend-api/codex", is_codex_backend=True)
+            marker = 'The "codebase-memory" skill is auto-loaded via config'
+            assert auto_wire["instructions"].count(marker) == 1
+            assert auto_wire["instructions"].count(native_skill["content"].strip()) == 1
+            print("PASS: active cbm-primary native auto-loaded skill in Responses instructions")
             primary_catalog = next(d["function"]["description"] for d in complete.tool_defs
                                    if d["function"]["name"] == "tool_search")
             assert all(f"- {name}: " in primary_catalog for name in deferred), primary_catalog
