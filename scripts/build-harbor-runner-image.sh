@@ -101,7 +101,9 @@ hermes_state_usage_sha256="$(sha256sum "$context/hermes/hermes_state_usage.py" |
 hermes_tool_search_sha256="$(sha256sum "$context/hermes/tools/tool_search.py" | cut -d ' ' -f 1)"
 [[ "$hermes_tool_search_sha256" == "de5f701c513190443c6ca176918acd6b233e89970d62324562b89f01a219a9ba" ]]
 hermes_model_tools_sha256="$(sha256sum "$context/hermes/model_tools.py" | cut -d ' ' -f 1)"
-[[ "$hermes_model_tools_sha256" == "b6eb99d62d50f63d537eb36999bec81b12240e433f704d5526e9bd2df820beef" ]]
+[[ "$hermes_model_tools_sha256" == "79430be12a8ed8c651058a4e94a4031904de7671c14d7e5a66aee46d08db543f" ]]
+hermes_toolsets_sha256="$(sha256sum "$context/hermes/toolsets.py" | cut -d ' ' -f 1)"
+[[ "$hermes_toolsets_sha256" == "00b9f105d11aa66c05cc808e80f2a753d7a4b615cca6c2edab287d39de70a859" ]]
 hermes_tool_executor_sha256="$(sha256sum "$context/hermes/agent/tool_executor.py" | cut -d ' ' -f 1)"
 [[ "$hermes_tool_executor_sha256" == "b7536dfcab3f705839c1965e286308a9a8d09ab605f7334323a2a38fbb4ad8b0" ]]
 hermes_request_profile_sha256="$(sha256sum "$context/hermes/agent/turn_api_request.py" | cut -d ' ' -f 1)"
@@ -143,7 +145,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
   --arg hermesAuxPatchSha256 "$hermes_aux_patch_sha256" --arg hermesStateUsageSha256 "$hermes_state_usage_sha256" \
   --arg hermesRequestProfilePatchSha256 "$hermes_request_profile_patch_sha256" --arg hermesRequestProfileSha256 "$hermes_request_profile_sha256" \
   --arg hermesToolSearchPatchSha256 "$hermes_tool_search_patch_sha256" --arg hermesToolSearchSha256 "$hermes_tool_search_sha256" \
-  --arg hermesEagerBridgeRecoveryPatchSha256 "$hermes_bridge_recovery_patch_sha256" --arg hermesModelToolsSha256 "$hermes_model_tools_sha256" --arg hermesToolExecutorSha256 "$hermes_tool_executor_sha256" \
+  --arg hermesEagerBridgeRecoveryPatchSha256 "$hermes_bridge_recovery_patch_sha256" --arg hermesToolsetsSha256 "$hermes_toolsets_sha256" --arg hermesModelToolsSha256 "$hermes_model_tools_sha256" --arg hermesToolExecutorSha256 "$hermes_tool_executor_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -157,7 +159,7 @@ jq -n --arg aceSourceCommit "$ace_commit" --arg harborRevision "$revision" --arg
     hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     hermesAuxPatchSha256:$hermesAuxPatchSha256,hermesStateUsageSha256:$hermesStateUsageSha256,
     hermesToolSearchPatchSha256:$hermesToolSearchPatchSha256,hermesToolSearchSha256:$hermesToolSearchSha256,
-    hermesEagerBridgeRecoveryPatchSha256:$hermesEagerBridgeRecoveryPatchSha256,hermesModelToolsSha256:$hermesModelToolsSha256,hermesToolExecutorSha256:$hermesToolExecutorSha256,
+    hermesEagerBridgeRecoveryPatchSha256:$hermesEagerBridgeRecoveryPatchSha256,hermesToolsetsSha256:$hermesToolsetsSha256,hermesModelToolsSha256:$hermesModelToolsSha256,hermesToolExecutorSha256:$hermesToolExecutorSha256,
     hermesRequestProfilePatchSha256:$hermesRequestProfilePatchSha256,hermesRequestProfileSha256:$hermesRequestProfileSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$context/ace/runtime-manifest.json"
 # git archive and the private umask create root-only directories; the Runner executes as UID 10001.
@@ -184,7 +186,7 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg h
   --arg hermesAuxPatchSha256 "$hermes_aux_patch_sha256" --arg hermesStateUsageSha256 "$hermes_state_usage_sha256" \
   --arg hermesRequestProfilePatchSha256 "$hermes_request_profile_patch_sha256" --arg hermesRequestProfileSha256 "$hermes_request_profile_sha256" \
   --arg hermesToolSearchPatchSha256 "$hermes_tool_search_patch_sha256" --arg hermesToolSearchSha256 "$hermes_tool_search_sha256" \
-  --arg hermesEagerBridgeRecoveryPatchSha256 "$hermes_bridge_recovery_patch_sha256" --arg hermesModelToolsSha256 "$hermes_model_tools_sha256" --arg hermesToolExecutorSha256 "$hermes_tool_executor_sha256" \
+  --arg hermesEagerBridgeRecoveryPatchSha256 "$hermes_bridge_recovery_patch_sha256" --arg hermesToolsetsSha256 "$hermes_toolsets_sha256" --arg hermesModelToolsSha256 "$hermes_model_tools_sha256" --arg hermesToolExecutorSha256 "$hermes_tool_executor_sha256" \
   --arg nativeBootstrapSha256 "$bootstrap_sha256" \
   --arg workspaceRoutingPluginSha256 "$workspace_routing_plugin_sha256" \
   --arg workspaceRoutingPluginManifestSha256 "$workspace_routing_plugin_manifest_sha256" \
@@ -198,6 +200,6 @@ jq -n --arg revision "$revision" --arg hermesRevision "$hermes_revision" --arg h
     hermesPrunePatchSha256:$hermesPrunePatchSha256,hermesCompressorSha256:$hermesCompressorSha256,hermesPruneMixinSha256:$hermesPruneMixinSha256,
     hermesAuxPatchSha256:$hermesAuxPatchSha256,hermesStateUsageSha256:$hermesStateUsageSha256,
     hermesToolSearchPatchSha256:$hermesToolSearchPatchSha256,hermesToolSearchSha256:$hermesToolSearchSha256,
-    hermesEagerBridgeRecoveryPatchSha256:$hermesEagerBridgeRecoveryPatchSha256,hermesModelToolsSha256:$hermesModelToolsSha256,hermesToolExecutorSha256:$hermesToolExecutorSha256,
+    hermesEagerBridgeRecoveryPatchSha256:$hermesEagerBridgeRecoveryPatchSha256,hermesToolsetsSha256:$hermesToolsetsSha256,hermesModelToolsSha256:$hermesModelToolsSha256,hermesToolExecutorSha256:$hermesToolExecutorSha256,
     hermesRequestProfilePatchSha256:$hermesRequestProfilePatchSha256,hermesRequestProfileSha256:$hermesRequestProfileSha256,
     nativeBootstrapSha256:$nativeBootstrapSha256,workspaceRoutingPluginSha256:$workspaceRoutingPluginSha256,workspaceRoutingPluginManifestSha256:$workspaceRoutingPluginManifestSha256}' > "$output/inputs.json"

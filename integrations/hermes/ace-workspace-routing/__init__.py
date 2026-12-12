@@ -26,7 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 PINNED_COMMIT = "5b147ab036d6d19131bff8d20701b5001eab844a"
-HARBOR_PINNED_COMMIT = "896099f914d44e877f334aa4c190f237c4693ffe"
+HARBOR_PINNED_COMMIT = "ef656067b6af057382c3f87e11d0b6deb37b9d12"
 PINNED_BLOBS = {
     "agent/conversation_loop.py": "60666cd156446128ac3626f4299ec5837b7c1995",
     "agent/turn_api_call.py": "ef08530846f19d3c7fe6043418c732d9952a387f",
@@ -64,7 +64,8 @@ PINNED_BLOBS = {
 # for its two modified, already guarded execution seams; no other runtime
 # or guarded host installation may use this variant.
 HARBOR_BRIDGE_RECOVERY_BLOBS = {
-    "model_tools.py": "5d4429abc7c490d4387e82258c220dcb8f71e30e",
+    "model_tools.py": "ab8360d1dafae8f27aca6ba014649c2975eff2f0",
+    "toolsets.py": "9586bc5ff5f6892031bb13ccd187dd609a8029ee",
     "agent/tool_executor.py": "a102d00f617a30caffadc11df4a7e23c7de88703",
 }
 # Exact guarded native integration.
