@@ -943,14 +943,14 @@ else:
 async def exercise_pinned_install():
     runner = module.HermesCodexOAuth(version="v0.22.4")
     runner.verify_runner_image = lambda: None
-    expected = "198254d3738e89e5c5213da888f9965bb15b8d7e"
+    expected = "7d251d3189d89f1cde193e0409bdc091fdbf876d"
     info = {"base_version": "unknown", "distance": None, "commit": expected, "dirty": False}
     def fake_run(*args, **kwargs):
         return types.SimpleNamespace(stdout=json.dumps(info), returncode=0)
     with patch.object(module.subprocess, "run", side_effect=fake_run):
         assert await runner._requested_runtime_is_installed(None)
         await runner.install(None)
-        info["commit"] = "3c8da18238f4356b33d75b814609bf6be9435c7b"
+        info["commit"] = "198254d3738e89e5c5213da888f9965bb15b8d7e"
         assert not await runner._requested_runtime_is_installed(None)
         info["commit"] = "a" * 40
         assert not await runner._requested_runtime_is_installed(None)
