@@ -423,7 +423,8 @@ async def main():
         ))
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
-            "eager": [*selective["tools"]["tool_search"]["eager"],
+            "eager": ["mcp__codebase_memory_mcp__trace_path",
+                      "mcp__codebase_memory_mcp__get_code_snippet",
                       "mcp__codebase_memory_mcp__search_graph", "terminal", "read_file", "search_files"],
             "defer": ["patch", "process_manage", "write_file"],
             "listing_max_tokens": 400,
