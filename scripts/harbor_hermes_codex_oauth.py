@@ -1176,11 +1176,12 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 # Deferring it while the native skill requests graph-first lookup
                 # biases the agent toward expensive raw text search.
                 search["eager"].append("mcp__codebase_memory_mcp__search_graph")
-                # Native Tool Search retains every existing function and scope.
-                # Full short catalog fits at this budget; no added discovery round
-                # for known fallback arguments. Do not remove any toolset.
-                search.update(defer=["patch", "process_manage", "read_file", "search_files",
-                                     "terminal", "write_file"], listing_max_tokens=400)
+                # Keep the native read-only working set direct, as in ordinary
+                # Hermes. Deferring it made source/manifest tasks pay for two
+                # discovery rounds before any evidence. No new tool or scope.
+                search["eager"].extend(["terminal", "read_file", "search_files"])
+                search.update(defer=["patch", "process_manage", "write_file"],
+                              listing_max_tokens=400)
         else:
             raise ValueError("Unsupported matched benchmark tool search mode")
         # Only explicit benchmark overrides; keep native Hermes compression and its recovery.
