@@ -179,6 +179,25 @@ def _register_round_profile(ctx):
         ctx.register_hook(hook, observe)
 
 
+def _workspace_probe_command(binding: dict[str, str]) -> str:
+    root = binding["remoteRoot"]
+    git = "git --no-optional-locks -C " + shlex.quote(root)
+    # Capture the exit status of Git itself. In particular, test -z "$(git
+    # status ...)" would otherwise treat a failed status command as clean.
+    failed = "{ printf ACE_TASK_SOURCE_PROBE_FAILED; exit 75; }"
+    mismatch = "{ printf ACE_TASK_SOURCE_MISMATCH; exit 42; }"
+    return (
+        f'actual_root=$({git} rev-parse --show-toplevel) || {failed}; '
+        f'test "$actual_root" = {shlex.quote(root)} || {mismatch}; '
+        f'actual_commit=$({git} rev-parse HEAD) || {failed}; '
+        f'test "$actual_commit" = {shlex.quote(binding["sourceCommit"])} || {mismatch}; '
+        f'actual_tree=$({git} rev-parse "HEAD^{{tree}}") || {failed}; '
+        f'test "$actual_tree" = {shlex.quote(binding["sourceTree"])} || {mismatch}; '
+        f'actual_status=$({git} status --porcelain=v1 --untracked-files=all) || {failed}; '
+        f'test -z "$actual_status" || {mismatch}; printf ACE_TASK_SOURCE_BOUND'
+    )
+
+
 def register(ctx: Any) -> None:
     from .upstream_dispatch.provider import DispatchProvider
     import sys
@@ -233,22 +252,30 @@ def register(ctx: Any) -> None:
         def verify_workspace_binding(self) -> bool:
             binding = self.workspace_binding
             root = binding["remoteRoot"]
-            git = "git --no-optional-locks -C " + shlex.quote(root)
-            command = (
-                f'test "$({git} rev-parse --show-toplevel)" = {shlex.quote(root)} && '
-                f'test "$({git} rev-parse HEAD)" = {shlex.quote(binding["sourceCommit"])} && '
-                f'test "$({git} rev-parse "HEAD^{{tree}}")" = {shlex.quote(binding["sourceTree"])} && '
-                f'test -z "$({git} status --porcelain=v1 --untracked-files=all)" && '
-                "printf ACE_TASK_SOURCE_BOUND"
-            )
-            result = request_once(
-                Path(os.environ[SOCKET_ENV]),
-                {"version": 1, "command": command, "cwd": root,
-                 "timeoutSec": 20, "stdinData": None},
-                timeout_seconds=30,
-                workspace_root=root,
-            )
-            return result["returnCode"] == 0 and result["stdout"].strip() == "ACE_TASK_SOURCE_BOUND"
+            command = _workspace_probe_command(binding)
+            request = {"version": 1, "command": command, "cwd": root,
+                       "timeoutSec": 30, "stdinData": None}
+            # Retry a read-only probe, never a confirmed source mismatch.
+            # Admission still requires a fresh, complete successful check.
+            for attempt in range(2):
+                try:
+                    result = request_once(Path(os.environ[SOCKET_ENV]), request,
+                                          timeout_seconds=40, workspace_root=root)
+                except (OSError, ValueError):
+                    continue
+                code, marker = result["returnCode"], result["stdout"].strip()
+                if code == 0 and marker == "ACE_TASK_SOURCE_BOUND":
+                    return True
+                if code == 42 and marker == "ACE_TASK_SOURCE_MISMATCH":
+                    return False
+                # A failed Git command, timeout or transport failure is
+                # unavailable evidence, not proof of a modified checkout.
+                if code == 75 and marker == "ACE_TASK_SOURCE_PROBE_FAILED":
+                    continue
+                if code == 124 or (code == 1 and not marker):
+                    continue
+                raise RuntimeError("ACE_HERMES_HARBOR_WORKSPACE_PROBE_INVALID")
+            raise RuntimeError("ACE_HERMES_HARBOR_WORKSPACE_PROBE_UNAVAILABLE")
 
         def is_available(self) -> bool:
             try:

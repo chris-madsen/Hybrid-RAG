@@ -419,9 +419,66 @@ class WorktreeRouting(unittest.TestCase):
                 self.assertIn(binding["sourceCommit"], calls[0][1]["command"])
                 self.assertIn(binding["sourceTree"], calls[0][1]["command"])
                 self.assertEqual(calls[0][2]["workspace_root"], binding["remoteRoot"])
-                provider_module.request_once = lambda *args, **kwargs: {
-                    "returnCode": 1, "stdout": ""}
+                def mismatch(*args, **kwargs):
+                    calls.append(None)
+                    return {"returnCode": 42, "stdout": "ACE_TASK_SOURCE_MISMATCH"}
+                provider_module.request_once = mismatch
                 self.assertFalse(provider.verify_workspace_binding())
+                self.assertEqual(len(calls), 2)
+                with patch.object(provider_module, "request_once", side_effect=[
+                    {"returnCode": 124, "stdout": ""},
+                    {"returnCode": 0, "stdout": "ACE_TASK_SOURCE_BOUND"},
+                ]) as probe:
+                    self.assertTrue(provider.verify_workspace_binding())
+                    self.assertEqual(probe.call_count, 2)
+                with patch.object(provider_module, "request_once", return_value={
+                    "returnCode": 75, "stdout": "ACE_TASK_SOURCE_PROBE_FAILED",
+                }) as probe:
+                    with self.assertRaisesRegex(RuntimeError, "WORKSPACE_PROBE_UNAVAILABLE"):
+                        provider.verify_workspace_binding()
+                    self.assertEqual(probe.call_count, 2)
+                with patch.object(provider_module, "request_once", return_value={
+                    "returnCode": 0, "stdout": "",
+                }):
+                    with self.assertRaisesRegex(RuntimeError, "WORKSPACE_PROBE_INVALID"):
+                        provider.verify_workspace_binding()
+
+                # Run the actual shell guard in a disposable Git checkout.
+                checkout = Path(temporary) / "probe-repo"
+                checkout.mkdir()
+                def git(*args):
+                    return subprocess.check_output(["git", "-C", str(checkout), *args],
+                                                   text=True).strip()
+                git("init", "-q")
+                (checkout / "source").write_text("fixture")
+                git("add", "source")
+                git("-c", "user.name=ACE", "-c", "user.email=fixture@example.invalid",
+                    "commit", "-qm", "fixture")
+                real_binding = {"remoteRoot": str(checkout.resolve()),
+                                "sourceCommit": git("rev-parse", "HEAD"),
+                                "sourceTree": git("rev-parse", "HEAD^{tree}")}
+                command = provider_module._workspace_probe_command(real_binding)
+                def run(env=None):
+                    r = subprocess.run(["/bin/sh", "-c", command], capture_output=True,
+                                       text=True, env=env)
+                    return r.returncode, r.stdout
+                self.assertEqual(run(), (0, "ACE_TASK_SOURCE_BOUND"))
+                (checkout / "untracked").touch()
+                self.assertEqual(run(), (42, "ACE_TASK_SOURCE_MISMATCH"))
+                (checkout / "untracked").unlink()
+                (checkout / "source").write_text("changed")
+                self.assertEqual(run(), (42, "ACE_TASK_SOURCE_MISMATCH"))
+                git("restore", "source")
+                # Simulate Git status failure after successful identity checks.
+                fake = Path(temporary) / "fake-bin"
+                fake.mkdir()
+                shim = fake / "git"
+                real_git = shutil.which("git")
+                shim.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = status ] && exit 1; done\n'
+                                + 'exec "' + real_git + '" "$@"\n')
+                shim.chmod(0o700)
+                self.assertEqual(run({**os.environ, "PATH": str(fake) + ":" + os.environ["PATH"]}),
+                                 (75, "ACE_TASK_SOURCE_PROBE_FAILED"))
                 os.chmod(binding_path, 0o644)
                 with self.assertRaisesRegex(RuntimeError, "ACE_HARBOR_TASK_BINDING_INVALID"):
                     provider.workspace_binding
