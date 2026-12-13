@@ -82,7 +82,7 @@ class HermesCodexOAuthOptions(HermesOptions):
     )
     context_length: int | None = Field(default=None, gt=0)
     compression_threshold_tokens: int | None = Field(default=None, gt=0)
-    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"] = Field(
+    tool_search_mode: Literal["off", "eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary", "bounded-primary"] = Field(
         default="off", description="Expose native CBM tools directly; progressive disclosure is an explicit experiment.",
     )
     ace_context_enabled: bool = Field(
@@ -765,10 +765,11 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         # Prevent unrelated bundled skills from inflating the native catalog.
         # This is Hermes's standard opt-out marker; the installed native CBM
         # skill and essential Hermes skill remain available.
-        compact_skill = self.options.tool_search_mode in ("cbm-primary", "graph-primary") and self._native_cbm_config(
+        compact_skill = self.options.tool_search_mode in ("cbm-primary", "graph-primary", "bounded-primary") and self._native_cbm_config(
             getattr(self.options, "cbm_native", None)) is not None
         if compact_skill:
-            self._prepare_compact_skill_profile(home, resume=resume)
+            self._prepare_compact_skill_profile(home, resume=resume,
+                                                bounded=self.options.tool_search_mode == "bounded-primary")
         source = getattr(self, "skills_dir", None)
         if source and Path(source).is_dir() and not Path(source).is_symlink():
             target = home / "skills"
@@ -781,10 +782,62 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                     shutil.copytree(child, dest, dirs_exist_ok=True, symlinks=False)
                 elif child.is_file():
                     shutil.copyfile(child, dest)
+        if compact_skill and self.options.tool_search_mode == "bounded-primary":
+            self._prepare_routing_skill(home, resume=resume)
         return home
 
+    # A small native skill for routine work; the complete upstream CBM skill
+    # remains installed and accessible through the native skill tools.
+    _ROUTING_SKILL = """---
+name: ace-cbm-routing
+description: Bounded repository evidence routing with native CBM.
+---
+For code definitions and locations, search_graph with one anchored exact-name
+pattern for all requested symbols. verified_start_lines prove declarations;
+no second search or full body unless missing, ambiguous or body requested.
+Directory/package inventory is filesystem metadata: use a bounded terminal
+listing with revision, not graph symbol search for directory/package names.
+Batch independent lookups in the first assistant turn: listing/revision,
+named code definitions, and known manifest projections. Do not wait for
+revision before looking up already named paths or symbols.
+For package dependency direction, project only the two packages' names and
+their dependency keys across all relevant classes (runtime, peer, optional,
+development) with read_file(reads=[{path,fields}]); use JSON Pointer escaping
+for dependency keys. Do not read unrelated manifests or infer absence from
+unrequested keys. Directory existence needs no individual manifest read.
+Do not dump whole files or repeat verified unchanged evidence. Answer when
+all requested facts are verified. For bodies use get_code_snippet; for calls
+trace_path; for structure get_architecture/get_file_outline; for graph gaps
+coverage/source checks. Load the full codebase-memory skill when needed.
+Use visible tools directly, and deferred tools by exact name/known arguments.
+"""
+
+    @classmethod
+    def _prepare_routing_skill(cls, home: Path, *, resume: bool) -> None:
+        skills = home / "skills"
+        target = skills / "ace-cbm-routing"
+        path = target / "SKILL.md"
+        for directory in (skills, target):
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise RuntimeError("Invalid trusted routing skill directory")
+            if resume and not directory.is_dir():
+                raise RuntimeError("Missing trusted routing skill directory")
+            directory.mkdir(mode=0o700, exist_ok=True)
+        expected = cls._ROUTING_SKILL.encode("utf-8")
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise RuntimeError("Invalid trusted routing skill file")
+        if path.exists():
+            if path.read_bytes() != expected:
+                raise RuntimeError("Trusted routing skill changed")
+        elif resume:
+            raise RuntimeError("Missing trusted routing skill")
+        else:
+            with path.open("xb") as file:
+                file.write(expected)
+            path.chmod(0o600)
+
     @staticmethod
-    def _prepare_compact_skill_profile(home: Path, *, resume: bool) -> None:
+    def _prepare_compact_skill_profile(home: Path, *, resume: bool, bounded: bool = False) -> None:
         """Keep only the trusted installed skill; resume must retain its policy."""
         marker = home / ".no-bundled-skills"
         if marker.is_symlink() or (marker.exists() and not marker.is_file()):
@@ -796,7 +849,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
             skills = actual.get("skills") if isinstance(actual, dict) else None
             if (not isinstance(skills, dict) or skills.get("project_discovery") is not False
                     or skills.get("inline_shell", False) is not False
-                    or skills.get("auto_load") != ["codebase-memory"]
+                    or skills.get("auto_load") != (["ace-cbm-routing"] if bounded else ["codebase-memory"])
                     or skills.get("external_dirs", []) != []
                     or skills.get("trusted_project_dirs", []) != [] or skills.get("create_dir", "") != ""):
                 raise RuntimeError("Trusted compact skill configuration changed")
@@ -1152,7 +1205,7 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
     def _retrieval_tool_args(tool_search_mode: str, native_cbm_enabled: bool) -> list[str]:
         if not native_cbm_enabled:
             return ["--toolsets", "terminal,file"]
-        if tool_search_mode in ("cbm-primary", "graph-primary"):
+        if tool_search_mode in ("cbm-primary", "graph-primary", "bounded-primary"):
             # Native auto_load is gated on a visible skills tool. The primary
             # profile pins skills_list and loads the original CBM skill once.
             return ["--toolsets", "terminal,file,skills,codebase-memory-mcp"]
@@ -1221,15 +1274,15 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
         search.pop("eager", None)
         # CBM-primary is a matched experiment policy: only the CBM arm defers
         # the redundant native fallback schemas. Baseline remains fully direct.
-        if tool_search_mode == "off" or (tool_search_mode in ("cbm-primary", "graph-primary") and not native_cbm_enabled):
+        if tool_search_mode == "off" or (tool_search_mode in ("cbm-primary", "graph-primary", "bounded-primary") and not native_cbm_enabled):
             search["enabled"] = "off"
-        elif tool_search_mode in ("eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary"):
+        elif tool_search_mode in ("eager-core-manifest", "selective-cbm", "cbm-primary", "graph-primary", "bounded-primary"):
             search.update(enabled="on", defer=[], listing="auto")
             if tool_search_mode == "selective-cbm":
                 search["eager"] = ["mcp__codebase_memory_mcp__" + name for name in (
                     "trace_path", "get_code_snippet", "search_code", "check_index_coverage",
                 )]
-            if tool_search_mode in ("cbm-primary", "graph-primary"):
+            if tool_search_mode in ("cbm-primary", "graph-primary", "bounded-primary"):
                 # Named source retrieval stays direct. Larger graph schemas and
                 # optional skills are available through the scoped native bridge.
                 # The CBM hook supplies concise call signatures for common graph
@@ -1248,6 +1301,10 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                     search["eager"] = ["mcp__codebase_memory_mcp__get_code_snippet",
                                        "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"]
                     search["defer"] += ["terminal", "search_files"]
+                if tool_search_mode == "bounded-primary":
+                    search["eager"] = ["mcp__codebase_memory_mcp__search_graph", "read_file",
+                                       "terminal", "skills_list"]
+                    search["defer"] += ["search_files"]
                 # The isolated Runner profile uses only its installed trusted
                 # skills. Do not discover project-local or external skills and
                 # do not execute inline shell templates. Load the installed CBM
@@ -1256,7 +1313,8 @@ if (runtime.get("provider") != "openai-codex" or runtime.get("base_url") != expe
                 if not isinstance(skills, dict):
                     raise ValueError("Hermes skills configuration must be a mapping")
                 config["skills"] = {
-                    **skills, "auto_load": ["codebase-memory"], "project_discovery": False,
+                    **skills, "auto_load": (["ace-cbm-routing"] if tool_search_mode == "bounded-primary"
+                                               else ["codebase-memory"]), "project_discovery": False,
                     "trusted_project_dirs": [], "external_dirs": [], "create_dir": "",
                     "inline_shell": False,
                 }
