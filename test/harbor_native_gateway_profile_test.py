@@ -470,12 +470,13 @@ async def main():
         ))
         assert primary["tools"]["tool_search"] == {
             **selective["tools"]["tool_search"],
-            "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"],
-            "defer": ["patch", "process_manage", "write_file", "skill_view"],
-            "listing_max_tokens": 400,
+            "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph",
+                      "mcp__codebase_memory_mcp__trace_path", "terminal", "read_file"],
+            "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list", "search_files"],
+            "listing_max_tokens": 600,
         }
         assert primary["skills"] == {
-            **parsed.get("skills", {}), "auto_load": ["codebase-memory"], "project_discovery": False,
+            **parsed.get("skills", {}), "auto_load": [], "project_discovery": False,
             "trusted_project_dirs": [], "external_dirs": [], "create_dir": "", "inline_shell": False,
         }
         assert runner._retrieval_tool_args("cbm-primary", True) == [
@@ -499,20 +500,21 @@ async def main():
         graph_settings = {**primary["tools"]["tool_search"],
             "eager": ["mcp__codebase_memory_mcp__get_code_snippet",
                       "mcp__codebase_memory_mcp__search_graph", "read_file", "skills_list"],
-            "defer": ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]}
+            "defer": ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"],
+            "listing_max_tokens": 400}
         assert graph["tools"]["tool_search"] == graph_settings
-        assert graph["skills"] == primary["skills"]
+        assert graph["skills"] == {**primary["skills"], "auto_load": ["codebase-memory"]}
         assert runner._retrieval_tool_args("graph-primary", True) == runner._retrieval_tool_args("cbm-primary", True)
         assert runner._retrieval_tool_args("graph-primary", False) == runner._retrieval_tool_args("cbm-primary", False)
         # Exercise the actual resume guard, not a mock of profile preparation.
         with tempfile.TemporaryDirectory() as resume_directory:
             resume_home = Path(resume_directory)
             resume_config = resume_home / "config.yaml"
-            for mode_yaml in (yaml.safe_dump(primary), graph_yaml):
+            for mode_yaml, autoload in ((yaml.safe_dump(primary), False), (graph_yaml, True)):
                 resume_config.write_text(mode_yaml, encoding="utf-8")
-                runner._prepare_compact_skill_profile(resume_home, resume=False)
-                runner._prepare_compact_skill_profile(resume_home, resume=True)
-                for field, value in (("auto_load", []), ("auto_load", ["codebase-memory", "foreign"]),
+                runner._prepare_compact_skill_profile(resume_home, resume=False, auto_load=autoload)
+                runner._prepare_compact_skill_profile(resume_home, resume=True, auto_load=autoload)
+                for field, value in (("auto_load", [] if autoload else ["codebase-memory"]), ("auto_load", ["codebase-memory", "foreign"]),
                                      ("project_discovery", True), ("inline_shell", True),
                                      ("external_dirs", ["/foreign"]), ("trusted_project_dirs", ["/foreign"]),
                                      ("create_dir", "/foreign")):
@@ -520,19 +522,20 @@ async def main():
                     invalid["skills"][field] = value
                     resume_config.write_text(yaml.safe_dump(invalid), encoding="utf-8")
                     try:
-                        runner._prepare_compact_skill_profile(resume_home, resume=True)
+                        runner._prepare_compact_skill_profile(resume_home, resume=True, auto_load=autoload)
                     except RuntimeError as error:
                         assert "Trusted compact skill configuration changed" in str(error)
                     else:
                         raise AssertionError(f"Accepted changed compact skill profile: {field}")
                 (resume_home / ".no-bundled-skills").unlink()
                 try:
-                    runner._prepare_compact_skill_profile(resume_home, resume=True)
+                    runner._prepare_compact_skill_profile(resume_home, resume=True, auto_load=autoload)
                 except RuntimeError:
                     pass
                 else:
                     raise AssertionError("Accepted missing compact skill marker")
         graph["tools"]["tool_search"] = primary["tools"]["tool_search"]
+        graph["skills"] = primary["skills"]
         assert graph == primary
         primary["tools"]["tool_search"] = parsed["tools"]["tool_search"]
         if "skills" in parsed:
@@ -848,47 +851,39 @@ try:
         try:
             full_sets = ["terminal", "file", "skills", "codebase-memory-mcp"]
             complete_defs = get_tool_definitions(full_sets, quiet_mode=True, skip_tool_search_assembly=True)
-            primary_settings = {"enabled": "on", "listing": "auto", "listing_max_tokens": 400,
-                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "terminal", "read_file", "search_files", "skills_list"],
-                "defer": ["patch", "process_manage", "write_file", "skill_view"]}
+            primary_settings = {"enabled": "on", "listing": "auto", "listing_max_tokens": 600,
+                "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph",
+                          "mcp__codebase_memory_mcp__trace_path", "terminal", "read_file"],
+                "defer": ["patch", "process_manage", "write_file", "skill_view", "skills_list", "search_files"]}
             primary_config = ToolSearchConfig.from_raw(primary_settings)
             complete = assemble_tool_defs(complete_defs, config=primary_config)
             visible_names = {d["function"]["name"] for d in complete.tool_defs}
             deferred = expected - visible_names
-            assert len(deferred) == len(expected) - 1
-            assert "mcp__codebase_memory_mcp__get_code_snippet" in visible_names
-            assert "skills_list" in visible_names
-            # Test the actual native auto-load gate with the assembled visible
-            # names, not an artificial explicit --skills preload. The old
-            # primary profile hid both skills tools and sent no skill at all.
+            assert len(deferred) == len(expected) - 3
+            assert {"mcp__codebase_memory_mcp__" + n for n in ("get_code_snippet", "search_graph", "trace_path")} <= visible_names
+            assert not {"skill_view", "skills_list", "search_files"} & visible_names
             from agent.system_prompt import _auto_load_parts
             from types import SimpleNamespace
             save_config({"tools": {"tool_search": primary_settings},
-                         "skills": {"auto_load": ["codebase-memory"],
+                         "skills": {"auto_load": [],
                                     "project_discovery": False, "trusted_project_dirs": [],
                                     "external_dirs": [], "inline_shell": False}},
                         merge_existing=True, strip_defaults=False)
             actual_visible = {d["function"]["name"] for d in get_tool_definitions(full_sets, quiet_mode=True)}
             assert actual_visible == visible_names
             auto_agent = SimpleNamespace(valid_tool_names=actual_visible, skip_context_files=False,
-                                         session_id="ace-native-auto-load-wire")
-            auto_parts = _auto_load_parts(auto_agent)
-            assert len(auto_parts) == 1 and native_skill["content"].strip() in auto_parts[0]
-            assert auto_agent._auto_load_skills_result[1:] == (["codebase-memory"], [])
-            assert _auto_load_parts(auto_agent) == auto_parts
-            assert not _auto_load_parts(SimpleNamespace(valid_tool_names=baseline, skip_context_files=False))
+                                         session_id="ace-native-hook-first-wire")
+            assert not _auto_load_parts(auto_agent)
+            assert json.loads(skill_view("codebase-memory", preprocess=False))["content"] == native_skill["content"]
             agent.ephemeral_system_prompt = None
-            auto_base = base + (chr(10) * 2).join(["", *auto_parts])
             auto_messages, effective = build_api_messages(
                 agent, history, current_turn_user_idx=0, ext_prefetch_cache="",
-                plugin_user_context="", moa_config=None, active_system_prompt=auto_base)
+                plugin_user_context="", moa_config=None, active_system_prompt=base)
             auto_wire = ResponsesApiTransport().build_kwargs(
                 "gpt-6-luna", auto_messages, tools=complete.tool_defs, provider="openai-codex",
                 base_url="http://bifrost.invalid/chatgpt_passthrough/backend-api/codex", is_codex_backend=True)
-            marker = 'The "codebase-memory" skill is auto-loaded via config'
-            assert auto_wire["instructions"].count(marker) == 1
-            assert auto_wire["instructions"].count(native_skill["content"].strip()) == 1
-            print("PASS: active cbm-primary native auto-loaded skill in Responses instructions")
+            assert native_skill["content"].strip() not in auto_wire["instructions"]
+            print("PASS: native primary direct structural operations and on-demand skill")
             primary_catalog = next(d["function"]["description"] for d in complete.tool_defs
                                    if d["function"]["name"] == "tool_search")
             assert all(f"- {name}: " in primary_catalog for name in deferred), primary_catalog
@@ -912,8 +907,8 @@ try:
             direct_size = encoded(complete_defs)
             print("Active cbm-primary catalog bytes (primary, selective, direct):",
                   actual_size, selective_size, direct_size)
-            assert actual_size < min(selective_size, direct_size), (actual_size, selective_size, direct_size)
-            graph_settings = {**primary_settings,
+            assert actual_size < direct_size, (actual_size, direct_size)
+            graph_settings = {**primary_settings, "listing_max_tokens": 400,
                 "eager": ["mcp__codebase_memory_mcp__get_code_snippet", "mcp__codebase_memory_mcp__search_graph",
                           "read_file", "skills_list"],
                 "defer": ["patch", "process_manage", "write_file", "skill_view", "terminal", "search_files"]}
@@ -925,11 +920,13 @@ try:
             graph_catalog = next(d["function"]["description"] for d in graph.tool_defs if d["function"]["name"] == "tool_search")
             graph_deferred = {d["function"]["name"] for d in complete_defs} - graph_visible
             assert all(f"- {n}: " in graph_catalog for n in expected - graph_visible), graph_catalog
-            save_config({"tools": {"tool_search": graph_settings}}, merge_existing=True, strip_defaults=False)
+            save_config({"tools": {"tool_search": graph_settings}, "skills": {"auto_load": ["codebase-memory"]}},
+                        merge_existing=True, strip_defaults=False)
             assert {d["function"]["name"] for d in get_tool_definitions(full_sets, quiet_mode=True)} == graph_visible
             graph_agent = SimpleNamespace(valid_tool_names=graph_visible, skip_context_files=False,
                                           session_id="ace-graph-auto-load-wire")
-            assert _auto_load_parts(graph_agent) == auto_parts
+            auto_parts = _auto_load_parts(graph_agent)
+            assert len(auto_parts) == 1 and native_skill["content"].strip() in auto_parts[0]
             assert scoped_deferrable_names(complete_defs) == graph_deferred
             graph_names = {d["function"]["name"] for d in complete_defs}
             for name in graph_deferred:
@@ -948,8 +945,7 @@ try:
             # With actual native file and terminal schemas the graph-first policy
             # reduces permanent wire context; the reduced offline remote fixture
             # may omit those tools, so compare only when those schemas exist.
-            if {"terminal", "read_file", "search_files"} <= graph_names:
-                assert encoded(graph.tool_defs) < actual_size
+            assert encoded(graph.tool_defs) < direct_size
             print("PASS: graph-primary native schema priority, deferred fallbacks, unchanged scope", encoded(graph.tool_defs))
 
         finally:
