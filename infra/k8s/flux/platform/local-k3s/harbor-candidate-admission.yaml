@@ -1,3 +1,5 @@
+# Temporary New ACE Gin pilot: exact local artifact and run identities only.
+# Remove this scoped allowance after collecting both diagnostic runs.
 # Native Kubernetes admission; scoped to explicitly labeled candidate namespaces.
 # The pinned Harbor provider maps storage_mb to an ephemeral-storage request.
 # LimitRange supplies and caps the storage limit; CEL checks the upstream-supported fields.

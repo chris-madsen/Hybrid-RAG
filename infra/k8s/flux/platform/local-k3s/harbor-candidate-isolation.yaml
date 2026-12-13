@@ -1,3 +1,5 @@
+# Temporary New ACE Gin pilot: exact local artifact and run identities only.
+# Remove this scoped allowance after collecting both diagnostic runs.
 # Cross-actor baseline: the existing controller-specific policy retains its
 # Harbor ownership rules. This policy also constrains pods created by other
 # principals with create rights, including the read-only CI collision sentinel.

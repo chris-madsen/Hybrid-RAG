@@ -1,3 +1,5 @@
+# Temporary New ACE Gin pilot: exact local artifact and run identities only.
+# Remove this scoped allowance after collecting both diagnostic runs.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
