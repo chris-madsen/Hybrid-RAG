@@ -34,7 +34,10 @@ spec:
             (c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') ||
              (c.image == 'ghcr.io/chris-madsen/new-ace-harbor-runner@sha256:fdc8d67e537d631d52748b25e710b7a60fe8050acc4fd61e870a727ac184d7df' &&
               'batch.kubernetes.io/job-name' in object.metadata.labels &&
-              object.metadata.labels['batch.kubernetes.io/job-name'] in ['ace-harbor-run-nace-gin-native-1213', 'ace-harbor-run-nace-gin-codegraph-1213'])) &&
+              object.metadata.labels['batch.kubernetes.io/job-name'] in ['ace-harbor-run-nace-gin-native-1213', 'ace-harbor-run-nace-gin-codegraph-1213']) ||
+             (c.image == 'ghcr.io/chris-madsen/new-ace-harbor-runner@sha256:073d0a1d5b23a46efc2056969bf045265fc57b1209a0d1db02e13acb70912e25' &&
+              'batch.kubernetes.io/job-name' in object.metadata.labels &&
+              object.metadata.labels['batch.kubernetes.io/job-name'] == 'ace-harbor-run-nace-release-011-e2e-1213')) &&
             c.imagePullPolicy == 'IfNotPresent' &&
             !c.image.endsWith('@sha256:0000000000000000000000000000000000000000000000000000000000000000') &&
             has(c.securityContext) &&
