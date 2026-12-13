@@ -1,3 +1,5 @@
+# Temporary New ACE Gin pilot: exact local artifact and run identities only.
+# Remove this scoped allowance after collecting both diagnostic runs.
 # Native Kubernetes admission; scoped to explicitly labeled candidate namespaces.
 # The pinned Harbor provider maps storage_mb to an ephemeral-storage request.
 # LimitRange supplies and caps the storage limit; CEL checks the upstream-supported fields.
@@ -32,7 +34,8 @@ spec:
         'ace-harbor-run' in object.metadata.labels &&
         object.metadata.labels['ace-harbor-run'] == request.namespace &&
         !('ace-harbor-runner' in object.metadata.labels) &&
-        object.spec.serviceAccountName == 'ace-harbor-task' &&
+        (object.spec.serviceAccountName == 'ace-harbor-task' ||
+         (request.namespace in ['ace-harbor-nace-gin-native-1213', 'ace-harbor-nace-gin-codegraph-1213'] && object.spec.serviceAccountName == 'new-ace-harbor-task' && size(object.spec.containers) == 1 && object.spec.containers[0].image == 'ghcr.io/chris-madsen/new-ace-gin-task@sha256:add55af93a5055616d03662dda578e2f407d4024fb611387397a9310a5a69e62' && object.spec.containers[0].imagePullPolicy == 'Never')) &&
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.hostPID) || !object.spec.hostPID) &&
         (!has(object.spec.hostIPC) || !object.spec.hostIPC))
@@ -41,9 +44,10 @@ spec:
         request.operation != 'CREATE' ||
         (has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
-        has(object.spec.imagePullSecrets) &&
+        ((has(object.spec.imagePullSecrets) &&
         size(object.spec.imagePullSecrets) == 1 &&
-        object.spec.imagePullSecrets[0].name == 'ace-harbor-pull')
+        object.spec.imagePullSecrets[0].name == 'ace-harbor-pull') ||
+         ((request.namespace in ['ace-harbor-nace-gin-native-1213', 'ace-harbor-nace-gin-codegraph-1213'] && object.spec.serviceAccountName == 'new-ace-harbor-task' && size(object.spec.containers) == 1 && object.spec.containers[0].image == 'ghcr.io/chris-madsen/new-ace-gin-task@sha256:add55af93a5055616d03662dda578e2f407d4024fb611387397a9310a5a69e62' && object.spec.containers[0].imagePullPolicy == 'Never') && (!has(object.spec.imagePullSecrets) || size(object.spec.imagePullSecrets) == 0))))
       message: Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.
     - expression: >-
         request.operation != 'CREATE' ||

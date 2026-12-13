@@ -1,3 +1,5 @@
+# Temporary New ACE Gin pilot: exact local artifact and run identities only.
+# Remove this scoped allowance after collecting both diagnostic runs.
 # Cross-actor baseline: the existing controller-specific policy retains its
 # Harbor ownership rules. This policy also constrains pods created by other
 # principals with create rights, including the read-only CI collision sentinel.
@@ -23,7 +25,8 @@ spec:
         (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
         has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
-        object.spec.serviceAccountName == 'ace-harbor-task'
+        (object.spec.serviceAccountName == 'ace-harbor-task' ||
+         (request.namespace in ['ace-harbor-nace-gin-native-1213', 'ace-harbor-nace-gin-codegraph-1213'] && object.spec.serviceAccountName == 'new-ace-harbor-task' && size(object.spec.containers) == 1 && object.spec.containers[0].image == 'ghcr.io/chris-madsen/new-ace-gin-task@sha256:add55af93a5055616d03662dda578e2f407d4024fb611387397a9310a5a69e62' && object.spec.containers[0].imagePullPolicy == 'Never'))
       message: Candidate Pods from every actor must disable host namespaces and service-account token mounts.
     - expression: >-
         size(object.spec.containers) == 1 &&
