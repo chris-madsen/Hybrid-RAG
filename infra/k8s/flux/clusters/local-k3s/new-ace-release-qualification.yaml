@@ -1,0 +1,32 @@
+# Separate job-based New ACE qualification; never modify ACE application releases.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: new-ace-release-qualification
+  namespace: flux-system
+spec:
+  interval: 1m
+  timeout: 60s
+  url: https://github.com/chris-madsen/New-ACE-RAG
+  ref:
+    branch: main
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: new-ace-release-qualification
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: ace-local-infrastructure
+    - name: ace-platform-security
+  interval: 1m
+  retryInterval: 30s
+  timeout: 12m
+  path: ./infra/k8s/flux/local-k3s/release-qualification
+  prune: true
+  wait: true
+  force: false
+  sourceRef:
+    kind: GitRepository
+    name: new-ace-release-qualification
