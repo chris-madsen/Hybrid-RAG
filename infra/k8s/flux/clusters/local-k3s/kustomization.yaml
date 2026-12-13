@@ -9,3 +9,4 @@ resources:
   - apps.yaml
   - harbor-trusted-runner.yaml
   - platform-security.yaml
+  - new-ace-release-qualification.yaml
