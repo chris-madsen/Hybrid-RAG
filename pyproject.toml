@@ -8,8 +8,8 @@ dependencies = [
   "harbor==0.28.0",
   "httpx==0.28.1",
   "certifi==2026.11.20",
-  "httpcore2==2.18.0",
-  "httpx2==2.18.0",
+  "httpcore2==2.18.1",
+  "httpx2==2.18.1",
   "requests==2.34.2",
 ]
 
