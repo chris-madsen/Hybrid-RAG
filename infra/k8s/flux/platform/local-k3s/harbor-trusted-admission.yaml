@@ -32,6 +32,9 @@ spec:
           (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
           object.spec.containers.all(c,
             (c.image.matches('^ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:[a-f0-9]{64}$') ||
+             (c.image == 'ghcr.io/chris-madsen/new-ace-harbor-runner@sha256:a3e774f12219f70230a7ba2fa653f53496074a47a94528c116b8446fbcd7a104' &&
+              'batch.kubernetes.io/job-name' in object.metadata.labels &&
+              object.metadata.labels['batch.kubernetes.io/job-name'] in ['ace-harbor-run-nace-gin-native-regression-1214', 'ace-harbor-run-nace-gin-codegraph-regression-1214']) ||
              (c.image == 'ghcr.io/chris-madsen/new-ace-harbor-runner@sha256:fdc8d67e537d631d52748b25e710b7a60fe8050acc4fd61e870a727ac184d7df' &&
               'batch.kubernetes.io/job-name' in object.metadata.labels &&
               object.metadata.labels['batch.kubernetes.io/job-name'] in ['ace-harbor-run-nace-gin-native-1213', 'ace-harbor-run-nace-gin-codegraph-1213']) ||

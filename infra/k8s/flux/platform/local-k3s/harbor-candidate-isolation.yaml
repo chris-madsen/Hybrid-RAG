@@ -26,7 +26,7 @@ spec:
         has(object.spec.automountServiceAccountToken) &&
         !object.spec.automountServiceAccountToken &&
         (object.spec.serviceAccountName == 'ace-harbor-task' ||
-         (request.namespace in ['ace-harbor-nace-gin-native-1213', 'ace-harbor-nace-gin-codegraph-1213', 'ace-harbor-nace-release-011-e2e-1213'] && object.spec.serviceAccountName == 'new-ace-harbor-task' && size(object.spec.containers) == 1 && object.spec.containers[0].image == 'ghcr.io/chris-madsen/new-ace-gin-task@sha256:add55af93a5055616d03662dda578e2f407d4024fb611387397a9310a5a69e62' && object.spec.containers[0].imagePullPolicy == 'Never'))
+         (request.namespace in ['ace-harbor-nace-gin-native-1213', 'ace-harbor-nace-gin-codegraph-1213', 'ace-harbor-nace-release-011-e2e-1213', 'ace-harbor-nace-gin-native-regression-1214', 'ace-harbor-nace-gin-codegraph-regression-1214'] && object.spec.serviceAccountName == 'new-ace-harbor-task' && size(object.spec.containers) == 1 && object.spec.containers[0].image == 'ghcr.io/chris-madsen/new-ace-gin-task@sha256:add55af93a5055616d03662dda578e2f407d4024fb611387397a9310a5a69e62' && object.spec.containers[0].imagePullPolicy == 'Never'))
       message: Candidate Pods from every actor must disable host namespaces and service-account token mounts.
     - expression: >-
         size(object.spec.containers) == 1 &&
