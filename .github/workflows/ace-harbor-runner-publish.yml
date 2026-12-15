@@ -150,17 +150,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Attest the published image digest
-        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/chris-madsen/hybrid-rag-harbor-runner
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Attest the published CBM task image digest
-        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/chris-madsen/hybrid-rag-cbm-trpc-task
           subject-digest: ${{ steps.publish.outputs.task_digest }}
           push-to-registry: true
+          create-storage-record: false
 
       - name: Retain exact paired image publication inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
