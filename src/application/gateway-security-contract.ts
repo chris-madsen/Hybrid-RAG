@@ -73,7 +73,7 @@ export interface NativeSourceAccessProof {
   readonly paths: readonly string[];
 }
 export type NativeSourceAccess = (binding: NativeSourceAccessBinding) =>
-  Effect.Effect<Result<NativeSourceAccessProof, DomainError>>;
+Effect.Effect<Result<NativeSourceAccessProof, DomainError>>;
 
 /** Workspace trust is an explicit operator choice, not per-path proof. */
 export interface NativeTrustedWorkspace {

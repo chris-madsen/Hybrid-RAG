@@ -18,8 +18,8 @@ const readLog = (path: string): { pid: number; method: string; tool?: string; ac
   try {
     return readFileSync(path, 'utf8').trim().split('\n')
       .filter(Boolean).map((line) => JSON.parse(line) as {
-      pid: number; method: string; tool?: string; action?: string; baseBranch?: string; since?: string;
-    });
+        pid: number; method: string; tool?: string; action?: string; baseBranch?: string; since?: string;
+      });
   } catch { return []; }
 };
 
