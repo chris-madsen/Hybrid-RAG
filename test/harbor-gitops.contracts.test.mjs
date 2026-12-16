@@ -125,55 +125,29 @@ test('r5 current-main CBM pins are the sole active queue and preserve retained r
   assert.match(check.stdout, /DIRECT_30/u);
 });
 
-test('Harbor Runner can be pulled from immutable GHCR with the trusted pull secret', () => {
+test('Harbor GitOps retires admission policies while retaining the artifact-reader NetworkPolicy and resource limits', () => {
   const values = read('infra/k8s/harbor-sandbox/runner-values.yaml');
   assert.ok(values.includes('repository: ghcr.io/chris-madsen/hybrid-rag-harbor-runner'));
   assert.ok(values.includes('pullPolicy: IfNotPresent'));
   assert.ok(values.includes('name: ace-harbor-pull'));
-
-  const policy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
-  assert.ok(policy.includes('ghcr.io/chris-madsen/hybrid-rag-harbor-runner@sha256:'));
-  assert.ok(policy.includes("imagePullPolicy == 'IfNotPresent'"));
-  assert.ok(policy.includes('!c.image.endsWith'));
-  assert.ok(policy.includes("object.metadata.name == 'artifact-reader'"));
-  assert.ok(policy.includes("'ace-harbor-runner' in object.metadata.labels"),
-    'the collector must not turn a missing Runner label into a CEL evaluation error');
-  assert.ok(policy.includes("v.persistentVolumeClaim.readOnly == true"));
-  assert.ok(policy.includes("has(v.persistentVolumeClaim.readOnly)"),
-    'omitted false PVC readOnly must deny rather than cause a CEL evaluation error');
-  assert.ok(policy.includes("has(m.readOnly)"),
-    'omitted false volume mount readOnly must deny rather than cause a CEL evaluation error');
-  assert.ok(policy.includes("m.mountPath == '/output' && has(m.readOnly) && m.readOnly == true"));
-  assert.ok(policy.includes("object.spec.automountServiceAccountToken == false"));
-  assert.ok(policy.includes("kind: NetworkPolicy"));
-  assert.ok(policy.includes('ace-harbor-artifact-reader: "true"'));
+  const platform = read('infra/k8s/flux/platform/local-k3s/kustomization.yaml');
+  assert.doesNotMatch(platform, /harbor-(?:candidate|trusted)-(?:admission|isolation)\.yaml/u);
+  const network = read('infra/k8s/flux/platform/local-k3s/harbor-artifact-reader-networkpolicy.yaml');
+  assert.ok(network.includes('kind: NetworkPolicy'));
+  assert.ok(network.includes('ace-harbor-artifact-reader: "true"'));
   const acceptance = read('test/harbor-kubernetes-acceptance.sh');
-  assert.ok(acceptance.includes('artifact-reader-policy-check.log'));
-  assert.ok(acceptance.includes("'.spec.volumes[0].persistentVolumeClaim.readOnly = false'"));
-});
-
-test('Kubernetes acceptance binds granular candidate admission rules and native storage limits', () => {
-  const policy = read('infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml');
-  const acceptance = read('test/harbor-kubernetes-acceptance.sh');
-  const messages = [
-    ['identity', 'Candidate tasks require the run namespace label, task service account, and no host namespaces.'],
-    ['token', 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.'],
-    ['shape', 'Candidate tasks require one container with no init containers or volumes.'],
-    ['image', 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.'],
-    ['resources', 'Candidate task containers require CPU, memory, and ephemeral-storage limits.'],
-  ];
-  for (const [name, message] of messages) {
-    assert.ok(policy.includes('message: ' + message), 'the VAP must explain its ' + name + ' denial');
-    assert.ok(acceptance.includes("--arg " + name + "_message '" + message + "'"),
-      'real k3s preflight must validate the current ' + name + ' policy message');
-  }
-  assert.ok(policy.includes("'ephemeral-storage' in c.resources.limits"),
-    'the CEL guard validates the ephemeral-storage limit defaulted by LimitRange');
+  assert.ok(acceptance.includes('validatingadmissionpolicies'));
+  assert.ok(acceptance.includes('Retired Harbor admission object remains'));
   const resources = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
-  assert.equal(Array.from(resources.matchAll(/ephemeral-storage: 2Gi/g)).length, 2,
-    'LimitRange must default and cap task ephemeral storage at 2Gi');
+  assert.equal(Array.from(resources.matchAll(/ephemeral-storage: 2Gi/g)).length, 2);
   assert.ok(resources.includes('requests.ephemeral-storage: 4Gi'));
   assert.ok(resources.includes('limits.ephemeral-storage: 4Gi'));
+});
+
+test('Harbor acceptance no longer depends on admission-denial policy messages', () => {
+  const script = read('test/harbor-kubernetes-acceptance.sh');
+  assert.doesNotMatch(script, /Harbor may delete only pods|Candidate tasks require|cross-actor-.*deny/u);
+  assert.ok(script.includes('for kind in validatingadmissionpolicy validatingadmissionpolicybinding'));
 });
 
 test('optional Harbor changed-path diagnostic selects rootless BuildKit for its inputs', async () => {
@@ -303,25 +277,6 @@ test('full Harbor acceptance is nightly/manual only, with both real k3s modes', 
   }
   assert.doesNotMatch(policy, /uv sync|ACE_HERMES_KANBAN_NATIVE_TEST=1/u);
 });
-
-test('controller ownership denial is isolated from the universal candidate sandbox guard', () => {
-  const script = read('test/harbor-kubernetes-acceptance.sh');
-  // Universal F11 admission must pass this fixture. Only the original
-  // Harbor-controller run-ownership rule should deny the unlabeled Pod.
-  assert.ok(script.includes('metadata:{name:"unowned-create"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false'));
-  assert.ok(script.includes("grep -Fq 'Candidate tasks require the run namespace label'"));
-});
-
-test('disposable k3s acceptance checks cross-actor admission without creating Pods', () => {
-  const script = read('test/harbor-kubernetes-acceptance.sh');
-  assert.ok(script.includes("name: ace-harbor-candidate-isolation"));
-  assert.ok(script.includes('admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation'));
-  assert.ok(script.includes('cross-actor-token-deny.log'));
-  assert.ok(script.includes('cross-actor-image-deny.log'));
-  assert.ok(script.includes('create --dry-run=server -f -'));
-  assert.ok(script.includes('Cross-actor isolation policy not yet committed; F11 negative tests NOT_RUN'));
-});
-
 
 test('Flux watches a Git-backed run queue with at most one explicitly pinned request', () => {
   const flux = read('infra/k8s/flux/clusters/local-k3s/kustomizations.yaml');
