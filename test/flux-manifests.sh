@@ -176,34 +176,13 @@ jq -e '
 platform_manifest="$(kubectl kustomize "$repository_root/infra/k8s/flux/platform/local-k3s")"
 grep -Fq 'kind: ConfigMap' <<<"$platform_manifest"
 grep -Fq 'name: ace-platform-ownership' <<<"$platform_manifest"
-[[ "$(grep -c '^kind: ValidatingAdmissionPolicy$' <<<"$platform_manifest")" -eq 3 ]]
-[[ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' <<<"$platform_manifest")" -eq 3 ]]
-# No admission policy may remain under the non-pruning root.
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicy$' <<<"$platform_manifest")" -eq 0 ]]
+[[ "$(grep -c '^kind: ValidatingAdmissionPolicyBinding$' <<<"$platform_manifest")" -eq 0 ]]
 assert_absent -Fxq 'kind: ValidatingAdmissionPolicy' <<<"$cluster_manifest"
 assert_absent -Fxq 'kind: ValidatingAdmissionPolicyBinding' <<<"$cluster_manifest"
-for name in ace-harbor-candidate-isolation ace-harbor-candidate-pods ace-harbor-trusted-runner; do
-  policy="$(yq -o=json "select(.kind == \"ValidatingAdmissionPolicy\" and .metadata.name == \"$name\")" <<<"$platform_manifest")"
-  binding="$(yq -o=json "select(.kind == \"ValidatingAdmissionPolicyBinding\" and .metadata.name == \"$name\")" <<<"$platform_manifest")"
-  jq -e --arg name "$name" '.metadata.name == $name and .spec.failurePolicy == "Fail"' <<<"$policy" >/dev/null
-  jq -e --arg name "$name" '.spec.policyName == $name and .spec.validationActions == ["Deny"]' <<<"$binding" >/dev/null
-done
 reader_network="$(yq -o=json 'select(.kind == "NetworkPolicy" and .metadata.name == "ace-harbor-artifact-reader")' <<<"$platform_manifest")"
 jq -e '.metadata.namespace == "ace-harbor-trusted" and (.spec.policyTypes | sort) == ["Egress","Ingress"]' <<<"$reader_network" >/dev/null
 assert_absent -Fq 'name: ace-harbor-artifact-reader' <<<"$cluster_manifest"
 jq -e '(.spec.dependsOn | any(.name == "ace-platform-security"))' <<<"$prerequisites_json" >/dev/null
-
-# Candidate network/token/OCI safety applies to ALL creators, including admin;
-# controller-specific run-label checks remain in the original VAP.
-candidate_policy_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
-candidate_binding_json="$(yq -o=json 'select(.kind == "ValidatingAdmissionPolicyBinding" and .metadata.name == "ace-harbor-candidate-isolation")' <<<"$platform_manifest")"
-jq -e '
-  .spec.failurePolicy == "Fail" and
-  .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
-  (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and (.resources | index("pods/ephemeralcontainers")) != null and (.operations | index("CREATE")) != null and (.operations | index("UPDATE")) != null)) and
-  (.spec.matchConditions == null) and
-  (.spec.validations | any(.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC") and contains("automountServiceAccountToken") and contains("ace-harbor-task"))) and
-  (.spec.validations | any(.expression | contains("sha256") and contains("initContainers") and contains("ephemeralContainers") and contains("volumes") and contains("privileged")))
-' <<<"$candidate_policy_json" >/dev/null
-jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' <<<"$candidate_binding_json" >/dev/null
 
 printf '%s\n' 'Flux target and application Kustomizations render without live credentials or cluster access.'

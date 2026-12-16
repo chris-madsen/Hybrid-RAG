@@ -67,8 +67,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# The operator must install the reviewed cluster-scoped policy first. Do not
-# overwrite or delete any pre-existing policy from this acceptance script.
 # Freeze one private, flattened kubeconfig before validation. Subsequent
 # kubectl, Helm and cleanup must not read a replaced input file or a
 # changed relative credential path. Never put this snapshot in artifacts.
@@ -94,117 +92,21 @@ while IFS= read -r node; do
     exit 1
   fi
 done <<< "$nodes"
+# Flux owns removal of the retired Harbor admission policies. Require the
+# exact policy and binding names to be absent before using the disposable cluster.
+for kind in validatingadmissionpolicy validatingadmissionpolicybinding; do
+  for name in ace-harbor-candidate-isolation ace-harbor-candidate-pods ace-harbor-trusted-runner; do
+    existing="$(admin get "$kind" "$name" --ignore-not-found -o name)"
+    [[ -z "$existing" ]] || { printf 'Retired Harbor admission object remains: %s %s\n' "$kind" "$name" >&2; exit 1; }
+  done
+done
 admin get namespace "$runner_namespace" -o json | jq -e '.metadata.labels["ace-harbor-sandbox"]=="trusted"' >/dev/null
 admin get clusterrole ace-harbor-tokenreview >/dev/null
 admin get clusterrolebinding ace-harbor-tokenreview >/dev/null
-admin get validatingadmissionpolicy ace-harbor-candidate-pods >/dev/null
-admin get validatingadmissionpolicybinding ace-harbor-candidate-pods >/dev/null
-admin get validatingadmissionpolicy ace-harbor-trusted-runner >/dev/null
-admin get validatingadmissionpolicybinding ace-harbor-trusted-runner >/dev/null
-expected_candidate_match="request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"
-admin get validatingadmissionpolicy ace-harbor-candidate-pods -o json | jq -e \
-  --arg expected "$expected_candidate_match" \
-  --arg delete_message 'Harbor may delete only pods labeled for its own run namespace.' \
-  --arg identity_message 'Candidate tasks require the run namespace label, task service account, and no host namespaces.' \
-  --arg token_message 'Candidate tasks require API-token automount disabled and exactly the ace-harbor-pull image secret.' \
-  --arg shape_message 'Candidate tasks require one container with no init containers or volumes.' \
-  --arg image_message 'Candidate tasks require one digest-pinned container with Never or IfNotPresent pull policy.' \
-  --arg resources_message 'Candidate task containers require CPU, memory, and ephemeral-storage limits.' \
-  '.spec.failurePolicy == "Fail" and
-   .spec.matchConstraints.namespaceSelector.matchLabels["ace-harbor-sandbox"] == "candidate" and
-   (.spec.matchConstraints.resourceRules | any((.resources | index("pods")) != null and
-     (.operations | index("CREATE")) != null and (.operations | index("DELETE")) != null)) and
-   (.spec.matchConditions | any(.name == "harbor-controller" and .expression == $expected)) and
-   (.spec.validations | any(.message == $delete_message and (.expression | contains("oldObject.metadata.labels")))) and
-   (.spec.validations | any(.message == $identity_message and (.expression | contains("hostNetwork") and contains("hostPID") and contains("hostIPC")))) and
-   (.spec.validations | any(.message == $token_message and (.expression | contains("automountServiceAccountToken") and contains("imagePullSecrets")))) and
-   (.spec.validations | any(.message == $shape_message and (.expression | contains("initContainers") and contains("volumes")))) and
-   (.spec.validations | any(.message == $image_message and (.expression | contains("sha256") and contains("imagePullPolicy")))) and
-   (.spec.validations | any(.message == $resources_message and (.expression | contains("cpu") and contains("memory") and contains("ephemeral-storage"))))' >/dev/null \
-  || { printf '%s\n' 'Harbor candidate admission policy is stale or does not bind the trusted controller identity; reconcile the reviewed policy first.' >&2; exit 1; }
-admin get validatingadmissionpolicybinding ace-harbor-candidate-pods -o json | jq -e \
-  '.spec.policyName == "ace-harbor-candidate-pods" and .spec.validationActions == ["Deny"]' >/dev/null \
-  || { printf '%s\n' 'Harbor candidate admission binding is not enforcing Deny.' >&2; exit 1; }
 ns_uid="$(admin create namespace "$namespace" -o json | jq -er .metadata.uid)"
 printf '%s %s\n' "$namespace" "$ns_uid" > "$output/namespace-identity.txt"
 admin label namespace "$namespace" ace-harbor-sandbox=candidate pod-security.kubernetes.io/enforce=baseline pod-security.kubernetes.io/enforce-version=v1.37
 admin create -n "$namespace" -f "$root/infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml"
-# Cross-actor guard (F11): only activate after the platform PR declares
-# and installs the second candidate isolation policy. The legacy policy is
-# controller-specific; testing as its controller would miss the bypass.
-if grep -Fq 'name: ace-harbor-candidate-isolation' \
-  "$root/infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml"; then
-  admin get validatingadmissionpolicy ace-harbor-candidate-isolation >/dev/null
-  admin get validatingadmissionpolicybinding ace-harbor-candidate-isolation -o json \
-    | jq -e '.spec.policyName == "ace-harbor-candidate-isolation" and .spec.validationActions == ["Deny"]' >/dev/null
-  # The admin actor is NOT the Harbor controller. This invalid Pod would
-  # otherwise bypass the old controller-only policy and can mount an API token.
-  cross_actor_pod="$(jq -n --arg image "$image" '{
-    apiVersion:"v1",kind:"Pod",metadata:{name:"cross-actor-token-check"},
-    spec:{serviceAccountName:"ace-harbor-task",automountServiceAccountToken:false,
-      restartPolicy:"Never",containers:[{name:"task",image:$image,imagePullPolicy:"Never",
-        command:["sleep","1"],
-        resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}
-  }')"
-  # A newly installed VAP/binding is not immediately enforced by the API
-  # server. Poll only dry-run requests, require the intended denial, and
-  # fail closed on unrelated errors or expiry of the propagation deadline.
-  enforced=false
-  for _ in $(seq 1 30); do
-    if jq '.spec.automountServiceAccountToken = true' <<< "$cross_actor_pod" \
-      | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-token-deny.log" 2>&1; then
-      sleep 1
-    elif grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
-      "$output/cross-actor-token-deny.log"; then
-      enforced=true
-      break
-    else
-      cat "$output/cross-actor-token-deny.log" >&2
-      exit 1
-    fi
-  done
-  if [[ "$enforced" != true ]]; then
-    printf '%s\n' 'Cross-actor admission did not enforce the reviewed policy within the deadline.' >&2
-    exit 1
-  fi
-  if jq '.spec.containers[0].image = "ubuntu:latest"' <<< "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-image-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor Pod with mutable image tag escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
-    "$output/cross-actor-image-deny.log"
-  # Verify that unrelated creators cannot bypass admission using allowed
-  # PodSecurity-baseline features. emptyDir and NET_BIND_SERVICE are not
-  # forbidden by baseline Pod Security but our candidate VAP denies both.
-  if jq '.spec.volumes = [{name:"tmp",emptyDir:{}}]' <<< "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-volume-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor Pod with unexpected volume escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
-    "$output/cross-actor-volume-deny.log"
-  if jq '.spec.containers[0].securityContext.capabilities.add = ["NET_BIND_SERVICE"]' <<< "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-capability-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor Pod with added capability escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' \
-    "$output/cross-actor-capability-deny.log"
-  if jq '.spec.serviceAccountName = "default"' <<< "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - > "$output/cross-actor-serviceaccount-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor Pod with foreign service account escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor must disable host namespaces' \
-    "$output/cross-actor-serviceaccount-deny.log"
-  # A valid, non-controller Pod is allowed by the universal sandbox baseline.
-  jq -e '.spec.automountServiceAccountToken == false' <<< "$cross_actor_pod" >/dev/null
-  printf '%s\n' "$cross_actor_pod" \
-    | admin -n "$namespace" create --dry-run=server -f - >/dev/null
-else
-  printf '%s\n' '[harbor] Cross-actor isolation policy not yet committed; F11 negative tests NOT_RUN.'
-fi
 # The Runner identity is projected in its trusted namespace; tasks receive no API token.
 readonly restricted="$credential_directory/config.json"
 admin config view --raw --flatten --minify -o json | jq --arg ns "$namespace" '
@@ -216,41 +118,6 @@ scoped() { kubectl --kubeconfig "$restricted" --context ace-harbor --request-tim
 test "$(scoped auth can-i create pods -n "$namespace")" = yes
 test "$(scoped auth can-i get secrets -n "$namespace")" = no
 test "$(scoped auth can-i delete pods -n default)" = no
-# Exercise the exact collision boundary before starting a trial. A controller
-# deletion of a foreign pod in the namespace must be denied by native admission.
-jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"foreign-sentinel"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"sentinel",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
-  | admin create -n "$namespace" -f -
-if scoped -n "$namespace" delete pod foreign-sentinel --wait=false > "$output/collision-check.log" 2>&1; then
-  printf '%s\n' 'Unsafe controller deletion was admitted.' >&2
-  exit 1
-fi
-grep -Fq 'Harbor may delete only pods labeled for its own run namespace' "$output/collision-check.log"
-admin -n "$namespace" get pod foreign-sentinel >/dev/null
-if [[ -f "$root/infra/k8s/flux/platform/local-k3s/harbor-candidate-isolation.yaml" ]]; then
-  # Update is a separate admission path from CREATE, including the ephemeral
-  # containers subresource. A valid ordinary metadata update must still work.
-  admin -n "$namespace" annotate pod foreign-sentinel ace.local/acceptance-probe=true --dry-run=server >/dev/null
-  if admin -n "$namespace" set image pod/foreign-sentinel sentinel=ubuntu:latest --dry-run=server > "$output/cross-actor-image-update-deny.log" 2>&1; then
-    printf '%s\n' 'Cross-actor mutable image UPDATE escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-image-update-deny.log"
-  ephemeral_patch="$(jq -nc --arg image "$image" '{spec:{ephemeralContainers:[{name:"debug-probe",image:$image,imagePullPolicy:"Never",command:["true"],targetContainerName:"sentinel"}]}}')"
-  if admin -n "$namespace" patch pod foreign-sentinel --subresource=ephemeralcontainers --type=merge -p "$ephemeral_patch" --dry-run=server > "$output/cross-actor-ephemeral-deny.log" 2>&1; then
-    printf '%s\n' 'Ephemeral container UPDATE escaped candidate admission.' >&2
-    exit 1
-  fi
-  grep -Fq 'Candidate Pods from every actor require a single digest-pinned' "$output/cross-actor-ephemeral-deny.log"
-fi
-admin -n "$namespace" delete pod foreign-sentinel --wait=true --timeout=60s
-# Prove the CREATE policy too; a digest-pinned but unlabelled task pod is not
-# permitted even when its resource requests satisfy the namespace quota.
-if jq -n --arg image "$image" '{apiVersion:"v1",kind:"Pod",metadata:{name:"unowned-create"},spec:{serviceAccountName:"ace-harbor-task",restartPolicy:"Never",automountServiceAccountToken:false,containers:[{name:"main",image:$image,imagePullPolicy:"Never",command:["sleep","60"],resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}}}]}}' \
-  | scoped create -n "$namespace" -f - > "$output/create-policy-check.log" 2>&1; then
-  printf '%s\n' 'Unsafe controller pod creation was admitted.' >&2
-  exit 1
-fi
-grep -Fq 'Candidate tasks require the run namespace label' "$output/create-policy-check.log"
 # Materialize a new synthetic task; do not modify any frozen benchmark.
 cp -R -- "$root/test/fixtures/harbor-kubernetes" "$output/task"
 cat > "$output/task/task.toml" <<EOF
@@ -337,17 +204,6 @@ jq -n --arg image "$runner_image" --arg claim "$output_claim" '
       resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"100m",memory:"64Mi"}},
       volumeMounts:[{name:"output",mountPath:"/output",readOnly:true}]}],
     volumes:[{name:"output",persistentVolumeClaim:{claimName:$claim,readOnly:true}}]}}' > "$output/artifact-reader.json"
-# The verified output collector must never gain write access to the completed run.
-if jq '.spec.volumes[0].persistentVolumeClaim.readOnly = false' "$output/artifact-reader.json" |
-    admin create -n "$runner_namespace" -f - > "$output/artifact-reader-policy-check.log" 2>&1; then
-  printf '%s\n' 'Writable artifact reader bypassed the trusted namespace admission policy.' >&2
-  exit 1
-fi
-if ! grep -Fq 'network-isolated read-only artifact reader' "$output/artifact-reader-policy-check.log"; then
-  cat "$output/artifact-reader-policy-check.log" >&2
-  printf '%s\n' 'The rejected writable artifact reader did not fail the expected admission policy.' >&2
-  exit 1
-fi
 admin create -n "$runner_namespace" -f "$output/artifact-reader.json"
 admin -n "$runner_namespace" wait --for=condition=Ready pod/artifact-reader --timeout=90s
 admin -n "$runner_namespace" cp artifact-reader:/output/jobs "$output/jobs" -c reader
