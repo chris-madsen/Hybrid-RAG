@@ -136,7 +136,7 @@ test('Harbor GitOps retires admission policies while retaining the artifact-read
   assert.ok(network.includes('kind: NetworkPolicy'));
   assert.ok(network.includes('ace-harbor-artifact-reader: "true"'));
   const acceptance = read('test/harbor-kubernetes-acceptance.sh');
-  assert.ok(acceptance.includes('validatingadmissionpolicies'));
+  assert.ok(acceptance.includes('validatingadmissionpolicy'));
   assert.ok(acceptance.includes('Retired Harbor admission object remains'));
   const resources = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
   assert.equal(Array.from(resources.matchAll(/ephemeral-storage: 2Gi/g)).length, 2);
@@ -697,13 +697,11 @@ test('each GitOps run mounts the run-specific task input ConfigMap', () => {
   assert.ok(template.includes('name: ace-harbor-input-${RUN_ID}'));
 });
 
-test('candidate tasks pull only the pinned task image through a kubelet-only secret', () => {
+test('candidate tasks keep per-run pull configuration without Harbor admission policies', () => {
   const namespace = read('infra/k8s/harbor-sandbox/candidate-namespace-resources.yaml');
   assert.match(namespace, /imagePullSecrets:\n\s+- name: ace-harbor-pull/u);
-  const admission = read('infra/k8s/flux/platform/local-k3s/harbor-candidate-admission.yaml');
-  assert.ok(admission.includes("c.imagePullPolicy == 'IfNotPresent'"));
-  assert.ok(admission.includes("c.imagePullPolicy == 'Never'"));
-  assert.ok(admission.includes("object.spec.imagePullSecrets[0].name == 'ace-harbor-pull'"));
+  const platform = read('infra/k8s/flux/platform/local-k3s/kustomization.yaml');
+  assert.doesNotMatch(platform, /harbor-candidate-admission\.yaml/u);
   assert.equal(namespace.includes('automountServiceAccountToken: false'), true);
   assert.equal(namespace.includes('imagePullSecrets:'), true);
   const taskStore = read('infra/k8s/harbor-sandbox/harbor-task-pull-secret-store.yaml');
@@ -869,15 +867,14 @@ test('R15 diagnostic reader mounts only its retained output claim read-only', ()
   assert.doesNotMatch(reader, /^\s+env(From)?:/mu);
 });
 
-test('R17 diagnostic reader matches the trusted-reader admission contract', () => {
+test('R17 diagnostic reader retains its NetworkPolicy identity and read-only mount', () => {
   const path = 'infra/k8s/harbor-sandbox/runs/trpc-image-smoke-20261209-r17-live-d1';
   const manifest = JSON.parse(read(path + '/run-manifest.json'));
   const request = read(path + '/kustomization.yaml');
   const reader = read(path + '/artifact-reader.yaml');
-  const trustedPolicy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
+  const readerNetwork = read('infra/k8s/flux/platform/local-k3s/harbor-artifact-reader-networkpolicy.yaml');
   assert.ok(request.includes('artifact-reader.yaml'));
-  assert.ok(trustedPolicy.includes("object.metadata.name == 'artifact-reader'"));
-  assert.ok(trustedPolicy.includes("c.command == ['sleep', '120']"));
+  assert.ok(readerNetwork.includes('ace-harbor-artifact-reader: \"true\"'));
   assert.match(reader, /^  name: artifact-reader$/mu);
   assert.ok(reader.includes('ace.local/benchmark-run: trpc-image-smoke-20261209-r17-live-d1'));
   assert.ok(reader.includes(manifest.runnerImage));
@@ -930,8 +927,8 @@ test('R23 queues the fixed native CBM D1 smoke with retained diagnostic access',
   const request = read(path + '/kustomization.yaml');
   const job = JSON.parse(read(path + '/job.json'));
   const reader = read(path + '/diagnostic-reader.yaml');
-  const trustedPolicy = read('infra/k8s/flux/platform/local-k3s/harbor-trusted-admission.yaml');
-  assert.match(trustedPolicy, /c\.command == \['sleep', '120'\]\s*\|\|\s*c\.command == \['sleep', '21600'\]/u);
+  const readerNetwork = read('infra/k8s/flux/platform/local-k3s/harbor-artifact-reader-networkpolicy.yaml');
+  assert.ok(readerNetwork.includes('ace-harbor-artifact-reader: \"true\"'));
   assert.ok(request.includes('diagnostic-reader.yaml'));
   assert.match(reader, /^  name: artifact-reader-r24$/mu);
   assert.ok(reader.includes(manifest.runnerImage));
