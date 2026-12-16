@@ -30,9 +30,10 @@ test('Nix local toolchain pins Helm, Graphiti Core and Harbor', () => {
   assert.match(lock, /name = "harbor"[\s\S]*?version = "0\.28\.0"/u);
 });
 
-test('Harbor collision sentinel uses an existing namespace service account', () => {
+test('Harbor acceptance no longer relies on admission-owned collision sentinels', () => {
   const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
-  assert.match(script, /metadata:\{name:"foreign-sentinel"\},spec:\{serviceAccountName:"ace-harbor-task"/u);
+  assert.doesNotMatch(script, /foreign-sentinel|collision-check|Harbor may delete only pods/u);
+  assert.ok(script.includes('test "$(scoped auth can-i create pods'));
 });
 
 test('Harbor k3s acceptance uses only Kubernetes task runtime without a Docker parity arm', () => {
@@ -113,7 +114,7 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
 
 test('Harbor acceptance requires retired VAP resources to be absent', () => {
   const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
-  assert.ok(script.includes('validatingadmissionpolicies'));
+  assert.ok(script.includes('validatingadmissionpolicy'));
   assert.ok(script.includes('Retired Harbor admission object remains'));
   assert.doesNotMatch(script, /Harbor may delete only pods labeled for its own run namespace/u);
 });
