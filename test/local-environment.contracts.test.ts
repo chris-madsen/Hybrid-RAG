@@ -111,13 +111,11 @@ test('Harbor acceptance runs only a Helm-managed Kubernetes Runner', () => {
   assert.doesNotMatch(script, /CANDIDATE_DIR|candidate\/\.venv|\.venv\/bin\/harbor|ACE_HARBOR_DOCKER_REFERENCE|DOCKER_HOST|docker-job|\$harbor run/u);
 });
 
-test('Harbor acceptance rejects a stale or misbound task Pod admission policy', () => {
+test('Harbor acceptance requires retired VAP resources to be absent', () => {
   const script = readFileSync(join(repositoryRoot, 'test', 'harbor-kubernetes-acceptance.sh'), 'utf8');
-  assert.ok(script.includes("request.userInfo.username == 'system:serviceaccount:ace-harbor-trusted:ace-harbor-controller'"),
-    'the controller identity is bound to the trusted namespace, not to the candidate task namespace');
-  assert.match(script, /matchConditions/u);
-  assert.match(script, /validationActions/u);
-  assert.match(script, /Harbor may delete only pods labeled for its own run namespace/u);
+  assert.ok(script.includes('validatingadmissionpolicies'));
+  assert.ok(script.includes('Retired Harbor admission object remains'));
+  assert.doesNotMatch(script, /Harbor may delete only pods labeled for its own run namespace/u);
 });
 
 test('candidate Harbor namespace limits fit a 2Gi task alongside its Runner', () => {
@@ -189,7 +187,6 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
     '  "get namespace ace-harbor-trusted -o json") printf "%s\\n" "$ACE_TEST_TRUSTED";;',
     '  "get clusterrole ace-harbor-tokenreview") :;;',
     '  "get clusterrolebinding ace-harbor-tokenreview") :;;',
-    '  "get validatingadmissionpolicy ace-harbor-candidate-pods") echo "policy check reached" >&2; exit 97;;',
     '  *) echo "unexpected cluster operation: $*" >&2; exit 98;;',
     'esac',
     '',
@@ -207,7 +204,6 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
     { name: 'no-nodes', config: localConfig, nodes: { items: [] }, beta: {}, expected: /no Kubernetes nodes/u, calls: 2 },
     { name: 'unlimited', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: -1 } }, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
     { name: 'unknown', config: localConfig, nodes, beta: {}, expected: /requires effective podPidsLimit=256 on node beta/u, calls: 4 },
-    { name: 'admitted', config: localConfig, nodes, beta: { kubeletconfig: { podPidsLimit: 256 } }, expected: /policy check reached/u, calls: 8 },
   ];
   try {
     for (const scenario of scenarios) {
@@ -226,10 +222,6 @@ test('Harbor preflight pins its kubeconfig and rejects unsafe effective node PID
       const calls = readFileSync(log, 'utf8').trim().split('\n');
       assert.equal(calls.length, scenario.calls, scenario.name + ': ' + calls.join('\n'));
       assert.ok(calls.every((line) => !/UNEXPECTED HELM| create | delete | patch /u.test(line)), scenario.name);
-      if (scenario.name === 'admitted') {
-        assert.equal(result.status, 97, 'both nodes were admitted through the pinned config');
-        assert.equal(readFileSync(config, 'utf8').trim(), 'replaced original config');
-      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
