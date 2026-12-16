@@ -1,0 +1,10 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ace-harbor-artifact-reader
+  namespace: ace-harbor-trusted
+spec:
+  podSelector:
+    matchLabels:
+      ace-harbor-artifact-reader: "true"
+  policyTypes: [Ingress, Egress]
