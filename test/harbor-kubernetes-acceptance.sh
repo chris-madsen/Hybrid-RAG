@@ -83,14 +83,6 @@ if ! jq -e '
   printf '%s\n' 'Harbor requires a local TLS-verified kubeconfig without proxy or dynamic credential overrides.' >&2
   exit 1
 fi
-# Flux owns removal of the retired Harbor admission policies. Require the
-# exact policy and binding names to be absent before using the disposable cluster.
-for kind in validatingadmissionpolicy validatingadmissionpolicybinding; do
-  for name in ace-harbor-candidate-isolation ace-harbor-candidate-pods ace-harbor-trusted-runner; do
-    existing="$(admin get "$kind" "$name" --ignore-not-found -o name)"
-    [[ -z "$existing" ]] || { printf 'Retired Harbor admission object remains: %s %s\n' "$kind" "$name" >&2; exit 1; }
-  done
-done
 # Check the effective kubelet PID limit on every node before creating
 # the namespace: a task may be scheduled on any of them.
 nodes="$(admin get nodes -o json | jq -er '.items | if length > 0 then .[].metadata.name else error("no Kubernetes nodes") end')"
@@ -100,6 +92,14 @@ while IFS= read -r node; do
     exit 1
   fi
 done <<< "$nodes"
+# Flux owns removal of the retired Harbor admission policies. Require the
+# exact policy and binding names to be absent before using the disposable cluster.
+for kind in validatingadmissionpolicy validatingadmissionpolicybinding; do
+  for name in ace-harbor-candidate-isolation ace-harbor-candidate-pods ace-harbor-trusted-runner; do
+    existing="$(admin get "$kind" "$name" --ignore-not-found -o name)"
+    [[ -z "$existing" ]] || { printf 'Retired Harbor admission object remains: %s %s\n' "$kind" "$name" >&2; exit 1; }
+  done
+done
 admin get namespace "$runner_namespace" -o json | jq -e '.metadata.labels["ace-harbor-sandbox"]=="trusted"' >/dev/null
 admin get clusterrole ace-harbor-tokenreview >/dev/null
 admin get clusterrolebinding ace-harbor-tokenreview >/dev/null
